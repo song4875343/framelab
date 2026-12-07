@@ -295,6 +295,7 @@
   body.light #calcPane .cb-body code { background: rgba(47, 123, 255, .12); color: #1b3a6b; }
   body.light #calcPane .cb-body pre { background: #f2f5fb; border-color: rgba(90, 120, 190, .35); color: #22304c; }
 </style>
+<link rel="stylesheet" href="toolbox.css" />
 </head>
 <body>
   <header>
@@ -495,6 +496,10 @@
             <button type="button" data-dmode="info">总信息</button>
           </div>
           <button class="btn" id="btn-design-run">开始设计</button>
+          <button class="btn" id="btn-design-toolbox" type="button" title="打开梁/板/柱/钢梁构件设计工具箱（左侧参数示意图 + 右侧简化/详细计算书）">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="15" height="11" rx="2"/><path d="M7 6V4.5A1.5 1.5 0 0 1 8.5 3h3A1.5 1.5 0 0 1 13 4.5V6"/><path d="M2.5 10.5h15"/><path d="M8.5 10.5v2h3v-2"/></svg>
+            工具箱（梁 · 板 · 柱 · 钢梁）
+          </button>
           <div id="designSummary">尚未设计，点击「开始设计」按所选规范计算。</div>
         </div>
       </div>
@@ -514,6 +519,7 @@
     </div>
 
     <div class="panel stage" id="stagePanel">
+      <div id="toolboxView" class="hidden"></div>
       <div id="calcPane" class="hidden">
         <div class="cb-head"><span id="calcTitle">详细计算书</span><span><button id="calcPrint" type="button">打印</button> <button id="calcPdf" type="button">输出PDF</button> <button id="calcClose" type="button">关闭分栏</button></span></div>
         <div class="cb-body" id="calcBody"></div>
@@ -918,6 +924,9 @@
 
 <div id="printArea"></div>
 <script src="design.js"></script>
+<script src="steel_toolbox.js"></script>
+<script src="column_pmm.js"></script>
+<script src="toolbox.js"></script>
 <script src="solver.js"></script>
 <script>
 (function () {
@@ -2025,6 +2034,48 @@
     var xy = unprojPersp(u0, w0, (z0 + z1) / 2);
     return { x: xy[0], y: xy[1] };
   }
+  // 旋转轴心：取最靠近模型平面中部的 Z 向（竖向）杆件——一般为最中间的柱子；
+  // 找不到竖向杆件时由调用方回退到屏幕中点对应坐标（pivotOfView）。
+  function centralColPivot() {
+    if (!model || !model.nodes.length || !model.members || !model.members.length) { return null; }
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    model.nodes.forEach(function (n) {
+      if (n.x < minX) { minX = n.x; } if (n.x > maxX) { maxX = n.x; }
+      if (n.y < minY) { minY = n.y; } if (n.y > maxY) { maxY = n.y; }
+    });
+    var cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    var eps = Math.max(nodeTol(), 1e-9);
+    var best = null, bd = Infinity;
+    model.members.forEach(function (m) {
+      var A = nodeById(m.a), B = nodeById(m.b);
+      if (!A || !B) { return; }
+      if (Math.abs(nz(A) - nz(B)) <= eps) { return; }                          // 非竖向（Z 向）
+      if (Math.abs(A.x - B.x) > eps || Math.abs(A.y - B.y) > eps) { return; }  // x、y 不同，非 Z 向
+      var x = (A.x + B.x) / 2, y = (A.y + B.y) / 2;
+      var d = Math.hypot(x - cx, y - cy);
+      if (d < bd) { bd = d; best = { x: x, y: y }; }
+    });
+    return best;
+  }
+  // 透视窗旋转下的“旋转不变量”自适应范围：绕竖向轴、以轴心 (px,py) 旋转时，
+  // 投影外接框随旋转角变化会导致每帧重算缩放（看似放大/缩小）。此处取对所有旋转角
+  // 都成立的外接矩形（由轴心水平半径与高程范围推出），使缩放恒定——只旋转、不缩放。
+  function perspFitPts() {
+    var rt = prot3Of(), px = rt.px || 0, py = rt.py || 0;
+    var c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
+    var z0 = Infinity, z1 = -Infinity, rmax = 0;
+    model.nodes.forEach(function (n) {
+      var z = nz(n);
+      if (z < z0) { z0 = z; } if (z > z1) { z1 = z; }
+      var r = Math.hypot(n.x - px, n.y - py); if (r > rmax) { rmax = r; }
+    });
+    if (!isFinite(z0)) { z0 = 0; z1 = 0; }
+    var zp = (z0 + z1) / 2;
+    var up = (px - py) * c, vp = zp + (px + py) * s * 0.5;
+    var du = c * Math.SQRT2 * rmax;
+    var dv = 0.5 * s * Math.SQRT2 * rmax + (z1 - z0) / 2;
+    return [[up - du, vp - dv], [up + du, vp + dv]];
+  }
   function fitTransformCam(pts, cw, ch, cam) {
     var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
     var minX = Math.min.apply(null, xs.concat([0])), maxX = Math.max.apply(null, xs.concat([1]));
@@ -2094,7 +2145,9 @@
       }
     } catch (e3) { /* 变形叠加失败则显示原形 */ }
     // 视图自适应基于“未变形”模型：否则拖动变形放大时，自适应范围随变形变化，导致支座/整体看似漂移（2D 亦用未变形节点，保持一致）
-    var ft = fitTransformCam(basePts, cw, ch, cam);
+    // 透视窗旋转时改用“旋转不变量”外接框：避免投影界随旋转角变化而每帧重算缩放（看似放大/缩小），实现只旋转不缩放
+    var fitPts = (kind === "persp" && D && D.prot3 && (D.prot3.t || 0) !== 0) ? perspFitPts() : basePts;
+    var ft = fitTransformCam(fitPts, cw, ch, cam);
     // 每窗视图参数（含相机），供缩放/平移/反算共用
     window.__view3d = window.__view3d || {};
     window.__view3d[cvId] = { kind: kind, X0: ft.X0, X1: ft.X1, Y0: ft.Y0, Y1: ft.Y1, bs0: ft.bs0, cw: cw, ch: ch, win: win };
@@ -5879,7 +5932,8 @@
         var rcc = $(rotCand3.cv).getBoundingClientRect();
         var pk0 = pickInView3(rotCand3.cv, rotCand3.x - rcc.left, rotCand3.y - rcc.top);
         if (pk0.node === null && pk0.member === null) {
-          var pv = pivotOfView(rotCand3.cv);
+          // 旋转轴优先取最中间的 Z 向杆件（一般为中心柱），无竖向杆件时回退到屏幕中点
+          var pv = centralColPivot() || pivotOfView(rotCand3.cv);
           if (pv) { var pr2 = prot3Of(); pr2.px = pv.x; pr2.py = pv.y; }
           rot3 = { win: rotCand3.win, cv: rotCand3.cv, lx: ev.clientX };
           $(rotCand3.cv).style.cursor = "grabbing";
@@ -6992,7 +7046,26 @@
       }
       // YJK 布局：箍筋G在最上面，上一排配筋紧贴杆件上侧，下一排配筋在杆件下侧
       var OFF_FAR = 27, OFF_NEAR = 13;
-      if (D.designMode === "rebar" && r.type === "conc") {
+      // 竖向（近竖直）杆件：文字横排时沿法向偏移会叠在一起，改为在杆件右侧逐行竖向排列
+      var steep = Math.abs(nd.x) > Math.abs(nd.y);
+      function stack(items) {
+        var lh = fs + 4, x0 = mid[0] + 8, y0 = mid[1] - (items.length - 1) * lh / 2;
+        ctx.save(); ctx.textAlign = "left";
+        items.forEach(function (it, i) {
+          ctx.fillStyle = bad ? "#ff5252" : it[1];
+          ctx.strokeText(it[0], x0, y0 + i * lh);
+          ctx.fillText(it[0], x0, y0 + i * lh);
+        });
+        ctx.restore();
+      }
+      if (steep && r.type === "conc" && (D.designMode === "rebar" || (D.designMode === "real" && r.kind === "col" && r.colBars))) {
+        var cTxt = D.light ? "#7a5100" : "#f2f3f7";
+        if (D.designMode === "rebar") {
+          stack([[r.yjkG, cTxt], [r.yjkTop, "#63e06a"], [r.yjkBot, "#63e06a"]]);
+        } else {
+          stack([["角筋" + r.colBars.corner.text, cTxt], ["中筋" + r.colBars.side.text, cTxt], [r.stirrup.text, cTxt]]);
+        }
+      } else if (D.designMode === "rebar" && r.type === "conc") {
         line(r.yjkG, OFF_FAR, D.light ? "#7a5100" : "#f2f3f7");
         line(r.yjkTop, OFF_NEAR, "#63e06a");
         line(r.yjkBot, -OFF_NEAR, "#63e06a");
@@ -7205,6 +7278,7 @@
       return;
     }
     D.view = b.getAttribute("data-view");
+    if (D.view !== "design" && toolboxOpen) { closeToolbox(); }
     // 切换视图即退出设置独占子菜单，回到对应视图内容
     D.showSettings = false;
     var _bs = $("btn-settings"); if (_bs) { _bs.className = ""; }
@@ -7239,11 +7313,70 @@
     el.textContent = "同一位置容差内只保留一个节点（当前 " + D.nodeTolMm + "mm" + (c > 0 ? "，检测到约 " + c + " 处重复" : "，暂无重复") + "）。新增 / 导入 / 移动复制时自动合并。";
   }
   // 设计面板事件
+  var toolboxOpen = false, toolboxApi = null;
+  function getSelectedMemberForToolbox() {
+    var ids = Object.keys(selMembers);
+    if (!ids.length) { return null; }
+    var mid = +ids[0], m = memberById(mid);
+    if (!m) { return null; }
+    var sec = memSec[mid] || { type: "rect", b: 0.3, h: 0.5 };
+    var mat = (memMat[mid] && memMat[mid].label) || "C30";
+    var rb = (memRebar[mid] && memRebar[mid].grade) || "HRB400";
+    var ctrl = (designRes && designRes.members && designRes.members[mid]) ? designRes.members[mid].ctrl : null;
+    if (!ctrl && ana && window.FrameDesign && window.FrameDesign.ctrlForces) {
+      ctrl = window.FrameDesign.ctrlForces(ana)[mid] || null;
+    }
+    var b = sec.type === "circle" ? (sec.d || 0.3) : (sec.b || 0.3);
+    var h = sec.type === "circle" ? (sec.d || 0.5) : (sec.h || 0.5);
+    return {
+      id: mid, kind: m.type || "beam", L: m.L || 6,
+      b: b, h: h, sec: sec, conc: mat, rebar: rb,
+      isSteel: !isConcLabel(mat),
+      N: ctrl ? ctrl.N : 0, V: ctrl ? ctrl.V : 0, M: ctrl ? ctrl.M : 0
+    };
+  }
+  function openToolbox() {
+    if (!window.FrameToolbox) { alert("缺少 toolbox.js，请与 index.html 放在同一目录"); return; }
+    if (!toolboxApi) {
+      toolboxApi = window.FrameToolbox.mount($("toolboxView"), {
+        getCodeConc: function () { return D.designConc || $("ds-conc").value || "GB50010-2010"; },
+        onCodeConcChange: function (c) {
+          D.designConc = c;
+          if ($("ds-conc")) { $("ds-conc").value = c; }
+          designRes = null; updateDesignSummary();
+        },
+        getSelectedMember: getSelectedMemberForToolbox,
+        onClose: closeToolbox
+      });
+    } else {
+      toolboxApi.setCodeConc(D.designConc || $("ds-conc").value || "GB50010-2010");
+      toolboxApi.refreshTheme();
+    }
+    toolboxOpen = true;
+    $("stagePanel").classList.remove("split");
+    $("calcPane").classList.add("hidden");
+    $("cvwrap").classList.add("hidden");
+    $("popup").classList.add("hidden");
+    $("toolboxView").classList.remove("hidden");
+    if ($("btn-design-toolbox")) { $("btn-design-toolbox").classList.add("active"); }
+  }
+  function closeToolbox() {
+    if (!toolboxOpen) { return; }
+    toolboxOpen = false;
+    $("toolboxView").classList.add("hidden");
+    $("cvwrap").classList.remove("hidden");
+    if ($("btn-design-toolbox")) { $("btn-design-toolbox").classList.remove("active"); }
+    draw();
+  }
   $("ds-steel").addEventListener("change", function () { D.designSteel = $("ds-steel").value; designRes = null; updateDesignSummary(); });
-  $("ds-conc").addEventListener("change", function () { D.designConc = $("ds-conc").value; designRes = null; updateDesignSummary(); });
+  $("ds-conc").addEventListener("change", function () {
+    D.designConc = $("ds-conc").value; designRes = null; updateDesignSummary();
+    if (toolboxApi) { toolboxApi.setCodeConc(D.designConc); }
+  });
   function bindDMode(id) {
     $(id).addEventListener("click", function (ev) {
       var b = ev.target; while (b && b.tagName !== "BUTTON") { b = b.parentNode; } if (!b) { return; }
+      if (toolboxOpen) { closeToolbox(); }
       D.designMode = b.getAttribute("data-dmode");
       ["designModes", "designModes2"].forEach(function (gid) {
         var btns = $(gid).getElementsByTagName("button");
@@ -7253,7 +7386,10 @@
     });
   }
   bindDMode("designModes"); bindDMode("designModes2");
-  $("btn-design-run").addEventListener("click", function () { designKeep = true; rebuild(); designKeep = true; runDesignFromUI(); });
+  $("btn-design-run").addEventListener("click", function () { if (toolboxOpen) { closeToolbox(); } designKeep = true; rebuild(); designKeep = true; runDesignFromUI(); });
+  if ($("btn-design-toolbox")) {
+    $("btn-design-toolbox").addEventListener("click", function () { if (toolboxOpen) { closeToolbox(); } else { openToolbox(); } });
+  }
   $("btn-calcbook").addEventListener("click", openBookForSelected);
   $("calcClose").addEventListener("click", closeCalcBook);
   $("calcPrint").addEventListener("click", function () { printCalcBook(false); });
@@ -7588,6 +7724,7 @@
     var b = $("btnTheme");
     if (b) { b.textContent = D.light ? "暗色主题" : "亮色主题"; b.classList.toggle("on", D.light); }
     if (!skipDraw) { draw(); }
+    if (toolboxApi) { toolboxApi.refreshTheme(); }
   }
   $("btnTheme").addEventListener("click", function () { setLight(!D.light); });
   $("btnSave").addEventListener("click", saveModelToFile);
@@ -7909,11 +8046,20 @@
     rebuild: rebuild,
     setView: function (v) {
       D.view = v;
+      if (v !== "design" && toolboxOpen) { closeToolbox(); }
       if (D.view === "model" && !D.showAreaShrink) { D.showAreaShrink = true; $("areaShrink").checked = true; }
       var btns = $("viewseg").getElementsByTagName("button");
       for (var i = 0; i < btns.length; i++) { btns[i].className = btns[i].getAttribute("data-view") === v ? "active" : ""; }
       syncViewOpts(); draw(); drawForceCharts();
     },
+    openToolbox: function (mtype, mode) {
+      window.FrameLab.setView("design");
+      openToolbox();
+      if (toolboxApi && mtype) { toolboxApi.setMemberType(mtype); }
+      if (toolboxApi && mode) { toolboxApi.setCalcMode(mode); }
+      return toolboxApi;
+    },
+    closeToolbox: closeToolbox,
     selectMember: function (id) {
       selNodes = {}; selMembers = {}; selAreas = {};
       var m = (id === undefined || id === null) ? model.members[0] : memberById(+id);
