@@ -23,6 +23,11 @@
       matKey: "C30",
       spaceZ: 14.0
     },
+    rebarTarget: null,        // { kind: "story", storyId } | { kind: "envelope", stdFloorId }
+    rebarLayers: { grid: true, slab: true, wall: true, beam: true, col: true, joint: true },
+    lastRebarScene: null,
+    selRebarMemberId: null,
+    selRebarAreaId: null,
     lastSummaryMsg: ""
   };
 
@@ -50,11 +55,18 @@
     return p.stdFloors[0] || null;
   }
 
+  function isDesignPlanActive() {
+    if (!isYJK() || !host) { return false; }
+    var D = host.getD();
+    var tgt = getActiveTarget();
+    return tgt.kind === "std" && (D.view === "design" || D.menu === "design");
+  }
+
   function isPlan2DActive() {
     if (!isYJK() || !host) { return false; }
     var D = host.getD();
     var tgt = getActiveTarget();
-    return tgt.kind === "std" && (D.menu === "model" || D.menu === "load");
+    return tgt.kind === "std" && (D.menu === "model" || D.menu === "load" || D.menu === "design" || D.view === "design");
   }
 
   function isSpaceEditActive() {
@@ -791,6 +803,49 @@
     ui.viewTf = tf;
     var toX = tf.toX, toY = tf.toY, bs = tf.bs;
 
+    // 若处于设计视图（D.view === "design" 或 D.menu === "design"），切换为共享 YJK 平面配筋简图引擎
+    if (isDesignPlanActive() && global.FrameRebarPlan) {
+      var freeSt = host.getFreeState ? host.getFreeState() : {};
+      var dRes = host.getDesignRes ? host.getDesignRes() : null;
+      var stories = global.FrameRebarPlan.listModelStories(freeSt.model);
+      var rTarget = ui.rebarTarget;
+      if (!rTarget && stories.length) {
+        var matchSt = stories.filter(function (s) { return s.stdFloorId === sf.id; })[0] || stories[0];
+        rTarget = { kind: "story", storyId: matchSt.storyId };
+        ui.rebarTarget = rTarget;
+      }
+      var scene = global.FrameRebarPlan.buildFloorRebarSceneFromYJK(
+        proj, host.getCompileMap ? host.getCompileMap() : null,
+        freeSt.model, dRes, rTarget, { memSec: freeSt.memSec, areaSec: freeSt.areaSec }
+      );
+      ui.lastRebarScene = scene;
+      global.FrameRebarPlan.drawFloorRebarPlan(ctx, scene, tf, {
+        mode: D.designMode || "rebar",
+        light: light,
+        displayScale: D.displayScale || 1,
+        layers: ui.rebarLayers,
+        selMemberId: ui.selRebarMemberId,
+        selAreaId: ui.selRebarAreaId,
+        cw: cw, ch: ch,
+        showTitle: true
+      });
+      if (!dRes) {
+        ctx.save();
+        ctx.fillStyle = light ? "rgba(255,255,255,0.92)" : "rgba(20,23,29,0.88)";
+        ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.5;
+        var tip = "尚未运行配筋设计，请点击顶部「▶ 开始设计」生成本层全量平面配筋简图。";
+        ctx.font = "600 13px Segoe UI, Microsoft YaHei";
+        var tw0 = ctx.measureText(tip).width + 28;
+        ctx.fillRect((cw - tw0) / 2, ch / 2 - 20, tw0, 40);
+        ctx.strokeRect((cw - tw0) / 2, ch / 2 - 20, tw0, 40);
+        ctx.fillStyle = light ? "#b45309" : "#fbbf24";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(tip, cw / 2, ch / 2);
+        ctx.restore();
+      }
+      return;
+    }
+
     // 1. 轴网线 + 气泡标注
     var lines = FrameYJK.gridLinesOf(proj);
     ctx.save();
@@ -1119,6 +1174,25 @@
       return true;
     }
     if (ev.button !== 0) { return false; }
+
+    // 设计平面配筋简图模式：左键点击任意梁/连梁/柱/墙/板直接选中并打开图文计算书
+    if (isDesignPlanActive() && global.FrameRebarPlan && ui.lastRebarScene) {
+      var hitR = global.FrameRebarPlan.hitTestRebarPlan(ui.lastRebarScene, ui.viewTf, px, py);
+      if (hitR && hitR.memberId != null) {
+        ui.selRebarMemberId = hitR.memberId;
+        ui.selRebarAreaId = null;
+        if (host.selectCompiledMemberAndOpenBook) { host.selectCompiledMemberAndOpenBook(hitR.memberId); }
+      } else if (hitR && hitR.areaId != null) {
+        ui.selRebarAreaId = hitR.areaId;
+        ui.selRebarMemberId = null;
+        if (host.selectCompiledArea) { host.selectCompiledArea(hitR.areaId); }
+      } else {
+        ui.selRebarMemberId = null;
+        ui.selRebarAreaId = null;
+      }
+      host.draw();
+      return true;
+    }
 
     var proj = getProj(), sf = getActiveStdFloor();
     if (!proj || !sf) { return false; }
@@ -1704,6 +1778,7 @@
   global.FrameYJKUI = {
     init: init,
     isPlan2DActive: isPlan2DActive,
+    isDesignPlanActive: isDesignPlanActive,
     isSpaceEditActive: isSpaceEditActive,
     syncChrome: syncYJKChrome,
     renderManagerPanel: renderManagerPanel,
@@ -1717,6 +1792,11 @@
     openGridWizardModal: openGridWizardModal,
     openBakeModal: openBakeModal,
     openReverseModal: openReverseModal,
+    getRebarTarget: function () { return ui.rebarTarget; },
+    setRebarTarget: function (t) { ui.rebarTarget = t; if (host) { host.draw(); } },
+    getRebarLayers: function () { return ui.rebarLayers; },
+    setRebarLayer: function (k, v) { ui.rebarLayers[k] = v; if (host) { host.draw(); } },
+    getLastRebarScene: function () { return ui.lastRebarScene; },
     setBanner: function (msg) { ui.lastSummaryMsg = msg || ""; renderManagerPanel(); }
   };
 })(typeof window !== "undefined" ? window : globalThis);

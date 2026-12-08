@@ -666,6 +666,32 @@
   }
   #cloudbar .cb-fit:hover { background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff; }
 
+  /* 平面配筋简图浮动控制条（仅设计视图平面模式下显现，不占顶部工具栏空间） */
+  #rebarPlanBar {
+    position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 8;
+    display: flex; align-items: center; gap: 5px; flex-wrap: nowrap;
+    padding: 4px 8px; border-radius: 5px;
+    background: var(--bg-bar); border: 1px solid var(--bd-strong);
+    box-shadow: 0 4px 16px rgba(0,0,0,.32);
+    font-size: 11px; color: var(--tx-1); white-space: nowrap;
+  }
+  #rebarPlanBar.hidden { display: none; }
+  #rebarPlanBar .rp-sep { width: 1px; height: 14px; background: var(--bd-ctrl); margin: 0 2px; }
+  #rebarPlanBar select {
+    height: 22px; padding: 0 6px; font-size: 11px; border-radius: 3px;
+    border: 1px solid var(--bd-ctrl); background: var(--bg-panel); color: var(--tx-1);
+    font-family: inherit; max-width: 210px;
+  }
+  #rebarPlanBar button {
+    height: 22px; padding: 0 7px; font-size: 11px; border-radius: 3px;
+    border: 1px solid var(--bd-ctrl); background: var(--bg-panel); color: var(--tx-1);
+    cursor: pointer; font-family: inherit; white-space: nowrap;
+  }
+  #rebarPlanBar button:hover { border-color: var(--accent-solid); color: var(--accent-tx); }
+  #rebarPlanBar button.on { background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff; }
+  #rebarPlanBar button.rp-step { width: 22px; padding: 0; font-weight: 700; }
+  #rebarPlanBar .rp-lbl { font-size: 10.5px; color: var(--tx-2); }
+
   /* 分栏计算书（YJK / 理正送审级图文排版） */
   .stage.split { flex-direction: row; }
   .stage.split .cvwrap { flex: 1 1 42%; min-width: 0; }
@@ -2004,6 +2030,21 @@
               <button class="cb-fit" id="cb-fit" type="button" data-i18n="act.animShort">动画</button>
             </div>
           </div>
+          <div id="rebarPlanBar" class="hidden" title="全楼平面配筋简图总览控制条（点击任意梁/柱/墙/板可直达计算书）">
+            <span class="rp-lbl">楼层</span>
+            <button type="button" class="rp-step" id="rp-prev" title="下一层">▼</button>
+            <select id="rp-story"></select>
+            <button type="button" class="rp-step" id="rp-next" title="上一层">▲</button>
+            <span class="rp-sep"></span>
+            <button type="button" class="on" data-rplayer="beams" title="显示/隐藏梁与连梁配筋">梁</button>
+            <button type="button" class="on" data-rplayer="columns" title="显示/隐藏柱与斜撑配筋">柱</button>
+            <button type="button" class="on" data-rplayer="walls" title="显示/隐藏剪力墙与边缘构件配筋">墙</button>
+            <button type="button" class="on" data-rplayer="slabs" title="显示/隐藏楼板双向配筋">板</button>
+            <button type="button" class="on" data-rplayer="joints" title="显示/隐藏节点核心区受剪提示">核</button>
+            <span class="rp-sep"></span>
+            <button type="button" id="rp-svg" title="导出本层高清矢量配筋简图 SVG">⬇ 本层SVG</button>
+            <button type="button" id="rp-print-all" title="打开全楼各层矢量配筋简图打印页（可另存 PDF）">🖨 全楼配筋图</button>
+          </div>
           <div class="modebar" id="modebar"></div>
         </div>
         <div id="designInfo" class="hidden">
@@ -2102,6 +2143,7 @@
 <script src="solver.js"></script>
 <script src="response_spectrum.js"></script>
 <script src="yjk_model.js"></script>
+<script src="rebar_plan.js"></script>
 <script src="yjk_ui.js"></script>
 <script>
 (function () {
@@ -3464,6 +3506,52 @@
       T.ox = ft.X(0); T.oy = ft.Y(0);
       T.bx = ft.Xb(0); T.by = ft.Yb(0);
     }
+    // 自由 3D 模型模式：平面切片 + 设计视图 → 交由统一平面配筋简图引擎 FrameRebarPlan 渲染
+    if (is3dDim && kind === "plan" && D.view === "design" && window.FrameRebarPlan) {
+      var zSliceRP = Number(D.planeZ) || 0;
+      var rpLayers = (typeof rebarPlanLayers !== "undefined" && rebarPlanLayers) ? rebarPlanLayers : { beams: true, columns: true, walls: true, slabs: true, joints: true };
+      var rpScene = FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, zSliceRP, {
+        memSec: memSec, areaSec: areaSec,
+        title: "平面配筋简图 · Z=" + zSliceRP.toFixed(2) + "m"
+      });
+      var rpTf = { toX: ft.X, toY: ft.Y, bs: ft.bs };
+      var rpSelM = null, rpSelA = null;
+      var _smKeys = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; });
+      if (_smKeys.length) { rpSelM = +_smKeys[0]; }
+      var _saKeys = Object.keys(selAreas || {}).filter(function (k) { return selAreas[k]; });
+      if (_saKeys.length) { rpSelA = +_saKeys[0]; }
+      FrameRebarPlan.drawFloorRebarPlan(ctx, rpScene, rpTf, {
+        mode: D.designMode || "rebar",
+        light: !!D.light,
+        displayScale: D.displayScale || 1,
+        layers: rpLayers,
+        selMemberId: rpSelM,
+        selAreaId: rpSelA,
+        cw: cw, ch: ch,
+        showTitle: isMain,
+        forceLod: isMain ? null : 0
+      });
+      if (isMain) {
+        window.__lastPlanRebar = { scene: rpScene, tf: rpTf };
+        if (!designRes) {
+          ctx.save();
+          ctx.fillStyle = D.light ? "rgba(255,255,255,0.92)" : "rgba(22,28,39,0.90)";
+          ctx.strokeStyle = D.light ? "#cbd5e1" : "#334155";
+          var msgRP = "尚未设计 · 点击左侧「开始设计」以生成本层全楼配筋简图";
+          ctx.font = "600 12px Segoe UI, Microsoft YaHei";
+          var mwRP = ctx.measureText(msgRP).width + 24;
+          ctx.fillRect((cw - mwRP) / 2, 46, mwRP, 28);
+          ctx.strokeRect((cw - mwRP) / 2, 46, mwRP, 28);
+          ctx.fillStyle = D.light ? "#b45309" : "#fbbf24";
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(msgRP, cw / 2, 60);
+          ctx.restore();
+        }
+        drawDesignResults(ctx, cw, ch, Math.max(9.5, Math.min(12.5, Math.round(cw * 0.011))));
+      }
+      return;
+    }
+    if (isMain) { window.__lastPlanRebar = null; }
     function sliceEps3() { try { return Math.max(nodeTol(), 1e-6) + 1e-9; } catch (eS3) { return 1e-6; } }
     function sliceState3(ax, ay, az, bx, by, bz) {
       if (!isSlice3) { return 2; }
@@ -3580,6 +3668,10 @@
         var view = D.view, col = null;
         if (view === "model") {
           col = TH().modelArea;
+        } else if (view === "design" && designRes && designRes.areas && designRes.areas[aid] && window.FrameRebarPlan) {
+          var _arD = designRes.areas[aid];
+          var _arEta = (_arD.planInfo && isFinite(_arD.planInfo.maxEta)) ? _arD.planInfo.maxEta : (_arD.ok ? 0.5 : 1.2);
+          col = FrameRebarPlan.etaColor(_arEta, _arD.ok, !!D.light);
         } else if (view === "disp" && DCV && DCV.length) {
           var s = 0, c = 0, k;
           if (gIdx) {
@@ -3766,6 +3858,11 @@
     }
     function skelCol3(on, m) {
       if (!on) { return "rgba(150,170,210,0.4)"; }
+      if (D.view === "design" && m && designRes && designRes.members && designRes.members[m.id] && window.FrameRebarPlan) {
+        var _rd = designRes.members[m.id];
+        var _etaD = (_rd.planInfo && isFinite(_rd.planInfo.maxEta)) ? _rd.planInfo.maxEta : (_rd.ok ? 0.5 : 1.2);
+        return FrameRebarPlan.etaColor(_etaD, _rd.ok, !!D.light);
+      }
       if (hasAna3 && ana && D.view === "disp" && DCV && DCV.length) {
         var aa = ana.idx ? ana.idx[m.a] : undefined, bb = ana.idx ? ana.idx[m.b] : undefined;
         if (aa !== undefined && bb !== undefined && isFinite(DCV[aa]) && isFinite(DCV[bb])) {
@@ -4236,7 +4333,7 @@
           d /= pts.length;
           faces.push({ pts: pts, d: d, fill: shadeAny(baseCol, f), stroke: "rgba(46,52,72,0.55)" });
         }
-        function cellBaseX(vals, sObj, etype) {
+        function cellBaseX(vals, sObj, etype, aid) {
           try {
             if (D.view === "disp" && vals && vals.length && typeof cloudColor === "function") {
               var s = 0, c = 0, ii;
@@ -4244,7 +4341,14 @@
               if (c) { var cc = cloudColor(s / c); if (cc) { return cc; } }
             } else if (D.view === "force" && D.showAreaCloud && sObj && typeof cloudColor === "function" && typeof areaStressPick === "function") {
               var cc2 = cloudColor(areaStressPick(sObj, D.cloudVar)); if (cc2) { return cc2; } }
-            else if (D.view === "design") { return "rgba(150,170,200,0.9)"; }
+            else if (D.view === "design") {
+              if (aid != null && designRes && designRes.areas && designRes.areas[aid] && window.FrameRebarPlan) {
+                var _arX = designRes.areas[aid];
+                var _etaX = (_arX.planInfo && isFinite(_arX.planInfo.maxEta)) ? _arX.planInfo.maxEta : (_arX.ok ? 0.5 : 1.2);
+                return FrameRebarPlan.etaColor(_etaX, _arX.ok, !!D.light);
+              }
+              return "rgba(150,170,200,0.9)";
+            }
             else if (D.view === "model") { return TH().modelArea; }
           } catch (eCB) {}
           return "rgba(226,90,70,0.92)";
@@ -4265,7 +4369,7 @@
           t = Math.min(Math.max(t, 0.02), 2);
           var Top = P.map(function (p) { return [p[0] + n[0] * t / 2, p[1] + n[1] * t / 2, p[2] + n[2] * t / 2]; });
           var Bot = P.map(function (p) { return [p[0] - n[0] * t / 2, p[1] - n[1] * t / 2, p[2] - n[2] * t / 2]; });
-          var base = cellBaseX(V, sObj, etype);
+          var base = cellBaseX(V, sObj, etype, aid);
           pushShell(Top.slice(), n, base);
           pushShell(Bot.slice().reverse(), [-n[0], -n[1], -n[2]], base);
           for (var e = 0; e < P.length; e++) {
@@ -4661,37 +4765,175 @@
         var pA = (ai !== undefined) ? (anaP3(ai, defAmpB) || [A.x, A.y, nz(A)]) : [A.x, A.y, nz(A)];
         var pB = (bi !== undefined) ? (anaP3(bi, defAmpB) || [B.x, B.y, nz(B)]) : [B.x, B.y, nz(B)];
         var sA = scr3(pA), sB = scr3(pB);
-        return { x: (sA[0] + sB[0]) / 2, y: (sA[1] + sB[1]) / 2, len: Math.hypot(sB[0] - sA[0], sB[1] - sA[1]) };
+        var dx = sB[0] - sA[0], dy = sB[1] - sA[1];
+        return { x: (sA[0] + sB[0]) / 2, y: (sA[1] + sB[1]) / 2, ax: sA[0], ay: sA[1], bx: sB[0], by: sB[1], dx: dx, dy: dy, len: Math.hypot(dx, dy) };
       }
-      // 设计视图（主窗文字标注，与 2D 同配色；杆件骨架已按 design 消变形显示；字号随全局显示比例缩放）
+      // 设计视图（主窗多行 YJK 立面/2D 标注；3D 透视仅标超限或选中构件，避免文字遮挡利用率热力图）
       if (D.view === "design" && isMain && typeof designRes !== "undefined" && designRes) {
         ctx.save();
-        var dsFont3 = +(clamp(10 * gScale, 7, 32)).toFixed(1);
-        ctx.font = "600 " + dsFont3 + "px Segoe UI, Microsoft YaHei"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        var dsFont3 = +(clamp(10 * gScale, 7, 24)).toFixed(1);
+        var dsFontSm = +(clamp(dsFont3 * 0.88, 6.5, 20)).toFixed(1);
+        var isPerspD = is3dDim && kind === "persp";
+        var dMode3 = D.designMode || "rebar";
+        var okC3 = D.light ? "#15803d" : "#63e06a";
+        var gC3 = D.light ? "#0369a1" : "#60a5fa";
+        var warnC3 = D.light ? "#b45309" : "#ffd166";
+        var failC3 = "#ef4444";
         outlineForText(ctx);
         (model.members || []).forEach(function (m) {
+          if (m.isWallEmbed) { return; }
           var mid = mid3Of(m);
           if (!mid || mid.len < 2) { return; }
           if (isSlice3 && visMember3(m) === 0) { return; }
           var r = designRes.members[m.id];
-          var txt = "M" + m.id, col = TH().textMid;
-          if (r) {
-            if (D.designMode === "info") {
-              var brief = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
-              txt = r.ok ? ("✔M" + m.id) : ("✘M" + m.id + (brief ? " " + brief : ""));
-              col = r.ok ? "#63e06a" : "#ff5252";
-            } else if (r.type === "steel") { txt = "η=" + (r.yjkEta || Number(r.ratio).toFixed(2)); col = r.ok ? "#63e06a" : "#ff5252"; }
-            else if (D.designMode === "crack") { txt = "f" + r.defl.toFixed(1) + "/w" + r.crack.toFixed(2); col = r.ok ? "#ffd166" : "#ff5252"; }
-            else if (D.designMode === "real") { txt = (r.asRealTop ? r.asRealTop.text + "/" + r.asRealBot.text : "—"); col = r.ok ? (D.light ? "#1b4fb0" : "#f2f3f7") : "#ff5252"; }
-            else { txt = (r.yjkTop || "") + " / " + (r.yjkBot || ""); col = r.ok ? "#63e06a" : "#ff5252"; }
+          if (!r) { return; }
+          var isSelM = !!(selMembers && selMembers[m.id]);
+          if (isPerspD && r.ok && !isSelM) { return; }
+          var pi = r.planInfo || null;
+          var colMain = r.ok ? okC3 : failC3;
+          var cww = cw || 800;
+
+          if (isPerspD) {
+            // 3D 透视简洁呼出标签（超限红字 / 选中高亮）
+            var briefP = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
+            var txtP = (r.ok ? "✔" : "✘") + "M" + m.id + (briefP ? " " + briefP : (pi && isFinite(pi.maxEta) ? (" η=" + pi.maxEta.toFixed(2)) : ""));
+            ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.fillStyle = r.ok ? (D.light ? "#1d4ed8" : "#93c5fd") : failC3;
+            var twP = ctx.measureText(txtP).width;
+            var pxP = clamp(mid.x, twP / 2 + 4, cww - twP / 2 - 4);
+            var pyP = mid.y - Math.round(dsFont3 * 1.1);
+            ctx.strokeText(txtP, pxP, pyP);
+            ctx.fillText(txtP, pxP, pyP);
+            return;
           }
-          ctx.fillStyle = col;
-          var tw = ctx.measureText(txt).width, cww = cw || 800;
-          var pxx = clamp(mid.x, tw / 2 + 4, cww - tw / 2 - 4);
-          var pyy = mid.y - Math.round(dsFont3 * 1.0);
-          ctx.strokeText(txt, pxx, pyy);
-          ctx.fillText(txt, pxx, pyy);
+
+          var steep = Math.abs(mid.dy) > Math.abs(mid.dx) * 1.2;
+          if (r.type === "steel") {
+            var sTxt = (dMode3 === "info")
+              ? ((r.ok ? "✔" : "✘") + "M" + m.id + " η=" + (r.yjkEta || Number(r.ratio).toFixed(2)))
+              : ("η=" + (r.yjkEta || Number(r.ratio).toFixed(2)));
+            ctx.font = "600 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+            ctx.textAlign = steep ? "left" : "center"; ctx.textBaseline = "middle";
+            ctx.fillStyle = colMain;
+            var sx0 = steep ? Math.min(cww - 60, mid.x + 7) : clamp(mid.x, 30, cww - 30);
+            var sy0 = steep ? mid.y : (mid.y - Math.round(dsFont3 * 1.0));
+            ctx.strokeText(sTxt, sx0, sy0); ctx.fillText(sTxt, sx0, sy0);
+            return;
+          }
+
+          if (steep || r.kind === "col" || r.kind === "brace") {
+            // 立面柱/斜撑：右向叠放多行（轴压比 Uc / 纵筋 As 或角边实配 / 箍筋）
+            var cLines = [];
+            if (dMode3 === "info") {
+              var bCol = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
+              cLines.push({ t: (r.ok ? "✔" : "✘") + "M" + m.id + (bCol ? " " + bCol : ""), c: colMain });
+              if (pi && isFinite(pi.muN)) { cLines.push({ t: "Uc=" + pi.muN.toFixed(2) + "/" + pi.muNLim.toFixed(2), c: (pi.muN > pi.muNLim ? failC3 : gC3) }); }
+            } else if (dMode3 === "real") {
+              if (pi && pi.cornerText) { cLines.push({ t: "角" + pi.cornerText + (pi.sideText ? " " + pi.sideText : ""), c: r.ok ? (D.light ? "#1b4fb0" : "#f2f3f7") : failC3 }); }
+              else if (r.cage && r.cage.text) { cLines.push({ t: r.cage.text, c: r.ok ? (D.light ? "#1b4fb0" : "#f2f3f7") : failC3 }); }
+              if (pi && pi.stirrupText) { cLines.push({ t: pi.stirrupText, c: gC3 }); }
+            } else if (dMode3 === "crack") {
+              cLines.push({ t: "Uc=" + ((pi && isFinite(pi.muN)) ? pi.muN.toFixed(2) : "—"), c: colMain });
+              if (pi && isFinite(pi.etaPmm)) { cLines.push({ t: "η=" + pi.etaPmm.toFixed(2), c: (pi.etaPmm > 1 ? failC3 : warnC3) }); }
+            } else {
+              var ucTxt = (pi && isFinite(pi.muN)) ? ("Uc=" + pi.muN.toFixed(2)) : "";
+              var asTxt = (pi && isFinite(pi.asTotCm2)) ? ("As=" + pi.asTotCm2.toFixed(1)) : (r.yjkTop || "");
+              if (ucTxt) { cLines.push({ t: ucTxt + (asTxt ? " " + asTxt : ""), c: colMain }); }
+              else if (asTxt) { cLines.push({ t: asTxt, c: colMain }); }
+              if (pi && pi.gText) { cLines.push({ t: pi.gText, c: gC3 }); }
+            }
+            ctx.textAlign = "left"; ctx.textBaseline = "middle";
+            var lhC = dsFontSm + 2;
+            var startYC = mid.y - ((cLines.length - 1) * lhC) / 2;
+            var baseXC = clamp(mid.x + 7, 4, cww - 84);
+            cLines.forEach(function (ln, li) {
+              ctx.font = (li === 0 ? "700 " : "600 ") + (li === 0 ? dsFont3 : dsFontSm) + "px Segoe UI, Microsoft YaHei";
+              ctx.fillStyle = ln.c;
+              ctx.strokeText(ln.t, baseXC, startYC + li * lhC);
+              ctx.fillText(ln.t, baseXC, startYC + li * lhC);
+            });
+            return;
+          }
+
+          // 立面水平/斜梁（含连梁）：上铁（梁上）、下铁（梁下）、箍筋+抗扭腰筋/连梁对角斜筋（外行）
+          var topTxt = "", botTxt = "", auxTxt = "";
+          var topCol = colMain, botCol = colMain, auxCol = gC3;
+          if (dMode3 === "info") {
+            var bBm = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
+            topTxt = (r.ok ? "✔" : "✘") + (pi && pi.isCoupling ? "LL" : "M") + m.id + (bBm ? " " + bBm : "");
+            botTxt = (pi && isFinite(pi.maxEta)) ? ("ηmax=" + pi.maxEta.toFixed(2)) : "";
+          } else if (dMode3 === "crack") {
+            topTxt = "f=" + (isFinite(r.defl) ? r.defl.toFixed(1) : "—") + "/" + (isFinite(r.deflAllow) ? r.deflAllow.toFixed(1) : "—");
+            botTxt = "w=" + (isFinite(r.crack) ? r.crack.toFixed(2) : "—") + "/" + (isFinite(r.crackAllow) ? r.crackAllow.toFixed(2) : "—");
+            topCol = r.ok ? warnC3 : failC3; botCol = topCol;
+          } else if (dMode3 === "real") {
+            topTxt = (pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join(" / ") : (r.asRealTop ? r.asRealTop.text : "—");
+            botTxt = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join(" / ") : (r.asRealBot ? r.asRealBot.text : "—");
+            auxTxt = [(pi && pi.stirrupText) || "", (pi && pi.waistText) || ""].filter(Boolean).join(" ");
+            topCol = r.ok ? (D.light ? "#1b4fb0" : "#f2f3f7") : failC3;
+            botCol = topCol;
+          } else {
+            var prefB = (pi && pi.isCoupling) ? "LL " : "";
+            var fmt3 = function (arr) { return arr.map(function (v) { return Number(v || 0).toFixed(1); }).join(" - "); };
+            topTxt = prefB + ((pi && Array.isArray(pi.asTop3Cm2)) ? fmt3(pi.asTop3Cm2) : (r.yjkTop || ""));
+            botTxt = (pi && Array.isArray(pi.asBot3Cm2)) ? fmt3(pi.asBot3Cm2) : (r.yjkBot || "");
+            var auxParts = [];
+            if (pi && pi.gText) { auxParts.push(pi.gText); }
+            else if (r.yjkG) { auxParts.push(r.yjkG); }
+            if (pi && pi.torsionCm2 > 0.05) { auxParts.push(pi.waistText || ("Vt=" + pi.torsionCm2.toFixed(1))); }
+            if (pi && pi.couplingDiag) { auxParts.push(pi.couplingDiag); }
+            auxTxt = auxParts.join(" ");
+          }
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          var pxB = clamp(mid.x, 42, cww - 42);
+          if (topTxt) {
+            ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+            ctx.fillStyle = topCol;
+            ctx.strokeText(topTxt, pxB, mid.y - Math.round(dsFont3 * 0.95));
+            ctx.fillText(topTxt, pxB, mid.y - Math.round(dsFont3 * 0.95));
+          }
+          if (botTxt) {
+            ctx.font = "600 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+            ctx.fillStyle = botCol;
+            ctx.strokeText(botTxt, pxB, mid.y + Math.round(dsFont3 * 0.95));
+            ctx.fillText(botTxt, pxB, mid.y + Math.round(dsFont3 * 0.95));
+          }
+          if (auxTxt && mid.len >= 34) {
+            ctx.font = "600 " + dsFontSm + "px Segoe UI, Microsoft YaHei";
+            ctx.fillStyle = r.ok ? auxCol : failC3;
+            ctx.strokeText(auxTxt, pxB, mid.y + Math.round(dsFont3 * 2.0));
+            ctx.fillText(auxTxt, pxB, mid.y + Math.round(dsFont3 * 2.0));
+          }
         });
+        // 立面/透视面单元（剪力墙/楼板）配筋简标
+        if (designRes.areas && model.areas && model.areas.length) {
+          ctx.font = "600 " + dsFontSm + "px Segoe UI, Microsoft YaHei";
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          model.areas.forEach(function (a) {
+            if (hiddenAid3[a.id]) { return; }
+            var ar = designRes.areas[a.id];
+            if (!ar) { return; }
+            var isSelA = !!(selAreas && selAreas[a.id]);
+            if (isPerspD && ar.ok && !isSelA) { return; }
+            var cxA = 0, cyA = 0, cntA = 0;
+            (a.nodes || []).forEach(function (nid) {
+              var nd = nodeById(nid); if (!nd) { return; }
+              var sp = scr3([nd.x, nd.y, nz(nd)]);
+              cxA += sp[0]; cyA += sp[1]; cntA++;
+            });
+            if (!cntA) { return; }
+            cxA /= cntA; cyA /= cntA;
+            var api = ar.planInfo || {};
+            var aTxt = (ar.kind === "wall")
+              ? ((ar.ok ? "" : "✘") + (api.edgeTag || "Q") + " " + (api.horizText || "") + (isFinite(api.muN) ? (" Uc=" + api.muN.toFixed(2)) : ""))
+              : ((ar.ok ? "" : "✘") + "B " + (api.specXText || (isFinite(api.asXcm2m) ? api.asXcm2m.toFixed(1) : "")));
+            if (!aTxt.trim()) { return; }
+            ctx.fillStyle = ar.ok ? (D.light ? "#1e3a8a" : "#93c5fd") : failC3;
+            ctx.strokeText(aTxt, clamp(cxA, 40, (cw || 800) - 40), cyA);
+            ctx.fillText(aTxt, clamp(cxA, 40, (cw || 800) - 40), cyA);
+          });
+        }
         ctx.restore();
         ctx.textBaseline = "alphabetic";
       }
@@ -6102,6 +6344,7 @@
     }
     updateCloudBar();
     updateStatusHelp();
+    if (typeof syncRebarPlanBar === "function") { syncRebarPlanBar(); }
   }
 
   function drawSupport(ctx, bx, by, bc, wdt) {
@@ -7692,6 +7935,26 @@
         rebuild(); setMode("select"); showTab("cut");
       }
       return;
+    }
+    // 自由 3D 模式平面配筋简图点击反查（含竖向柱、墙、板与梁精确命中，直达计算书）
+    if (cvId === "cv" && D.view === "design" && (D.dim || "2d") === "3d" && viewKindOf(0) === "plan"
+        && window.__lastPlanRebar && window.FrameRebarPlan && D.mode === "select") {
+      var rpHit = FrameRebarPlan.hitTestRebarPlan(window.__lastPlanRebar.scene, window.__lastPlanRebar.tf, p.x, p.y);
+      if (rpHit) {
+        if (rpHit.memberId != null) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
+          selMembers[rpHit.memberId] = true;
+          draw(); updatePopup(); updateDesignBrief();
+          if (designRes && designRes.members && designRes.members[rpHit.memberId]) {
+            renderCalcBookForMember(rpHit.memberId, false);
+          }
+        } else if (rpHit.areaId != null) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
+          selAreas[rpHit.areaId] = true;
+          draw(); updatePopup(); updateDesignBrief();
+        }
+        return;
+      }
     }
     // 选择模式（2D/3D 统一为 2D 习惯）：节点优先，其次杆件，再次面与剖面；左键直接多选叠加、再点取消，点空白清空
     var hit3 = pickInView3(cvId, p.x, p.y);
@@ -11150,6 +11413,8 @@
     },
     clearExternalAna: function () { anaSource = "builtin"; anaXaraMeta = null; rebuild(); },
     openDoc: function (name, snap) { openDocument(name, snap); return true; },
+    exportFloorRebarSVG: function (opts) { return exportCurrentRebarPlanSVG(opts); },
+    exportAllFloorsRebarHTML: function (opts) { return exportAllFloorsRebarPlanHTML(opts); },
     yjk: {
       isActive: function () { return D.modelMode === "yjk"; },
       getProject: function () { return yjkProject; },
@@ -11247,6 +11512,22 @@
       setProject: function (p) { yjkProject = FrameYJK.normalizeProject(p); },
       getCompileMap: function () { return yjkCompileMap; },
       getCompileStats: function () { return yjkCompileStats; },
+      getDesignRes: function () { return designRes; },
+      selectCompiledMemberAndOpenBook: function (mid) {
+        if (mid == null) { return; }
+        selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
+        selMembers[mid] = true;
+        draw(); updatePopup(); updateDesignBrief();
+        if (designRes && designRes.members && designRes.members[mid]) {
+          renderCalcBookForMember(mid, false);
+        }
+      },
+      selectCompiledArea: function (aid) {
+        if (aid == null) { return; }
+        selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
+        selAreas[aid] = true;
+        draw(); updatePopup(); updateDesignBrief();
+      },
       getFreeState: function () {
         return {
           model: model, memMat: memMat, memSec: memSec, memRebar: memRebar, memStiff: memStiff,
@@ -11341,6 +11622,259 @@
     }
   }
 
+  /* ================= 平面配筋简图总览控制条与矢量导出 ================= */
+  var rebarPlanLayers = { beams: true, columns: true, walls: true, slabs: true, joints: true };
+  var _rpAutoSnapped = false;
+  var _rpLastSig = "";
+
+  function isFreeDesignPlanActive() {
+    if (window.FrameYJKUI && FrameYJKUI.isDesignPlanActive && FrameYJKUI.isDesignPlanActive()) { return false; }
+    return D.view === "design" && (D.dim || "2d") === "3d" && viewKindOf(0) === "plan";
+  }
+
+  function syncRebarPlanBar() {
+    var bar = $("rebarPlanBar");
+    if (!bar || !window.FrameRebarPlan) { return; }
+    var isYjkRP = !!(window.FrameYJKUI && FrameYJKUI.isDesignPlanActive && FrameYJKUI.isDesignPlanActive());
+    var isFreeRP = isFreeDesignPlanActive();
+    if (!isYjkRP && !isFreeRP) {
+      bar.classList.add("hidden");
+      if (D.view !== "design") { _rpAutoSnapped = false; }
+      return;
+    }
+    bar.classList.remove("hidden");
+    var sel = $("rp-story");
+    if (!sel) { return; }
+
+    var opts = [], curVal = "";
+    if (isYjkRP && yjkProject) {
+      var sts = yjkProject.storyAssembly || yjkProject.stories || [];
+      var curTgt = FrameYJKUI.getRebarTarget ? FrameYJKUI.getRebarTarget() : null;
+      sts.forEach(function (st, idx) {
+        var sf = (yjkProject.stdFloors || []).find(function (f) { return f.id === st.stdFloorId; });
+        var zTop = st.topElev != null ? st.topElev : ((st.baseElev != null ? st.baseElev : (st.botElev || 0)) + (st.height || 3.6));
+        opts.push({
+          val: "story:" + st.id,
+          label: (st.name || ((idx + 1) + "F")) + " (Z=" + Number(zTop).toFixed(2) + "m" + (sf ? " · " + sf.name : "") + ")"
+        });
+      });
+      (yjkProject.stdFloors || []).forEach(function (sf) {
+        var shared = sts.filter(function (st) { return st.stdFloorId === sf.id; });
+        if (shared.length >= 2) {
+          var rng = (shared[0].name || "1F") + "~" + (shared[shared.length - 1].name || (shared.length + "F"));
+          opts.push({
+            val: "env:" + sf.id,
+            label: "包络 · " + sf.name + " (" + rng + "最不利)"
+          });
+        }
+      });
+      if (curTgt && curTgt.kind === "envelope" && curTgt.stdFloorId) { curVal = "env:" + curTgt.stdFloorId; }
+      else if (curTgt && curTgt.kind === "story" && curTgt.storyId) { curVal = "story:" + curTgt.storyId; }
+      else if (opts.length) { curVal = opts[0].val; }
+    } else if (isFreeRP) {
+      var mStories = FrameRebarPlan.listModelStories(model);
+      if (!_rpAutoSnapped && Math.abs(Number(D.planeZ) || 0) < 1e-6 && mStories.length > 0 && mStories[0].topElev > 0.1) {
+        _rpAutoSnapped = true;
+        D.planeZ = mStories[0].topElev;
+        var inpZ = $("in-planeZ");
+        if (inpZ) { inpZ.value = String(Number(D.planeZ.toFixed(3))); }
+        // 用新楼层重新绘制一次
+        setTimeout(function () { draw(); }, 0);
+      }
+      var zCur = Number(D.planeZ) || 0;
+      var hasZero = (model && model.nodes || []).some(function (n) { return Math.abs(nz(n)) < 0.08; });
+      if (hasZero) {
+        opts.push({ val: "z:0", label: "基础顶 (Z=0.00m)" });
+      }
+      mStories.forEach(function (st) {
+        opts.push({ val: "z:" + st.topElev.toFixed(4), label: st.name + " (Z=" + st.topElev.toFixed(2) + "m)" });
+      });
+      // 找到最接近当前 planeZ 的选项
+      var bestVal = opts.length ? opts[0].val : "", bestDist = Infinity;
+      opts.forEach(function (o) {
+        var zv = parseFloat(o.val.slice(2));
+        var d = Math.abs(zv - zCur);
+        if (d < bestDist) { bestDist = d; bestVal = o.val; }
+      });
+      if (bestDist > 0.12) {
+        var customVal = "z:" + zCur.toFixed(4);
+        opts.push({ val: customVal, label: "当前切片 (Z=" + zCur.toFixed(2) + "m)" });
+        curVal = customVal;
+      } else {
+        curVal = bestVal;
+      }
+    }
+
+    var sig = opts.map(function (o) { return o.val + "=" + o.label; }).join("|");
+    if (sig !== _rpLastSig) {
+      _rpLastSig = sig;
+      sel.innerHTML = opts.map(function (o) {
+        return '<option value="' + o.val.replace(/"/g, "&quot;") + '">' + o.label + "</option>";
+      }).join("");
+    }
+    if (curVal && sel.value !== curVal) { sel.value = curVal; }
+
+    // 同步图层按钮状态
+    var activeLayers = (isYjkRP && FrameYJKUI.getRebarLayers) ? FrameYJKUI.getRebarLayers() : rebarPlanLayers;
+    qAll("#rebarPlanBar [data-rplayer]").forEach(function (btn) {
+      var k = btn.getAttribute("data-rplayer");
+      btn.classList.toggle("on", activeLayers[k] !== false);
+    });
+  }
+
+  function buildCurrentRebarSceneForExport(opts) {
+    opts = opts || {};
+    if (!window.FrameRebarPlan) { return null; }
+    if (D.modelMode === "yjk" && yjkProject && yjkCompileMap) {
+      var lastY = window.FrameYJKUI && FrameYJKUI.getLastRebarScene && FrameYJKUI.getLastRebarScene();
+      if (lastY && !opts.storyId && !opts.stdFloorId) { return lastY; }
+      var tgt = opts.target || (opts.stdFloorId ? { kind: "envelope", stdFloorId: opts.stdFloorId }
+        : (opts.storyId ? { kind: "story", storyId: opts.storyId }
+          : (window.FrameYJKUI && FrameYJKUI.getRebarTarget ? FrameYJKUI.getRebarTarget() : null)));
+      return FrameRebarPlan.buildFloorRebarSceneFromYJK(yjkProject, yjkCompileMap, model, designRes, tgt, {
+        memSec: memSec, areaSec: areaSec
+      });
+    }
+    if (window.__lastPlanRebar && window.__lastPlanRebar.scene && opts.zElev == null) {
+      return window.__lastPlanRebar.scene;
+    }
+    var zE = opts.zElev != null ? Number(opts.zElev) : (Number(D.planeZ) || 0);
+    if (zE === 0 && opts.zElev == null) {
+      var ms = FrameRebarPlan.listModelStories(model);
+      if (ms.length) { zE = ms[0].topElev; }
+    }
+    return FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, zE, { memSec: memSec, areaSec: areaSec });
+  }
+
+  function exportCurrentRebarPlanSVG(opts) {
+    opts = opts || {};
+    if (!window.FrameRebarPlan) { return ""; }
+    var sc = buildCurrentRebarSceneForExport(opts);
+    if (!sc) { return ""; }
+    var svg = FrameRebarPlan.exportFloorRebarSVG(sc, {
+      mode: opts.mode || D.designMode || "rebar",
+      layers: opts.layers || rebarPlanLayers,
+      width: opts.width || 1180,
+      height: opts.height || 820
+    });
+    if (opts.download && typeof Blob !== "undefined") {
+      var blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      var safeName = String(sc.storyName || "floor").replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
+      a.download = "FrameLab_配筋简图_" + safeName + ".svg";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 1500);
+    }
+    return svg;
+  }
+
+  function exportAllFloorsRebarPlanHTML(opts) {
+    opts = opts || {};
+    if (!window.FrameRebarPlan) { return ""; }
+    var scenes = [];
+    var yStories = (yjkProject && (yjkProject.storyAssembly || yjkProject.stories)) || [];
+    if (D.modelMode === "yjk" && yjkProject && yjkCompileMap && yStories.length) {
+      yStories.forEach(function (st) {
+        scenes.push(FrameRebarPlan.buildFloorRebarSceneFromYJK(yjkProject, yjkCompileMap, model, designRes,
+          { kind: "story", storyId: st.id }, { memSec: memSec, areaSec: areaSec }));
+      });
+    } else {
+      var mStories = FrameRebarPlan.listModelStories(model);
+      if (!mStories.length) {
+        scenes.push(FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, Number(D.planeZ) || 0, { memSec: memSec, areaSec: areaSec }));
+      } else {
+        mStories.forEach(function (st) {
+          scenes.push(FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, st.topElev, {
+            memSec: memSec, areaSec: areaSec,
+            title: st.name + " 平面配筋简图 · Z=" + st.topElev.toFixed(2) + "m"
+          }));
+        });
+      }
+    }
+    var curDoc = docById(activeDocId);
+    var pName = opts.projectName || (curDoc && curDoc.name) || "FrameLab 结构工程";
+    var html = FrameRebarPlan.exportAllFloorsRebarHTML(scenes, {
+      projectName: pName,
+      mode: opts.mode || D.designMode || "rebar",
+      layers: opts.layers || rebarPlanLayers
+    });
+    if (opts.openPrint) {
+      var win = window.open("", "_blank");
+      if (win && win.document) {
+        win.document.open(); win.document.write(html); win.document.close();
+      } else if (typeof Blob !== "undefined") {
+        var blob = new Blob([html], { type: "text/html;charset=utf-8" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "FrameLab_全楼平面配筋简图.html";
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 1500);
+      }
+    }
+    return html;
+  }
+
+  function initRebarPlanUI() {
+    var sel = $("rp-story");
+    if (sel && !sel._wired) {
+      sel._wired = true;
+      function applyStoryVal(v) {
+        if (!v) { return; }
+        if (v.indexOf("story:") === 0 && window.FrameYJKUI && FrameYJKUI.setRebarTarget) {
+          FrameYJKUI.setRebarTarget({ kind: "story", storyId: v.slice(6) });
+          draw();
+        } else if (v.indexOf("env:") === 0 && window.FrameYJKUI && FrameYJKUI.setRebarTarget) {
+          FrameYJKUI.setRebarTarget({ kind: "envelope", stdFloorId: v.slice(4) });
+          draw();
+        } else if (v.indexOf("z:") === 0) {
+          var zv = parseFloat(v.slice(2));
+          if (isFinite(zv)) {
+            _rpAutoSnapped = true;
+            D.planeZ = zv;
+            var inpZ = $("in-planeZ");
+            if (inpZ) { inpZ.value = String(Number(zv.toFixed(3))); }
+            draw();
+          }
+        }
+      }
+      sel.addEventListener("change", function () { applyStoryVal(sel.value); });
+      var bPrev = $("rp-prev"), bNext = $("rp-next");
+      if (bPrev) {
+        bPrev.addEventListener("click", function () {
+          if (sel.selectedIndex > 0) { sel.selectedIndex -= 1; applyStoryVal(sel.value); }
+        });
+      }
+      if (bNext) {
+        bNext.addEventListener("click", function () {
+          if (sel.selectedIndex < sel.options.length - 1) { sel.selectedIndex += 1; applyStoryVal(sel.value); }
+        });
+      }
+    }
+    qAll("#rebarPlanBar [data-rplayer]").forEach(function (btn) {
+      if (btn._wired) { return; }
+      btn._wired = true;
+      btn.addEventListener("click", function () {
+        var k = btn.getAttribute("data-rplayer");
+        var nextOn = !btn.classList.contains("on");
+        rebarPlanLayers[k] = nextOn;
+        if (window.FrameYJKUI && FrameYJKUI.setRebarLayer) { FrameYJKUI.setRebarLayer(k, nextOn); }
+        btn.classList.toggle("on", nextOn);
+        draw();
+      });
+    });
+    var bSvg = $("rp-svg");
+    if (bSvg && !bSvg._wired) {
+      bSvg._wired = true;
+      bSvg.addEventListener("click", function () { exportCurrentRebarPlanSVG({ download: true }); });
+    }
+    var bPrint = $("rp-print-all");
+    if (bPrint && !bPrint._wired) {
+      bPrint._wired = true;
+      bPrint.addEventListener("click", function () { exportAllFloorsRebarPlanHTML({ openPrint: true }); });
+    }
+  }
+
   initCloudDrag();
   applyUnitLabels();
   generateModel();
@@ -11351,6 +11885,7 @@
   rebuild();
   initDocs();
   initYJKBridge();
+  initRebarPlanUI();
   initAdvancedEngineeringUI();
   setMenu(D.menu || "result", true);
   if (window.FrameI18n) { window.FrameI18n.setLocale(window.FrameI18n.getLocale()); }

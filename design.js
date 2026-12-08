@@ -1458,12 +1458,28 @@
     var VmaxLim = (0.20 * cProp.fc * bw * hw0 / 1000) / gammaRE;
     var shearSecOk = V <= VmaxLim + 1e-6;
     var ok = axialOk && shearSecOk;
+    var wallFailTags = [];
+    if (!axialOk) { wallFailTags.push("轴压超限"); }
+    if (!shearSecOk) { wallFailTags.push("剪压超限"); }
+    var wallEta = Math.max(tb.wallMuLim > 1e-6 ? muN / tb.wallMuLim : 0, VmaxLim > 1e-6 ? V / VmaxLim : 0);
     return {
       aid: a.id, kind: "wall", mat: (mat && mat.label) || "C30", t: bw / 1000, hw: hwM, Hw: HwM,
       N: N, V: V, M: M, muN: muN, muNLim: tb.wallMuLim, axialOk: axialOk, shearSecOk: shearSecOk,
       isConstrainedEdge: isConstrainedEdge, edgeType: edgeType, edgeText: edgeText, lc: lc, asEdgeReq: Math.round(asEdgeReq),
       rhoSh: horizSpec.areaPerM / (bw * 1000), rhoSv: vertSpec.areaPerM / (bw * 1000),
-      horizSpec: horizSpec, vertSpec: vertSpec, ok: ok
+      horizSpec: horizSpec, vertSpec: vertSpec, ok: ok,
+      planInfo: {
+        muN: muN, muNLim: tb.wallMuLim,
+        edgeTag: isConstrainedEdge ? "YBZ" : "GBZ",
+        edgeAsCm2: Math.round(asEdgeReq) / 100,
+        edgeBarText: nEdgeBars + "Φ16",
+        horizText: horizSpec.text.replace(/^双排/, ""),
+        vertText: vertSpec.text.replace(/^双排/, ""),
+        rhoShPct: +(horizSpec.areaPerM / (bw * 1000) * 100).toFixed(2),
+        rhoSvPct: +(vertSpec.areaPerM / (bw * 1000) * 100).toFixed(2),
+        maxEta: wallEta,
+        failTags: wallFailTags
+      }
     };
   }
 
@@ -1503,13 +1519,26 @@
     var punchRatio = FpunchCap > 1e-6 ? (Fl / FpunchCap) : 0;
     var punchOk = punchRatio <= 1.0 + 1e-6;
     var ok = !rx.overReinf && !ry.overReinf && punchOk;
+    var slabFailTags = [];
+    if (rx.overReinf || ry.overReinf) { slabFailTags.push("超筋"); }
+    if (!punchOk) { slabFailTags.push("冲切超限"); }
+    var slabEta = Math.max(punchRatio, specX.areaPerM > 0 ? rx.as / specX.areaPerM : 0, specY.areaPerM > 0 ? ry.as / specY.areaPerM : 0);
     return {
       aid: a.id, kind: "slab", mat: (mat && mat.label) || "C30", t: h / 1000,
       mxMax: mxMax, myMax: myMax, vmax: Math.max(vxMax, vyMax),
       asX: Math.round(rx.as), asY: Math.round(ry.as),
       specX: specX, specY: specY,
       punchFl: Fl, punchCap: FpunchCap, punchRatio: punchRatio, punchOk: punchOk,
-      ok: ok
+      ok: ok,
+      planInfo: {
+        asXcm2m: +(rx.as / 100).toFixed(1),
+        asYcm2m: +(ry.as / 100).toFixed(1),
+        specXText: specX.text,
+        specYText: specY.text,
+        punchRatio: punchRatio,
+        maxEta: slabEta,
+        failTags: slabFailTags
+      }
     };
   }
 
@@ -1796,6 +1825,69 @@
       if (r.type === "conc" && (m.isCouplingBeam || m.kind === "coupling" || manualKind === "coupling")) {
         enhanceCouplingBeamDesign(r, m, sec, mat, rb.grade, effSeismic);
       }
+      // 3) 标准化平面配筋简图直读摘要 planInfo（供 rebar_plan.js 双模式复用）
+      (function (rr) {
+        var failTags = [], maxEta = 0;
+        if (rr.type === "steel") {
+          maxEta = Number(rr.ratio) || 0;
+          if (!rr.ok) { failTags.push("钢应力超限"); }
+          rr.planInfo = { kind: "steel", eta: maxEta, label: "η=" + (rr.yjkEta || maxEta.toFixed(2)), maxEta: maxEta, failTags: failTags };
+        } else if (rr.kind === "col" || rr.kind === "brace") {
+          var wz = rr.worstZone || {};
+          var muN = Number(wz.muN || 0), muLim = Number(wz.muNLim || 1);
+          var etaPmm = Number(wz.etaPMM || 0);
+          maxEta = Math.max(etaPmm, muLim > 1e-6 ? muN / muLim : 0);
+          if (rr.axialOk === false) { failTags.push("轴压超限"); }
+          if (rr.bendOk === false || rr.over) { failTags.push("PMM超限"); }
+          if (rr.shearOk === false) { failTags.push("抗剪超限"); }
+          var cg = rr.cage || {};
+          var asTotCm2 = +((cg.asTotal || (rr.asReal && rr.asReal.area) || 0) / 100).toFixed(1);
+          var asCorCm2 = +(((rr.colBars && rr.colBars.corner && rr.colBars.corner.area) || 0) / 100).toFixed(1);
+          var asSideCm2 = +((cg.asSideX || 0) / 100).toFixed(1);
+          rr.planInfo = {
+            kind: rr.kind, muN: muN, muNLim: muLim, etaPmm: etaPmm,
+            asTotCm2: asTotCm2, asCornerCm2: asCorCm2, asSideCm2: asSideCm2,
+            cornerText: (rr.colBars && rr.colBars.corner && rr.colBars.corner.text) || "",
+            sideText: (rr.colBars && rr.colBars.side && rr.colBars.side.text) || "",
+            stirrupText: (rr.stirrup && rr.stirrup.text) || "",
+            gText: rr.yjkG || "",
+            maxEta: maxEta, failTags: failTags
+          };
+        } else {
+          var t3 = (rr.top3 || [0, 0, 0]).map(function (v) { return +(v / 100).toFixed(1); });
+          var b3 = (rr.bot3 || [0, 0, 0]).map(function (v) { return +(v / 100).toFixed(1); });
+          var tb3 = (rr.topBars3 || []).map(function (x) { return (x && (x.shortText || x.text)) || ""; });
+          var bb3 = (rr.botBars3 || []).map(function (x) { return (x && (x.shortText || x.text)) || ""; });
+          (rr.zones || []).forEach(function (z) {
+            if (z.top && z.top.etaM > maxEta) { maxEta = z.top.etaM; }
+            if (z.bot && z.bot.etaM > maxEta) { maxEta = z.bot.etaM; }
+            if (z.shear && z.shear.etaV > maxEta) { maxEta = z.shear.etaV; }
+          });
+          if (rr.torsion && rr.torsion.secRatio > maxEta) { maxEta = rr.torsion.secRatio; }
+          if (rr.couplingInfo && rr.couplingInfo.vRatio > maxEta) { maxEta = rr.couplingInfo.vRatio; }
+          if (rr.bendOk === false || rr.over) { failTags.push("受弯超筋"); }
+          if (rr.shearOk === false) { failTags.push("抗剪超限"); }
+          if (rr.torsion && !rr.torsion.ok) { failTags.push("剪扭超限"); }
+          if (rr.couplingInfo && rr.couplingInfo.overShear) { failTags.push("连梁超剪"); }
+          if (rr.crackOk === false) { failTags.push("裂缝超限"); }
+          if (rr.deflOk === false) { failTags.push("挠度超限"); }
+          rr.planInfo = {
+            kind: rr.isCouplingBeam ? "coupling" : "beam",
+            isCoupling: !!rr.isCouplingBeam,
+            asTop3Cm2: t3, asBot3Cm2: b3,
+            topBars3: tb3, botBars3: bb3,
+            gText: rr.yjkG || "",
+            stirrupText: (rr.stirrup && rr.stirrup.text) || "",
+            torsionCm2: (rr.torsion && !rr.torsion.isMinor) ? +(rr.torsion.Astl / 100).toFixed(1) : 0,
+            waistText: (rr.torsion && !rr.torsion.isMinor) ? (rr.torsion.waistText || "") : "",
+            couplingRatio: rr.couplingInfo ? rr.couplingInfo.vRatio : 0,
+            couplingDiag: (rr.couplingInfo && rr.couplingInfo.needDiagRebar) ? rr.couplingInfo.diagText : "",
+            defl: rr.defl || 0, deflAllow: rr.deflAllow || 0,
+            crack: rr.crack || 0, crackAllow: rr.crackAllow || 0,
+            maxEta: maxEta, failTags: failTags
+          };
+        }
+      })(r);
       members[m.id] = r;
       if (!r.ok) { unsafe++; }
       if (r.type === "conc") {
