@@ -963,6 +963,14 @@
         <!-- 3. 分析常用命令 -->
         <div class="rib-strip" data-rib="analyze">
           <button type="button" class="rbtn primary" id="rib-rebuild" data-i18n="rib.rebuild">▶ 内置重算</button>
+          <span class="rib-sep"></span>
+          <button type="button" class="rbtn primary" data-rclick="btn-rs-run" title="运行振型分解反应谱分析（对齐 YJK：CQC / SRSS）">▶ 反应谱 (CQC/SRSS)</button>
+          <select class="rib-select" id="rib-rs-method" title="反应谱振型组合方法（GB 50011 §5.2.2~5.2.3）">
+            <option value="CQC" selected>CQC 法（YJK推荐）</option>
+            <option value="SRSS">SRSS 法（平方和开方）</option>
+          </select>
+          <button type="button" class="rbtn" data-rclick="btn-rs-report" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
+          <span class="rib-sep"></span>
           <button type="button" class="rbtn" data-rclick="btn-xara-run" data-i18n="rib.osRun">OpenSees 求解</button>
           <button type="button" class="rbtn" data-rclick="btn-xara-back" data-i18n="rib.osBack">回到内置</button>
           <span class="rib-sep"></span>
@@ -1084,6 +1092,43 @@
                 <div class="stat-cell"><div class="k" data-i18n="stat.areas">面/壳</div><div class="v" id="st-cnt-a">0</div></div>
               </div>
               <div class="pp-sel" id="st-solver-info">当前求解器：内置直接刚度法</div>
+            </div>
+          </div>
+          <!-- YJK 振型分解反应谱分析卡片（CQC / SRSS） -->
+          <div class="prop-sec" id="rsPanel">
+            <div class="sec-head">
+              <span class="sec-ttl">振型分解反应谱 (YJK)</span>
+              <span class="sec-acts">
+                <button class="ibtn solid" id="btn-rs-run" type="button">▶ 计算反应谱</button>
+              </span>
+            </div>
+            <div class="sec-body">
+              <div class="grid2">
+                <label>振型组合法<select id="rs-method">
+                  <option value="CQC" selected>CQC (完全二次型)</option>
+                  <option value="SRSS">SRSS (平方和开方)</option>
+                </select></label>
+                <label>地震水准<select id="rs-level">
+                  <option value="frequent" selected>多遇 (小震)</option>
+                  <option value="moderate">设防 (中震)</option>
+                  <option value="rare">罕遇 (大震)</option>
+                </select></label>
+                <label>抗震烈度<select id="rs-intensity">
+                  <option value="6">6度 (0.05g)</option>
+                  <option value="7" selected>7度 (0.10g)</option>
+                  <option value="7.5">7度半 (0.15g)</option>
+                  <option value="8">8度 (0.20g)</option>
+                  <option value="8.5">8度半 (0.30g)</option>
+                  <option value="9">9度 (0.40g)</option>
+                </select></label>
+                <label>计算振型数<input type="number" id="rs-nmodes" min="3" max="60" step="3" value="15" /></label>
+              </div>
+              <label class="chk" style="margin-top:6px"><input type="checkbox" id="rs-autoinject" checked /> 自动将 Ex/Ey 并入规范地震荷载组合</label>
+              <div class="inline-row" style="margin-top:6px;gap:5px">
+                <button class="ibtn pri" id="btn-rs-report" type="button" style="flex:1">📊 反应谱报告</button>
+                <button class="ibtn" id="btn-rs-cfg" type="button" style="flex:1">⚙ 地震参数</button>
+              </div>
+              <div class="ov-brief-box" id="rs-summary-box" style="margin-top:6px">尚未运行反应谱分析；点击「计算反应谱」按 GB 50011 求解模态与 CQC/SRSS 响应。</div>
             </div>
           </div>
           <div id="host-analyze-xara"></div>
@@ -1927,6 +1972,7 @@
 <script src="calcbook.js"></script>
 <script src="toolbox.js"></script>
 <script src="solver.js"></script>
+<script src="response_spectrum.js"></script>
 <script>
 (function () {
   function _t(key, vars) { return (window.FrameI18n && window.FrameI18n.t) ? window.FrameI18n.t(key, vars) : key; }
@@ -2562,11 +2608,23 @@
     combosCustom = false;
     loadCombos = [];
     caseAnas = {};
+    if (typeof rsRes !== "undefined") { rsRes = null; }
+    if (typeof rsOwnedModal !== "undefined" && rsOwnedModal) { extModalSpectrum = null; rsOwnedModal = false; }
+    if (typeof updateRsSummary === "function") { updateRsSummary(); }
     syncActiveCaseRefs();
   }
   function ensureCombosUpToDate(forceRegen) {
     if (!window.FrameLoadCases) { return; }
     var activeIds = FrameLoadCases.activeCaseIds(loadCaseStore, { autoSelfWeight: !!D.autoSelfWeight });
+    var cfg = (typeof ensureOverallCfg === "function") ? ensureOverallCfg() : D.overallCfg;
+    if (typeof rsRes !== "undefined" && rsRes && rsRes.ok && (!cfg || cfg.spectrumAutoInject !== false)) {
+      if (rsRes.directions && rsRes.directions.Ex && rsRes.directions.Ex.ana && activeIds.indexOf("Ex") < 0) {
+        activeIds.push("Ex");
+      }
+      if (rsRes.is3D && rsRes.directions && rsRes.directions.Ey && rsRes.directions.Ey.ana && activeIds.indexOf("Ey") < 0) {
+        activeIds.push("Ey");
+      }
+    }
     if (forceRegen || !combosCustom || !loadCombos.length) {
       loadCombos = FrameLoadCases.generateCombos(activeIds, D.loadCode || "GB55001");
       combosCustom = false;
@@ -5516,11 +5574,29 @@
     var baseCtx = collectSolverContext();
     var solved = FrameLoadCases.solveAllCases(FrameSolver.solve, baseCtx, loadCaseStore, { autoSelfWeight: !!D.autoSelfWeight });
     caseAnas = solved.caseAnas || {};
+    var cfgRs = (typeof ensureOverallCfg === "function") ? ensureOverallCfg() : D.overallCfg;
+    if (typeof rsRes !== "undefined" && rsRes && rsRes.ok && (!cfgRs || cfgRs.spectrumAutoInject !== false)) {
+      var rsIs3D = (D.dim || "2d") === "3d";
+      if (!!rsRes.is3D === rsIs3D && rsRes.directions) {
+        if (rsRes.directions.Ex && rsRes.directions.Ex.ana && !FrameLoadCases.hasCaseLoads(loadCaseStore.Ex)) {
+          caseAnas.Ex = rsRes.directions.Ex.ana;
+        }
+        if (rsIs3D && rsRes.directions.Ey && rsRes.directions.Ey.ana && !FrameLoadCases.hasCaseLoads(loadCaseStore.Ey)) {
+          caseAnas.Ey = rsRes.directions.Ey.ana;
+        }
+      }
+    }
     ensureCombosUpToDate(false);
 
     var vc = D.viewCase || "ALL_SUM";
     var out = null;
-    if (vc.indexOf("CASE:") === 0) {
+    if (vc.indexOf("SPEC:") === 0 && typeof rsRes !== "undefined" && rsRes && rsRes.ok && rsRes.directions) {
+      var dk = vc.slice(5);
+      if (rsRes.directions[dk] && rsRes.directions[dk].ana) { out = rsRes.directions[dk].ana; }
+    } else if (vc.indexOf("MODE:") === 0 && typeof rsRes !== "undefined" && rsRes && rsRes.ok && rsRes.modeAnas) {
+      var mIdx = parseInt(vc.slice(5), 10) - 1;
+      if (mIdx >= 0 && rsRes.modeAnas[mIdx]) { out = rsRes.modeAnas[mIdx]; }
+    } else if (vc.indexOf("CASE:") === 0) {
       var cid = vc.slice(5);
       if (caseAnas[cid] && caseAnas[cid].ok) { out = caseAnas[cid]; }
     } else if (vc.indexOf("COMBO:") === 0) {
@@ -8259,6 +8335,7 @@
 
   /* ================= 设计模块（YJK/PKPM 多工况包络 + 总信息整体指标报表 + 交互式图文详细计算书） ================= */
   var designRes = null, overallRes = null, extModalSpectrum = null, designKeep = false;
+  var rsRes = null, rsOwnedModal = false;
   var currentCalcMid = null, calcPaneMode = "member";
 
   function buildNodesMap() {
@@ -8303,8 +8380,9 @@
     var m = $("overallModal");
     if (m) { m.classList.add("hidden"); }
   }
-  function openOverallDialog() {
+  function openOverallDialog(initialTab) {
     if (!window.FrameOverallReport) { alert("缺少 overall_report.js"); return; }
+    if (initialTab) { activeOvTab = initialTab; }
     var modal = $("overallModal"), body = $("overallModalBody"), help = $("overallHelpBar");
     if (!modal || !body) { return; }
     var cfg = ensureOverallCfg();
@@ -8387,8 +8465,12 @@
     if ($("ds-env")) { $("ds-env").value = D.designEnv; }
     if ($("ds-loadcode")) { $("ds-loadcode").value = D.loadCode; }
     updateOverallCfgBrief();
+    syncRsUI();
     syncRibbonToggles();
     closeOverallDialog();
+    if (rsRes && rsRes.ok && window.FrameResponseSpectrum) {
+      runResponseSpectrumFromUI({ silent: true, keepView: true });
+    }
     if (designRes) {
       if (designCodeChanged) {
         if (!combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
@@ -8400,6 +8482,195 @@
         draw();
       }
     }
+  }
+
+  /* ================= YJK 振型分解反应谱分析（CQC / SRSS） ================= */
+
+  function syncRsUI() {
+    var cfg = ensureOverallCfg() || {};
+    var m = (cfg.spectrumMethod === "SRSS") ? "SRSS" : "CQC";
+    var lv = cfg.seismicLevel || "frequent";
+    if ($("rs-method")) { $("rs-method").value = m; }
+    if ($("rib-rs-method")) { $("rib-rs-method").value = m; }
+    if ($("rs-level")) { $("rs-level").value = lv; }
+    if ($("rs-intensity") && cfg.seismicIntensity && cfg.seismicIntensity !== "0") {
+      $("rs-intensity").value = String(cfg.seismicIntensity);
+    }
+    if ($("rs-nmodes")) { $("rs-nmodes").value = cfg.eigenCount || 15; }
+    if ($("rs-autoinject")) { $("rs-autoinject").checked = cfg.spectrumAutoInject !== false; }
+  }
+
+  function updateRsSummary() {
+    var el = $("rs-summary-box");
+    if (!el) { return; }
+    if (!rsRes || !rsRes.ok) {
+      el.textContent = (rsRes && rsRes.error)
+        ? ("✘ 反应谱计算失败：" + rsRes.error)
+        : "尚未运行反应谱分析；点击「计算反应谱」按 GB 50011 求解模态与 CQC/SRSS 响应。";
+      return;
+    }
+    var s = rsRes.summary;
+    var parts = [
+      rsRes.method + " · " + s.nModes + "阶",
+      "T1=" + s.T1.toFixed(3) + "s",
+      (s.periodRatio != null ? ("Tt/T1=" + s.periodRatio.toFixed(3)) : "2D"),
+      "有效质量X=" + s.cumMassX.toFixed(1) + "%" + (rsRes.is3D ? ("/Y=" + s.cumMassY.toFixed(1) + "%") : ""),
+      "V0x=" + s.baseShearEx.toFixed(1) + "kN(" + s.baseShearWeightEx.toFixed(2) + "%)"
+    ];
+    if (rsRes.is3D) {
+      parts.push("V0y=" + s.baseShearEy.toFixed(1) + "kN(" + s.baseShearWeightEy.toFixed(2) + "%)");
+    }
+    el.textContent = (s.effMassOk ? "✔ " : "⚠ ") + parts.join(" · ");
+  }
+
+  function runResponseSpectrumFromUI(opts) {
+    opts = opts || {};
+    if (!window.FrameResponseSpectrum || typeof FrameResponseSpectrum.run !== "function") {
+      if (!opts.silent) { alert("缺少 response_spectrum.js，请确认文件与本页面同目录。"); }
+      return null;
+    }
+    var cfg = ensureOverallCfg() || {};
+    if (opts.method) { cfg.spectrumMethod = (String(opts.method).toUpperCase() === "SRSS") ? "SRSS" : "CQC"; }
+    if (opts.seismicLevel) { cfg.seismicLevel = opts.seismicLevel; }
+    if (opts.numModes != null && isFinite(opts.numModes)) { cfg.eigenCount = Math.max(1, Math.min(60, Math.round(Number(opts.numModes)))); }
+    syncRsUI();
+    syncActiveCaseRefs();
+
+    var res = FrameResponseSpectrum.run({
+      solver: window.FrameSolver,
+      solverCtx: collectSolverContext(),
+      model: model, memMat: memMat, memSec: memSec, memStiff: memStiff,
+      areaMat: areaMat, areaSec: areaSec, memDiv: memDiv, areaDiv: areaDiv,
+      loadCaseStore: loadCaseStore,
+      overallCfg: cfg,
+      method: cfg.spectrumMethod || "CQC",
+      seismicLevel: cfg.seismicLevel || "frequent",
+      numModes: cfg.eigenCount || 15,
+      NSUB: D.NSUB, AMESH: D.AMESH
+    });
+    rsRes = res;
+    if (res && res.ok) {
+      extModalSpectrum = res.modalSpectrum;
+      rsOwnedModal = true;
+      if (!combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
+      if (!opts.keepView && res.directions && res.directions.Ex) {
+        if (!D.viewCase || D.viewCase === "ALL_SUM") { D.viewCase = "SPEC:Ex"; }
+      }
+      designKeep = true;
+      rebuild();
+      if (designRes) {
+        evaluateOverallFromUI();
+        updateDesignSummary();
+      }
+      if (!$("calcPane").classList.contains("hidden")) {
+        if (calcPaneMode === "spectrum") { openResponseSpectrumReport(true); }
+        else if (calcPaneMode === "overall") { openOverallReport(true); }
+      }
+    } else if (!opts.silent) {
+      alert("反应谱分析失败：" + ((res && res.error) || "未知错误"));
+    }
+    updateRsSummary();
+    refreshLoadCaseUI();
+    return res;
+  }
+
+  function previewModeShape(modeNum) {
+    if (!rsRes || !rsRes.ok) {
+      runResponseSpectrumFromUI({ silent: true, keepView: true });
+      if (!rsRes || !rsRes.ok) { return null; }
+    }
+    var m = Math.max(1, Math.min(rsRes.modes.length, parseInt(modeNum, 10) || 1));
+    D.viewCase = "MODE:" + m;
+    D.view = "disp";
+    D.menu = "result";
+    setMenu("result", true);
+    designKeep = true;
+    rebuild();
+    return rsRes.modes[m - 1];
+  }
+
+  function previewSpectrumDirection(dirKey) {
+    if (!rsRes || !rsRes.ok) {
+      runResponseSpectrumFromUI({ silent: true, keepView: true });
+      if (!rsRes || !rsRes.ok) { return null; }
+    }
+    var dk = (dirKey && rsRes.directions && rsRes.directions[dirKey]) ? dirKey : "Ex";
+    D.viewCase = "SPEC:" + dk;
+    D.view = "disp";
+    D.menu = "result";
+    setMenu("result", true);
+    designKeep = true;
+    rebuild();
+    return rsRes.directions[dk];
+  }
+
+  function openResponseSpectrumReport(keepScroll) {
+    if (!window.FrameResponseSpectrum) { alert("缺少 response_spectrum.js，请与本页面放在同一目录"); return; }
+    if (toolboxOpen) { closeToolbox(); }
+    if (!rsRes || !rsRes.ok) {
+      runResponseSpectrumFromUI({ silent: false, keepView: true });
+      if (!rsRes || !rsRes.ok) { return; }
+    }
+    calcPaneMode = "spectrum";
+    currentCalcMid = null;
+    var body = $("calcBody");
+    var prevScroll = keepScroll ? body.scrollTop : 0;
+    lastCalcTitle = "振型分解反应谱分析报告（" + rsRes.method + "法 · " + rsRes.spectrum.levelLabel + " · " + rsRes.summary.nModes + "阶）";
+    lastCalcMd = "";
+    lastCalcHtml = FrameResponseSpectrum.renderReportHtml(rsRes, { isLight: !!D.light });
+    $("calcTitle").textContent = lastCalcTitle;
+    body.innerHTML = lastCalcHtml;
+    function downloadRsDoc(filename, content, mime) {
+      var blob = new Blob(["\ufeff" + content], { type: mime });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+    }
+    FrameResponseSpectrum.bindReportInteractions(body, {
+      onMethodChange: function (newMethod) {
+        runResponseSpectrumFromUI({ method: newMethod, keepView: true });
+        openResponseSpectrumReport(false);
+      },
+      onLevelChange: function (newLevel) {
+        runResponseSpectrumFromUI({ seismicLevel: newLevel, keepView: true });
+        openResponseSpectrumReport(false);
+      },
+      onPreviewMode: function (mNum) {
+        previewModeShape(mNum);
+      },
+      onPreviewDir: function (dk) {
+        previewSpectrumDirection(dk);
+      },
+      onExportHtml: function () {
+        var doc = FrameResponseSpectrum.buildExportHtml(rsRes, { asWord: false });
+        downloadRsDoc("FrameLab_反应谱报告_" + rsRes.method + ".html", doc, "text/html;charset=utf-8");
+      },
+      onExportWord: function () {
+        var doc = FrameResponseSpectrum.buildExportHtml(rsRes, { asWord: true });
+        downloadRsDoc("FrameLab_反应谱报告_" + rsRes.method + ".doc", doc, "application/msword;charset=utf-8");
+      },
+      onCopyText: function () {
+        var txt = FrameResponseSpectrum.toYjkPlainText(rsRes);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(function () { alert("已复制 YJK WZQ.OUT 风格反应谱文本报告到剪贴板。"); }, function () { alert(txt.slice(0, 1200)); });
+        } else {
+          try {
+            var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select();
+            document.execCommand("copy"); document.body.removeChild(ta);
+            alert("已复制 YJK WZQ.OUT 风格反应谱文本报告到剪贴板。");
+          } catch (eC) { alert("复制失败，请使用「导出 HTML / Word」。"); }
+        }
+      },
+      onOpenOverall: function () {
+        openOverallReport(false);
+      }
+    });
+    $("calcPane").classList.remove("hidden");
+    $("stagePanel").classList.add("split");
+    if (keepScroll) { body.scrollTop = prevScroll; }
+    draw();
   }
 
   function evaluateOverallFromUI() {
@@ -8880,6 +9151,8 @@
         isLight: true, forPrint: true,
         reportMode: (D.overallReportMode === "brief") ? "brief" : "detail"
       });
+    } else if (calcPaneMode === "spectrum" && rsRes && window.FrameResponseSpectrum) {
+      printHtml = FrameResponseSpectrum.renderReportHtml(rsRes, { isLight: true, forPrint: true });
     } else if (currentCalcMid != null && designRes && designRes.members[currentCalcMid] && window.FrameCalcBook) {
       var m = memberById(currentCalcMid);
       if (m) {
@@ -8950,6 +9223,25 @@
       });
       opts.push('</optgroup>');
     }
+    if (rsRes && rsRes.ok) {
+      var rsDirs = Object.keys(rsRes.directions || {});
+      if (rsDirs.length) {
+        opts.push('<optgroup label="反应谱地震工况 (' + rsRes.method + ')">');
+        rsDirs.forEach(function (dk) {
+          var dObj = rsRes.directions[dk];
+          opts.push('<option value="SPEC:' + dk + '">' + (dObj.label || dk) + '（V0=' + dObj.baseShear.toFixed(1) + 'kN）</option>');
+        });
+        opts.push('</optgroup>');
+      }
+      if (rsRes.modes && rsRes.modes.length) {
+        opts.push('<optgroup label="自振模态振型 (Modal)">');
+        rsRes.modes.forEach(function (md) {
+          var tag = md.isTorsion ? "扭转" : (md.isVertOnly ? "竖向" : (md.uxFactor >= md.uyFactor ? "X平动" : "Y平动"));
+          opts.push('<option value="MODE:' + md.mode + '">振型 M' + md.mode + '（T=' + md.T.toFixed(3) + 's · ' + tag + '）</option>');
+        });
+        opts.push('</optgroup>');
+      }
+    }
     var htmlOpts = opts.join("");
     ["view-lc-rib"].forEach(function (sid) {
       var sel = $(sid);
@@ -9014,6 +9306,67 @@
   if ($("view-lc-rib")) {
     $("view-lc-rib").addEventListener("change", function () {
       D.viewCase = $("view-lc-rib").value;
+      rebuild();
+    });
+  }
+  if ($("btn-rs-run")) {
+    $("btn-rs-run").addEventListener("click", function () {
+      runResponseSpectrumFromUI({ silent: false });
+    });
+  }
+  if ($("btn-rs-report")) {
+    $("btn-rs-report").addEventListener("click", function () {
+      openResponseSpectrumReport(false);
+    });
+  }
+  if ($("btn-rs-cfg")) {
+    $("btn-rs-cfg").addEventListener("click", function () {
+      openOverallDialog("seismic");
+    });
+  }
+  ["rs-method", "rib-rs-method"].forEach(function (sid) {
+    if ($(sid)) {
+      $(sid).addEventListener("change", function () {
+        var cfg = ensureOverallCfg();
+        if (cfg) { cfg.spectrumMethod = $(sid).value === "SRSS" ? "SRSS" : "CQC"; }
+        syncRsUI();
+        if (rsRes && rsRes.ok) { runResponseSpectrumFromUI({ silent: true, keepView: true }); }
+      });
+    }
+  });
+  if ($("rs-level")) {
+    $("rs-level").addEventListener("change", function () {
+      var cfg = ensureOverallCfg();
+      if (cfg) { cfg.seismicLevel = $("rs-level").value; }
+      if (rsRes && rsRes.ok) { runResponseSpectrumFromUI({ silent: true, keepView: true }); }
+    });
+  }
+  if ($("rs-intensity")) {
+    $("rs-intensity").addEventListener("change", function () {
+      var cfg = ensureOverallCfg();
+      if (cfg && window.FrameOverallReport) {
+        cfg.seismicIntensity = $("rs-intensity").value;
+        var pre = FrameOverallReport.presetsForSystem(cfg.structSys, cfg.seismicIntensity, null, cfg.siteClass, cfg.seismicGroup, null);
+        cfg.shearWeightLim = pre.shearWeightLim;
+        updateOverallCfgBrief();
+      }
+      if (rsRes && rsRes.ok) { runResponseSpectrumFromUI({ silent: true, keepView: true }); }
+    });
+  }
+  if ($("rs-nmodes")) {
+    $("rs-nmodes").addEventListener("change", function () {
+      var cfg = ensureOverallCfg();
+      var v = Math.max(1, Math.min(60, parseInt($("rs-nmodes").value, 10) || 15));
+      $("rs-nmodes").value = v;
+      if (cfg) { cfg.eigenCount = v; }
+      if (rsRes && rsRes.ok) { runResponseSpectrumFromUI({ silent: true, keepView: true }); }
+    });
+  }
+  if ($("rs-autoinject")) {
+    $("rs-autoinject").addEventListener("change", function () {
+      var cfg = ensureOverallCfg();
+      if (cfg) { cfg.spectrumAutoInject = $("rs-autoinject").checked; }
+      if (!combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
       rebuild();
     });
   }
@@ -10506,6 +10859,7 @@
     },
     setModalSpectrum: function (data) {
       extModalSpectrum = data || null;
+      rsOwnedModal = false;
       if (designRes) { evaluateOverallFromUI(); }
       if (calcPaneMode === "overall" && !$("calcPane").classList.contains("hidden")) { openOverallReport(true); }
       return overallRes;
@@ -10513,9 +10867,15 @@
     getModalSpectrum: function () { return extModalSpectrum; },
     clearModalSpectrum: function () {
       extModalSpectrum = null;
+      rsOwnedModal = false;
       if (designRes) { evaluateOverallFromUI(); }
       if (calcPaneMode === "overall" && !$("calcPane").classList.contains("hidden")) { openOverallReport(true); }
     },
+    runResponseSpectrum: function (opts) { return runResponseSpectrumFromUI(opts || { silent: true }); },
+    getResponseSpectrum: function () { return rsRes; },
+    openResponseSpectrumReport: function () { openResponseSpectrumReport(false); return rsRes; },
+    previewMode: function (modeNum) { return previewModeShape(modeNum); },
+    previewSpectrumDir: function (dirKey) { return previewSpectrumDirection(dirKey); },
     newDoc: newDocument,
     listDocs: function () { return docs.map(function (d) { return { id: d.id, name: d.name, active: d.id === activeDocId }; }); },
     switchDoc: switchToDoc,
@@ -10546,6 +10906,7 @@
   generateModel();
   syncViewOpts();
   syncDimUI();
+  syncRsUI();
   setLight(D.light);
   rebuild();
   initDocs();

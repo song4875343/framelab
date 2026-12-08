@@ -227,7 +227,15 @@
         { key: "biSeismic", label: "考虑双向地震作用", type: "bool",
           help: "GB 50011 §5.1.1：质量与刚度分布明显不对称的结构，应计入双向水平地震作用下的扭转影响。" },
         { key: "vertSeismic", label: "考虑竖向地震作用", type: "bool",
-          help: "GB 50011 §5.3.1：8度/9度大跨度结构、长悬臂及9度高层建筑应计算竖向地震作用。" }
+          help: "GB 50011 §5.3.1：8度/9度大跨度结构、长悬臂及9度高层建筑应计算竖向地震作用。" },
+        { key: "spectrumMethod", label: "振型组合方法 (CQC/SRSS)", type: "select",
+          options: [["CQC", "CQC 法（完全二次型，考虑扭转耦联 · YJK推荐）"], ["SRSS", "SRSS 法（平方和开平方 · GB 50011 §5.2.2）"]],
+          help: "GB 50011 §5.2.2~5.2.3：空间耦联及密频振型应采用 CQC 法（含耦联相关系数 ρjk）；平面无耦联结构可用 SRSS 法对照。" },
+        { key: "seismicLevel", label: "反应谱地震水准", type: "select",
+          options: [["frequent", "多遇地震（小震 · 常规承载力/位移设计）"], ["moderate", "设防地震（中震 · 性能化复核）"], ["rare", "罕遇地震（大震 · Tg自动+0.05s）"]],
+          help: "GB 50011 表5.1.4-1：不同地震水准自动查表切换 αmax（罕遇地震特征周期自动增加 0.05s）。" },
+        { key: "spectrumAutoInject", label: "反应谱 Ex/Ey 自动并入设计组合", type: "bool",
+          help: "YJK 计算联动：运行反应谱后自动将 Ex/Ey（CQC/SRSS）写入地震荷载工况，参与 GB 55001 抗震基本组合与构件配筋设计。" }
       ]
     },
     {
@@ -372,6 +380,7 @@
       seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
       tg: 0.40, dampingRatio: 0.05, periodFactor: 0.70, eccentricity: true,
       biSeismic: false, vertSeismic: false,
+      spectrumMethod: "CQC", seismicLevel: "frequent", spectrumAutoInject: true,
       liveCombPsiC: 0.70, liveCombPsiQ: 0.50, gravityDeadCoef: 1.00,
       livePattern: false, liveColReduce: true, liveBeamReduce: false,
       beamStiffAmp: 2.00, beamTorReduce: 0.40, cbStiffReduce: 0.70, beamEndMReduce: 0.85,
@@ -519,9 +528,12 @@
         directions[dk] = {
           key: dk,
           label: d.label || ("反应谱 " + dk),
+          method: d.method || raw.method || cfg.spectrumMethod || "CQC",
           angleDeg: isFinite(d.angleDeg) ? Number(d.angleDeg) : ((dk.indexOf("y") >= 0 || dk.indexOf("Y") >= 0) ? 90 : 0),
           eccSign: d.eccSign || 0,
           baseShear: isFinite(d.baseShear) ? Number(d.baseShear) : 0,
+          baseShearCQC: isFinite(d.baseShearCQC) ? Number(d.baseShearCQC) : null,
+          baseShearSRSS: isFinite(d.baseShearSRSS) ? Number(d.baseShearSRSS) : null,
           overturnM: isFinite(d.overturnM) ? Number(d.overturnM) : 0,
           effMassRatio: isFinite(d.effMassRatio) ? Number(d.effMassRatio) : null,
           stories: Array.isArray(d.stories) ? d.stories.slice() : []
@@ -532,6 +544,7 @@
     return {
       connected: modes.length > 0 || Object.keys(directions).length > 0,
       source: raw.source || "response_spectrum",
+      method: raw.method || cfg.spectrumMethod || "CQC",
       modes: modes,
       directions: directions,
       spectrumCurve: baseSpec,
@@ -1101,8 +1114,12 @@
           caseName: d.label, axis: (Math.abs(d.angleDeg - 90) < 45) ? "y" : "x"
         });
       }
+      var mTag = d.method || modal.method || "CQC";
+      var specLabel = (d.label && (d.label.indexOf("CQC") >= 0 || d.label.indexOf("SRSS") >= 0))
+        ? (d.label + " · 反应谱")
+        : (d.label + "（" + mTag + "反应谱）");
       var specEv = {
-        key: "SPEC_" + dk, name: d.label, label: d.label + "（CQC反应谱）",
+        key: "SPEC_" + dk, name: d.label, label: specLabel,
         axis: (Math.abs(d.angleDeg - 90) < 45) ? "y" : "x", isSpectrum: true,
         stories: stMapped, topDispMm: topD, maxTheta: maxTh, maxThetaStory: maxThSt,
         maxDispRatio: maxDR, maxDispRatioStory: maxDRSt
@@ -1404,7 +1421,7 @@
     if (eqIds.length) {
       eqIds.forEach(function (cid) {
         var one = caseAnas[cid];
-        if (!one || !one.reactions) { return; }
+        if (!one || one.isSpectrum || !one.reactions) { return; }
         var rc = one.reactions;
         var scale = Math.max(Math.abs(rc.extFx || 0), Math.abs(rc.extFy || 0), Math.abs(rc.extFz || 0), Math.abs(rc.rx || 0), Math.abs(rc.ry || 0), Math.abs(rc.rz || 0));
         var maxErr = Math.max(Math.abs(rc.errFx || 0), Math.abs(rc.errFy || 0), Math.abs(rc.errFz || 0));
@@ -2543,14 +2560,15 @@
         }
         h.push('</tbody></table></div>');
       }
-      // 若接入了多方向反应谱，补充 CQC 方向基底剪力汇总子表
+      // 若接入了多方向反应谱，补充 CQC/SRSS 方向基底剪力汇总子表
       var specDirKeys = Object.keys((rep.modal && rep.modal.directions) || {});
       if (specDirKeys.length) {
-        h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>反应谱方向工况</th><th>作用角(°)</th><th>偶然偏心</th><th>基底总剪力 V0(kN)</th><th>基底倾覆力矩 M0(kN·m)</th><th>基底剪重比(%)</th><th>有效质量系数(%)</th></tr></thead><tbody>');
+        var hasBothCS = specDirKeys.some(function (dk) { var d = rep.modal.directions[dk]; return d && d.baseShearCQC != null && d.baseShearSRSS != null; });
+        h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>反应谱方向工况</th><th>作用角(°)</th><th>偶然偏心</th>' + (hasBothCS ? '<th>CQC剪力(kN)</th><th>SRSS剪力(kN)</th>' : '') + '<th>采用总剪力 V0(kN)</th><th>基底倾覆力矩 M0(kN·m)</th><th>基底剪重比(%)</th><th>有效质量系数(%)</th></tr></thead><tbody>');
         specDirKeys.forEach(function (dk) {
           var d = rep.modal.directions[dk];
           var bSw = (g.totalG > 1e-6 && d.baseShear > 0) ? (d.baseShear / g.totalG * 100) : 0;
-          h.push('<tr><td><b>' + esc(d.label) + '</b></td><td>' + fx(d.angleDeg, 1) + '</td><td>' + (d.eccSign ? (d.eccSign > 0 ? '+5%' : '-5%') : '无') + '</td><td>' + fx(d.baseShear, 1) + '</td><td>' + fx(d.overturnM, 1) + '</td><td>' + (bSw > 0 ? (fx(bSw, 2) + '%') : '—') + '</td><td>' + (d.effMassRatio != null ? (fx(d.effMassRatio, 1) + '%') : '—') + '</td></tr>');
+          h.push('<tr><td><b>' + esc(d.label) + '</b></td><td>' + fx(d.angleDeg, 1) + '</td><td>' + (d.eccSign ? (d.eccSign > 0 ? '+5%' : '-5%') : '无') + '</td>' + (hasBothCS ? ('<td>' + fx(d.baseShearCQC, 1) + '</td><td>' + fx(d.baseShearSRSS, 1) + '</td>') : '') + '<td><b>' + fx(d.baseShear, 1) + '</b></td><td>' + fx(d.overturnM, 1) + '</td><td>' + (bSw > 0 ? (fx(bSw, 2) + '%') : '—') + '</td><td>' + (d.effMassRatio != null ? (fx(d.effMassRatio, 1) + '%') : '—') + '</td></tr>');
         });
         h.push('</tbody></table></div>');
       }

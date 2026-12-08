@@ -829,6 +829,13 @@
     })();
     for (var d = 0; d < ndof; d++) { if (!fixed[d]) { free.push(d); } }
 
+    if (ctx && ctx._returnSystem) {
+      return {
+        is3D: false, stride: 3, ndof: ndof, model: model, nodes: nodes, all: all, all3: all.map(function (p) { return [p[0], 0, p[1]]; }),
+        idx: idx, elems: elems, areaElems: areaElems, areaGrid: areaGrid, K: K, fixed: fixed, supportFixed: supportFixed, free: free
+      };
+    }
+
     var Kr = zeros(free.length, free.length);
     for (var r = 0; r < free.length; r++) { for (var cc = 0; cc < free.length; cc++) { Kr[r][cc] = K[free[r]][free[cc]]; } }
     var ur = solveLin(Kr, free.map(function (d) { return F[d]; }));
@@ -1285,6 +1292,15 @@
       for (d = 0; d < ndof; d++) { if (!fixed[d] && Math.abs(K[d][d]) <= eps) { fixed[d] = true; } }
     })();
     for (var dd = 0; dd < ndof; dd++) { if (!fixed[dd]) { free.push(dd); } }
+
+    if (ctx && ctx._returnSystem) {
+      return {
+        is3D: true, stride: 6, ndof: ndof, model: model, nodes: nodes, all: all.map(function (p) { return [p[0], p[2]]; }), all3: all,
+        idx: idx, elems: elems, areaElems: areaElems, areaGrid: areaGrid, K: K, fixed: fixed, supportFixed: supportFixed, free: free,
+        skippedArea3D: skippedArea3D
+      };
+    }
+
     var Kr = zeros(free.length, free.length);
     for (var r = 0; r < free.length; r++) { for (var cc = 0; cc < free.length; cc++) { Kr[r][cc] = K[free[r]][free[cc]]; } }
     var ur = solveLin(Kr, free.map(function (d) { return F[d]; }));
@@ -1425,6 +1441,118 @@
     };
   }
 
+  /* ---------------- 动力 / 反应谱复用：装配全局刚度矩阵 & 由位移向量恢复完整内力 ---------------- */
+  function assemble(ctx) {
+    var c2 = Object.assign({}, ctx || {}, { _returnSystem: true, nodeLoads: {}, memLoads: {}, areaLoads: {} });
+    return solve(c2);
+  }
+
+  function recover(sys, uIn) {
+    if (!sys || !uIn) { return null; }
+    var is3D = !!sys.is3D, st = sys.stride || (is3D ? 6 : 3), ndof = sys.ndof;
+    var u = uIn.slice(0, ndof);
+    while (u.length < ndof) { u.push(0); }
+    var ok = u.every(function (v) { return isFinite(v); });
+    var nodes = sys.nodes || [], all = sys.all || [], all3 = sys.all3 || [], idx = sys.idx || {};
+    var model = sys.model || { nodes: nodes, members: [], areas: [] };
+
+    var maxM = 0, maxV = 0, maxN = 0, maxT = 0, byMember = {};
+    var elems = (sys.elems || []).map(function (el0) {
+      var el = Object.assign({}, el0);
+      var N = 12, pts = [], k, t;
+      if (!is3D) {
+        var ue = [u[3 * el.a], u[3 * el.a + 1], u[3 * el.a + 2], u[3 * el.b], u[3 * el.b + 1], u[3 * el.b + 2]];
+        var fe = matVec(el.kl, matVec(el.T, ue));
+        el.axial = -fe[0];
+        maxN = Math.max(maxN, Math.abs(el.axial));
+        for (k = 0; k <= N; k++) {
+          t = el.Lsub * k / N;
+          var S = fe[1], Mo = -(fe[2] - fe[1] * t);
+          pts.push({ t: t, S: S, M: Mo });
+          maxM = Math.max(maxM, Math.abs(Mo)); maxV = Math.max(maxV, Math.abs(S));
+        }
+      } else {
+        var ue3 = [u[6 * el.a], u[6 * el.a + 1], u[6 * el.a + 2], u[6 * el.a + 3], u[6 * el.a + 4], u[6 * el.a + 5],
+                   u[6 * el.b], u[6 * el.b + 1], u[6 * el.b + 2], u[6 * el.b + 3], u[6 * el.b + 4], u[6 * el.b + 5]];
+        var fl = matVec(el.kl, matVec(el.R, ue3));
+        var N1 = -fl[0], Vy1 = fl[1], Vz1 = fl[2], T1 = fl[3], My1 = fl[4], Mz1 = fl[5];
+        el.axial = N1; el.torsion = T1;
+        maxN = Math.max(maxN, Math.abs(N1)); maxT = Math.max(maxT, Math.abs(T1));
+        for (k = 0; k <= N; k++) {
+          t = el.Lsub * k / N;
+          var Vy = Vy1, Mz = -(Mz1 - Vy1 * t), Vz = Vz1, My = -(My1 + Vz1 * t);
+          pts.push({ t: t, S: Vy, M: Mz, Vy: Vy, Vz: Vz, My: My, Mz: Mz, T: T1, V2: Vy, V3: Vz, M2: My, M3: Mz });
+          maxM = Math.max(maxM, Math.abs(Mz), Math.abs(My)); maxV = Math.max(maxV, Math.abs(Vy), Math.abs(Vz));
+        }
+      }
+      el.forces = pts;
+      if (!byMember[el.key]) { byMember[el.key] = []; }
+      byMember[el.key].push(el);
+      return el;
+    });
+
+    var maxVM = 0, maxSX = 0, areaNodal = [];
+    function nodalAcc(i) {
+      if (!areaNodal[i]) { areaNodal[i] = { sx: 0, sy: 0, sz: 0, txy: 0, txz: 0, vm: 0, s1: 0, nx: 0, ny: 0, nz: 0, nxy: 0, nxz: 0, n: 0 }; }
+      return areaNodal[i];
+    }
+    var areaElems = (sys.areaElems || []).map(function (ae0) {
+      var ae = Object.assign({}, ae0);
+      var nn = ae.g.length, ue = [], df = is3D ? (ae.dofs || [0, 1]) : [0, 1];
+      for (var a4 = 0; a4 < nn; a4++) { ue.push(u[st * ae.g[a4] + df[0]] || 0, u[st * ae.g[a4] + df[1]] || 0); }
+      var eps = [0, 0, 0], r3, c3;
+      for (r3 = 0; r3 < 3; r3++) { var s3 = 0; for (c3 = 0; c3 < 2 * nn; c3++) { s3 += ae.B[r3][c3] * ue[c3]; } eps[r3] = s3; }
+      var stt = [0, 0, 0];
+      for (r3 = 0; r3 < 3; r3++) { stt[r3] = ae.Dmat[r3][0] * eps[0] + ae.Dmat[r3][1] * eps[1] + ae.Dmat[r3][2] * eps[2]; }
+      var sx = stt[0], sy = stt[1], txy = stt[2];
+      var avg = (sx + sy) / 2, R = Math.hypot((sx - sy) / 2, txy);
+      var s1 = avg + R, s2 = avg - R;
+      var vm = Math.sqrt(Math.max(0, sx * sx - sx * sy + sy * sy + 3 * txy * txy));
+      ae.s = { sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm, nx: sx * ae.t, ny: sy * ae.t, nz: sy * ae.t, nxy: txy * ae.t, nxz: txy * ae.t };
+      ae.cx = 0; ae.cy = 0; ae.cz = 0;
+      if (!is3D) {
+        for (var a5 = 0; a5 < nn; a5++) { ae.cx += all[ae.g[a5]][0]; ae.cy += all[ae.g[a5]][1]; }
+        ae.cx /= nn; ae.cy /= nn; ae.cz = ae.cy;
+      } else {
+        var pl3 = ae.plane || "xy";
+        for (var a5b = 0; a5b < nn; a5b++) {
+          var p3 = all3[ae.g[a5b]];
+          ae.cx += (pl3 === "yz" ? p3[1] : p3[0]);
+          ae.cy += (pl3 === "xy" ? p3[1] : p3[2]);
+          ae.cz += p3[2];
+        }
+        ae.cx /= nn; ae.cy /= nn; ae.cz /= nn;
+      }
+      maxVM = Math.max(maxVM, Math.abs(vm)); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sy));
+      for (var a6 = 0; a6 < nn; a6++) {
+        var acc = nodalAcc(ae.g[a6]);
+        acc.sx += sx; acc.sy += sy; acc.sz += sy; acc.txy += txy; acc.txz += txy;
+        acc.vm += vm; acc.s1 += s1; acc.nx += sx * ae.t; acc.ny += sy * ae.t; acc.nz += sy * ae.t; acc.nxy += txy * ae.t; acc.nxz += txy * ae.t; acc.n++;
+      }
+      return ae;
+    });
+
+    var maxDisp = 0, nPts = is3D ? all3.length : all.length;
+    for (var i2 = 0; i2 < nPts; i2++) {
+      maxDisp = Math.max(maxDisp, is3D ? Math.hypot(u[6 * i2], u[6 * i2 + 1], u[6 * i2 + 2]) : Math.hypot(u[3 * i2], u[3 * i2 + 1]));
+    }
+    var hs = nodes.map(function (n) { return isFinite(n.z) ? n.z : (n.y || 0); });
+    var hmax = hs.length ? Math.max.apply(null, hs) : 0;
+    var roof = 0, nr = 0;
+    nodes.forEach(function (n) {
+      var h = isFinite(n.z) ? n.z : (n.y || 0);
+      if (Math.abs(h - hmax) < 1e-6 && idx[n.id] !== undefined) { roof += u[st * idx[n.id]]; nr++; }
+    });
+    roof = nr ? roof / nr : 0;
+
+    return {
+      nodes: nodes, all: all, all3: is3D ? all3 : undefined, elems: elems, u: u, ok: ok, idx: idx, byMember: byMember,
+      areaElems: areaElems, areaNodal: areaNodal, areaGrid: sys.areaGrid || {}, shellCuts: {}, cutResults: {},
+      dof: st, is3D: is3D,
+      res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxT: maxT, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
+    };
+  }
+
   function info() {
     return {
       name: "FrameLab built-in solver", version: VERSION,
@@ -1437,8 +1565,10 @@
     };
   }
 
-  global.FrameSolver = {
-    version: VERSION, solve: solve, info: info,
+  var api = {
+    version: VERSION, solve: solve, assemble: assemble, recover: recover, info: info,
     utils: { sectionProps: sectionProps, sectionProps3D: sectionProps3D, planeD: planeD, solveLin: solveLin }
   };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+  global.FrameSolver = api;
 })(typeof window !== "undefined" ? window : globalThis);
