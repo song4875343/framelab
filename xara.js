@@ -140,7 +140,203 @@
   function bcRYx(bc) { bc = bc || {}; return (bc.ry != null) ? bc.ry : ((bc.rz != null) ? bc.rz : false); }
   function nlFZx(nl) { nl = nl || {}; return (nl.fz != null) ? nl.fz : (nl.fy || 0); }
   function nlMYx(nl) { nl = nl || {}; return (nl.my != null) ? nl.my : (nl.mz || 0); }
-  function alQZx(ld) { ld = ld || {}; return (ld.qz != null) ? ld.qz : (ld.qy || 0); }  /* ---------------- 导出：FrameLab state -> 中间表示 meta ---------------- */
+  function alQZx(ld) { ld = ld || {}; return (ld.qz != null) ? ld.qz : (ld.qy || 0); }
+
+  /* ---------------- 公共高阶工程参数解析（与 solver.js 完全同口径） ---------------- */
+  function resolveEngOptsX(state, opts) {
+    state = state || {}; opts = opts || {};
+    var D = state.D || {};
+    var smIn = opts.stiffMods || state.stiffMods || null;
+    var stiffMods = smIn ? Object.assign({}, smIn) : {
+      beamStiffAmp: D.beamStiffAmp != null ? Number(D.beamStiffAmp) : 1.0,
+      beamTorsionFactor: D.beamTorsionFactor != null ? Number(D.beamTorsionFactor) : 1.0,
+      couplingBeamFactor: D.couplingBeamFactor != null ? Number(D.couplingBeamFactor) : 0.6,
+      rigidEndZone: !!D.rigidEndZone,
+      rigidZoneFactor: D.rigidZoneFactor != null ? Number(D.rigidZoneFactor) : 0.5
+    };
+    return {
+      stiffMods: stiffMods,
+      memMods: opts.memMods || state.memMods || {},
+      pDelta: !!(opts.pDelta != null ? opts.pDelta : (state.pDelta != null ? state.pDelta : D.pDelta)),
+      soilM: Number(opts.soilM != null ? opts.soilM : (state.soilM != null ? state.soilM : D.soilM)) || 0,
+      constructionSim: !!(opts.constructionSim != null ? opts.constructionSim : (state.constructionSim != null ? state.constructionSim : D.constructionSim))
+    };
+  }
+
+  function computeMemberModifiersX(model, state, opts) {
+    var eng = resolveEngOptsX(state, opts);
+    var sm = eng.stiffMods || {}, memMods = eng.memMods || {};
+    var out = {}, nodes = (model && model.nodes) || [], members = (model && model.members) || [];
+    var memSec = (state && state.memSec) || {}, memMat = (state && state.memMat) || {};
+    var nMap = {};
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    nodes.forEach(function (n) {
+      nMap[n.id] = n;
+      if (n.x < minX) { minX = n.x; } if (n.x > maxX) { maxX = n.x; }
+      var y = isFinite(n.z) ? (n.y || 0) : 0;
+      if (y < minY) { minY = y; } if (y > maxY) { maxY = y; }
+    });
+    var is3DPlan = (maxY - minY) > 1e-6;
+    var colSizeAtNode = {};
+    members.forEach(function (m) {
+      if (m.type !== "col") { return; }
+      var sec = memSec[m.id] || { type: "rect", b: 0.4, h: 0.4 };
+      var sz = sec.type === "circle" ? (sec.d || 0.4) : Math.max(sec.b || 0.4, sec.h || 0.4);
+      colSizeAtNode[m.a] = Math.max(colSizeAtNode[m.a] || 0, sz);
+      colSizeAtNode[m.b] = Math.max(colSizeAtNode[m.b] || 0, sz);
+    });
+    var rzOn = !!sm.rigidEndZone;
+    var rzFac = sm.rigidZoneFactor != null ? Math.max(0, Math.min(1, Number(sm.rigidZoneFactor))) : 0.5;
+    var beamAmp = sm.beamStiffAmp != null ? Math.max(1.0, Number(sm.beamStiffAmp)) : 1.0;
+    var edgeAmp = sm.edgeBeamStiffAmp != null ? Math.max(1.0, Number(sm.edgeBeamStiffAmp)) : (1.0 + 0.5 * (beamAmp - 1.0));
+    var torFac = sm.beamTorsionFactor != null ? Math.max(0.05, Math.min(1.0, Number(sm.beamTorsionFactor))) : 1.0;
+    var cplFac = sm.couplingBeamFactor != null ? Math.max(0.1, Math.min(1.0, Number(sm.couplingBeamFactor))) : 0.6;
+    members.forEach(function (m) {
+      var A = nMap[m.a], B = nMap[m.b];
+      var mat = memMat[m.id];
+      var isConc = !mat || /^C\d/i.test(String(mat.label || "C30"));
+      var ov = memMods[m.id] || {};
+      var eiF = ov.eiFactor != null ? Number(ov.eiFactor) : 1.0;
+      var gjF = ov.gjFactor != null ? Number(ov.gjFactor) : 1.0;
+      var rA = ov.rigidA != null ? Number(ov.rigidA) : 0;
+      var rB = ov.rigidB != null ? Number(ov.rigidB) : 0;
+      if (m.isCouplingBeam || m.kind === "coupling") {
+        if (ov.eiFactor == null) { eiF = (m.couplingFactor != null ? Number(m.couplingFactor) : cplFac); }
+        if (ov.gjFactor == null) { gjF = Math.min(gjF, torFac); }
+      } else if (m.type === "beam" && isConc && A && B) {
+        var yA = isFinite(A.z) ? (A.y || 0) : 0, yB = isFinite(B.z) ? (B.y || 0) : 0;
+        var isEdge = is3DPlan && (
+          (Math.abs(A.x - minX) < 0.1 && Math.abs(B.x - minX) < 0.1) ||
+          (Math.abs(A.x - maxX) < 0.1 && Math.abs(B.x - maxX) < 0.1) ||
+          (Math.abs(yA - minY) < 0.1 && Math.abs(yB - minY) < 0.1) ||
+          (Math.abs(yA - maxY) < 0.1 && Math.abs(yB - maxY) < 0.1)
+        );
+        if (ov.eiFactor == null && beamAmp > 1.0 + 1e-6) { eiF = isEdge ? edgeAmp : beamAmp; }
+        if (ov.gjFactor == null && torFac < 1.0 - 1e-6) { gjF = torFac; }
+        if (rzOn && ov.rigidA == null && colSizeAtNode[m.a]) { rA = 0.5 * colSizeAtNode[m.a] * rzFac; }
+        if (rzOn && ov.rigidB == null && colSizeAtNode[m.b]) { rB = 0.5 * colSizeAtNode[m.b] * rzFac; }
+      }
+      out[m.id] = { eiFactor: eiF, gjFactor: gjF, rigidA: rA, rigidB: rB, isCoupling: !!(m.isCouplingBeam || m.kind === "coupling") };
+    });
+    return out;
+  }
+
+  function memberReleaseOf(state, m) {
+    var rel = ((state && state.memReleases) || {})[m.id] || m.releases || null;
+    var sAll = !!((rel && (rel.startM || rel.releaseA)) || m.releaseA);
+    var eAll = !!((rel && (rel.endM || rel.releaseB)) || m.releaseB);
+    var sMy = sAll || !!(rel && rel.startMy), sMz = sAll || !!(rel && rel.startMz);
+    var eMy = eAll || !!(rel && rel.endMy), eMz = eAll || !!(rel && rel.endMz);
+    return { startMy: sMy, startMz: sMz, endMy: eMy, endMz: eMz, startAny: sMy || sMz, endAny: eMy || eMz };
+  }
+
+  function memberEccOf(state, m) {
+    var ecc = ((state && state.memEcc) || {})[m.id] || m.ecc || null;
+    if (!ecc) { return { eA: [0, 0, 0], eB: [0, 0, 0], hasA: false, hasB: false }; }
+    var eA = [Number(ecc.dxA) || 0, Number(ecc.dyA) || 0, Number(ecc.dzA) || 0];
+    var eB = [Number(ecc.dxB) || 0, Number(ecc.dyB) || 0, Number(ecc.dzB) || 0];
+    return {
+      eA: eA, eB: eB,
+      hasA: !!(eA[0] || eA[1] || eA[2]),
+      hasB: !!(eB[0] || eB[1] || eB[2])
+    };
+  }
+
+  function collectSpringsX(model, idx, soilM, is3D) {
+    var byAi = {}, soilSpringsApplied = 0;
+    function addSp(ai, dir1, k) {
+      if (!(k > 0) || ai === undefined) { return; }
+      var m = byAi[ai] || (byAi[ai] = {});
+      m[dir1] = (m[dir1] || 0) + k;
+    }
+    var nodes = (model && model.nodes) || [];
+    var nodeById = function (id) { return nodes.find(function (n) { return n.id === id; }); };
+    var SP3 = ["kx", "ky", "kz", "krx", "kry", "krz"];
+    nodes.forEach(function (n) {
+      var ai = idx[n.id], sp = n.springs;
+      if (ai === undefined || !sp) { return; }
+      if (is3D) {
+        for (var d = 0; d < 6; d++) { if (sp[SP3[d]] > 0) { addSp(ai, d + 1, sp[SP3[d]]); } }
+      } else {
+        if (sp.kx > 0) { addSp(ai, 1, sp.kx); }
+        if (sp.kz > 0) { addSp(ai, 2, sp.kz); }
+        if (sp.kry > 0) { addSp(ai, 3, sp.kry); }
+      }
+    });
+    if (is3D && soilM > 0 && model && model.storyMeta && Array.isArray(model.storyMeta.stories)) {
+      var bsmtStories = model.storyMeta.stories.filter(function (s) { return s.isBasement; });
+      if (bsmtStories.length) {
+        var groundZ = bsmtStories[bsmtStories.length - 1].topElev;
+        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        nodes.forEach(function (n) {
+          if (n.x < minX) { minX = n.x; } if (n.x > maxX) { maxX = n.x; }
+          if ((n.y || 0) < minY) { minY = (n.y || 0); } if ((n.y || 0) > maxY) { maxY = (n.y || 0); }
+        });
+        var BxS = Math.max(1, maxX - minX), ByS = Math.max(1, maxY - minY);
+        bsmtStories.forEach(function (bst) {
+          var zDepth = Math.max(0.5, groundZ - (bst.baseElev + 0.5 * bst.h));
+          var nList = (bst.nodeIds || []).map(nodeById).filter(Boolean);
+          var perimX = nList.filter(function (n) { return Math.abs(n.x - minX) < 0.1 || Math.abs(n.x - maxX) < 0.1; });
+          var perimY = nList.filter(function (n) { return Math.abs((n.y || 0) - minY) < 0.1 || Math.abs((n.y || 0) - maxY) < 0.1; });
+          if (perimX.length) {
+            var kxEach = soilM * zDepth * (2 * ByS * bst.h) / perimX.length;
+            perimX.forEach(function (n) { addSp(idx[n.id], 1, kxEach); soilSpringsApplied++; });
+          }
+          if (perimY.length) {
+            var kyEach = soilM * zDepth * (2 * BxS * bst.h) / perimY.length;
+            perimY.forEach(function (n) { addSp(idx[n.id], 2, kyEach); soilSpringsApplied++; });
+          }
+        });
+      }
+    }
+    var entries = Object.keys(byAi).map(function (ai) {
+      var m = byAi[ai];
+      var dofs = Object.keys(m).map(function (d) { return [+d, m[d]]; });
+      return { ai: +ai, dofs: dofs };
+    });
+    return { entries: entries, soilSpringsApplied: soilSpringsApplied };
+  }
+
+  function collectRigidDiaphragmsX(model, all3, idx, segs, fixMergeT) {
+    var out = [];
+    if (!model || !model.storyMeta || !Array.isArray(model.storyMeta.diaphragms)) { return out; }
+    model.storyMeta.diaphragms.forEach(function (diaph) {
+      if (!diaph || diaph.mode !== "rigid" || !Array.isArray(diaph.nodeIds) || diaph.nodeIds.length < 2) { return; }
+      var idSet = {};
+      diaph.nodeIds.forEach(function (nid) { idSet[nid] = true; });
+      var gSet = {};
+      diaph.nodeIds.forEach(function (nid) {
+        var gi = idx[nid];
+        if (gi === undefined) { return; }
+        var fm = fixMergeT[gi];
+        if (fm && (fm.ux || fm.uy)) { return; }
+        gSet[gi] = true;
+      });
+      var mById = {};
+      (model.members || []).forEach(function (m) { mById[m.id] = m; });
+      (segs || []).forEach(function (sg) {
+        var mm = mById[sg.mid];
+        if (mm && idSet[mm.a] && idSet[mm.b]) {
+          var fa = fixMergeT[sg.i], fb = fixMergeT[sg.j];
+          if (!fa || (!fa.ux && !fa.uy)) { gSet[sg.i] = true; }
+          if (!fb || (!fb.ux && !fb.uy)) { gSet[sg.j] = true; }
+        }
+      });
+      var gList = Object.keys(gSet).map(Number);
+      if (gList.length < 2) { return; }
+      var zRef = all3[gList[0]][2];
+      // OpenSees rigidDiaphragm 严格要求所有从节点与主节点共平面（同一 Z 标高）
+      gList = gList.filter(function (gi) { return Math.abs(all3[gi][2] - zRef) < 1e-4; });
+      if (gList.length < 2) { return; }
+      var cx = 0, cy = 0;
+      gList.forEach(function (gi) { cx += all3[gi][0]; cy += all3[gi][1]; });
+      cx /= gList.length; cy /= gList.length;
+      out.push({ cx: cx, cy: cy, cz: zRef, slaves: gList });
+    });
+    return out;
+  }
+
+  /* ---------------- 导出：FrameLab state -> 中间表示 meta ---------------- */
   function effAreaDiv(a, nodeById, D, areaDiv) {
     var nx = clampInt(D.AMESH != null ? D.AMESH : 2, 1, 50), ny = nx, o = (areaDiv || {})[a.id];
     if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
@@ -186,6 +382,7 @@
     // 杆段切分（与内置求解器同规则）：NSUB/memDiv 等分 + 落在杆上的分析节点投影切分，
     // 否则杆中节点在 xara 侧会被判孤立而多加全约束（曾导致刚度偏大类错误）
     var DEF = { col: { EA: 4.5e6, EI: 93750 }, beam: { EA: 4.5e6, EI: 150000 }, user: { EA: 4.5e6, EI: 150000 } };
+    var mMods2 = computeMemberModifiersX(model, state, opts);
     var members = [];
     (model.members || []).forEach(function (m) {
       if (idx[m.a] === undefined || idx[m.b] === undefined) { return; }
@@ -198,8 +395,13 @@
       if (st) { Asec = st.EA / E; Isec = st.EI / E; }
       else if (mat && sec) { var p = sectionProps(sec); if (p) { Asec = p.A; Isec = p.I; } }
       else { var d0 = DEF[m.type] || DEF.user; Asec = d0.EA / E; Isec = d0.EI / E; }
+      var mod = mMods2[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
+      var rel = memberReleaseOf(state, m);
+      var rA = Math.min(mod.rigidA || 0, 0.25 * L), rB = Math.min(mod.rigidB || 0, 0.25 * L);
       var nDiv = effFrameDiv(state, m.id, L), ts = [], ss;
       for (ss = 0; ss <= nDiv; ss++) { ts.push(ss / nDiv); }
+      if (rA > 1e-4) { ts.push(rA / L); }
+      if (rB > 1e-4) { ts.push(1 - rB / L); }
       var gi;
       for (gi = 0; gi < all.length; gi++) {
         var px = all[gi][0] - A[0], py = all[gi][1] - A[1];
@@ -214,9 +416,15 @@
       var ids2 = tu.map(function (tt) { return ensureNode(A[0] + (B[0] - A[0]) * tt, A[1] + (B[1] - A[1]) * tt); });
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
+        var xm = 0.5 * (tu[k] + tu[k + 1]) * L;
+        var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > L - rB + 1e-6);
+        var rzMul = isRz ? 100 : 1;
         members.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
-          xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, ux: ux, uy: uy, uz: uy, E: E, A: Asec, I: Isec
+          xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, ux: ux, uy: uy, uz: uy,
+          E: E, A: Asec * rzMul, I: Isec * (mod.eiFactor || 1) * rzMul,
+          isFirst: k === 0, isLast: (k + 1 === ids2.length - 1),
+          isRigidZone: isRz, releaseA: (k === 0) && rel.startAny, releaseB: (k + 1 === ids2.length - 1) && rel.endAny
         });
       }
     });
@@ -400,11 +608,32 @@
         L.push("model.fix(" + xt + ", " + e.fx + ", " + e.fy + ")");
       }
     });
+    var eng2 = resolveEngOptsX(state, opts);
+    var nextAuxNode2 = meta.all.length + 1;
+    var nextAuxMat2 = 90001;
+    var hasMp2 = false;
     var eleTag = 0;
-    if (meta.kind === "frame") { L.push("model.geomTransf('Linear', 1)"); }
+    if (meta.kind === "frame") {
+      L.push("model.geomTransf(" + (eng2.pDelta ? "'PDelta'" : "'Linear'") + ", 1)");
+    }
     meta.members.forEach(function (mb) {
       eleTag += 1; mb.eleTag = eleTag;
-      L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + (mb.i + 1) + ", " + (mb.j + 1) + "], " +
+      var niTag = mb.i + 1, njTag = mb.j + 1;
+      if (ndf === 3 && mb.releaseA) {
+        var dupA = nextAuxNode2++;
+        var pA = meta.all[mb.i];
+        L.push("model.node(" + dupA + ", " + num(pA[0]) + ", " + num(pA[1]) + ")");
+        L.push("model.equalDOF(" + niTag + ", " + dupA + ", 1, 2)");
+        niTag = dupA; hasMp2 = true;
+      }
+      if (ndf === 3 && mb.releaseB) {
+        var dupB = nextAuxNode2++;
+        var pB = meta.all[mb.j];
+        L.push("model.node(" + dupB + ", " + num(pB[0]) + ", " + num(pB[1]) + ")");
+        L.push("model.equalDOF(" + njTag + ", " + dupB + ", 1, 2)");
+        njTag = dupB; hasMp2 = true;
+      }
+      L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + niTag + ", " + njTag + "], " +
         num(mb.A) + ", " + num(mb.E) + ", " + num(mb.I) + ", 1)");
     });
     meta.quads.forEach(function (qc) {
@@ -414,6 +643,23 @@
         L.push("model.element('Quad', " + eleTag + ", [" + tags.join(", ") + "], (" + num(qc.t) + ", " + pyStr(qc.ptype) + ", " + qc.mtag + "))");
       } else {
         L.push("model.element('Tri31', " + eleTag + ", [" + tags.join(", ") + "], " + num(qc.t) + ", " + pyStr(qc.ptype) + ", " + qc.mtag + ")");
+      }
+    });
+    var sp2 = collectSpringsX(model, meta.idx, 0, false);
+    sp2.entries.forEach(function (ent) {
+      var pS = meta.all[ent.ai], gTag = nextAuxNode2++;
+      L.push("model.node(" + gTag + ", " + num(pS[0]) + ", " + num(pS[1]) + ")");
+      L.push(ndf === 3 ? ("model.fix(" + gTag + ", 1, 1, 1)") : ("model.fix(" + gTag + ", 1, 1)"));
+      var mTags = [], dTags = [];
+      ent.dofs.forEach(function (dk) {
+        if (dk[0] > ndf) { return; }
+        var mt = nextAuxMat2++;
+        L.push("model.uniaxialMaterial('Elastic', " + mt + ", " + num(dk[1]) + ")");
+        mTags.push(mt); dTags.push(dk[0]);
+      });
+      if (mTags.length) {
+        eleTag += 1;
+        L.push("model.element('zeroLength', " + eleTag + ", " + gTag + ", " + (ent.ai + 1) + ", '-mat', " + mTags.join(", ") + ", '-dir', " + dTags.join(", ") + ")");
       }
     });
     L.push("model.pattern('Plain', 1, 'Linear')");
@@ -486,15 +732,25 @@
     });
     // 单元荷载行（节点荷载之后施加，同属 pattern 1）
     eleLines.forEach(function (ln) { L.push(ln); });
-    L.push("model.system('BandSPD')");
+    L.push("model.system(" + ((hasMp2 || eng2.pDelta) ? "'BandGeneral'" : "'BandSPD'") + ")");
     L.push("model.numberer('RCM')");
-    L.push("model.constraints('Plain')");
-    L.push("model.integrator('LoadControl', 1.0)");
-    L.push("model.algorithm('Linear')");
-    L.push("model.analysis('Static')");
-    L.push("out = {'analyze': None, 'ok': False, 'error': None, 'disps': {}, 'reactions': {}, 'beams': {}, 'conts': {}}");
-    L.push("try:");
-    L.push("    out['analyze'] = int(model.analyze(1))");
+    L.push("model.constraints(" + (hasMp2 ? "'Transformation'" : "'Plain'") + ")");
+    if (eng2.pDelta) {
+      L.push("model.test('NormDispIncr', 1e-8, 12)");
+      L.push("model.integrator('LoadControl', 0.5)");
+      L.push("model.algorithm('Newton')");
+      L.push("model.analysis('Static')");
+      L.push("out = {'analyze': None, 'ok': False, 'error': None, 'pDelta': {'enabled': True}, 'disps': {}, 'reactions': {}, 'beams': {}, 'conts': {}}");
+      L.push("try:");
+      L.push("    out['analyze'] = int(model.analyze(2))");
+    } else {
+      L.push("model.integrator('LoadControl', 1.0)");
+      L.push("model.algorithm('Linear')");
+      L.push("model.analysis('Static')");
+      L.push("out = {'analyze': None, 'ok': False, 'error': None, 'pDelta': {'enabled': False}, 'disps': {}, 'reactions': {}, 'beams': {}, 'conts': {}}");
+      L.push("try:");
+      L.push("    out['analyze'] = int(model.analyze(1))");
+    }
     L.push("    model.reactions()");
     for (var qi = 0; qi < meta.all.length; qi++) {
       var xt2 = qi + 1;
@@ -782,6 +1038,7 @@
     });
 
     var DEF3 = { col: { EA: 4.5e6, EI: 93750 }, beam: { EA: 4.5e6, EI: 150000 }, user: { EA: 4.5e6, EI: 150000 } };
+    var mMods3 = computeMemberModifiersX(model, state, opts);
     var segs = [];
     (model.members || []).forEach(function (m) {
       var A = nodeById(m.a), B = nodeById(m.b);
@@ -800,8 +1057,14 @@
       else { var d0 = DEF3[m.type] || DEF3.user; E = 1.0; Asec = d0.EA; Iz = d0.EI; Iy = d0.EI; J = 0.77 * d0.EI; nu = 0.3; }
       var G = E / (2 * (1 + nu));
       var ax = beamAxesX(A.x, nyX(A), nzX(A), B.x, nyX(B), nzX(B));
+      var mod = mMods3[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0, isCoupling: false };
+      var rel = memberReleaseOf(state, m);
+      var ecc = memberEccOf(state, m);
+      var rA = Math.min(mod.rigidA || 0, 0.25 * L), rB = Math.min(mod.rigidB || 0, 0.25 * L);
       var nDiv = effFrameDiv(state, m.id, L), ts = [], sDiv;
       for (sDiv = 0; sDiv <= nDiv; sDiv++) { ts.push(sDiv / nDiv); }
+      if (rA > 1e-4) { ts.push(rA / L); }
+      if (rB > 1e-4) { ts.push(1 - rB / L); }
       var gi;
       for (gi = 0; gi < all.length; gi++) {
         var px = all[gi][0] - A.x, py = all[gi][1] - nyX(A), pz = all[gi][2] - nzX(A);
@@ -814,22 +1077,70 @@
       var tu = [];
       ts.forEach(function (v) { if (!tu.length || v - tu[tu.length - 1] > 1e-7) { tu.push(v); } });
       tu[0] = 0; tu[tu.length - 1] = 1;
-      var ids2 = tu.map(function (tt) { return ensureNode(A.x + dx * tt, nyX(A) + dy * tt, nzX(A) + dz * tt); });
+      var hasEccM = ecc.hasA || ecc.hasB;
+      var ids2 = tu.map(function (tt) {
+        var px = A.x + dx * tt, py = nyX(A) + dy * tt, pz = nzX(A) + dz * tt;
+        // 含杆端偏心时，中间细分节点沿真实偏心轴线 (1-t)eA + t*eB 布置，避免 OpenSees -jntOffset 把杆件折成曲杆
+        if (hasEccM && tt > 1e-7 && tt < 1 - 1e-7) {
+          px += (1 - tt) * ecc.eA[0] + tt * ecc.eB[0];
+          py += (1 - tt) * ecc.eA[1] + tt * ecc.eB[1];
+          pz += (1 - tt) * ecc.eA[2] + tt * ecc.eB[2];
+        }
+        return ensureNode(px, py, pz);
+      });
+      var maxZm = Math.max(nzX(A), nzX(B));
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
+        var xm = 0.5 * (tu[k] + tu[k + 1]) * L;
+        var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > L - rB + 1e-6);
+        var rzMul = isRz ? 100 : 1;
+        var isFirst = (k === 0), isLast = (k + 1 === ids2.length - 1);
         segs.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
-          xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L,
-          E: E, A: Asec, Iy: Iy, Iz: Iz, G: G, J: J, nu: nu, axes: ax
+          xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, maxZ: maxZm,
+          E: E, A: Asec * rzMul,
+          Iy: Iy * (mod.isCoupling ? (mod.eiFactor || 1) : 1) * rzMul,
+          Iz: Iz * (mod.eiFactor || 1) * rzMul,
+          G: G, J: J * (mod.gjFactor || 1) * rzMul, nu: nu, axes: ax,
+          isFirst: isFirst, isLast: isLast, isRigidZone: isRz,
+          relA: (isFirst && rel.startAny) ? { my: rel.startMy, mz: rel.startMz } : null,
+          relB: (isLast && rel.endAny) ? { my: rel.endMy, mz: rel.endMz } : null,
+          eccA: (isFirst && ecc.hasA) ? ecc.eA : null,
+          eccB: (isLast && ecc.hasB) ? ecc.eB : null
         });
       }
     });
 
-    /* 荷载 → 一致等效节点力（6 分量；杆件横向局部 +y 经坐标架转整体） */
+    /* 为杆端铰接释放分配独立 OpenSees 副本节点号（1-based，紧接主节点之后） */
+    var nextDupTag = all.length + 1;
+    var releaseDups = [];
+    segs.forEach(function (sg) {
+      sg.nodeI = sg.i + 1;
+      sg.nodeJ = sg.j + 1;
+      if (sg.relA) {
+        var dupA = nextDupTag++;
+        releaseDups.push({ dupTag: dupA, origAi: sg.i, p: all[sg.i], axes: sg.axes, relMy: sg.relA.my, relMz: sg.relA.mz, maxZ: sg.maxZ });
+        sg.nodeI = dupA;
+      }
+      if (sg.relB) {
+        var dupB = nextDupTag++;
+        releaseDups.push({ dupTag: dupB, origAi: sg.j, p: all[sg.j], axes: sg.axes, relMy: sg.relB.my, relMz: sg.relB.mz, maxZ: sg.maxZ });
+        sg.nodeJ = dupB;
+      }
+    });
+
+    /* 荷载 → 一致等效节点力（6 分量，按 1-based OpenSees 节点号聚合，并保留 stageZ 供模拟施工加载 3 分层施加） */
     var nodal = {};
-    function addN6(ai, fx, fy, fz, mx, my, mz) {
-      var e = nodal[ai] || (nodal[ai] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+    var stagedLoads = [];
+    function addN6Tag(xt, fx, fy, fz, mx, my, mz, stageZ) {
+      if (!fx && !fy && !fz && !mx && !my && !mz) { return; }
+      var e = nodal[xt] || (nodal[xt] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
       e.fx += fx; e.fy += fy; e.fz += fz; e.mx += mx; e.my += my; e.mz += mz;
+      stagedLoads.push({ xt: xt, fx: fx, fy: fy, fz: fz, mx: mx, my: my, mz: mz, stageZ: stageZ });
+    }
+    function addN6(ai, fx, fy, fz, mx, my, mz, stageZ) {
+      var zUse = isFinite(stageZ) ? stageZ : (all[ai] ? all[ai][2] : 0);
+      addN6Tag(ai + 1, fx, fy, fz, mx, my, mz, zUse);
     }
     Object.keys(idx).forEach(function (mid) {
       var nl = (state.nodeLoads || {})[mid] || {};
@@ -843,14 +1154,14 @@
       var mm = (model.members || []).find(function (x) { return x.id === +mid; });
       var list = byMid[mid] || [];
       if (!mm || !list.length) { return; }
-      var Lm = list[0].L;
+      var Lm = list[0].L, mZ = list[0].maxZ;
       (state.memLoads[mid] || []).forEach(function (ld) {
         var isEnd = (ld.type === "point" && (ld.a <= 1e-9 * Lm || ld.a >= Lm * (1 - 1e-9)));
         if (isEnd) {
           var nm = (ld.a <= 1e-9 * Lm) ? mm.a : mm.b;
           var sg0 = list[0], ax0 = sg0.axes;
           if (nm != null && idx[nm] !== undefined) {
-            addN6(idx[nm], ax0.y[0] * ld.P, ax0.y[1] * ld.P, ax0.y[2] * ld.P, 0, 0, 0);
+            addN6(idx[nm], ax0.y[0] * ld.P, ax0.y[1] * ld.P, ax0.y[2] * ld.P, 0, 0, 0, mZ);
           }
           return;
         }
@@ -864,8 +1175,19 @@
           }
           var f1 = toG(loc[0], loc[1], loc[2]), m1 = toG(loc[3], loc[4], loc[5]);
           var f2 = toG(loc[6], loc[7], loc[8]), m2 = toG(loc[9], loc[10], loc[11]);
-          addN6(sg.i, f1[0], f1[1], f1[2], m1[0], m1[1], m1[2]);
-          addN6(sg.j, f2[0], f2[1], f2[2], m2[0], m2[1], m2[2]);
+          // 若存在杆端偏心 jntOffset，附加偏心静力矩 e × F 保持与 solver.js eccMat3D 完全一致
+          if (sg.eccA) {
+            m1[0] += sg.eccA[1] * f1[2] - sg.eccA[2] * f1[1];
+            m1[1] += sg.eccA[2] * f1[0] - sg.eccA[0] * f1[2];
+            m1[2] += sg.eccA[0] * f1[1] - sg.eccA[1] * f1[0];
+          }
+          if (sg.eccB) {
+            m2[0] += sg.eccB[1] * f2[2] - sg.eccB[2] * f2[1];
+            m2[1] += sg.eccB[2] * f2[0] - sg.eccB[0] * f2[2];
+            m2[2] += sg.eccB[0] * f2[1] - sg.eccB[1] * f2[0];
+          }
+          addN6Tag(sg.nodeI, f1[0], f1[1], f1[2], m1[0], m1[1], m1[2], mZ);
+          addN6Tag(sg.nodeJ, f2[0], f2[1], f2[2], m2[0], m2[1], m2[2], mZ);
         });
       });
     });
@@ -873,9 +1195,13 @@
       return [(1 - xi) * (1 - et) / 4, (1 + xi) * (1 - et) / 4, (1 + xi) * (1 + et) / 4, (1 - xi) * (1 + et) / 4];
     }
     quads.forEach(function (qc) {
+      qc.maxZ = Math.max.apply(null, qc.g.map(function (gi) { return all[gi][2] || 0; }));
       var ld = (state.areaLoads || {})[qc.aid];
       if (!ld || (!ld.qx && !ld.qy && !ld.qz)) { return; }
-      var qx = ld.qx || 0, qy = ld.qy || 0, qz = ld.qz || 0;
+      var isHorizSlab = qc.g.every(function (gi) { return Math.abs((all[gi][2] || 0) - (all[qc.g[0]][2] || 0)) < 1e-4; });
+      var qx = (ld.qx || 0) * (ld.isSurface ? 1.0 : qc.t);
+      var qy = (ld.qy || 0) * (ld.isSurface ? 1.0 : qc.t);
+      var qz = (ld.qz || 0) * ((ld.isSurface || (qc.etype === "shell" && isHorizSlab)) ? 1.0 : qc.t);
       function triArea3D(p1, p2, p3) {
         var ux = p2[0] - p1[0], uy = p2[1] - p1[1], uz = (p2[2] || 0) - (p1[2] || 0);
         var vx = p3[0] - p1[0], vy = p3[1] - p1[1], vz = (p3[2] || 0) - (p1[2] || 0);
@@ -899,12 +1225,12 @@
           var cz = dXi[0] * dEt[1] - dXi[1] * dEt[0];
           var det = Math.hypot(cx, cy, cz);
           for (a = 0; a < 4; a++) {
-            addN6(qc.g[a], NN[a] * qx * qc.t * det * w, NN[a] * qy * qc.t * det * w, NN[a] * qz * qc.t * det * w, 0, 0, 0);
+            addN6(qc.g[a], NN[a] * qx * det * w, NN[a] * qy * det * w, NN[a] * qz * det * w, 0, 0, 0, qc.maxZ);
           }
         });
       } else {
         var Ar = triArea3D(all[qc.g[0]], all[qc.g[1]], all[qc.g[2]]);
-        for (var a3 = 0; a3 < 3; a3++) { addN6(qc.g[a3], qx * qc.t * Ar / 3, qy * qc.t * Ar / 3, qz * qc.t * Ar / 3, 0, 0, 0); }
+        for (var a3 = 0; a3 < 3; a3++) { addN6(qc.g[a3], qx * Ar / 3, qy * Ar / 3, qz * Ar / 3, 0, 0, 0, qc.maxZ); }
       }
     });
 
@@ -912,7 +1238,8 @@
     Object.keys(idx).forEach(function (k) { ai2mid[idx[k]] = k; });
     return {
       kind: "true3d", all: all, idx: idx, ai2mid: ai2mid, sections: sections,
-      members: segs, quads: quads, areaGrid: areaGrid, nodal: nodal,
+      members: segs, quads: quads, areaGrid: areaGrid,
+      nodal: nodal, stagedLoads: stagedLoads, releaseDups: releaseDups, nextAuxTag: nextDupTag,
       nNode: (model.nodes || []).length, nMember: (model.members || []).length, nArea: (model.areas || []).length
     };
   }
@@ -922,10 +1249,63 @@
     var meta = exportMetaTrue3D(state, opts);
     if (!meta.members.length && !meta.quads.length) { throw new Error("模型为空，无可导出的内容。"); }
     var model = state.model || {};
+    var eng3 = resolveEngOptsX(state, opts);
+
+    function bcOfT(modelId) {
+      var n = (model.nodes || []).find(function (nn) { return nn.id === modelId; });
+      return (n && n.bc) || {};
+    }
+    var usedT = {};
+    (meta.members || []).forEach(function (sg) { usedT[sg.i] = true; usedT[sg.j] = true; });
+    (meta.quads || []).forEach(function (qc) { qc.g.forEach(function (gi) { usedT[gi] = true; }); });
+    var fixMergeT = {};
+    Object.keys(meta.idx).forEach(function (mid) {
+      var ai = meta.idx[mid], bc = bcOfT(+mid);
+      var e = fixMergeT[ai] || (fixMergeT[ai] = { ux: 0, uy: 0, uz: 0, rx: 0, ry: 0, rz: 0 });
+      if (usedT[ai] !== true) { e.ux = 1; e.uy = 1; e.uz = 1; e.rx = 1; e.ry = 1; e.rz = 1; }
+      if (bc.ux) { e.ux = 1; } if (bc.uy) { e.uy = 1; } if (bc.uz) { e.uz = 1; }
+      if (bc.rx) { e.rx = 1; } if (bc.ry) { e.ry = 1; } if (bc.rz) { e.rz = 1; }
+    });
+
+    // 预分配单元号与几何变换号（常规求解与分阶段施工加载共用同一套标签映射）
+    var eleTag = 0;
+    meta.members.forEach(function (sg) {
+      eleTag += 1; sg.eleTag = eleTag; sg.trTag = 1000 + eleTag;
+    });
+    meta.quads.forEach(function (qc) {
+      eleTag += 1; qc.eleTag = eleTag;
+    });
+
+    var sp3 = collectSpringsX(model, meta.idx, eng3.soilM, true);
+    var diaphragms3 = collectRigidDiaphragmsX(model, meta.all, meta.idx, meta.members, fixMergeT);
+    var relDups = meta.releaseDups || [];
+    var hasMp3 = relDups.length > 0 || diaphragms3.length > 0;
+    meta.soilSpringsApplied = sp3.soilSpringsApplied;
+    meta.activeDiaphragms = diaphragms3.length;
+    meta.pDeltaEnabled = !!eng3.pDelta;
+
+    // 判定是否走模拟施工加载 3（至少 2 个楼层标高）
+    var stageZs = [];
+    if (eng3.constructionSim) {
+      if (model.storyMeta && Array.isArray(model.storyMeta.stories) && model.storyMeta.stories.length >= 2) {
+        stageZs = model.storyMeta.stories.map(function (s) { return Number(s.topElev); }).filter(isFinite).sort(function (a, b) { return a - b; });
+      } else {
+        var minZ3 = Infinity;
+        meta.all.forEach(function (p) { if (p[2] < minZ3) { minZ3 = p[2]; } });
+        var zRaw = meta.all.map(function (p) { return p[2]; }).filter(function (z) { return z > minZ3 + 0.05; }).sort(function (a, b) { return a - b; });
+        zRaw.forEach(function (z) { if (!stageZs.length || z - stageZs[stageZs.length - 1] > 0.1) { stageZs.push(z); } });
+      }
+    }
+    var useStaged = eng3.constructionSim && stageZs.length >= 2;
+    meta.constructionStages = useStaged ? stageZs.length : 0;
+
     var L = [];
     L.push("# -*- coding: utf-8 -*-");
-    L.push("# FrameLab -> xara 导出脚本（真 3D：ndm=3, ndf=6，线弹性静力）");
-    L.push("# 杆段 " + meta.members.length + " / 面剖分子单元 " + meta.quads.length + " / 分析节点 " + meta.all.length);
+    L.push("# FrameLab -> xara 导出脚本（真 3D：ndm=3, ndf=6" +
+      (eng3.pDelta ? "，二阶 P-Delta" : "，线弹性") +
+      (useStaged ? ("，模拟施工加载 3 × " + stageZs.length + " 层") : "") + "）");
+    L.push("# 杆段 " + meta.members.length + " / 面剖分子单元 " + meta.quads.length + " / 分析节点 " + meta.all.length +
+      " / 刚性隔板 " + diaphragms3.length + " / 释放端 " + relDups.length + " / 土弹簧 " + sp3.soilSpringsApplied);
     L.push("# 单位：m / kN / kN*m / kPa（与 FrameLab 内部一致）；杆件荷载已转一致等效节点力");
     L.push("import os, sys, json");
     L.push("def _bootstrap_dll():");
@@ -946,93 +1326,237 @@
     L.push("                    pass");
     L.push("_bootstrap_dll()");
     L.push("import xara");
-    L.push("model = xara.Model(ndm=3, ndf=6)");
-    meta.sections.forEach(function (s) {
-      L.push("model.section('ElasticMembranePlateSection', " + s.tag + ", " + num(s.E) + ", " + num(s.nu) + ", " + num(s.t) + ")");
-    });
-    meta.all.forEach(function (p, i) {
-      L.push("model.node(" + (i + 1) + ", " + num(p[0]) + ", " + num(p[1]) + ", " + num(p[2]) + ")");
-    });
-    function bcOfT(modelId) {
-      var n = (model.nodes || []).find(function (nn) { return nn.id === modelId; });
-      return (n && n.bc) || {};
-    }
-    var usedT = {};
-    (meta.members || []).forEach(function (sg) { usedT[sg.i] = true; usedT[sg.j] = true; });
-    (meta.quads || []).forEach(function (qc) { qc.g.forEach(function (gi) { usedT[gi] = true; }); });
-    var fixMergeT = {};
-    Object.keys(meta.idx).forEach(function (mid) {
-      var ai = meta.idx[mid], bc = bcOfT(+mid);
-      var e = fixMergeT[ai] || (fixMergeT[ai] = { ux: 0, uy: 0, uz: 0, rx: 0, ry: 0, rz: 0 });
-      if (usedT[ai] !== true) { e.ux = 1; e.uy = 1; e.uz = 1; e.rx = 1; e.ry = 1; e.rz = 1; }
-      if (bc.ux) { e.ux = 1; }
-      if (bc.uy) { e.uy = 1; }
-      if (bc.uz) { e.uz = 1; }
-      if (bc.rx) { e.rx = 1; }
-      if (bc.ry) { e.ry = 1; }
-      if (bc.rz) { e.rz = 1; }
-    });
-    Object.keys(fixMergeT).forEach(function (ai) {
-      var xt = (+ai) + 1, e = fixMergeT[ai];
-      L.push("model.fix(" + xt + ", " + e.ux + ", " + e.uy + ", " + e.uz + ", " + e.rx + ", " + e.ry + ", " + e.rz + ")");
-    });
-    var eleTag = 0;
-    /* 定向：每杆独立 transf，vecxz 取内置坐标架的局部 y（竖向平面内横向），则
-     * OpenSees 局部架恒为 z_OS=my_y、y_OS=-my_z（右手系，精确到倾斜杆），回填
-     * 时按 N=f0、Vy=f2、Vz=-f1、T=f3、My=f5、Mz=-f4 映射（见 importResultsTrue3D） */
-    meta.members.forEach(function (sg) {
-      eleTag += 1; sg.eleTag = eleTag; sg.trTag = 1000 + eleTag;
-      var ax = sg.axes;
-      L.push("model.geomTransf('Linear', " + sg.trTag + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + ")");
-    });
-    meta.members.forEach(function (sg) {
-      var tr = sg.trTag;
-      // 注意：OS 的 Iy/Iz 绕其局部 y/z（即我方 z/y），故 Iy=EI_z、Iz=EI_y，不可直接传
-      L.push("model.element('elasticBeamColumn', " + sg.eleTag + ", [" + (sg.i + 1) + ", " + (sg.j + 1) + "], " +
-        num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + tr + ")");
-    });
-    meta.quads.forEach(function (qc) {
-      eleTag += 1; qc.eleTag = eleTag;
-      var tags = qc.g.map(function (gi) { return gi + 1; });
-      if (qc.kind === "q4") {
-        L.push("model.element('ASDShellQ4', " + eleTag + ", [" + tags.join(", ") + "], " + qc.stag + ")");
-      } else {
-        L.push("model.element('ASDShellT3', " + eleTag + ", " + tags.join(", ") + ", " + qc.stag + ")");
+
+    // 将单阶段或多阶段建模与求解封装为通用函数，确保常规路径与模拟施工加载 3 完全共享同一套单元/约束逻辑
+    var nextAuxTag = meta.nextAuxTag || (meta.all.length + 1);
+    var nextAuxMat = 90001;
+    var nextAuxEle = eleTag + 10000;
+
+    function emitModelLines(lines, indent, zCap) {
+      var filterZ = (zCap != null);
+      var zLim = filterZ ? (zCap + 0.05) : 1e18;
+      var activeAi = {};
+      meta.all.forEach(function (p, i) { if (!filterZ || p[2] <= zLim) { activeAi[i] = true; } });
+      var activeSegs = meta.members.filter(function (sg) { return !filterZ || (sg.maxZ <= zLim && activeAi[sg.i] && activeAi[sg.j]); });
+      var activeQuads = meta.quads.filter(function (qc) { return !filterZ || (qc.maxZ <= zLim && qc.g.every(function (gi) { return activeAi[gi]; })); });
+      var usedStage = {};
+      activeSegs.forEach(function (sg) { usedStage[sg.i] = true; usedStage[sg.j] = true; });
+      activeQuads.forEach(function (qc) { qc.g.forEach(function (gi) { usedStage[gi] = true; }); });
+
+      lines.push(indent + "model = xara.Model(ndm=3, ndf=6)");
+      meta.sections.forEach(function (s) {
+        lines.push(indent + "model.section('ElasticMembranePlateSection', " + s.tag + ", " + num(s.E) + ", " + num(s.nu) + ", " + num(s.t) + ")");
+      });
+      meta.all.forEach(function (p, i) {
+        if (!activeAi[i]) { return; }
+        lines.push(indent + "model.node(" + (i + 1) + ", " + num(p[0]) + ", " + num(p[1]) + ", " + num(p[2]) + ")");
+      });
+      // 边界约束（未参与当前阶段单元的孤立节点全约束防奇异）
+      meta.all.forEach(function (p, i) {
+        if (!activeAi[i]) { return; }
+        var e = fixMergeT[i];
+        if (!usedStage[i]) {
+          lines.push(indent + "model.fix(" + (i + 1) + ", 1, 1, 1, 1, 1, 1)");
+        } else if (e && (e.ux || e.uy || e.uz || e.rx || e.ry || e.rz)) {
+          lines.push(indent + "model.fix(" + (i + 1) + ", " + e.ux + ", " + e.uy + ", " + e.uz + ", " + e.rx + ", " + e.ry + ", " + e.rz + ")");
+        }
+      });
+
+      var localAuxTag = nextAuxTag;
+      var localAuxMat = nextAuxMat;
+      var localAuxEle = nextAuxEle;
+      var stageMp = false;
+
+      // 杆端铰接释放：同坐标副本节点 + equalDOF(1,2,3) + 局部坐标系 zeroLength(仅耦合未释放转动与扭转)
+      var activeDups = relDups.filter(function (rd) { return !filterZ || (rd.maxZ <= zLim && activeAi[rd.origAi]); });
+      if (activeDups.length) {
+        var kRigidMat = localAuxMat++;
+        lines.push(indent + "model.uniaxialMaterial('Elastic', " + kRigidMat + ", 1.0e10)");
+        activeDups.forEach(function (rd) {
+          lines.push(indent + "model.node(" + rd.dupTag + ", " + num(rd.p[0]) + ", " + num(rd.p[1]) + ", " + num(rd.p[2]) + ")");
+          lines.push(indent + "model.equalDOF(" + (rd.origAi + 1) + ", " + rd.dupTag + ", 1, 2, 3)");
+          var rotDirs = [4]; // 始终耦合局部扭转自由度，防自转奇异
+          if (!rd.relMy) { rotDirs.push(5); }
+          if (!rd.relMz) { rotDirs.push(6); }
+          var mats = rotDirs.map(function () { return kRigidMat; });
+          var ax = rd.axes;
+          lines.push(indent + "model.element('zeroLength', " + (localAuxEle++) + ", " + (rd.origAi + 1) + ", " + rd.dupTag +
+            ", '-mat', " + mats.join(", ") + ", '-dir', " + rotDirs.join(", ") +
+            ", '-orient', " + num(ax.x[0]) + ", " + num(ax.x[1]) + ", " + num(ax.x[2]) + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + ")");
+          stageMp = true;
+        });
       }
-    });
-    L.push("model.pattern('Plain', 1, 'Linear')");
-    Object.keys(meta.nodal).forEach(function (ai) {
-      var e = meta.nodal[ai], xt = (+ai) + 1;
-      if (!e.fx && !e.fy && !e.fz && !e.mx && !e.my && !e.mz) { return; }
-      L.push("model.load(" + xt + ", " + num(e.fx) + ", " + num(e.fy) + ", " + num(e.fz) + ", " + num(e.mx) + ", " + num(e.my) + ", " + num(e.mz) + ", pattern=1)");
-    });
-    L.push("model.system('BandSPD')");
-    L.push("model.numberer('RCM')");
-    L.push("model.constraints('Plain')");
-    L.push("model.integrator('LoadControl', 1.0)");
-    L.push("model.algorithm('Linear')");
-    L.push("model.analysis('Static')");
-    L.push("out = {'analyze': None, 'ok': False, 'error': None, 'disps': {}, 'reactions': {}, 'beams': {}, 'conts': {}}");
-    L.push("try:");
-    L.push("    out['analyze'] = int(model.analyze(1))");
-    L.push("    model.reactions()");
-    for (var qi = 0; qi < meta.all.length; qi++) {
-      var xt2 = qi + 1;
-      L.push("    out['disps'][" + xt2 + "] = [float(v) for v in model.nodeDisp(" + xt2 + ")]");
-      L.push("    out['reactions'][" + xt2 + "] = [float(v) for v in model.nodeReaction(" + xt2 + ")]");
+
+      // 几何变换（含 PDelta 与 杆端偏心 -jntOffset）
+      var trKind = eng3.pDelta ? "'PDelta'" : "'Linear'";
+      activeSegs.forEach(function (sg) {
+        var ax = sg.axes;
+        var extraOff = "";
+        if (sg.eccA || sg.eccB) {
+          var ea = sg.eccA || [0, 0, 0], eb = sg.eccB || [0, 0, 0];
+          extraOff = ", '-jntOffset', " + num(ea[0]) + ", " + num(ea[1]) + ", " + num(ea[2]) + ", " + num(eb[0]) + ", " + num(eb[1]) + ", " + num(eb[2]);
+        }
+        lines.push(indent + "model.geomTransf(" + trKind + ", " + sg.trTag + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + extraOff + ")");
+      });
+      activeSegs.forEach(function (sg) {
+        lines.push(indent + "model.element('elasticBeamColumn', " + sg.eleTag + ", [" + sg.nodeI + ", " + sg.nodeJ + "], " +
+          num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + sg.trTag + ")");
+      });
+      activeQuads.forEach(function (qc) {
+        var tags = qc.g.map(function (gi) { return gi + 1; });
+        if (qc.kind === "q4") {
+          lines.push(indent + "model.element('ASDShellQ4', " + qc.eleTag + ", [" + tags.join(", ") + "], " + qc.stag + ")");
+        } else {
+          lines.push(indent + "model.element('ASDShellT3', " + qc.eleTag + ", " + tags.join(", ") + ", " + qc.stag + ")");
+        }
+      });
+
+      // 节点弹性弹簧与地下室 m 法侧向土弹簧
+      sp3.entries.forEach(function (ent) {
+        if (!activeAi[ent.ai] || !usedStage[ent.ai]) { return; }
+        var pS = meta.all[ent.ai], gTag = localAuxTag++;
+        lines.push(indent + "model.node(" + gTag + ", " + num(pS[0]) + ", " + num(pS[1]) + ", " + num(pS[2]) + ")");
+        lines.push(indent + "model.fix(" + gTag + ", 1, 1, 1, 1, 1, 1)");
+        var mTags = [], dTags = [];
+        ent.dofs.forEach(function (dk) {
+          var mt = localAuxMat++;
+          lines.push(indent + "model.uniaxialMaterial('Elastic', " + mt + ", " + num(dk[1]) + ")");
+          mTags.push(mt); dTags.push(dk[0]);
+        });
+        if (mTags.length) {
+          lines.push(indent + "model.element('zeroLength', " + (localAuxEle++) + ", " + gTag + ", " + (ent.ai + 1) +
+            ", '-mat', " + mTags.join(", ") + ", '-dir', " + dTags.join(", ") + ")");
+        }
+      });
+
+      // YJK 刚性楼板隔板（rigidDiaphragm 垂直轴 3=Z）
+      diaphragms3.forEach(function (dp) {
+        if (filterZ && dp.cz > zLim) { return; }
+        var slv = dp.slaves.filter(function (gi) { return activeAi[gi] && usedStage[gi]; });
+        if (slv.length < 2) { return; }
+        var mTag = localAuxTag++;
+        lines.push(indent + "model.node(" + mTag + ", " + num(dp.cx) + ", " + num(dp.cy) + ", " + num(dp.cz) + ")");
+        lines.push(indent + "model.fix(" + mTag + ", 0, 0, 1, 1, 1, 0)");
+        lines.push(indent + "model.rigidDiaphragm(3, " + mTag + ", " + slv.map(function (gi) { return gi + 1; }).join(", ") + ")");
+        stageMp = true;
+      });
+
+      return { activeAi: activeAi, activeSegs: activeSegs, activeQuads: activeQuads, stageMp: stageMp };
     }
-    meta.members.forEach(function (sg) {
-      L.push("    out['beams'][" + sg.eleTag + "] = [float(v) for v in model.eleResponse(" + sg.eleTag + ", 'localForces')]");
-    });
-    meta.quads.forEach(function (qc) {
-      L.push("    out['conts'][" + qc.eleTag + "] = [float(v) for v in model.eleResponse(" + qc.eleTag + ", 'stresses')]");
-    });
-    L.push("    out['ok'] = (out['analyze'] == 0)");
-    L.push("    if out['analyze'] != 0:");
-    L.push("        out['error'] = 'analyze returned ' + str(out['analyze'])");
-    L.push("except Exception as _ex:");
-    L.push("    out['ok'] = False");
-    L.push("    out['error'] = str(_ex)");
+
+    if (!useStaged) {
+      var stInfo = emitModelLines(L, "", null);
+      L.push("model.pattern('Plain', 1, 'Linear')");
+      Object.keys(meta.nodal).forEach(function (xtStr) {
+        var e = meta.nodal[xtStr], xt = +xtStr;
+        if (!e.fx && !e.fy && !e.fz && !e.mx && !e.my && !e.mz) { return; }
+        L.push("model.load(" + xt + ", " + num(e.fx) + ", " + num(e.fy) + ", " + num(e.fz) + ", " + num(e.mx) + ", " + num(e.my) + ", " + num(e.mz) + ", pattern=1)");
+      });
+      var useGen = stInfo.stageMp || eng3.pDelta || sp3.entries.length > 0;
+      L.push("model.system(" + (useGen ? "'BandGeneral'" : "'BandSPD'") + ")");
+      L.push("model.numberer('RCM')");
+      L.push("model.constraints(" + (stInfo.stageMp ? "'Transformation'" : "'Plain'") + ")");
+      if (eng3.pDelta) {
+        L.push("model.test('NormDispIncr', 1e-8, 12)");
+        L.push("model.integrator('LoadControl', 0.5)");
+        L.push("model.algorithm('Newton')");
+      } else {
+        L.push("model.integrator('LoadControl', 1.0)");
+        L.push("model.algorithm('Linear')");
+      }
+      L.push("model.analysis('Static')");
+      L.push("out = {'analyze': None, 'ok': False, 'error': None, 'pDelta': {'enabled': " + (eng3.pDelta ? "True" : "False") + "}, 'soilSpringsApplied': " + sp3.soilSpringsApplied + ", 'activeDiaphragms': " + diaphragms3.length + ", 'disps': {}, 'reactions': {}, 'beams': {}, 'conts': {}}");
+      L.push("try:");
+      L.push("    out['analyze'] = int(model.analyze(" + (eng3.pDelta ? 2 : 1) + "))");
+      L.push("    model.reactions()");
+      for (var qi = 0; qi < meta.all.length; qi++) {
+        var xt2 = qi + 1;
+        L.push("    out['disps'][" + xt2 + "] = [float(v) for v in model.nodeDisp(" + xt2 + ")]");
+        L.push("    out['reactions'][" + xt2 + "] = [float(v) for v in model.nodeReaction(" + xt2 + ")]");
+      }
+      meta.members.forEach(function (sg) {
+        L.push("    out['beams'][" + sg.eleTag + "] = [float(v) for v in model.eleResponse(" + sg.eleTag + ", 'localForces')]");
+      });
+      meta.quads.forEach(function (qc) {
+        L.push("    out['conts'][" + qc.eleTag + "] = [float(v) for v in model.eleResponse(" + qc.eleTag + ", 'stresses')]");
+      });
+      L.push("    out['ok'] = (out['analyze'] == 0)");
+      L.push("    if out['analyze'] != 0:");
+      L.push("        out['error'] = 'analyze returned ' + str(out['analyze'])");
+      L.push("except Exception as _ex:");
+      L.push("    out['ok'] = False");
+      L.push("    out['error'] = str(_ex)");
+    } else {
+      // 模拟施工加载 3：逐层建模型、逐层施加工况荷载、增量叠加位移/内力/应力/反力（高层每层施工自动找平）
+      L.push("out = {'analyze': 0, 'ok': False, 'error': None, 'pDelta': {'enabled': " + (eng3.pDelta ? "True" : "False") + "}, 'soilSpringsApplied': " + sp3.soilSpringsApplied + ", 'activeDiaphragms': " + diaphragms3.length + ", 'constructionSim': {'enabled': True, 'stages': " + stageZs.length + "}, 'disps': {}, 'reactions': {}, 'beams': {}, 'conts': {}}");
+      L.push("def _acc_vec(dst, key, vals):");
+      L.push("    if key not in dst:");
+      L.push("        dst[key] = [float(v) for v in vals]");
+      L.push("    else:");
+      L.push("        cur = dst[key]");
+      L.push("        for i in range(min(len(cur), len(vals))): cur[i] += float(vals[i])");
+      L.push("try:");
+      L.push("    stages_ok = 0");
+      for (var si = 0; si < stageZs.length; si++) {
+        var zCap = stageZs[si];
+        var zPrev = si === 0 ? -1e9 : stageZs[si - 1];
+        L.push("    # ---- 施工阶段 " + (si + 1) + " / " + stageZs.length + " (z <= " + zCap.toFixed(3) + " m) ----");
+        var stS = emitModelLines(L, "    ", zCap);
+        // 汇总本阶段新增荷载
+        var stageNodal = {};
+        (meta.stagedLoads || []).forEach(function (ld) {
+          var inStage = (si === 0) ? (ld.stageZ <= zCap + 0.05) : (ld.stageZ > zPrev + 0.05 && ld.stageZ <= zCap + 0.05);
+          if (!inStage) { return; }
+          var e = stageNodal[ld.xt] || (stageNodal[ld.xt] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+          e.fx += ld.fx; e.fy += ld.fy; e.fz += ld.fz; e.mx += ld.mx; e.my += ld.my; e.mz += ld.mz;
+        });
+        L.push("    model.pattern('Plain', 1, 'Linear')");
+        var hasStgLoad = false;
+        Object.keys(stageNodal).forEach(function (xtStr) {
+          var e = stageNodal[xtStr], xt = +xtStr;
+          if (!e.fx && !e.fy && !e.fz && !e.mx && !e.my && !e.mz) { return; }
+          hasStgLoad = true;
+          L.push("    model.load(" + xt + ", " + num(e.fx) + ", " + num(e.fy) + ", " + num(e.fz) + ", " + num(e.mx) + ", " + num(e.my) + ", " + num(e.mz) + ", pattern=1)");
+        });
+        if (!hasStgLoad) {
+          L.push("    stages_ok += 1");
+          continue;
+        }
+        var useGenS = stS.stageMp || eng3.pDelta || sp3.entries.length > 0;
+        L.push("    model.system(" + (useGenS ? "'BandGeneral'" : "'BandSPD'") + ")");
+        L.push("    model.numberer('RCM')");
+        L.push("    model.constraints(" + (stS.stageMp ? "'Transformation'" : "'Plain'") + ")");
+        if (eng3.pDelta) {
+          L.push("    model.test('NormDispIncr', 1e-8, 12)");
+          L.push("    model.integrator('LoadControl', 0.5)");
+          L.push("    model.algorithm('Newton')");
+        } else {
+          L.push("    model.integrator('LoadControl', 1.0)");
+          L.push("    model.algorithm('Linear')");
+        }
+        L.push("    model.analysis('Static')");
+        L.push("    _rc = int(model.analyze(" + (eng3.pDelta ? 2 : 1) + "))");
+        L.push("    if _rc != 0: raise RuntimeError('stage " + (si + 1) + " analyze=' + str(_rc))");
+        L.push("    model.reactions()");
+        L.push("    stages_ok += 1");
+        Object.keys(stS.activeAi).forEach(function (aiStr) {
+          var xtS = (+aiStr) + 1;
+          L.push("    _acc_vec(out['disps'], " + xtS + ", model.nodeDisp(" + xtS + "))");
+          L.push("    _acc_vec(out['reactions'], " + xtS + ", model.nodeReaction(" + xtS + "))");
+        });
+        stS.activeSegs.forEach(function (sg) {
+          L.push("    _acc_vec(out['beams'], " + sg.eleTag + ", model.eleResponse(" + sg.eleTag + ", 'localForces'))");
+        });
+        stS.activeQuads.forEach(function (qc) {
+          L.push("    _acc_vec(out['conts'], " + qc.eleTag + ", model.eleResponse(" + qc.eleTag + ", 'stresses'))");
+        });
+      }
+      L.push("    out['ok'] = (stages_ok == " + stageZs.length + ")");
+      L.push("except Exception as _ex:");
+      L.push("    out['ok'] = False");
+      L.push("    out['error'] = str(_ex)");
+    }
+
     L.push("print('FRAMELAB_JSON_BEGIN')");
     L.push("print(json.dumps(out))");
     L.push("print('FRAMELAB_JSON_END')");
@@ -1097,15 +1621,24 @@
     (meta.quads || []).forEach(function (qc) {
       var s = (res.conts || {})[qc.eleTag];
       if (!s || s.length < 8) { return; }
-      var nGP = Math.floor(s.length / 8), k, Nxx = 0, Nyy = 0, Nxy = 0;
-      for (k = 0; k < nGP; k++) { Nyy += s[8 * k] || 0; Nxx += s[8 * k + 1] || 0; Nxy += s[8 * k + 2] || 0; }
+      var nGP = Math.floor(s.length / 8), k, Nxx = 0, Nyy = 0, Nxy = 0, Mxx = 0, Myy = 0, Mxy = 0, Vx = 0, Vy = 0;
+      for (k = 0; k < nGP; k++) {
+        Nyy += s[8 * k] || 0; Nxx += s[8 * k + 1] || 0; Nxy += s[8 * k + 2] || 0;
+        Myy += -(s[8 * k + 3] || 0); Mxx += -(s[8 * k + 4] || 0); Mxy += s[8 * k + 5] || 0;
+        Vy += s[8 * k + 6] || 0; Vx += -(s[8 * k + 7] || 0);
+      }
       var sx = Nxx / nGP / qc.t, sy = Nyy / nGP / qc.t, txy = -Nxy / nGP / qc.t;
+      var mx = Mxx / nGP, my = Myy / nGP, mxy = Mxy / nGP, vx = Vx / nGP, vy = Vy / nGP;
       var avg = (sx + sy) / 2, R = Math.hypot((sx - sy) / 2, txy);
       var s1 = avg + R, s2 = avg - R;
       var vm = Math.sqrt(sx * sx - sx * sy + sy * sy + 3 * txy * txy);
       var ae = {
         aid: qc.aid, etype: qc.etype, kind: qc.kind, g: qc.g.slice(), B: null, Dmat: null, t: qc.t,
-        s: { sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm, nx: sx * qc.t, ny: sy * qc.t, nz: sy * qc.t, nxy: txy * qc.t, nxz: txy * qc.t },
+        s: {
+          sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm,
+          nx: sx * qc.t, ny: sy * qc.t, nz: sy * qc.t, nxy: txy * qc.t, nxz: txy * qc.t,
+          mx: mx, my: my, mxy: mxy, vx: vx, vy: vy
+        },
         cx: 0, cy: 0, fromXara: true
       };
       qc.g.forEach(function (gi) { ae.cx += all[gi][0]; ae.cy += all[gi][1]; });
@@ -1119,9 +1652,22 @@
       });
       areaElems.push(ae);
     });
+    // 汇总支座反力（与 solver.js ana.reactions 结构一致）
+    var rxSum = 0, rySum = 0, rzSum = 0, reactByNode = {};
+    var nodes = model.nodes || [];
+    nodes.forEach(function (n) {
+      var ai = idx[n.id], bc = n.bc || {};
+      if (ai === undefined) { return; }
+      var rv = (res.reactions || {})[ai + 1] || [];
+      var rvx = bc.ux ? (rv[0] || 0) : 0, rvy = bc.uy ? (rv[1] || 0) : 0, rvz = bc.uz ? (rv[2] || 0) : 0;
+      var rmx = bc.rx ? (rv[3] || 0) : 0, rmy = bc.ry ? (rv[4] || 0) : 0, rmz = bc.rz ? (rv[5] || 0) : 0;
+      if (bc.ux || bc.uy || bc.uz || bc.rx || bc.ry || bc.rz) {
+        rxSum += rvx; rySum += rvy; rzSum += rvz;
+        reactByNode[n.id] = { rx: rvx, ry: rvy, rz: rvz, mx: rmx, my: rmy, mz: rmz };
+      }
+    });
     var maxDisp = 0;
     for (var i2 = 0; i2 < all.length; i2++) { maxDisp = Math.max(maxDisp, Math.hypot(u[6 * i2], u[6 * i2 + 1], u[6 * i2 + 2])); }
-    var nodes = model.nodes || [];
     var hasZ = nodes.some(function (n) { return Math.abs(nzX(n)) > 1e-9; });
     var hl = nodes.map(function (n) { return hasZ ? nzX(n) : nyX(n); });
     var hmax = hl.length ? Math.max.apply(null, hl) : 0;
@@ -1135,6 +1681,11 @@
       nodes: nodes, all: all, all3: all3, elems: elems, u: u, ok: true, idx: idx, byMember: byMember,
       areaElems: areaElems, areaNodal: areaNodal, areaGrid: meta.areaGrid || {},
       shellCuts: [], cutResults: {}, dof: 6, is3D: true,
+      pDelta: res.pDelta || { enabled: !!meta.pDeltaEnabled },
+      soilSpringsApplied: res.soilSpringsApplied != null ? res.soilSpringsApplied : (meta.soilSpringsApplied || 0),
+      activeDiaphragms: res.activeDiaphragms != null ? res.activeDiaphragms : (meta.activeDiaphragms || 0),
+      constructionSim: res.constructionSim || (meta.constructionStages ? { enabled: true, stages: meta.constructionStages } : null),
+      reactions: { rx: rxSum, ry: rySum, rz: rzSum, byNode: reactByNode },
       fromXara: true, xaraLog: res,
       res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxT: maxT, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
     };
@@ -2087,17 +2638,47 @@
       massEntries.push([xt, mi, p3[0], p3[1], p3[2]]);
     }
 
-    // 单元装配（完全复用静态路径几何变换与截面刚度）
+    // 单元装配（完全复用静态路径几何变换、截面刚度修正、杆端释放/偏心、土弹簧与刚性楼板隔板）
+    var engRs = resolveEngOptsX(state, opts);
     var eleTag = 0;
     var beamTags = [];
+    var hasMpRs = false;
+    var nextAuxTagRs = (meta.nextAuxTag || (meta.all.length + 1));
+    var nextAuxMatRs = 90001;
+    var nextAuxEleRs = 50000;
     if (use3D) {
+      var relDupsRs = meta.releaseDups || [];
+      if (relDupsRs.length) {
+        var kRigRs = nextAuxMatRs++;
+        L.push("model.uniaxialMaterial('Elastic', " + kRigRs + ", 1.0e10)");
+        relDupsRs.forEach(function (rd) {
+          L.push("model.node(" + rd.dupTag + ", " + num(rd.p[0]) + ", " + num(rd.p[1]) + ", " + num(rd.p[2]) + ")");
+          L.push("model.equalDOF(" + (rd.origAi + 1) + ", " + rd.dupTag + ", 1, 2, 3)");
+          var rotDirs = [4];
+          if (!rd.relMy) { rotDirs.push(5); }
+          if (!rd.relMz) { rotDirs.push(6); }
+          var mats = rotDirs.map(function () { return kRigRs; });
+          var ax = rd.axes;
+          L.push("model.element('zeroLength', " + (nextAuxEleRs++) + ", " + (rd.origAi + 1) + ", " + rd.dupTag +
+            ", '-mat', " + mats.join(", ") + ", '-dir', " + rotDirs.join(", ") +
+            ", '-orient', " + num(ax.x[0]) + ", " + num(ax.x[1]) + ", " + num(ax.x[2]) + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + ")");
+          hasMpRs = true;
+        });
+      }
       meta.members.forEach(function (sg) {
         eleTag += 1; sg.eleTag = eleTag; sg.trTag = 1000 + eleTag;
         var ax = sg.axes;
-        L.push("model.geomTransf('Linear', " + sg.trTag + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + ")");
+        var extraOff = "";
+        if (sg.eccA || sg.eccB) {
+          var ea = sg.eccA || [0, 0, 0], eb = sg.eccB || [0, 0, 0];
+          extraOff = ", '-jntOffset', " + num(ea[0]) + ", " + num(ea[1]) + ", " + num(ea[2]) + ", " + num(eb[0]) + ", " + num(eb[1]) + ", " + num(eb[2]);
+        }
+        L.push("model.geomTransf('Linear', " + sg.trTag + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + extraOff + ")");
       });
       meta.members.forEach(function (sg) {
-        L.push("model.element('elasticBeamColumn', " + sg.eleTag + ", [" + (sg.i + 1) + ", " + (sg.j + 1) + "], " +
+        var niTag = sg.nodeI != null ? sg.nodeI : (sg.i + 1);
+        var njTag = sg.nodeJ != null ? sg.nodeJ : (sg.j + 1);
+        L.push("model.element('elasticBeamColumn', " + sg.eleTag + ", [" + niTag + ", " + njTag + "], " +
           num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + sg.trTag + ")");
         beamTags.push(sg.eleTag);
       });
@@ -2107,11 +2688,55 @@
         if (qc.kind === "q4") { L.push("model.element('ASDShellQ4', " + eleTag + ", [" + tags.join(", ") + "], " + qc.stag + ")"); }
         else { L.push("model.element('ASDShellT3', " + eleTag + ", " + tags.join(", ") + ", " + qc.stag + ")"); }
       });
+      // 3D 节点弹簧与地下室 m 法侧向土弹簧
+      var spRs3 = collectSpringsX(model, meta.idx, engRs.soilM, true);
+      spRs3.entries.forEach(function (ent) {
+        var pS = meta.all[ent.ai], gTag = nextAuxTagRs++;
+        L.push("model.node(" + gTag + ", " + num(pS[0]) + ", " + num(pS[1]) + ", " + num(pS[2]) + ")");
+        L.push("model.fix(" + gTag + ", 1, 1, 1, 1, 1, 1)");
+        var mTags = [], dTags = [];
+        ent.dofs.forEach(function (dk) {
+          var mt = nextAuxMatRs++;
+          L.push("model.uniaxialMaterial('Elastic', " + mt + ", " + num(dk[1]) + ")");
+          mTags.push(mt); dTags.push(dk[0]);
+        });
+        if (mTags.length) {
+          L.push("model.element('zeroLength', " + (nextAuxEleRs++) + ", " + gTag + ", " + (ent.ai + 1) +
+            ", '-mat', " + mTags.join(", ") + ", '-dir', " + dTags.join(", ") + ")");
+        }
+      });
+      // 3D 刚性楼板隔板（fixFlags -> fixMerge 对象格式）
+      var fixObjRs = {};
+      Object.keys(fixFlags).forEach(function (ai) {
+        var fl = fixFlags[ai];
+        fixObjRs[ai] = { ux: fl[0], uy: fl[1], uz: fl[2], rx: fl[3], ry: fl[4], rz: fl[5] };
+      });
+      var diaphsRs = collectRigidDiaphragmsX(model, meta.all, meta.idx, meta.members, fixObjRs);
+      diaphsRs.forEach(function (dp) {
+        var mTag = nextAuxTagRs++;
+        L.push("model.node(" + mTag + ", " + num(dp.cx) + ", " + num(dp.cy) + ", " + num(dp.cz) + ")");
+        L.push("model.fix(" + mTag + ", 0, 0, 1, 1, 1, 0)");
+        L.push("model.rigidDiaphragm(3, " + mTag + ", " + dp.slaves.map(function (gi) { return gi + 1; }).join(", ") + ")");
+        hasMpRs = true;
+      });
     } else {
       if (meta.kind === "frame") { L.push("model.geomTransf('Linear', 1)"); }
       meta.members.forEach(function (mb) {
         eleTag += 1; mb.eleTag = eleTag;
-        L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + (mb.i + 1) + ", " + (mb.j + 1) + "], " +
+        var niTag = mb.i + 1, njTag = mb.j + 1;
+        if (ndf === 3 && mb.releaseA) {
+          var dupA = nextAuxTagRs++, pA = meta.all[mb.i];
+          L.push("model.node(" + dupA + ", " + num(pA[0]) + ", " + num(pA[1]) + ")");
+          L.push("model.equalDOF(" + niTag + ", " + dupA + ", 1, 2)");
+          niTag = dupA; hasMpRs = true;
+        }
+        if (ndf === 3 && mb.releaseB) {
+          var dupB = nextAuxTagRs++, pB = meta.all[mb.j];
+          L.push("model.node(" + dupB + ", " + num(pB[0]) + ", " + num(pB[1]) + ")");
+          L.push("model.equalDOF(" + njTag + ", " + dupB + ", 1, 2)");
+          njTag = dupB; hasMpRs = true;
+        }
+        L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + niTag + ", " + njTag + "], " +
           num(mb.A) + ", " + num(mb.E) + ", " + num(mb.I) + ", 1)");
         beamTags.push(mb.eleTag);
       });
@@ -2124,6 +2749,26 @@
           L.push("model.element('Tri31', " + eleTag + ", [" + tags.join(", ") + "], " + num(qc.t) + ", " + pyStr(qc.ptype) + ", " + qc.mtag + ")");
         }
       });
+      var spRs2 = collectSpringsX(model, meta.idx, 0, false);
+      spRs2.entries.forEach(function (ent) {
+        var pS = meta.all[ent.ai], gTag = nextAuxTagRs++;
+        L.push("model.node(" + gTag + ", " + num(pS[0]) + ", " + num(pS[1]) + ")");
+        L.push(ndf === 3 ? ("model.fix(" + gTag + ", 1, 1, 1)") : ("model.fix(" + gTag + ", 1, 1)"));
+        var mTags = [], dTags = [];
+        ent.dofs.forEach(function (dk) {
+          if (dk[0] > ndf) { return; }
+          var mt = nextAuxMatRs++;
+          L.push("model.uniaxialMaterial('Elastic', " + mt + ", " + num(dk[1]) + ")");
+          mTags.push(mt); dTags.push(dk[0]);
+        });
+        if (mTags.length) {
+          L.push("model.element('zeroLength', " + (nextAuxEleRs++) + ", " + gTag + ", " + (ent.ai + 1) +
+            ", '-mat', " + mTags.join(", ") + ", '-dir', " + dTags.join(", ") + ")");
+        }
+      });
+    }
+    if (hasMpRs) {
+      L.push("model.constraints('Transformation')");
     }
 
     var supTags = Object.keys(fixFlags).filter(function (ai) { return fixFlags[ai].some(function (v) { return v; }); }).map(function (ai) { return (+ai) + 1; });
@@ -2141,6 +2786,7 @@
     L.push("ZETA = " + num(zeta));
     L.push("PSI_T = " + num(psiT));
     L.push("VERT_SEISMIC = " + ((cfg.vertSeismic || opts.includeVertical) ? "True" : "False"));
+    L.push("ECC_ENABLED = " + ((use3D && cfg.eccentricity !== false) ? "True" : "False"));
     L.push("N_EIG = " + nEigReq);
     L.push("MASS_LIST = " + JSON.stringify(massEntries));
     L.push("ALL_TAGS = " + JSON.stringify(allTags));
@@ -2317,6 +2963,65 @@
     L.push("            'maxV_CQC': maxV_cqc, 'maxV_SRSS': maxV_srss, 'maxV': maxV_cqc if use_cqc else maxV_srss,");
     L.push("            'maxN_CQC': maxN_cqc, 'maxN_SRSS': maxN_srss, 'maxN': maxN_cqc if use_cqc else maxN_srss");
     L.push("        }");
+    L.push("    if IS_3D and ECC_ENABLED and len(modes) > 0:");
+    L.push("        xs_a = [c[0] for c in ALL_COORDS]; ys_a = [c[1] for c in ALL_COORDS]");
+    L.push("        Bx_a = (max(xs_a) - min(xs_a)) if xs_a else 0.0; By_a = (max(ys_a) - min(ys_a)) if ys_a else 0.0");
+    L.push("        cm_by_z = {}");
+    L.push("        for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("            zk = round(z, 2); b = cm_by_z.setdefault(zk, [0.0, 0.0, 0.0])");
+    L.push("            b[0] += m; b[1] += m * x; b[2] += m * y");
+    L.push("        I_r = 0.0; M_tot_e = max(1e-9, 0.5 * (tot_mx + tot_my))");
+    L.push("        for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("            b = cm_by_z[round(z, 2)]; xm = b[1]/b[0] if b[0] > 1e-12 else 0.0; ym = b[2]/b[0] if b[0] > 1e-12 else 0.0");
+    L.push("            I_r += m * ((x - xm)**2 + (y - ym)**2)");
+    L.push("        mode_eig_info = []");
+    L.push("        for mi_e, md_e in enumerate(modes):");
+    L.push("            os_m = md_e['osMode']; om_r = 2.0 * math.pi / max(1e-9, md_e['Traw'])");
+    L.push("            gm_e = 0.0; Lx_e = 0.0; Ly_e = 0.0; Lth_e = 0.0; ev_all = {}");
+    L.push("            for xt in ALL_TAGS:");
+    L.push("                ev_all[xt] = [float(v) for v in model.nodeEigenvector(xt, os_m)]");
+    L.push("            for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("                ev = ev_all[xt]; b = cm_by_z[round(z, 2)]");
+    L.push("                xm = b[1]/b[0] if b[0] > 1e-12 else 0.0; ym = b[2]/b[0] if b[0] > 1e-12 else 0.0");
+    L.push("                gm_e += m * (ev[0]*ev[0] + ev[1]*ev[1] + ev[2]*ev[2])");
+    L.push("                Lx_e += m * ev[0]; Ly_e += m * ev[1]; Lth_e += m * (-(y - ym) * ev[0] + (x - xm) * ev[1])");
+    L.push("            gm_e = max(1e-18, gm_e)");
+    L.push("            mode_eig_info.append((om_r, md_e['alpha'], Lx_e / gm_e, Ly_e / gm_e, Lth_e / gm_e, ev_all))");
+    L.push("        ecc_specs = [('Ex+', 1, +1, By_a), ('Ex-', 1, -1, By_a), ('Ey+', 2, +1, Bx_a), ('Ey-', 2, -1, Bx_a)]");
+    L.push("        use_cqc = (METHOD == 'CQC')");
+    L.push("        for (ekey, edid, esgn, lperp) in ecc_specs:");
+    L.push("            if lperp <= 1e-6: continue");
+    L.push("            ea = esgn * 0.05 * lperp");
+    L.push("            rGy2 = (I_r / M_tot_e) if I_r > 1e-9 else max(1.0, lperp * lperp / 12.0)");
+    L.push("            m_base_e = []; m_disp_e = {xt: [[] for _ in range(3)] for xt in ALL_TAGS}");
+    L.push("            for (om_r, alp_e, gx_e, gy_e, gth_e, ev_all) in mode_eig_info:");
+    L.push("                g_dir = gx_e if edid == 1 else gy_e");
+    L.push("                g_ecc = g_dir + (ea / max(1e-6, rGy2)) * gth_e");
+    L.push("                sc = g_ecc * alp_e * G_ACC / max(1e-12, om_r * om_r)");
+    L.push("                vb_m = 0.0");
+    L.push("                for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("                    vb_m += alp_e * G_ACC * g_ecc * ev_all[xt][edid - 1] * m");
+    L.push("                m_base_e.append(vb_m)");
+    L.push("                for xt in ALL_TAGS:");
+    L.push("                    ev = ev_all[xt]");
+    L.push("                    for c in range(3): m_disp_e[xt][c].append(sc * ev[c])");
+    L.push("            vb_c = combine_vals(m_base_e, True, rho_mat); vb_s = combine_vals(m_base_e, False, rho_mat)");
+    L.push("            rc_e = 0.0; rs_e = 0.0; md_c = 0.0; md_s = 0.0");
+    L.push("            for xt in ALL_TAGS:");
+    L.push("                dc = [combine_vals(m_disp_e[xt][c], True, rho_mat) for c in range(3)]");
+    L.push("                ds = [combine_vals(m_disp_e[xt][c], False, rho_mat) for c in range(3)]");
+    L.push("                mc = math.sqrt(dc[0]*dc[0] + dc[1]*dc[1] + dc[2]*dc[2]) * 1000.0");
+    L.push("                ms = math.sqrt(ds[0]*ds[0] + ds[1]*ds[1] + ds[2]*ds[2]) * 1000.0");
+    L.push("                if mc > md_c: md_c = mc");
+    L.push("                if ms > md_s: md_s = ms");
+    L.push("                if xt in top_tags:");
+    L.push("                    if dc[edid - 1] * 1000.0 > rc_e: rc_e = dc[edid - 1] * 1000.0");
+    L.push("                    if ds[edid - 1] * 1000.0 > rs_e: rs_e = ds[edid - 1] * 1000.0");
+    L.push("            directions[ekey] = {");
+    L.push("                'eccSign': esgn, 'baseShearCQC': vb_c, 'baseShearSRSS': vb_s, 'baseShear': vb_c if use_cqc else vb_s,");
+    L.push("                'roofDispMmCQC': rc_e, 'roofDispMmSRSS': rs_e, 'roofDispMm': rc_e if use_cqc else rs_e,");
+    L.push("                'maxDispMmCQC': md_c, 'maxDispMmSRSS': md_s, 'maxDispMm': md_c if use_cqc else md_s");
+    L.push("            }");
     L.push("    T1 = 0.0; T1m = 0; Tt = 0.0; Ttm = 0");
     L.push("    for md in modes:");
     L.push("        if not T1 and not md['isTorsion'] and not md['isVertOnly']: T1 = md['T']; T1m = md['mode']");

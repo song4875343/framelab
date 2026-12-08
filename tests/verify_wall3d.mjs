@@ -53,8 +53,8 @@ const withWall = FrameSolver.solve(baseState(true));
 check("无墙 ok", noWall.ok === true);
 check("有墙 ok", withWall.ok === true);
 check("有墙走 3D", withWall.is3D === true);
-check("仅真斜面被跳过", withWall.skippedArea3D === 1, "skipped=" + withWall.skippedArea3D);
-check("无墙时顶板参与、仅斜面跳过", noWall.skippedArea3D === 1, "skipped=" + noWall.skippedArea3D);
+check("真 3D 6DOF 壳原生求解（含斜面，无跳过）", withWall.skippedArea3D === 0, "skipped=" + withWall.skippedArea3D);
+check("无墙时顶板与斜面壳均参与（无跳过）", noWall.skippedArea3D === 0, "skipped=" + noWall.skippedArea3D);
 // 参与单元的平面标记
 const planes = {};
 withWall.areaElems.forEach((ae) => { planes[ae.aid] = planes[ae.aid] || new Set(); planes[ae.aid].add(ae.plane + ":" + (ae.dofs || []).join(",")); });
@@ -62,7 +62,7 @@ console.log("  planes:", JSON.stringify(Object.fromEntries(Object.entries(planes
 check("顶板 plane=xy", [...(planes[21] || [])].some((s) => s.startsWith("xy:")));
 check("XZ 墙 plane=xz/dofs 0,2", [...(planes[22] || [])].some((s) => s === "xz:0,2"));
 check("YZ 墙 plane=yz/dofs 1,2", [...(planes[24] || [])].some((s) => s === "yz:1,2"));
-check("斜面无单元", !planes[23]);
+check("斜面壳 plane=3d 且具备 6DOF 弯曲刚度", [...(planes[23] || [])].some((s) => s.startsWith("3d:")));
 // 墙体提供刚度：有墙与无墙位移应不同（墙约束侧移）
 const d0 = Math.abs(noWall.res.maxDisp), d1 = Math.abs(withWall.res.maxDisp);
 check("竖向墙提供侧向刚度", d1 < d0, "noWall=" + d0.toFixed(3) + " withWall=" + d1.toFixed(3));

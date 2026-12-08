@@ -1151,13 +1151,16 @@
     var out = {};
     if (!ana || !ana.byMember) { return out; }
     Object.keys(ana.byMember).forEach(function (key) {
-      var els = ana.byMember[key], best = { N: 0, V: 0, M: 0 }, bm = -1;
+      var els = ana.byMember[key], best = { N: 0, V: 0, M: 0, T: 0 }, bm = -1, maxT = 0;
       els.forEach(function (el) {
+        if (Math.abs(el.torsion || 0) > maxT) { maxT = Math.abs(el.torsion || 0); }
         (el.forces || []).forEach(function (p) {
+          if (Math.abs(p.T || 0) > maxT) { maxT = Math.abs(p.T || 0); }
           var mAbs = Math.max(Math.abs(p.M || 0), Math.abs(p.My || 0), Math.abs(p.Mz || 0));
-          if (mAbs > bm) { bm = mAbs; best = { N: el.axial || 0, V: p.S != null ? p.S : (p.Vy || 0), M: (p.Mz != null ? p.Mz : p.M) || 0 }; }
+          if (mAbs > bm) { bm = mAbs; best = { N: el.axial || 0, V: p.S != null ? p.S : (p.Vy || 0), M: (p.Mz != null ? p.Mz : p.M) || 0, T: maxT }; }
         });
       });
+      best.T = maxT;
       out[key] = best;
     });
     return out;
@@ -1167,6 +1170,34 @@
     if (!ana || !model) { return { stories: [], maxRatio: 0 }; }
     var st = (ana.all && ana.all.length && ana.u && ana.u.length >= ana.all.length * 6 - 1e-9) ? 6 : 3;
     var hasZ = (model.nodes || []).some(function (n) { return Math.abs(n.z || 0) > 1e-9; });
+    function avgComp(ids, comp) {
+      var s = 0, n = 0;
+      ids.forEach(function (id) {
+        var gi = ana.idx[id];
+        if (gi !== undefined) { s += ana.u[st * gi + comp] || 0; n++; }
+      });
+      return n ? s / n : 0;
+    }
+    var sm = model.storyMeta && Array.isArray(model.storyMeta.stories) && model.storyMeta.stories.length ? model.storyMeta : null;
+    if (sm) {
+      var storiesM = [], maxRM = 0;
+      var baseIds = (model.nodes || []).filter(function (n) {
+        return Math.abs((hasZ ? (n.z || 0) : n.y) - sm.stories[0].baseElev) <= 0.05;
+      }).map(function (n) { return n.id; });
+      for (var si = 0; si < sm.stories.length; si++) {
+        var cur = sm.stories[si];
+        var loIds = si === 0 ? baseIds : sm.stories[si - 1].nodeIds;
+        var upIds = cur.nodeIds || [];
+        var dhM = cur.h || (cur.topElev - cur.baseElev) || H || 4;
+        var dx = Math.abs(avgComp(upIds, 0) - avgComp(loIds, 0));
+        var dy = st === 6 ? Math.abs(avgComp(upIds, 1) - avgComp(loIds, 1)) : 0;
+        var driftM = Math.max(dx, dy);
+        var ratioM = driftM / dhM;
+        if (ratioM > maxRM) { maxRM = ratioM; }
+        storiesM.push({ storyNo: cur.storyNo, name: cur.name, y0: cur.baseElev, y1: cur.topElev, h: dhM, drift: driftM * 1000, driftX: dx * 1000, driftY: dy * 1000, ratio: ratioM });
+      }
+      return { stories: storiesM, maxRatio: maxRM, source: "yjk" };
+    }
     var ys = {};
     model.nodes.forEach(function (n) {
       var lvl = hasZ ? (n.z || 0) : n.y;
@@ -1176,22 +1207,512 @@
     var levels = Object.keys(ys).map(Number).sort(function (a, b) { return a - b; });
     var stories = [], maxR = 0;
     for (var i = 1; i < levels.length; i++) {
-      var up = avgUx(ys[levels[i]]), lo = avgUx(ys[levels[i - 1]]);
+      var up = avgComp(ys[levels[i]], 0), lo = avgComp(ys[levels[i - 1]], 0);
       var dh = levels[i] - levels[i - 1] || H || 4;
       var drift = Math.abs(up - lo);
       var ratio = drift / dh;
       if (ratio > maxR) { maxR = ratio; }
       stories.push({ y0: levels[i - 1], y1: levels[i], h: dh, drift: drift * 1000, ratio: ratio });
     }
-    function avgUx(ids) {
-      var s = 0, n = 0;
-      ids.forEach(function (id) {
-        var gi = ana.idx[id];
-        if (gi !== undefined) { s += ana.u[st * gi] || 0; n++; }
-      });
-      return n ? s / n : 0;
-    }
     return { stories: stories, maxRatio: maxR };
+  }
+
+  /* ---------------- 8A. GB 50011 规范抗震内力调整全链条 ---------------- */
+  var SEISMIC_AMP_TBL = {
+    "1":    { etaC: 1.7, etaC0: 1.7,  etaVb: 1.3, etaVc: 1.5, weakAmp: 1.25, wallMuLim: 0.40, wallYbzLim: 0.10 },
+    "2":    { etaC: 1.5, etaC0: 1.5,  etaVb: 1.2, etaVc: 1.3, weakAmp: 1.15, wallMuLim: 0.50, wallYbzLim: 0.20 },
+    "3":    { etaC: 1.3, etaC0: 1.3,  etaVb: 1.1, etaVc: 1.2, weakAmp: 1.15, wallMuLim: 0.60, wallYbzLim: 0.30 },
+    "4":    { etaC: 1.2, etaC0: 1.15, etaVb: 1.0, etaVc: 1.1, weakAmp: 1.15, wallMuLim: 0.60, wallYbzLim: 0.30 },
+    "none": { etaC: 1.0, etaC0: 1.0,  etaVb: 1.0, etaVc: 1.0, weakAmp: 1.00, wallMuLim: 0.60, wallYbzLim: 0.30 }
+  };
+
+  function buildSeismicContext(model, nodesMap, args) {
+    var nodes = (model && model.nodes) || [];
+    var hasZ = nodes.some(function (n) { return Math.abs(n.z || 0) > 1e-9; });
+    function nZ(n) { return hasZ ? (n.z || 0) : (n.y || 0); }
+    function nY(n) { return hasZ ? (n.y || 0) : 0; }
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
+    nodes.forEach(function (n) {
+      if (n.x < minX) { minX = n.x; } if (n.x > maxX) { maxX = n.x; }
+      var y = nY(n), z = nZ(n);
+      if (y < minY) { minY = y; } if (y > maxY) { maxY = y; }
+      if (z < minZ) { minZ = z; }
+    });
+    var is3D = (maxY - minY) > 1e-6;
+    var weakSet = {};
+    (args.weakStories || []).forEach(function (s) { weakSet[s] = true; });
+    return {
+      hasZ: hasZ, is3D: is3D, minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ,
+      weakSet: weakSet,
+      v02AmpByStory: args.v02AmpByStory || {},
+      beamNegFactor: (args.beamNegFactor != null && isFinite(args.beamNegFactor)) ? Math.max(0.75, Math.min(1.0, Number(args.beamNegFactor))) : 0.85,
+      enableSeismicAdj: args.enableSeismicAdj !== false
+    };
+  }
+
+  function memberStoryNoOf(model, m, nodesMap, hasZ) {
+    if (model && model.storyMeta && model.storyMeta.memberStoryMap && model.storyMeta.memberStoryMap[m.id]) {
+      return model.storyMeta.memberStoryMap[m.id].storyNo || 0;
+    }
+    var A = nodesMap[m.a], B = nodesMap[m.b];
+    if (!A || !B) { return 1; }
+    var zHi = Math.max(hasZ ? (A.z || 0) : (A.y || 0), hasZ ? (B.z || 0) : (B.y || 0));
+    return Math.max(1, Math.round(zHi / 3.6));
+  }
+
+  function applySeismicAdjustmentsToProfile(prof, kind, m, nodesMap, seisCtx, seismicId, model) {
+    var grade = SEISMIC_AMP_TBL[seismicId] ? seismicId : "none";
+    var tb = SEISMIC_AMP_TBL[grade];
+    var A = nodesMap[m.a], B = nodesMap[m.b];
+    var nZ = function (n) { return seisCtx.hasZ ? (n.z || 0) : (n.y || 0); };
+    var nY = function (n) { return seisCtx.hasZ ? (n.y || 0) : 0; };
+    var isBottomCol = false, isCorner = false;
+    if (kind === "col" && A && B) {
+      var zLo = Math.min(nZ(A), nZ(B));
+      isBottomCol = (zLo <= seisCtx.minZ + 0.05);
+      var cx = 0.5 * (A.x + B.x), cy = 0.5 * (nY(A) + nY(B));
+      var onX = (Math.abs(cx - seisCtx.minX) <= 0.08 || Math.abs(cx - seisCtx.maxX) <= 0.08);
+      var onY = !seisCtx.is3D || (Math.abs(cy - seisCtx.minY) <= 0.08 || Math.abs(cy - seisCtx.maxY) <= 0.08);
+      isCorner = onX && onY && (seisCtx.maxX - seisCtx.minX > 0.5);
+    }
+    var stNo = memberStoryNoOf(model, m, nodesMap, seisCtx.hasZ);
+    var isWeakStory = !!seisCtx.weakSet[stNo];
+    var v02Amp = (kind === "col" && seisCtx.v02AmpByStory[stNo] > 1.0) ? Number(seisCtx.v02AmpByStory[stNo]) : 1.0;
+
+    var enabled = seisCtx.enableSeismicAdj && (grade !== "none" || (kind === "beam" && seisCtx.beamNegFactor < 0.999));
+    var cornerAmp = (grade !== "none" && isCorner) ? 1.10 : 1.0;
+    var weakAmp = (grade !== "none" && isWeakStory) ? tb.weakAmp : 1.0;
+    var etaCUse = (grade !== "none" && kind === "col") ? (isBottomCol ? tb.etaC0 : tb.etaC) : 1.0;
+    var etaVUse = (grade !== "none") ? (kind === "col" ? tb.etaVc : (kind === "beam" ? tb.etaVb : 1.0)) : 1.0;
+    var totalMAmp = (kind === "col") ? (etaCUse * cornerAmp * v02Amp) : 1.0;
+    var totalVAmp = etaVUse * cornerAmp * weakAmp * v02Amp;
+    var beamNegFactor = (kind === "beam" && seisCtx.enableSeismicAdj) ? seisCtx.beamNegFactor : 1.0;
+
+    var adjMeta = {
+      enabled: enabled, grade: grade, storyNo: stNo,
+      isCorner: isCorner, isBottomCol: isBottomCol, isWeakStory: isWeakStory,
+      beamNegFactor: beamNegFactor, etaC: etaCUse, etaV: etaVUse,
+      cornerAmp: cornerAmp, weakAmp: weakAmp, v02Amp: v02Amp,
+      totalMAmp: Math.round(totalMAmp * 1000) / 1000,
+      totalVAmp: Math.round(totalVAmp * 1000) / 1000
+    };
+    if (!prof || !Array.isArray(prof.stations) || !enabled) {
+      return { profile: prof, seismicAdj: adjMeta };
+    }
+
+    // 深拷贝并执行 GB 50011 / GB 50010 内力调整
+    var out = { xs: prof.xs.slice(), stations: prof.stations.map(function (st) {
+      return {
+        x: st.x, ratio: st.ratio, zone: st.zone, byCase: st.byCase,
+        slsk: st.slsk, slsq: st.slsq,
+        uls: (st.uls || []).map(function (u) { return Object.assign({}, u); }),
+        env: Object.assign({}, st.env || {})
+      };
+    }) };
+
+    // 1) 梁端竖向荷载负弯矩调幅（GB 50010 §5.4）+ 跨中正弯矩静力平衡补偿
+    if (kind === "beam" && beamNegFactor < 0.999 && out.stations.length >= 3) {
+      var stL = out.stations[0], stR = out.stations[out.stations.length - 1];
+      var nC = stL.uls.length;
+      for (var ci = 0; ci < nC; ci++) {
+        var uL = stL.uls[ci], uR = stR.uls[ci];
+        if (!uL || uL.seismic) { continue; }
+        var dML = (uL.M < 0) ? Math.abs(uL.M) * (1 - beamNegFactor) : 0;
+        var dMR = (uR && uR.M < 0) ? Math.abs(uR.M) * (1 - beamNegFactor) : 0;
+        if (dML <= 1e-9 && dMR <= 1e-9) { continue; }
+        out.stations.forEach(function (st) {
+          var u = st.uls[ci];
+          if (!u) { return; }
+          if ((st.zone === "L" || st.zone === "R") && u.M < 0) {
+            u.M *= beamNegFactor;
+            u.Mz = u.M;
+          } else if (st.zone === "M") {
+            // 跨中正弯矩按线性插值补偿端弯矩减少量，严格保持总弯矩平衡
+            var comp = (1 - st.ratio) * dML + st.ratio * dMR;
+            u.M += comp;
+            u.Mz = u.M;
+          }
+        });
+      }
+    }
+
+    // 2) 抗震组合内力放大（强柱弱梁 / 强剪弱弯 / 角柱 / 薄弱层 / 0.2V0）
+    if (grade !== "none") {
+      out.stations.forEach(function (st) {
+        st.uls.forEach(function (u) {
+          if (!u.seismic) { return; }
+          if (totalMAmp > 1.0 + 1e-6) {
+            u.M *= totalMAmp; u.Mz *= totalMAmp; u.My *= totalMAmp;
+          }
+          if (totalVAmp > 1.0 + 1e-6) {
+            u.V *= totalVAmp; u.Vy *= totalVAmp; u.Vz *= totalVAmp;
+          }
+        });
+      });
+    }
+
+    // 3) 重算各站位 ULS 包络极值
+    out.stations.forEach(function (st) {
+      var Mmax = -1e18, Mmin = 1e18, Vmax = 0, Vpos = 0, Vneg = 0, Nmax = -1e18, Nmin = 1e18;
+      var MmaxC = null, MminC = null, VmaxC = null;
+      st.uls.forEach(function (v) {
+        if (v.M > Mmax) { Mmax = v.M; MmaxC = v; }
+        if (v.M < Mmin) { Mmin = v.M; MminC = v; }
+        if (Math.abs(v.V) >= Vmax) { Vmax = Math.abs(v.V); VmaxC = v; }
+        if (v.V > Vpos) { Vpos = v.V; }
+        if (v.V < Vneg) { Vneg = v.V; }
+        if (v.N > Nmax) { Nmax = v.N; }
+        if (v.N < Nmin) { Nmin = v.N; }
+      });
+      if (st.uls.length) {
+        st.env.Mmax = Mmax; st.env.Mmin = Mmin; st.env.MmaxCombo = MmaxC; st.env.MminCombo = MminC;
+        st.env.Vmax = Vmax; st.env.Vpos = Vpos; st.env.Vneg = Vneg; st.env.VmaxCombo = VmaxC;
+        st.env.Nmax = Nmax; st.env.Nmin = Nmin;
+      }
+    });
+    return { profile: out, seismicAdj: adjMeta };
+  }
+
+  /* ---------------- 8B. 剪力墙与楼板规范配筋设计（GB 50010 / GB 50011） ---------------- */
+
+  function pickAreaMeshBar(asReqPerM, isDouble) {
+    // 返回双排或单排分布筋实配方案（asReqPerM: mm²/m）
+    var layers = isDouble ? 2 : 1;
+    var dias = [8, 10, 12, 14, 16];
+    var gaps = [200, 180, 150, 125, 100];
+    for (var i = 0; i < dias.length; i++) {
+      for (var j = 0; j < gaps.length; j++) {
+        var area1 = Math.PI * dias[i] * dias[i] / 4;
+        var prov = layers * area1 * (1000 / gaps[j]);
+        if (prov >= asReqPerM - 1e-6) {
+          return {
+            dia: dias[i], gap: gaps[j], layers: layers, areaPerM: Math.round(prov),
+            text: (isDouble ? "双排" : "") + "Φ" + dias[i] + "@" + gaps[j]
+          };
+        }
+      }
+    }
+    return { dia: 16, gap: 100, layers: layers, areaPerM: Math.round(layers * 201 * 10), text: (isDouble ? "双排" : "") + "Φ16@100" };
+  }
+
+  function designWall(a, areaElems, sec, mat, rebar, opts) {
+    opts = opts || {};
+    var cProp = concOf((mat && mat.label) || "C30");
+    var rProp = rebarOf((rebar && rebar.grade) || "HRB400");
+    var grade = SEISMIC_AMP_TBL[opts.seismicId] ? opts.seismicId : "none";
+    var tb = SEISMIC_AMP_TBL[grade];
+    var bw = Math.max(100, ((sec && sec.t) || 0.25) * 1000); // mm
+    var nodesMap = opts.nodesMap || {};
+    var pts = (a.nodes || []).map(function (id) { return nodesMap[id]; }).filter(Boolean);
+    var xs = pts.map(function (p) { return p.x; });
+    var ys = pts.map(function (p) { return isFinite(p.z) ? (p.y || 0) : 0; });
+    var zs = pts.map(function (p) { return isFinite(p.z) ? p.z : (p.y || 0); });
+    var hwM = Math.max(0.5, Math.hypot(Math.max.apply(null, xs) - Math.min.apply(null, xs), Math.max.apply(null, ys) - Math.min.apply(null, ys)));
+    var HwM = Math.max(0.5, Math.max.apply(null, zs) - Math.min.apply(null, zs));
+    var hw = hwM * 1000, hw0 = hw - 300;
+    if (hw0 < 0.7 * hw) { hw0 = 0.85 * hw; }
+
+    // 积分墙片壳单元内力得 N (轴压正), V (面内剪力), M (面内弯矩)
+    var elems = (areaElems || []).filter(function (ae) { return ae.aid === a.id && ae.s; });
+    var N = 0, V = 0, M = 0;
+    if (elems.length) {
+      var nSum = 0, vSum = 0, mMax = 0;
+      elems.forEach(function (ae) {
+        nSum += -(ae.s.ny || ae.s.nz || 0); // 竖向压应力为负 -> 轴压为正
+        vSum += Math.abs(ae.s.nxy || ae.s.nxz || 0);
+        mMax = Math.max(mMax, Math.abs(ae.s.mx || 0), Math.abs(ae.s.my || 0));
+      });
+      var avgN = nSum / elems.length; // kN/m
+      var avgV = vSum / elems.length; // kN/m
+      N = Math.max(0, avgN * hwM);
+      V = avgV * hwM;
+      M = Math.max(V * HwM * 0.5, mMax * hwM);
+    }
+    var gammaRE = grade !== "none" ? 0.85 : 1.0;
+    var muN = (N * 1000) / Math.max(cProp.fc * bw * hw, 1);
+    var axialOk = muN <= tb.wallMuLim + 1e-6;
+    var isConstrainedEdge = (grade !== "none") && (muN > tb.wallYbzLim);
+
+    // 水平分布筋（GB 50011 §6.4.6 偏心受压剪力墙斜截面受剪）
+    var lambda = Math.max(1.5, Math.min(2.2, HwM / hwM));
+    var Vc = (1 / (lambda - 0.5)) * (0.4 * cProp.ft * bw * hw0 + 0.1 * Math.min(N * 1000, 0.2 * cProp.fc * bw * hw)) / 1000; // kN
+    var Vreq = Math.max(0, V * gammaRE - Vc);
+    var ashOverS = (Vreq * 1000) / Math.max(0.8 * rProp.fy * hw0, 1); // mm²/mm
+    var rhoMin = (grade === "1" || grade === "2" || grade === "3") ? 0.0025 : 0.0020;
+    var asHorizPerM = Math.max(ashOverS * 1000, rhoMin * bw * 1000);
+    var asVertPerM = Math.max(rhoMin * bw * 1000, (M > 0 ? (M * 1e6 / Math.max(rProp.fy * hw0 * hwM, 1)) * 0.25 : 0));
+    var horizSpec = pickAreaMeshBar(asHorizPerM, true);
+    var vertSpec = pickAreaMeshBar(asVertPerM, true);
+
+    // 边缘构件纵筋（GB 50011 §6.4.5）
+    var lc = Math.max(400, Math.round((isConstrainedEdge ? 0.20 : 0.12) * hw));
+    var AcEdge = bw * lc;
+    var rhoEdgeMin = isConstrainedEdge ? (grade === "1" ? 0.012 : 0.010) : 0.008;
+    var asEdgeReq = Math.max(rhoEdgeMin * AcEdge, isConstrainedEdge ? 6 * 201 : 6 * 154);
+    var nEdgeBars = Math.max(6, Math.ceil(asEdgeReq / 201));
+    if (nEdgeBars % 2 === 1) { nEdgeBars++; }
+    var edgeType = isConstrainedEdge ? "约束边缘构件 (YBZ)" : "构造边缘构件 (GBZ)";
+    var edgeText = edgeType + " lc=" + lc + "mm, " + nEdgeBars + "Φ16";
+
+    // 受剪截面条件 V <= (1/γRE) * 0.20 * fc * bw * hw0
+    var VmaxLim = (0.20 * cProp.fc * bw * hw0 / 1000) / gammaRE;
+    var shearSecOk = V <= VmaxLim + 1e-6;
+    var ok = axialOk && shearSecOk;
+    return {
+      aid: a.id, kind: "wall", mat: (mat && mat.label) || "C30", t: bw / 1000, hw: hwM, Hw: HwM,
+      N: N, V: V, M: M, muN: muN, muNLim: tb.wallMuLim, axialOk: axialOk, shearSecOk: shearSecOk,
+      isConstrainedEdge: isConstrainedEdge, edgeType: edgeType, edgeText: edgeText, lc: lc, asEdgeReq: Math.round(asEdgeReq),
+      rhoSh: horizSpec.areaPerM / (bw * 1000), rhoSv: vertSpec.areaPerM / (bw * 1000),
+      horizSpec: horizSpec, vertSpec: vertSpec, ok: ok
+    };
+  }
+
+  function designSlab(a, areaElems, sec, mat, rebar, opts) {
+    opts = opts || {};
+    var cProp = concOf((mat && mat.label) || "C30");
+    var rProp = rebarOf((rebar && rebar.grade) || "HRB400");
+    var h = Math.max(80, ((sec && sec.t) || 0.12) * 1000); // mm
+    var h0 = Math.max(50, h - 20);
+    var elems = (areaElems || []).filter(function (ae) { return ae.aid === a.id && ae.s; });
+    var mxMax = 0, myMax = 0, vxMax = 0, vyMax = 0;
+    elems.forEach(function (ae) {
+      // Wood-Armer 扭矩折算：Mx* = |Mx| + |Mxy|, My* = |My| + |Mxy|
+      var mxy = Math.abs(ae.s.mxy || 0);
+      mxMax = Math.max(mxMax, Math.abs(ae.s.mx || 0) + mxy);
+      myMax = Math.max(myMax, Math.abs(ae.s.my || 0) + mxy);
+      vxMax = Math.max(vxMax, Math.abs(ae.s.vx || 0));
+      vyMax = Math.max(vyMax, Math.abs(ae.s.vy || 0));
+    });
+
+    function reqAs(mKnM) {
+      var M_Nmm = Math.abs(mKnM) * 1e6;
+      var alphaS = M_Nmm / (cProp.fc * 1000 * h0 * h0);
+      var xi = alphaS < 0.4 ? (1 - Math.sqrt(Math.max(0, 1 - 2 * alphaS))) : 0.55;
+      var asCalc = (cProp.fc * 1000 * h0 * xi) / rProp.fy;
+      var rhoMin = Math.max(0.0020, 0.45 * cProp.ft / rProp.fy);
+      return { as: Math.max(asCalc, rhoMin * 1000 * h), overReinf: alphaS > 0.38 };
+    }
+    var rx = reqAs(mxMax), ry = reqAs(myMax);
+    var specX = pickAreaMeshBar(rx.as, false);
+    var specY = pickAreaMeshBar(ry.as, false);
+
+    // 板柱受冲切验算（GB 50010 §6.5.1）：取角点支撑柱典型截面 400×400，周长 um = 4*(400 + h0)
+    var um = 4 * (400 + h0);
+    var Fl = Math.max(vxMax, vyMax) * (um / 1000); // kN（按剪力峰值沿临界截面周长估算冲切集中力）
+    var FpunchCap = 0.7 * 1.0 * cProp.ft * um * h0 / 1000; // kN
+    var punchRatio = FpunchCap > 1e-6 ? (Fl / FpunchCap) : 0;
+    var punchOk = punchRatio <= 1.0 + 1e-6;
+    var ok = !rx.overReinf && !ry.overReinf && punchOk;
+    return {
+      aid: a.id, kind: "slab", mat: (mat && mat.label) || "C30", t: h / 1000,
+      mxMax: mxMax, myMax: myMax, vmax: Math.max(vxMax, vyMax),
+      asX: Math.round(rx.as), asY: Math.round(ry.as),
+      specX: specX, specY: specY,
+      punchFl: Fl, punchCap: FpunchCap, punchRatio: punchRatio, punchOk: punchOk,
+      ok: ok
+    };
+  }
+
+  function designAllAreas(model, ana, args) {
+    var out = {}, walls = 0, slabs = 0, unsafe = 0;
+    var nodesMap = {};
+    (model && model.nodes || []).forEach(function (n) { nodesMap[n.id] = n; });
+    var areaElems = (ana && ana.areaElems) || [];
+    (model && model.areas || []).forEach(function (a) {
+      var pts = (a.nodes || []).map(function (id) { return nodesMap[id]; }).filter(Boolean);
+      if (pts.length < 3) { return; }
+      var zs = pts.map(function (p) { return isFinite(p.z) ? p.z : (p.y || 0); });
+      var dz = Math.max.apply(null, zs) - Math.min.apply(null, zs);
+      var sec = (args.areaSec || {})[a.id] || { t: dz < 0.05 ? 0.12 : 0.25 };
+      var mat = (args.areaMat || {})[a.id] || { label: "C30" };
+      var rb = (args.areaRebar || {})[a.id] || { grade: "HRB400" };
+      var res;
+      if (dz < 0.05) {
+        res = designSlab(a, areaElems, sec, mat, rb, { seismicId: args.seismicId || "none", nodesMap: nodesMap });
+        slabs++;
+      } else {
+        res = designWall(a, areaElems, sec, mat, rb, { seismicId: args.seismicId || "none", nodesMap: nodesMap });
+        walls++;
+      }
+      out[a.id] = res;
+      if (!res.ok) { unsafe++; }
+    });
+    return { areas: out, summary: { total: walls + slabs, walls: walls, slabs: slabs, unsafe: unsafe } };
+  }
+
+  /* ---------------- 8C. 梁弯剪扭联合配筋 (GB 50010 §6.4) + 连梁设计 (GB 50011 §6.4.7) ---------------- */
+
+  function designBeamTorsion(sec, matLabel, rebarGrade, Tknm, Vkn, seismicId) {
+    var T = Math.abs(Number(Tknm) || 0), V = Math.abs(Number(Vkn) || 0);
+    var cProp = concOf(matLabel || "C30");
+    var rProp = rebarOf(rebarGrade || "HRB400");
+    var b = Math.max(150, ((sec && sec.b) || 0.3) * 1000);
+    var h = Math.max(200, ((sec && sec.h) || 0.6) * 1000);
+    var bMin = Math.min(b, h), hMax = Math.max(b, h);
+    var h0 = Math.max(100, h - 45);
+    var Wt = bMin * bMin * (3 * hMax - bMin) / 6; // mm³
+    var Tcrit = 0.175 * cProp.ft * Wt / 1e6; // kN·m
+    var gammaRE = (seismicId && seismicId !== "none") ? 0.85 : 1.0;
+    var betaC = 1.0;
+
+    // 截面临界条件（GB 50010 §6.4.1）：V/(b*h0) + T/(0.8*Wt) <= 0.25*βc*fc / γRE
+    var tauV = (V * 1000) / (b * h0);
+    var tauT = (T * 1e6) / (0.8 * Wt);
+    var tauLim = (0.25 * betaC * cProp.fc) / gammaRE;
+    var secRatio = tauLim > 1e-6 ? ((tauV + tauT) / tauLim) : 0;
+    var secOk = secRatio <= 1.0 + 1e-6;
+
+    if (T <= Tcrit) {
+      return {
+        T: T, V: V, Wt: Wt, Tcrit: Tcrit, isMinor: true, betaT: 1.0,
+        secRatio: secRatio, secOk: secOk, ast1_s: 0, Astl: 0,
+        waistText: "构造腰筋", ok: secOk
+      };
+    }
+
+    // 剪扭相关性系数 βt（GB 50010 §6.4.4）
+    var betaT = 1.5 / (1 + 0.5 * (V * 1000 * Wt) / Math.max(T * 1e6 * b * h0, 1));
+    betaT = Math.max(0.5, Math.min(1.0, betaT));
+    var zeta = 1.2;
+    var bCor = Math.max(60, b - 60), hCor = Math.max(80, h - 60);
+    var Acor = bCor * hCor, uCor = 2 * (bCor + hCor);
+    var fyv = Math.min(rProp.fy, 360);
+    var ast1_s = Math.max(0, (T * 1e6 * gammaRE - 0.35 * betaT * cProp.ft * Wt) / Math.max(1.2 * Math.sqrt(zeta) * fyv * Acor, 1));
+    var Astl = Math.max(
+      zeta * (fyv / rProp.fy) * ast1_s * uCor,
+      0.002 * b * h
+    );
+    // 选配受扭腰筋（沿梁两侧对称布置 N 开头）
+    var nWaist = Math.max(2, Math.ceil(Astl / (2 * 154)) * 2); // Φ14 起步，偶数对称
+    var dWaist = Astl > 1600 ? 16 : 14;
+    if (dWaist === 16) { nWaist = Math.max(4, Math.ceil(Astl / (2 * 201)) * 2); }
+    var waistText = "N" + nWaist + "Φ" + dWaist;
+    return {
+      T: T, V: V, Wt: Wt, Tcrit: Tcrit, isMinor: false, betaT: betaT,
+      secRatio: secRatio, secOk: secOk,
+      ast1_s: ast1_s, Astl: Math.round(Astl), waistText: waistText, ok: secOk
+    };
+  }
+
+  function enhanceCouplingBeamDesign(r, m, sec, matLabel, rebarGrade, seismicId) {
+    var cProp = concOf(matLabel || "C30");
+    var rProp = rebarOf(rebarGrade || "HRB400");
+    var b = Math.max(150, ((sec && sec.b) || 0.25) * 1000);
+    var h = Math.max(250, ((sec && sec.h) || 0.8) * 1000);
+    var h0 = Math.max(150, h - 45);
+    var ln = Math.max(300, (m.L || 1.5) * 1000);
+    var spanDepth = ln / h;
+    var gammaRE = (seismicId && seismicId !== "none") ? 0.85 : 1.0;
+    var vMax = Math.abs((r.ctrl && r.ctrl.V) || 0);
+    if (r.zones) {
+      r.zones.forEach(function (z) { if (z.shear && Math.abs(z.shear.V) > vMax) { vMax = Math.abs(z.shear.V); } });
+    }
+    var coeff = spanDepth <= 2.5 ? 0.15 : 0.20;
+    var vLim = (coeff * cProp.fc * b * h0 / 1000) / gammaRE;
+    var vRatio = vLim > 1e-6 ? (vMax / vLim) : 0;
+    var overShear = vRatio > 1.0 + 1e-6;
+    var needDiag = overShear || spanDepth <= 1.5;
+    var alpha = Math.atan2(Math.max(100, h - 90), ln);
+    var asDiag = needDiag ? Math.round((vMax * 1000) / Math.max(2 * rProp.fy * Math.sin(alpha), 1)) : 0;
+    var nDiag = Math.max(4, Math.ceil(asDiag / 201));
+    if (nDiag % 2 === 1) { nDiag++; }
+    r.isCouplingBeam = true;
+    r.couplingInfo = {
+      spanDepthRatio: Math.round(spanDepth * 100) / 100,
+      vMax: vMax, vLim: vLim, vRatio: vRatio,
+      overShear: overShear, needDiagRebar: needDiag,
+      asDiag: asDiag, diagText: needDiag ? ("交叉斜筋 2×" + nDiag + "Φ16") : "常规对向纵筋+加密箍"
+    };
+    if (overShear) { r.ok = false; }
+  }
+
+  /* ---------------- 8D. 梁柱节点核心区抗剪验算 (GB 50011 附录 D) ---------------- */
+  var ETA_JB_TBL = { "1": 1.50, "2": 1.35, "3": 1.20, "4": 1.05, "none": 1.00 };
+
+  function checkAllJointCores(model, nodesMap, membersDesign, args) {
+    var joints = [], failed = 0, maxEta = 0;
+    if (!model || !model.nodes || !model.members) { return { joints: joints, summary: { total: 0, failed: 0, maxEta: 0 } }; }
+    var grade = ETA_JB_TBL[args.seismicId] ? args.seismicId : "none";
+    var etaJb = ETA_JB_TBL[grade];
+    var gammaRE = grade !== "none" ? 0.85 : 1.0;
+
+    // 按节点汇总相连梁、柱
+    var nodeCols = {}, nodeBeams = {};
+    (model.members || []).forEach(function (m) {
+      var r = membersDesign[m.id];
+      if (!r || r.type !== "conc") { return; }
+      if (r.kind === "col") {
+        (nodeCols[m.a] = nodeCols[m.a] || []).push({ m: m, r: r, end: "a" });
+        (nodeCols[m.b] = nodeCols[m.b] || []).push({ m: m, r: r, end: "b" });
+      } else if (r.kind === "beam") {
+        (nodeBeams[m.a] = nodeBeams[m.a] || []).push({ m: m, r: r, end: "a" });
+        (nodeBeams[m.b] = nodeBeams[m.b] || []).push({ m: m, r: r, end: "b" });
+      }
+    });
+
+    Object.keys(nodeCols).forEach(function (nidStr) {
+      var nid = +nidStr;
+      var cols = nodeCols[nid] || [], beams = nodeBeams[nid] || [];
+      if (!cols.length || !beams.length) { return; }
+      // 选用截面最大的相连柱作为核心区基准
+      var mainCol = cols[0];
+      var colSec = (args.memSec || {})[mainCol.m.id] || { type: "rect", b: 0.5, h: 0.5 };
+      var colMat = ((args.memMat || {})[mainCol.m.id] || {}).label || "C30";
+      var colRb = ((args.memRebar || {})[mainCol.m.id] || {}).grade || "HRB400";
+      var cProp = concOf(colMat), rProp = rebarOf(colRb);
+      var bc = Math.max(250, (colSec.b || colSec.d || 0.5) * 1000);
+      var hc = Math.max(250, (colSec.h || colSec.d || 0.5) * 1000);
+      var Hc = Math.max(2000, (mainCol.m.L || 3.6) * 1000);
+
+      // 计算节点处梁端设计弯矩合力 ΣMb（取该节点所有梁中主方向两侧绝对弯矩之和）
+      var sumMb = 0, hbMax = 400, bbMax = 250;
+      var hasXPos = false, hasXNeg = false, hasYPos = false, hasYNeg = false;
+      var nd = nodesMap[nid];
+      beams.forEach(function (bi) {
+        var bs = (args.memSec || {})[bi.m.id] || { type: "rect", b: 0.3, h: 0.6 };
+        hbMax = Math.max(hbMax, (bs.h || 0.6) * 1000);
+        bbMax = Math.max(bbMax, (bs.b || 0.3) * 1000);
+        var other = nodesMap[bi.end === "a" ? bi.m.b : bi.m.a];
+        if (nd && other) {
+          var dx = other.x - nd.x, dy = (isFinite(other.z) ? (other.y || 0) : 0) - (isFinite(nd.z) ? (nd.y || 0) : 0);
+          if (dx > 0.2) { hasXPos = true; } if (dx < -0.2) { hasXNeg = true; }
+          if (dy > 0.2) { hasYPos = true; } if (dy < -0.2) { hasYNeg = true; }
+        }
+        // 取梁对应端区（L 或 R）的最大弯矩绝对值
+        var endZone = bi.r.zones && bi.r.zones.filter(function (z) { return z.id === (bi.end === "a" ? "L" : "R"); })[0];
+        var mEnd = endZone ? Math.max(Math.abs(endZone.Mpos || 0), Math.abs(endZone.Mneg || 0)) : Math.abs((bi.r.ctrl && bi.r.ctrl.M) || 0);
+        sumMb += mEnd;
+      });
+      // 若双向来梁，单向计算取 65%（近似 X/Y 主方向分担）
+      var is4Side = hasXPos && hasXNeg && hasYPos && hasYNeg;
+      var mbDir = (hasYPos || hasYNeg) && (hasXPos || hasXNeg) ? (0.65 * sumMb) : sumMb;
+      var etaJ = is4Side ? 1.35 : 1.00;
+      var hb0 = Math.max(200, hbMax - 45), asPrime = 45;
+      var denom = Math.max(150, hb0 - asPrime);
+      var Vj = (etaJb * mbDir * 1e6 / denom) * Math.max(0.5, 1 - denom / Math.max(500, Hc - hbMax)) / 1000; // kN
+      var bj = Math.min(bc, Math.max(bbMax + 0.5 * hc, 0.5 * bc));
+      var hj = hc;
+      var VjLim = (0.30 * etaJ * cProp.fc * bj * hj / 1000) / gammaRE; // kN
+      var etaSec = VjLim > 1e-6 ? (Vj / VjLim) : 0;
+      var secOk = etaSec <= 1.0 + 1e-6;
+
+      // 核心区水平箍筋面积 Asvj / s（GB 50011 Eq. D.1.3）
+      var Ncol = Math.abs((mainCol.r.ctrl && mainCol.r.ctrl.N) || 0);
+      var Ncap = Math.min(Ncol * 1000, 0.5 * cProp.fc * bc * hc);
+      var VcJoint = (1.1 * etaJ * cProp.ft * bj * hj + 0.05 * etaJ * Ncap * (bj / bc)) / 1000; // kN
+      var fyv = Math.min(rProp.fy, 360);
+      var asvj_s = Math.max(0.002 * bj, Math.max(0, Vj * gammaRE - VcJoint) * 1000 / Math.max(fyv * denom, 1));
+      var hoopText = asvj_s > 2.5 ? "4肢Φ12@100" : (asvj_s > 1.6 ? "4肢Φ10@100" : "4肢Φ8@100");
+
+      if (etaSec > maxEta) { maxEta = etaSec; }
+      if (!secOk) { failed++; }
+      joints.push({
+        nid: nid, is4Side: is4Side, etaJ: etaJ, etaJb: etaJb,
+        Vj: Vj, VjLim: VjLim, etaSec: etaSec, secOk: secOk,
+        asvj_s: asvj_s, hoopText: hoopText
+      });
+    });
+    return { joints: joints, summary: { total: joints.length, failed: failed, maxEta: maxEta } };
   }
 
   function runDesign(args) {
@@ -1201,6 +1722,7 @@
     var codeSteel = args.codeSteel || "GB50017-2017";
     var nodesMap = {};
     (model.nodes || []).forEach(function (n) { nodesMap[n.id] = n; });
+    var seisCtx = buildSeismicContext(model, nodesMap, args);
 
     var lcMod = global.FrameLoadCases || (typeof require === "function" ? (function () { try { return require("./load_cases.js"); } catch (e) { return null; } })() : null);
     var ctrls = ctrlForces(ana);
@@ -1215,6 +1737,7 @@
     }
 
     (model.members || []).forEach(function (m) {
+      if (m.isWallEmbed) { return; }
       var sec = (args.memSec || {})[m.id] || { type: "rect", b: 0.3, h: 0.5 };
       var mat = ((args.memMat || {})[m.id] || {}).label || "C30";
       var rb = (args.memRebar || {})[m.id] || { grade: "HRB400" };
@@ -1243,14 +1766,36 @@
       }
       var manualKind = (args.memDesignKind || {})[m.id] || "auto";
       var overrides = (args.memDesignOverrides || {})[m.id] || {};
+      var effSeismic = overrides.seismicId || args.seismicId || "none";
+      var clsPre = classifyMember(m, nodesMap, manualKind);
+      var adjRes = applySeismicAdjustmentsToProfile(prof, clsPre.kind, m, nodesMap, seisCtx, effSeismic, model);
       var r = designMember(m.id, m.type || "user", m.L || 4, sec, mat, rb, f, codeConc, codeSteel, sf, {
         member: m, nodesMap: nodesMap, manualKind: manualKind,
-        profile: prof, elasticDeflK_mm: elDeflK,
+        profile: adjRes.profile, elasticDeflK_mm: elDeflK,
         envId: overrides.envId || args.envId || "1",
-        seismicId: overrides.seismicId || args.seismicId || "none",
+        seismicId: effSeismic,
         l0Factor: overrides.l0Factor || 1.0,
         overrides: overrides
       });
+      r.seismicAdj = adjRes.seismicAdj;
+      // 1) 混凝土梁弯剪扭联合配筋（GB 50010 §6.4）
+      if (r.type === "conc" && r.kind === "beam") {
+        var maxT = Math.abs((f && f.T) || 0), maxVforT = Math.abs((f && f.V) || 0);
+        if (adjRes.profile && adjRes.profile.stations) {
+          adjRes.profile.stations.forEach(function (st) {
+            (st.uls || []).forEach(function (u) {
+              if (Math.abs(u.T || 0) > maxT) { maxT = Math.abs(u.T || 0); }
+              if (Math.abs(u.V || 0) > maxVforT) { maxVforT = Math.abs(u.V || 0); }
+            });
+          });
+        }
+        r.torsion = designBeamTorsion(sec, mat, rb.grade, maxT, maxVforT, effSeismic);
+        if (r.torsion && !r.torsion.ok) { r.ok = false; }
+      }
+      // 2) 剪力墙洞顶连梁专项设计（GB 50011 §6.4.7）
+      if (r.type === "conc" && (m.isCouplingBeam || m.kind === "coupling" || manualKind === "coupling")) {
+        enhanceCouplingBeamDesign(r, m, sec, mat, rb.grade, effSeismic);
+      }
       members[m.id] = r;
       if (!r.ok) { unsafe++; }
       if (r.type === "conc") {
@@ -1281,11 +1826,15 @@
       });
     }
 
+    var areaRes = designAllAreas(model, ana, args);
+    var jointRes = checkAllJointCores(model, nodesMap, members, args);
     var H = 0;
     (model.nodes || []).forEach(function (n) { var vv = (n && isFinite(n.z)) ? n.z : (n.y || 0); H = Math.max(H, vv); });
     var topRatio = H > 0 ? Math.abs(topDisp) / 1000 / H : 0;
     return {
       members: members, unsafe: unsafe, total: (model.members || []).length,
+      areas: areaRes.areas, areaSummary: areaRes.summary,
+      joints: jointRes.joints, jointSummary: jointRes.summary,
       stories: sd.stories, maxDrift: sd.maxRatio,
       topDisp: topDisp, topRatio: topRatio, height: H,
       concVol: concVol, rebarWt: rebarWt, steelWt: steelWt,
@@ -1311,7 +1860,19 @@
     L.push("- 构件类型：**" + kindLabel + "**" + (r.cls ? (r.cls.manual ? "（手动指定，倾角 " + r.cls.angleDeg.toFixed(1) + "°）" : "（自动识别，倾角 " + r.cls.angleDeg.toFixed(1) + "°）") : ""));
     L.push("- 规范：混凝土 **" + (r.codeConc || "GB50010-2010") + "**，钢结构 **" + (r.codeSteel || "GB50017-2017") + "**");
     L.push("- 截面：" + secTxt() + "；材料：" + matLabel + "；杆长 L=" + Number(r.L).toFixed(3) + " m");
+    if (r.seismicAdj && r.seismicAdj.enabled) {
+      var sa = r.seismicAdj;
+      L.push("- 抗震与内力调整（GB 50011）：" +
+        (r.kind === "beam" ? ("梁端负弯矩调幅系数 β=" + sa.beamNegFactor.toFixed(2) + "，抗震剪力增大 ηvb=" + sa.etaV.toFixed(2)) :
+          ("柱端弯矩综合增大 ×" + sa.totalMAmp.toFixed(2) + "（ηc=" + sa.etaC.toFixed(2) + (sa.isBottomCol ? " 底层柱底" : "") + (sa.isCorner ? " 角柱×1.10" : "") + "），剪力综合增大 ×" + sa.totalVAmp.toFixed(2) + (sa.isWeakStory ? " 薄弱层放大" : ""))));
+    }
 
+    if (r.torsion && !r.torsion.isMinor) {
+      L.push("- 弯剪扭联合验算（GB 50010 §6.4）：T=" + r.torsion.T.toFixed(2) + " kN·m（临界 Tcr=" + r.torsion.Tcrit.toFixed(2) + "），βt=" + r.torsion.betaT.toFixed(2) + "，截面剪扭比=" + r.torsion.secRatio.toFixed(2) + "，受扭腰筋 " + r.torsion.waistText);
+    }
+    if (r.couplingInfo) {
+      L.push("- 连梁专项验算（GB 50011 §6.4.7）：跨高比 ln/h=" + r.couplingInfo.spanDepthRatio.toFixed(2) + "，剪压比 V/Vlim=" + r.couplingInfo.vRatio.toFixed(2) + "，" + r.couplingInfo.diagText);
+    }
     if (r.type === "steel") {
       L.push("- 三区段应力比 η（左-中-右）：**" + r.yjkEta + "**");
       (r.zones || []).forEach(function (z) {
@@ -1389,6 +1950,12 @@
     makeBeamBarSpec: makeBeamBarSpec,
     makeStirrupSpec: makeStirrupSpec,
     designMember: designMember,
+    designBeamTorsion: designBeamTorsion,
+    designWall: designWall,
+    designSlab: designSlab,
+    designAllAreas: designAllAreas,
+    checkAllJointCores: checkAllJointCores,
+    applySeismicAdjustmentsToProfile: applySeismicAdjustmentsToProfile,
     runDesign: runDesign,
     mdCalcBook: mdCalcBook,
     mdSummary: mdSummary,

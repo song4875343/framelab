@@ -689,7 +689,7 @@
     var caseAnas = (args && args.caseAnas) || {};
     var loadCaseStore = (args && args.loadCaseStore) || {};
     var combos = (args && args.combos) || [];
-    var designRes = (args && args.designRes) || null;
+    var designRes = (args && (args.designRes || args.design)) || null;
     var cfg = defaultConfig(args && args.overallCfg);
     var sys = STRUCT_SYSTEMS[cfg.structSys] || STRUCT_SYSTEMS.frame;
     var safety = SAFETY_GRADES[cfg.safetyGrade] || SAFETY_GRADES["2"];
@@ -723,17 +723,33 @@
     })() : null);
     var modal = normalizeModalSpectrum(rawModal, cfg, is3D);
 
-    // 5.1 楼层聚类
-    var zRaw = nodes.map(function (n) { return { id: n.id, z: nodeZ(n, hasZ) }; })
-      .sort(function (a, b) { return a.z - b.z; });
+    // 5.1 楼层划分（优先采用 YJK model.storyMeta 精确自然层定义，缺省时退回 Z 标高 0.05m 聚类）
+    var storyMeta = (model && model.storyMeta && Array.isArray(model.storyMeta.stories) && model.storyMeta.stories.length) ? model.storyMeta : null;
     var levels = [];
-    zRaw.forEach(function (item) {
-      if (!levels.length || Math.abs(item.z - levels[levels.length - 1].z) > 0.05) {
-        levels.push({ z: item.z, nodeIds: [item.id] });
-      } else {
-        levels[levels.length - 1].nodeIds.push(item.id);
-      }
-    });
+    if (storyMeta) {
+      var baseZ0 = storyMeta.stories[0].baseElev;
+      var baseIds = [];
+      nodes.forEach(function (n) {
+        if (Math.abs(nodeZ(n, hasZ) - baseZ0) <= 0.05) { baseIds.push(n.id); }
+      });
+      levels.push({ z: baseZ0, nodeIds: baseIds, name: "基底" });
+      storyMeta.stories.forEach(function (st) {
+        var nids = (st.nodeIds && st.nodeIds.length) ? st.nodeIds.slice() : nodes.filter(function (n) {
+          return Math.abs(nodeZ(n, hasZ) - st.topElev) <= 0.05;
+        }).map(function (n) { return n.id; });
+        levels.push({ z: st.topElev, nodeIds: nids, name: st.name, storyMeta: st });
+      });
+    } else {
+      var zRaw = nodes.map(function (n) { return { id: n.id, z: nodeZ(n, hasZ) }; })
+        .sort(function (a, b) { return a.z - b.z; });
+      zRaw.forEach(function (item) {
+        if (!levels.length || Math.abs(item.z - levels[levels.length - 1].z) > 0.05) {
+          levels.push({ z: item.z, nodeIds: [item.id] });
+        } else {
+          levels[levels.length - 1].nodeIds.push(item.id);
+        }
+      });
+    }
     var nStories = Math.max(0, levels.length - 1);
 
     function nearestLevelIdx(z) {
@@ -746,10 +762,18 @@
       return bi;
     }
     function memberStoryIdx(m) {
+      if (storyMeta && storyMeta.memberStoryMap && storyMeta.memberStoryMap[m.id]) {
+        var smi = storyMeta.memberStoryMap[m.id];
+        if (smi.isSpace) { return 0; }
+        if (smi.storyNo >= 1 && smi.storyNo <= nStories) { return smi.storyNo; }
+      }
       var A = nodesMap[m.a], B = nodesMap[m.b];
       if (!A || !B || nStories <= 0) { return 0; }
       var lA = nearestLevelIdx(nodeZ(A, hasZ)), lB = nearestLevelIdx(nodeZ(B, hasZ));
       return Math.max(1, Math.min(nStories, Math.max(lA, lB)));
+    }
+    function isSpaceMember(m) {
+      return !!(storyMeta && storyMeta.memberStoryMap && storyMeta.memberStoryMap[m.id] && storyMeta.memberStoryMap[m.id].isSpace);
     }
 
     // 5.2 楼层质量、重力荷载代表值与质心坐标 (Xm, Ym)
@@ -1633,6 +1657,29 @@
     });
     var gradeMaterials = Object.keys(gradeMap).map(function (k) { return gradeMap[k]; });
 
+    // 空间层构件独立统计（YJK 模式下区分“楼层主体”与“空间层”）
+    var spaceLayerStats = {
+      hasSpace: false, nNodes: 0, nMembers: 0, nAreas: 0,
+      concVol: 0, steelKg: 0, rigidDiaphragms: storyMeta && storyMeta.diaphragms ? storyMeta.diaphragms.length : 0,
+      storySource: storyMeta ? "yjk" : "z-cluster"
+    };
+    if (storyMeta) {
+      spaceLayerStats.nNodes = (storyMeta.spaceNodeIds || []).length;
+      spaceLayerStats.nMembers = (storyMeta.spaceMemberIds || []).length;
+      spaceLayerStats.nAreas = (storyMeta.spaceAreaIds || []).length;
+      spaceLayerStats.hasSpace = (spaceLayerStats.nNodes + spaceLayerStats.nMembers + spaceLayerStats.nAreas) > 0;
+      members.forEach(function (m) {
+        if (!isSpaceMember(m)) { return; }
+        var A = nodesMap[m.a], B = nodesMap[m.b];
+        if (!A || !B) { return; }
+        var L = m.L || Math.hypot((B.x || 0) - (A.x || 0), nodeY(B, hasZ) - nodeY(A, hasZ), nodeZ(B, hasZ) - nodeZ(A, hasZ));
+        var vol = sectionArea(memSec[m.id]) * L;
+        var matM = memMat[m.id] || { label: "Q345" };
+        if (isSteelLabel(matM.label)) { spaceLayerStats.steelKg += vol * 7850; }
+        else { spaceLayerStats.concVol += vol; }
+      });
+    }
+
     // 荷载组合清单（第 1 章）
     var combosList = (combos || []).map(function (cb, idx) {
       return {
@@ -1901,8 +1948,27 @@
       dispByCase: dispByCase,
       equilibrium: equilibrium,
       memberLedgers: memberLedgers,
+      areaDesigns: (designRes && designRes.areas) ? designRes.areas : {},
+      areaDesignSummary: (designRes && designRes.areaSummary) ? designRes.areaSummary : null,
+      jointDesigns: (designRes && designRes.joints) ? designRes.joints : [],
+      jointSummary: (designRes && designRes.jointSummary) ? designRes.jointSummary : null,
+      basementEmbed: (function () {
+        if (!storyMeta || !Array.isArray(storyMeta.stories)) { return null; }
+        var bIdx = -1;
+        storyMeta.stories.forEach(function (st, idx) { if (st.isBasement) { bIdx = idx; } });
+        if (bIdx < 0 || bIdx + 1 >= storyRows.length) { return null; }
+        var kb = (storyRows[bIdx] && storyRows[bIdx].K) || 0;
+        var k1 = (storyRows[bIdx + 1] && storyRows[bIdx + 1].K) || 0;
+        var ratio = k1 > 1e-6 ? (kb / k1) : 0;
+        return {
+          basementStory: storyMeta.stories[bIdx].name,
+          firstAboveStory: storyMeta.stories[bIdx + 1].name,
+          kBsmt: kb, kAbove: k1, ratio: ratio, ok: ratio >= 2.0 - 1e-6
+        };
+      })(),
       storyMaterials: storyMatBuckets,
       gradeMaterials: gradeMaterials,
+      spaceLayerStats: spaceLayerStats,
       memberStats: {
         total: totalMembers, designed: designedMembers, passed: passedMembers, failed: failedCount,
         passRate: designedMembers > 0 ? (passedMembers / designedMembers * 100) : 0,
@@ -1957,6 +2023,11 @@
     L.push("  场地类别与分组  : " + (SITE_CLASSES[c.siteClass] || c.siteClass) + " / 第" + c.seismicGroup + "组   特征周期 Tg = " + fx(c.tg, 2) + " s");
     L.push("  阻尼比 / 折减   : ζ = " + fx(c.dampingRatio, 2) + "   周期折减 ψT = " + fx(c.periodFactor, 2) + "   中梁刚度放大 = " + fx(c.beamStiffAmp, 2));
     L.push("  结构规模与重力  : " + g.stories + " 层 / 总高 H=" + fx(g.height, 2) + " m / 总重力 ΣG=" + fx(g.totalG, 1) + " kN / 启用组合 " + rep.comboCount + " 组");
+    if (rep.spaceLayerStats && rep.spaceLayerStats.storySource === "yjk") {
+      var sls = rep.spaceLayerStats;
+      L.push("  楼层与空间层    : YJK 自然层元数据 (刚性楼板 " + sls.rigidDiaphragms + " 层)" +
+        (sls.hasSpace ? ("；空间层独立统计：" + sls.nMembers + " 杆 / " + sls.nAreas + " 面 / 砼 " + fx(sls.concVol, 2) + " m³ / 型钢 " + fx(sls.steelKg, 0) + " kg") : ""));
+    }
     L.push("");
     L.push("【第 2 章 综合指标与七大比校核】 共 " + st.total + " 项：通过 " + st.pass + " / 超限 " + st.fail + " / 提示 " + st.info);
     rep.items.forEach(function (it) {
@@ -2651,6 +2722,50 @@
         });
         h.push('</tbody></table></div></details>');
       }
+      var areaDesKeys = Object.keys(rep.areaDesigns || {});
+      if (areaDesKeys.length) {
+        h.push('<details class="cb-details" open style="margin-top:6px"><summary>剪力墙与楼板规范配筋设计汇总（共 ' + areaDesKeys.length + ' 片，GB 50010 / GB 50011）</summary>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>面号</th><th>类型</th><th>厚度(mm)</th><th>控制内力 / 轴压比</th><th>实配分布筋 / 板筋</th><th>边缘构件 / 冲切验算</th><th>状态</th>');
+        h.push('</tr></thead><tbody>');
+        areaDesKeys.forEach(function (ak) {
+          var ad = rep.areaDesigns[ak];
+          if (ad.kind === "wall") {
+            h.push('<tr><td><b>A' + ad.aid + '</b></td><td>剪力墙</td><td>' + Math.round(ad.t * 1000) + '</td>');
+            h.push('<td>N=' + fx(ad.N, 1) + 'kN, V=' + fx(ad.V, 1) + 'kN, μN=' + fx(ad.muN, 3) + '≤' + fx(ad.muNLim, 2) + '</td>');
+            h.push('<td>水平 ' + esc(ad.horizSpec.text) + ' / 竖向 ' + esc(ad.vertSpec.text) + '</td>');
+            h.push('<td>' + esc(ad.edgeText) + '</td>');
+            h.push('<td style="text-align:center">' + (ad.ok ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td></tr>');
+          } else {
+            h.push('<tr><td><b>A' + ad.aid + '</b></td><td>楼板</td><td>' + Math.round(ad.t * 1000) + '</td>');
+            h.push('<td>Mx*=' + fx(ad.mxMax, 2) + ', My*=' + fx(ad.myMax, 2) + ' kN·m/m</td>');
+            h.push('<td>X向 ' + esc(ad.specX.text) + ' / Y向 ' + esc(ad.specY.text) + '</td>');
+            h.push('<td>冲切比=' + fx(ad.punchRatio, 2) + (ad.punchOk ? ' (满足)' : ' (超限)') + '</td>');
+            h.push('<td style="text-align:center">' + (ad.ok ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td></tr>');
+          }
+        });
+        h.push('</tbody></table></div></details>');
+      }
+      if (rep.jointDesigns && rep.jointDesigns.length) {
+        var js = rep.jointSummary || { total: rep.jointDesigns.length, failed: 0, maxEta: 0 };
+        h.push('<details class="cb-details" style="margin-top:6px"><summary>梁柱节点核心区抗剪验算汇总（共 ' + js.total + ' 节点，最大剪压比 ' + fx(js.maxEta, 2) + '，GB 50011 附录 D）</summary>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>节点号</th><th>约束形式</th><th>ηjb / ηj</th><th>核心区剪力 Vj(kN)</th><th>截面限值 Vj,lim(kN)</th><th>剪压比</th><th>核心区箍筋</th><th>状态</th>');
+        h.push('</tr></thead><tbody>');
+        rep.jointDesigns.slice(0, 60).forEach(function (jd) {
+          h.push('<tr' + (jd.secOk ? '' : ' class="or-row-fail"') + '><td><b>N' + jd.nid + '</b></td><td>' + (jd.is4Side ? '四面正交梁约束' : '边/角节点') + '</td>');
+          h.push('<td>' + fx(jd.etaJb, 2) + ' / ' + fx(jd.etaJ, 2) + '</td><td>' + fx(jd.Vj, 1) + '</td><td>' + fx(jd.VjLim, 1) + '</td>');
+          h.push('<td><b>' + fx(jd.etaSec, 2) + '</b></td><td>' + esc(jd.hoopText) + '</td>');
+          h.push('<td style="text-align:center">' + (jd.secOk ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td></tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
+      if (rep.basementEmbed) {
+        var be = rep.basementEmbed;
+        h.push('<div class="cb-subcell" style="margin-top:6px"><b>地下室嵌固端刚度比判定（GB 50011 §6.1.14）</b>：' +
+          esc(be.basementStory) + ' / ' + esc(be.firstAboveStory) + ' 侧向刚度比 = <b>' + fx(be.ratio, 2) +
+          '</b>（限值 ≥ 2.00）— ' + (be.ok ? '✔ 满足上部结构嵌固端条件' : '✘ 刚度比不足 2.0，不可按地下室顶板嵌固') + '。</div>');
+      }
       h.push('</div>');
 
       // 第 10 章：分楼层与分材料等级工程量统计与经济指标
@@ -2672,6 +2787,12 @@
       h.push('<tr class="cb-row-total"><td style="text-align:center"><b>全楼合计</b></td><td><b>' + fx(sumB, 2) + '</b></td><td><b>' + fx(sumC, 2) + '</b></td><td><b>' + fx(sumBr, 2) + '</b></td><td><b>' + fx(sumW, 2) + '</b></td><td><b>' + fx(sumAllC, 2) + '</b></td><td><b>' + fx(sumRb, 0) + '</b></td><td><b>' + fx(sumSt, 0) + '</b></td><td><b>' + fx(m.concPerM2, 3) + '</b></td><td><b>' + fx(m.rebarPerM2 + m.steelPerM2, 1) + '</b></td></tr>');
       h.push('</tbody></table></div>');
 
+      if (rep.spaceLayerStats && rep.spaceLayerStats.hasSpace) {
+        var slh = rep.spaceLayerStats;
+        h.push('<div class="cb-subcell" style="margin-top:6px"><b>🌐 空间层构件分列统计</b>（不计入平面自然层层间指标）：空间节点 ' +
+          slh.nNodes + ' 个，空间杆件 ' + slh.nMembers + ' 根，空间面/壳 ' + slh.nAreas + ' 片；其中混凝土用量 <b>' +
+          fx(slh.concVol, 2) + ' m³</b>，型钢用量 <b>' + fx(slh.steelKg, 0) + ' kg</b>。</div>');
+      }
       if (rep.gradeMaterials && rep.gradeMaterials.length) {
         h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>材料强度等级</th><th>构件/单元数</th><th>混凝土总量(m³)</th><th>钢筋总重(t)</th><th>型钢总重(t)</th></tr></thead><tbody>');
         rep.gradeMaterials.forEach(function (gm) {

@@ -1061,6 +1061,8 @@
     // 1. 装配精确全局刚度矩阵（2D / 3D 自动与 solver.js 一致）
     var sys = solverMod.assemble(args.solverCtx || {
       model: args.model, memMat: args.memMat, memSec: args.memSec, memStiff: args.memStiff,
+      memReleases: args.memReleases, memEcc: args.memEcc,
+      stiffMods: args.stiffMods, memMods: args.memMods, soilM: args.soilM,
       areaMat: args.areaMat, areaSec: args.areaSec, memDiv: args.memDiv, areaDiv: args.areaDiv,
       NSUB: args.NSUB || 5, AMESH: args.AMESH || 2
     });
@@ -1095,7 +1097,7 @@
     ];
     if (sys.is3D) {
       dirDefs.push({ key: "Ey", label: "Ey (" + method + " " + fx(baseAngle + 90, 0) + "°)", angleDeg: baseAngle + 90, eccSign: 0 });
-      if (cfg.eccentricity) {
+      if (cfg.eccentricity !== false) {
         dirDefs.push({ key: "Ex+", label: "Ex+ (偶然偏心+5%)", angleDeg: baseAngle, eccSign: 1 });
         dirDefs.push({ key: "Ex-", label: "Ex- (偶然偏心-5%)", angleDeg: baseAngle, eccSign: -1 });
         dirDefs.push({ key: "Ey+", label: "Ey+ (偶然偏心+5%)", angleDeg: baseAngle + 90, eccSign: 1 });

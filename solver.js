@@ -147,6 +147,360 @@
     }
     return R;
   }
+
+  /* 杆端铰接释放静态凝聚（支持 2D 6x6 与 3D 12x12；精确保证释放端弯矩为 0 且无奇异） */
+  function condenseLocalSystem(kl, pl, relDofs) {
+    if (!relDofs || !relDofs.length) { return { kl: kl, pl: pl }; }
+    var N = kl.length, isRel = {}, Kidx = [], Ridx = [], i, j, a, b;
+    for (i = 0; i < relDofs.length; i++) {
+      var d = relDofs[i];
+      if (d >= 0 && d < N && !isRel[d]) { isRel[d] = true; Ridx.push(d); }
+    }
+    if (!Ridx.length) { return { kl: kl, pl: pl }; }
+    for (i = 0; i < N; i++) { if (!isRel[i]) { Kidx.push(i); } }
+    var nK = Kidx.length, nR = Ridx.length;
+    var Krr = zeros(nR, nR);
+    for (i = 0; i < nR; i++) { for (j = 0; j < nR; j++) { Krr[i][j] = kl[Ridx[i]][Ridx[j]]; } }
+    // 检查 Krr 对角非奇异
+    for (i = 0; i < nR; i++) { if (Math.abs(Krr[i][i]) < 1e-18) { return { kl: kl, pl: pl }; } }
+    // 求解 Krr * X = Krk 与 Krr * y = pR
+    var X = zeros(nR, nK);
+    for (b = 0; b < nK; b++) {
+      var rhs = new Array(nR);
+      for (i = 0; i < nR; i++) { rhs[i] = kl[Ridx[i]][Kidx[b]]; }
+      var col = solveLin(Krr, rhs);
+      if (!col.every(isFinite)) { return { kl: kl, pl: pl }; }
+      for (i = 0; i < nR; i++) { X[i][b] = col[i]; }
+    }
+    var pR = new Array(nR);
+    for (i = 0; i < nR; i++) { pR[i] = pl ? (pl[Ridx[i]] || 0) : 0; }
+    var y = pl ? solveLin(Krr, pR) : new Array(nR).fill(0);
+    if (!y.every(isFinite)) { return { kl: kl, pl: pl }; }
+
+    var klOut = zeros(N, N);
+    var plOut = new Array(N).fill(0);
+    for (a = 0; a < nK; a++) {
+      var ka = Kidx[a];
+      var ps = pl ? (pl[ka] || 0) : 0;
+      for (i = 0; i < nR; i++) { ps -= kl[ka][Ridx[i]] * y[i]; }
+      plOut[ka] = ps;
+      for (b = 0; b < nK; b++) {
+        var kb = Kidx[b], s = kl[ka][kb];
+        for (i = 0; i < nR; i++) { s -= kl[ka][Ridx[i]] * X[i][b]; }
+        klOut[ka][kb] = s;
+      }
+    }
+    return { kl: klOut, pl: plOut };
+  }
+
+  /* 刚性偏心变换矩阵（2D 6x6 与 3D 12x12；端偏心 e = (ex,ey,ez) 满足 u' = u + theta × e） */
+  function eccMat2D(exA, ezA, exB, ezB) {
+    var Te = zeros(6, 6);
+    for (var i = 0; i < 6; i++) { Te[i][i] = 1; }
+    if (exA || ezA) { Te[0][2] = -ezA; Te[1][2] = exA; }
+    if (exB || ezB) { Te[3][5] = -ezB; Te[4][5] = exB; }
+    return Te;
+  }
+  function eccMat3D(eA, eB) {
+    var Te = zeros(12, 12);
+    for (var i = 0; i < 12; i++) { Te[i][i] = 1; }
+    if (eA && (eA[0] || eA[1] || eA[2])) {
+      Te[0][4] = eA[2];  Te[0][5] = -eA[1];
+      Te[1][3] = -eA[2]; Te[1][5] = eA[0];
+      Te[2][3] = eA[1];  Te[2][4] = -eA[0];
+    }
+    if (eB && (eB[0] || eB[1] || eB[2])) {
+      Te[6][10] = eB[2];  Te[6][11] = -eB[1];
+      Te[7][9]  = -eB[2]; Te[7][11] = eB[0];
+      Te[8][9]  = eB[1];  Te[8][10] = -eB[0];
+    }
+    return Te;
+  }
+  function matMul(A, B) {
+    var m = A.length, n = B[0].length, p = B.length, out = zeros(m, n), i, j, k;
+    for (i = 0; i < m; i++) {
+      for (k = 0; k < p; k++) {
+        var aik = A[i][k];
+        if (!aik) { continue; }
+        for (j = 0; j < n; j++) { out[i][j] += aik * B[k][j]; }
+      }
+    }
+    return out;
+  }
+
+  /* 一致几何刚度矩阵（P-Δ 二阶效应：受压 N<0 降低侧向刚度，受拉 N>0 提高侧向刚度） */
+  function beamKg2D(N, L) {
+    var k = zeros(6, 6);
+    if (!N || L < 1e-9) { return k; }
+    var c = N / (30 * L), L2 = L * L;
+    // 局部自由度 [u1, v1, rz1, u2, v2, rz2]，作用于弯曲自由度 (1,2,4,5)
+    var idx = [1, 2, 4, 5];
+    var m = [
+      [36, 3 * L, -36, 3 * L],
+      [3 * L, 4 * L2, -3 * L, -L2],
+      [-36, -3 * L, 36, -3 * L],
+      [3 * L, -L2, -3 * L, 4 * L2]
+    ];
+    for (var i = 0; i < 4; i++) {
+      for (var j = 0; j < 4; j++) { k[idx[i]][idx[j]] = c * m[i][j]; }
+    }
+    return k;
+  }
+  function beamKg3D(N, L) {
+    var k = zeros(12, 12);
+    if (!N || L < 1e-9) { return k; }
+    var c = N / (30 * L), L2 = L * L;
+    // 局部 y 弯曲自由度 [v1=1, rz1=5, v2=7, rz2=11]（同 2D 符号）
+    var iy = [1, 5, 7, 11];
+    var my = [
+      [36, 3 * L, -36, 3 * L],
+      [3 * L, 4 * L2, -3 * L, -L2],
+      [-36, -3 * L, 36, -3 * L],
+      [3 * L, -L2, -3 * L, 4 * L2]
+    ];
+    // 局部 z 弯曲自由度 [w1=2, ry1=4, w2=8, ry2=10]（右手系下 θy = -w'，交叉项反号）
+    var iz = [2, 4, 8, 10];
+    var mz = [
+      [36, -3 * L, -36, -3 * L],
+      [-3 * L, 4 * L2, 3 * L, -L2],
+      [-36, 3 * L, 36, 3 * L],
+      [-3 * L, -L2, 3 * L, 4 * L2]
+    ];
+    for (var i = 0; i < 4; i++) {
+      for (var j = 0; j < 4; j++) {
+        k[iy[i]][iy[j]] += c * my[i][j];
+        k[iz[i]][iz[j]] += c * mz[i][j];
+      }
+    }
+    return k;
+  }
+
+  /* 梁刚度放大（中梁/边梁 T 形翼缘）、抗扭刚度折减、连梁折减及梁柱节点刚域长度计算 */
+  function computeMemberModifiers(model, C) {
+    var sm = C.stiffMods || {};
+    var memMods = C.memMods || {};
+    var out = {};
+    var nodes = model.nodes || [], members = model.members || [];
+    var nMap = {};
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    nodes.forEach(function (n) {
+      nMap[n.id] = n;
+      if (n.x < minX) { minX = n.x; } if (n.x > maxX) { maxX = n.x; }
+      var y = isFinite(n.z) ? (n.y || 0) : 0;
+      if (y < minY) { minY = y; } if (y > maxY) { maxY = y; }
+    });
+    var is3DPlan = (maxY - minY) > 1e-6;
+    // 统计每个节点相连柱的最大截面尺寸（用于自动计算梁端节点刚域）
+    var colSizeAtNode = {};
+    members.forEach(function (m) {
+      if (m.type !== "col") { return; }
+      var sec = C.memSec[m.id] || { type: "rect", b: 0.4, h: 0.4 };
+      var sz = sec.type === "circle" ? (sec.d || 0.4) : Math.max(sec.b || 0.4, sec.h || 0.4);
+      colSizeAtNode[m.a] = Math.max(colSizeAtNode[m.a] || 0, sz);
+      colSizeAtNode[m.b] = Math.max(colSizeAtNode[m.b] || 0, sz);
+    });
+
+    var rzOn = !!sm.rigidEndZone;
+    var rzFac = sm.rigidZoneFactor != null ? Math.max(0, Math.min(1, Number(sm.rigidZoneFactor))) : 0.5;
+    var beamAmp = sm.beamStiffAmp != null ? Math.max(1.0, Number(sm.beamStiffAmp)) : 1.0;
+    var edgeAmp = sm.edgeBeamStiffAmp != null ? Math.max(1.0, Number(sm.edgeBeamStiffAmp)) : (1.0 + 0.5 * (beamAmp - 1.0));
+    var torFac = sm.beamTorsionFactor != null ? Math.max(0.05, Math.min(1.0, Number(sm.beamTorsionFactor))) : 1.0;
+    var cplFac = sm.couplingBeamFactor != null ? Math.max(0.1, Math.min(1.0, Number(sm.couplingBeamFactor))) : 0.6;
+
+    members.forEach(function (m) {
+      var A = nMap[m.a], B = nMap[m.b];
+      var mat = C.memMat[m.id];
+      var isConc = !mat || /^C\d/i.test(String(mat.label || "C30"));
+      var ov = memMods[m.id] || {};
+      var eiF = ov.eiFactor != null ? Number(ov.eiFactor) : 1.0;
+      var gjF = ov.gjFactor != null ? Number(ov.gjFactor) : 1.0;
+      var rA = ov.rigidA != null ? Number(ov.rigidA) : 0;
+      var rB = ov.rigidB != null ? Number(ov.rigidB) : 0;
+
+      if (m.isCouplingBeam || m.kind === "coupling") {
+        if (ov.eiFactor == null) { eiF = (m.couplingFactor != null ? Number(m.couplingFactor) : cplFac); }
+        if (ov.gjFactor == null) { gjF = Math.min(gjF, torFac); }
+      } else if (m.type === "beam" && isConc && A && B) {
+        var yA = isFinite(A.z) ? (A.y || 0) : 0, yB = isFinite(B.z) ? (B.y || 0) : 0;
+        var isEdge = is3DPlan && (
+          (Math.abs(A.x - minX) < 0.1 && Math.abs(B.x - minX) < 0.1) ||
+          (Math.abs(A.x - maxX) < 0.1 && Math.abs(B.x - maxX) < 0.1) ||
+          (Math.abs(yA - minY) < 0.1 && Math.abs(yB - minY) < 0.1) ||
+          (Math.abs(yA - maxY) < 0.1 && Math.abs(yB - maxY) < 0.1)
+        );
+        if (ov.eiFactor == null && beamAmp > 1.0 + 1e-6) {
+          eiF = isEdge ? edgeAmp : beamAmp;
+        }
+        if (ov.gjFactor == null && torFac < 1.0 - 1e-6) {
+          gjF = torFac;
+        }
+        if (rzOn && ov.rigidA == null && colSizeAtNode[m.a]) { rA = 0.5 * colSizeAtNode[m.a] * rzFac; }
+        if (rzOn && ov.rigidB == null && colSizeAtNode[m.b]) { rB = 0.5 * colSizeAtNode[m.b] * rzFac; }
+      }
+      out[m.id] = { eiFactor: eiF, gjFactor: gjF, rigidA: rA, rigidB: rB };
+    });
+    return out;
+  }
+
+  /* 真 3D 6 自由度平板壳单元（膜 + Mindlin-Reissner SRI 弯曲/剪切 + 钻孔稳定，支持任意 3D 空间姿态）
+   * 局部自由度顺序：[u, v, w, rx, ry, rz] × nn (3 或 4 节点)
+   */
+  function shellFrame3D(p0, p1, p2, planeHint) {
+    if (planeHint === "xy") { return { o: p0, e1: [1, 0, 0], e2: [0, 1, 0], e3: [0, 0, 1] }; }
+    if (planeHint === "xz") { return { o: p0, e1: [1, 0, 0], e2: [0, 0, 1], e3: [0, -1, 0] }; }
+    if (planeHint === "yz") { return { o: p0, e1: [0, 1, 0], e2: [0, 0, 1], e3: [1, 0, 0] }; }
+    var v1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    var L1 = Math.hypot(v1[0], v1[1], v1[2]) || 1;
+    var e1 = [v1[0] / L1, v1[1] / L1, v1[2] / L1];
+    var v2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+    var e3 = [e1[1] * v2[2] - e1[2] * v2[1], e1[2] * v2[0] - e1[0] * v2[2], e1[0] * v2[1] - e1[1] * v2[0]];
+    var L3 = Math.hypot(e3[0], e3[1], e3[2]) || 1;
+    e3 = [e3[0] / L3, e3[1] / L3, e3[2] / L3];
+    var e2 = [e3[1] * e1[2] - e3[2] * e1[1], e3[2] * e1[0] - e3[0] * e1[2], e3[0] * e1[1] - e3[1] * e1[0]];
+    return { o: p0, e1: e1, e2: e2, e3: e3 };
+  }
+  function projToShell2D(fr, p) {
+    var dx = p[0] - fr.o[0], dy = p[1] - fr.o[1], dz = p[2] - fr.o[2];
+    return [dx * fr.e1[0] + dy * fr.e1[1] + dz * fr.e1[2], dx * fr.e2[0] + dy * fr.e2[1] + dz * fr.e2[2]];
+  }
+  function shellRotMatrix(fr, nn) {
+    var nd = nn * 6, T = zeros(nd, nd), B = [fr.e1, fr.e2, fr.e3], k, r, c;
+    for (k = 0; k < nn * 2; k++) {
+      for (r = 0; r < 3; r++) { for (c = 0; c < 3; c++) { T[3 * k + r][3 * k + c] = B[r][c]; } }
+    }
+    return T;
+  }
+  function shell6LocalQ4(coords, E, nu, t, Dmat) {
+    var kl = zeros(24, 24);
+    // 1) 面内 Q4 膜刚度 (u, v)
+    var qm = q4Stiffness(coords, Dmat, t);
+    var a, b, r, c;
+    for (a = 0; a < 4; a++) {
+      for (b = 0; b < 4; b++) {
+        for (r = 0; r < 2; r++) {
+          for (c = 0; c < 2; c++) {
+            kl[6 * a + r][6 * b + c] += qm.ke[2 * a + r][2 * b + c];
+          }
+        }
+      }
+    }
+    // 2) Mindlin-Reissner 弯曲刚度 (2x2 Gauss) + 剪切刚度 (1x1 SRI 消除剪切自锁)
+    var cDb = E * t * t * t / (12 * (1 - nu * nu));
+    var Db = [[cDb, cDb * nu, 0], [cDb * nu, cDb, 0], [0, 0, cDb * (1 - nu) / 2]];
+    var Gs = (5 / 6) * E * t / (2 * (1 + nu));
+    var Ds = [[Gs, 0], [0, Gs]];
+
+    function q4Grad(xi, et) {
+      var N = q4N(xi, et);
+      var dNxi = [-(1 - et) / 4, (1 - et) / 4, (1 + et) / 4, -(1 + et) / 4];
+      var dNet = [-(1 - xi) / 4, -(1 + xi) / 4, (1 + xi) / 4, (1 - xi) / 4];
+      var J = [[0, 0], [0, 0]], i;
+      for (i = 0; i < 4; i++) {
+        J[0][0] += dNxi[i] * coords[i][0]; J[0][1] += dNxi[i] * coords[i][1];
+        J[1][0] += dNet[i] * coords[i][0]; J[1][1] += dNet[i] * coords[i][1];
+      }
+      var det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
+      var inv = [[J[1][1] / det, -J[0][1] / det], [-J[1][0] / det, J[0][0] / det]];
+      var Nx = new Array(4), Ny = new Array(4);
+      for (i = 0; i < 4; i++) {
+        Nx[i] = inv[0][0] * dNxi[i] + inv[0][1] * dNet[i];
+        Ny[i] = inv[1][0] * dNxi[i] + inv[1][1] * dNet[i];
+      }
+      return { N: N, Nx: Nx, Ny: Ny, det: Math.abs(det) };
+    }
+    function buildBb(Nx, Ny) {
+      var B = zeros(3, 12);
+      for (var i = 0; i < 4; i++) {
+        B[0][3 * i + 2] = Nx[i];
+        B[1][3 * i + 1] = -Ny[i];
+        B[2][3 * i + 1] = -Nx[i];
+        B[2][3 * i + 2] = Ny[i];
+      }
+      return B;
+    }
+    function buildBs(N, Nx, Ny) {
+      var B = zeros(2, 12);
+      for (var i = 0; i < 4; i++) {
+        B[0][3 * i] = Nx[i]; B[0][3 * i + 2] = N[i];
+        B[1][3 * i] = Ny[i]; B[1][3 * i + 1] = -N[i];
+      }
+      return B;
+    }
+    function addPlateMat(B, D, wDet) {
+      var m = D.length, n = B[0].length, DB = zeros(m, n), i, j, k;
+      for (i = 0; i < m; i++) { for (j = 0; j < n; j++) { var s = 0; for (k = 0; k < m; k++) { s += D[i][k] * B[k][j]; } DB[i][j] = s; } }
+      for (i = 0; i < n; i++) {
+        var gi = 6 * Math.floor(i / 3) + 2 + (i % 3);
+        for (j = 0; j < n; j++) {
+          var gj = 6 * Math.floor(j / 3) + 2 + (j % 3), s2 = 0;
+          for (k = 0; k < m; k++) { s2 += B[k][i] * DB[k][j]; }
+          kl[gi][gj] += s2 * wDet;
+        }
+      }
+    }
+    var g = 1 / Math.sqrt(3), areaTot = 0;
+    [[-g, -g], [g, -g], [g, g], [-g, g]].forEach(function (gp) {
+      var gr = q4Grad(gp[0], gp[1]);
+      areaTot += gr.det;
+      addPlateMat(buildBb(gr.Nx, gr.Ny), Db, gr.det);
+    });
+    // 1x1 缩减积分剪切（消除薄板剪切自锁）
+    var gr0 = q4Grad(0, 0);
+    var Bb0 = buildBb(gr0.Nx, gr0.Ny);
+    var Bs0 = buildBs(gr0.N, gr0.Nx, gr0.Ny);
+    addPlateMat(Bs0, Ds, gr0.det * 4);
+
+    // 3) 钻孔自由度 rz 微弱刚度稳定（避免共面壳法向转角奇异，不引入显著人工刚度）
+    var kDrill = 1e-4 * E * t * Math.max(areaTot, 1e-6);
+    for (a = 0; a < 4; a++) {
+      kl[6 * a + 5][6 * a + 5] += kDrill;
+    }
+    return { kl: kl, Bm0: qm.B0, Bb0: Bb0, Bs0: Bs0, Db: Db, Ds: Ds, area: areaTot };
+  }
+  function shell6LocalTri(coords, E, nu, t, Dmat) {
+    var kl = zeros(18, 18);
+    var cm = cstStiffness(coords, Dmat, t);
+    var a, b, r, c;
+    for (a = 0; a < 3; a++) {
+      for (b = 0; b < 3; b++) {
+        for (r = 0; r < 2; r++) {
+          for (c = 0; c < 2; c++) { kl[6 * a + r][6 * b + c] += cm.ke[2 * a + r][2 * b + c]; }
+        }
+      }
+    }
+    var x1 = coords[0][0], y1 = coords[0][1], x2 = coords[1][0], y2 = coords[1][1], x3 = coords[2][0], y3 = coords[2][1];
+    var A2 = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1);
+    var A = Math.abs(A2) / 2 || 1e-9;
+    var Nx = [(y2 - y3) / A2, (y3 - y1) / A2, (y1 - y2) / A2];
+    var Ny = [(x3 - x2) / A2, (x1 - x3) / A2, (x2 - x1) / A2];
+    var N0 = [1 / 3, 1 / 3, 1 / 3];
+    var cDb = E * t * t * t / (12 * (1 - nu * nu));
+    var Db = [[cDb, cDb * nu, 0], [cDb * nu, cDb, 0], [0, 0, cDb * (1 - nu) / 2]];
+    var Gs = (5 / 6) * E * t / (2 * (1 + nu));
+    var Ds = [[Gs, 0], [0, Gs]];
+    var Bb0 = zeros(3, 9), Bs0 = zeros(2, 9);
+    for (a = 0; a < 3; a++) {
+      Bb0[0][3 * a + 2] = Nx[a]; Bb0[1][3 * a + 1] = -Ny[a]; Bb0[2][3 * a + 1] = -Nx[a]; Bb0[2][3 * a + 2] = Ny[a];
+      Bs0[0][3 * a] = Nx[a]; Bs0[0][3 * a + 2] = N0[a]; Bs0[1][3 * a] = Ny[a]; Bs0[1][3 * a + 1] = -N0[a];
+    }
+    function addTriP(B, D) {
+      var m = D.length, n = 9, DB = zeros(m, n), i, j, k;
+      for (i = 0; i < m; i++) { for (j = 0; j < n; j++) { var s = 0; for (k = 0; k < m; k++) { s += D[i][k] * B[k][j]; } DB[i][j] = s; } }
+      for (i = 0; i < n; i++) {
+        var gi = 6 * Math.floor(i / 3) + 2 + (i % 3);
+        for (j = 0; j < n; j++) {
+          var gj = 6 * Math.floor(j / 3) + 2 + (j % 3), s2 = 0;
+          for (k = 0; k < m; k++) { s2 += B[k][i] * DB[k][j]; }
+          kl[gi][gj] += s2 * A;
+        }
+      }
+    }
+    addTriP(Bb0, Db);
+    addTriP(Bs0, Ds);
+    var kDrill = 1e-4 * E * t * A;
+    for (a = 0; a < 3; a++) { kl[6 * a + 5][6 * a + 5] += kDrill; }
+    return { kl: kl, Bm0: cm.B, Bb0: Bb0, Bs0: Bs0, Db: Db, Ds: Ds, area: A };
+  }
   /* 3D 欧拉梁局部刚度 12x12（轴向 + 扭转 + 双向弯曲；自由度序 ux,uy,uz,rx,ry,rz × 两端） */
   function beamKe3D(EA, EIz, EIy, GJ, L) {
     var k = zeros(12, 12);
@@ -519,6 +873,9 @@
       NSUB: ctx.NSUB != null ? ctx.NSUB : 5,
       AMESH: ctx.AMESH != null ? ctx.AMESH : 2,
       memStiff: ctx.memStiff || {}, memMat: ctx.memMat || {}, memSec: ctx.memSec || {},
+      memReleases: ctx.memReleases || {}, memEcc: ctx.memEcc || {},
+      stiffMods: ctx.stiffMods || null, memMods: ctx.memMods || {},
+      pDelta: !!ctx.pDelta, soilM: Number(ctx.soilM) || 0,
       memLoads: ctx.memLoads || {}, nodeLoads: ctx.nodeLoads || {},
       areaMat: ctx.areaMat || {}, areaSec: ctx.areaSec || {}, areaLoads: ctx.areaLoads || {},
       memDiv: ctx.memDiv || {}, areaDiv: ctx.areaDiv || {},
@@ -716,6 +1073,7 @@
       }
     });
 
+    var mMods2 = computeMemberModifiers(model, C);
     (model.members || []).forEach(function (m) {
       var ia = idx[m.a], ib = idx[m.b];
       if (ia === undefined || ib === undefined) { return; }
@@ -725,8 +1083,12 @@
       var na0 = nodeById(m.a), zm = na0 ? nzS(na0) : 0;
       m.L = Lm; m.ux = (Bp[0] - A[0]) / Lm; m.uz = (Bp[1] - A[1]) / Lm; m.uy = m.uz; m.x1 = A[0]; m.z1 = A[1]; m.y1 = A[1];
       var n = clampInt(memTarget[m.id] || effFrameDiv(m), 1, 60);
+      var mod = mMods2[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
+      var rA = Math.min(mod.rigidA || 0, 0.25 * Lm), rB = Math.min(mod.rigidB || 0, 0.25 * Lm);
       var ts = [], s;
       for (s = 0; s <= n; s++) { ts.push(s / n); }
+      if (rA > 1e-4) { ts.push(rA / Lm); }
+      if (rB > 1e-4) { ts.push(1 - rB / Lm); }
       for (var gi = 0; gi < all.length; gi++) {
         var px = all[gi][0] - A[0], py = all[gi][1] - A[1];
         var proj = px * m.ux + py * m.uy;
@@ -743,7 +1105,14 @@
       var ids2 = tsU.map(function (tt) { return ensureNode(A[0] + (Bp[0] - A[0]) * tt, A[1] + (Bp[1] - A[1]) * tt, zm); });
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
-        elems.push({ key: m.id, member: m, a: ids2[k], b: ids2[k + 1], xa: tsU[k] * Lm, Lsub: (tsU[k + 1] - tsU[k]) * Lm });
+        var xm = 0.5 * (tsU[k] + tsU[k + 1]) * Lm;
+        var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > Lm - rB + 1e-6);
+        elems.push({
+          key: m.id, member: m, a: ids2[k], b: ids2[k + 1],
+          xa: tsU[k] * Lm, Lsub: (tsU[k + 1] - tsU[k]) * Lm,
+          isFirst: k === 0, isLast: (k + 1 === ids2.length - 1),
+          isRigidZone: isRz, eiFactor: mod.eiFactor || 1
+        });
       }
     });
 
@@ -752,11 +1121,33 @@
     elems.forEach(function (el) {
       var p1 = all[el.a], p2 = all[el.b];
       var st = stiffOf(el.member);
-      var mm = elemMatrices(p1[0], p1[1], p2[0], p2[1], st.EA, st.EI, st.GA);
-      el.kl = mm.kl; el.T = mm.T;
-      el.p = elemLoadVector(el, C.memLoads);
+      var rzMul = el.isRigidZone ? 100 : 1;
+      var eiUse = st.EI * (el.eiFactor || 1) * rzMul;
+      var eaUse = st.EA * rzMul, gaUse = st.GA * rzMul;
+      var mm = elemMatrices(p1[0], p1[1], p2[0], p2[1], eaUse, eiUse, gaUse);
+      var klUse = mm.kl;
+      var pUse = elemLoadVector(el, C.memLoads);
+      var rel = C.memReleases[el.key] || el.member.releases || null;
+      if (rel || el.member.releaseA || el.member.releaseB) {
+        var rDofs = [];
+        if (el.isFirst && ((rel && (rel.startM || rel.startMz || rel.releaseA)) || el.member.releaseA)) { rDofs.push(2); }
+        if (el.isLast && ((rel && (rel.endM || rel.endMz || rel.releaseB)) || el.member.releaseB)) { rDofs.push(5); }
+        if (rDofs.length) {
+          var cond = condenseLocalSystem(klUse, pUse, rDofs);
+          klUse = cond.kl; pUse = cond.pl;
+        }
+      }
+      var Tuse = mm.T;
+      var ecc = C.memEcc[el.key] || el.member.ecc || null;
+      if (ecc && (el.isFirst || el.isLast)) {
+        var exA = el.isFirst ? (ecc.dxA || 0) : 0, ezA = el.isFirst ? (ecc.dzA || 0) : 0;
+        var exB = el.isLast ? (ecc.dxB || 0) : 0, ezB = el.isLast ? (ecc.dzB || 0) : 0;
+        if (exA || ezA || exB || ezB) { Tuse = matMul(Tuse, eccMat2D(exA, ezA, exB, ezB)); }
+      }
+      var kgUse = matMul(matMul(transpose(Tuse), klUse), Tuse);
+      el.kl = klUse; el.T = Tuse; el.p = pUse;
       var map = [3 * el.a, 3 * el.a + 1, 3 * el.a + 2, 3 * el.b, 3 * el.b + 1, 3 * el.b + 2];
-      for (var i = 0; i < 6; i++) { for (var j = 0; j < 6; j++) { K[map[i]][map[j]] += mm.kg[i][j]; } }
+      for (var i = 0; i < 6; i++) { for (var j = 0; j < 6; j++) { K[map[i]][map[j]] += kgUse[i][j]; } }
     });
 
     areaElems.forEach(function (ae) {
@@ -820,12 +1211,21 @@
       if (bc.ux) { fixed[3 * ni] = true; supportFixed[3 * ni] = true; }
       if (bcUZ(bc)) { fixed[3 * ni + 1] = true; supportFixed[3 * ni + 1] = true; }
       if (bcRY(bc)) { fixed[3 * ni + 2] = true; supportFixed[3 * ni + 2] = true; }
+      // 节点弹性弹簧（kx, kz, kry）
+      var sp = n.springs;
+      if (sp) {
+        if (sp.kx > 0) { K[3 * ni][3 * ni] += sp.kx; }
+        if (sp.kz > 0) { K[3 * ni + 1][3 * ni + 1] += sp.kz; }
+        if (sp.kry > 0) { K[3 * ni + 2][3 * ni + 2] += sp.kry; }
+      }
     });
     (function () {
-      var md = 0, d;
-      for (d = 0; d < ndof; d++) { md = Math.max(md, Math.abs(K[d][d])); }
-      var eps = md * 1e-12;
-      for (d = 0; d < ndof; d++) { if (!fixed[d] && Math.abs(K[d][d]) <= eps) { fixed[d] = true; } }
+      var rz2 = {}, md2 = 0, d2;
+      elems.forEach(function (el) { if (el.isRigidZone) { rz2[el.a] = true; rz2[el.b] = true; } });
+      for (d2 = 0; d2 < ndof; d2++) { if (!rz2[Math.floor(d2 / 3)]) { md2 = Math.max(md2, Math.abs(K[d2][d2])); } }
+      if (md2 <= 0) { for (d2 = 0; d2 < ndof; d2++) { md2 = Math.max(md2, Math.abs(K[d2][d2])); } }
+      var eps = md2 * 1e-12;
+      for (var d = 0; d < ndof; d++) { if (!fixed[d] && Math.abs(K[d][d]) <= eps) { fixed[d] = true; } }
     })();
     for (var d = 0; d < ndof; d++) { if (!fixed[d]) { free.push(d); } }
 
@@ -836,12 +1236,44 @@
       };
     }
 
-    var Kr = zeros(free.length, free.length);
-    for (var r = 0; r < free.length; r++) { for (var cc = 0; cc < free.length; cc++) { Kr[r][cc] = K[free[r]][free[cc]]; } }
-    var ur = solveLin(Kr, free.map(function (d) { return F[d]; }));
-    var u = new Array(ndof).fill(0);
-    free.forEach(function (d, k) { u[d] = ur[k]; });
+    function solveWithK2(Kmat) {
+      var Kr = zeros(free.length, free.length);
+      for (var r = 0; r < free.length; r++) { for (var cc = 0; cc < free.length; cc++) { Kr[r][cc] = Kmat[free[r]][free[cc]]; } }
+      var ur = solveLin(Kr, free.map(function (dd) { return F[dd]; }));
+      var uOut = new Array(ndof).fill(0);
+      free.forEach(function (dd, kk) { uOut[dd] = ur[kk]; });
+      return uOut;
+    }
+    var u = solveWithK2(K);
     var ok = u.every(function (v) { return isFinite(v); });
+    var pDeltaInfo = { enabled: false, iterations: 0, ampRatio: 1.0 };
+    if (C.pDelta && ok && free.length > 0) {
+      var maxU0 = 0;
+      for (var ii0 = 0; ii0 < all.length; ii0++) { maxU0 = Math.max(maxU0, Math.hypot(u[3 * ii0], u[3 * ii0 + 1])); }
+      var iters = 0;
+      for (var it = 0; it < 3; it++) {
+        var Ktot = K.map(function (row) { return row.slice(); });
+        elems.forEach(function (el) {
+          var ue = [u[3 * el.a], u[3 * el.a + 1], u[3 * el.a + 2], u[3 * el.b], u[3 * el.b + 1], u[3 * el.b + 2]];
+          var fl = matVec(el.kl, matVec(el.T, ue));
+          var Ncurr = -(fl[0] - el.p[0]); // 受拉正，受压负
+          if (Math.abs(Ncurr) < 1e-9) { return; }
+          var kgLoc = beamKg2D(Ncurr, el.Lsub);
+          var kgGlob = matMul(matMul(transpose(el.T), kgLoc), el.T);
+          var map = [3 * el.a, 3 * el.a + 1, 3 * el.a + 2, 3 * el.b, 3 * el.b + 1, 3 * el.b + 2];
+          for (var r2 = 0; r2 < 6; r2++) { for (var c2 = 0; c2 < 6; c2++) { Ktot[map[r2]][map[c2]] += kgGlob[r2][c2]; } }
+        });
+        var uNext = solveWithK2(Ktot);
+        if (!uNext.every(isFinite)) { break; }
+        var diff = 0, norm = 1e-12;
+        for (var dd2 = 0; dd2 < ndof; dd2++) { diff = Math.max(diff, Math.abs(uNext[dd2] - u[dd2])); norm = Math.max(norm, Math.abs(uNext[dd2])); }
+        u = uNext; iters = it + 1;
+        if (diff / norm < 1e-4) { break; }
+      }
+      var maxU1 = 0;
+      for (var ii1 = 0; ii1 < all.length; ii1++) { maxU1 = Math.max(maxU1, Math.hypot(u[3 * ii1], u[3 * ii1 + 1])); }
+      pDeltaInfo = { enabled: true, iterations: iters, ampRatio: maxU0 > 1e-12 ? (maxU1 / maxU0) : 1.0 };
+    }
 
     var maxM = 0, maxV = 0, maxN = 0, byMember = {};
     elems.forEach(function (el) {
@@ -933,7 +1365,7 @@
     return {
       nodes: nodes, all: all, elems: elems, u: u, ok: ok, idx: idx, byMember: byMember,
       areaElems: areaElems, areaNodal: areaNodal, areaGrid: areaGrid, shellCuts: shellCuts,
-      cutResults: cutResults, reactions: reactions,
+      cutResults: cutResults, reactions: reactions, pDelta: pDeltaInfo,
       res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
     };
   }
@@ -1047,6 +1479,7 @@
         });
       }
     });
+    var mMods3 = computeMemberModifiers(model, C);
     (model.members || []).forEach(function (m) {
       var A = nodeById(m.a), B = nodeById(m.b);
       if (!A || !B) { return; }
@@ -1054,7 +1487,11 @@
       if (!(L3 > 1e-9)) { return; }
       var ex = (B.x - A.x) / L3, ey = (B.y - A.y) / L3, ez = (nzS(B) - nzS(A)) / L3;
       var n = clampInt(memTarget3[m.id] || effFrameDiv(m), 1, 60), ts = [], s;
+      var mod = mMods3[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
+      var rA = Math.min(mod.rigidA || 0, 0.25 * L3), rB = Math.min(mod.rigidB || 0, 0.25 * L3);
       for (s = 0; s <= n; s++) { ts.push(s / n); }
+      if (rA > 1e-4) { ts.push(rA / L3); }
+      if (rB > 1e-4) { ts.push(1 - rB / L3); }
       var gi;
       for (gi = 0; gi < all.length; gi++) {
         var px = all[gi][0] - A.x, py = all[gi][1] - A.y, pz = all[gi][2] - nzS(A);
@@ -1071,13 +1508,21 @@
       var ids2 = tu.map(function (tt) { return ensureNode(A.x + (B.x - A.x) * tt, A.y + (B.y - A.y) * tt, zm + (nzS(B) - zm) * tt); });
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
-        elems.push({ key: m.id, member: m, a: ids2[k], b: ids2[k + 1], xa: tu[k] * L3, Lsub: (tu[k + 1] - tu[k]) * L3 });
+        var xm = 0.5 * (tu[k] + tu[k + 1]) * L3;
+        var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > L3 - rB + 1e-6);
+        elems.push({
+          key: m.id, member: m, a: ids2[k], b: ids2[k + 1],
+          xa: tu[k] * L3, Lsub: (tu[k + 1] - tu[k]) * L3,
+          isFirst: k === 0, isLast: (k + 1 === ids2.length - 1),
+          isRigidZone: isRz, eiFactor: mod.eiFactor || 1, gjFactor: mod.gjFactor || 1
+        });
       }
     });
 
-    /* 面单元：共面（XY 等 z / XZ 等 y / YZ 等 x）者以膜刚度参与 3D 内置求解
-     *（竖向墙按自身平面耦合面内自由度，与共边杆件共享分析节点）；
-     * 真斜面（avis 不共任一坐标平面）仍跳过，需 OpenSees 真 3D 路径。 */
+    /* 面单元：
+     * - etype === "shell"：启用真 3D 6 自由度平板壳（膜 + Mindlin-Reissner SRI 弯曲/剪切 + 钻孔稳定），
+     *   支持任意 3D 空间姿态（水平楼板、竖向剪力墙、倾斜屋面壳体均原生求解，无跳过）；
+     * - etype === "plane"：保持共面平面应力/应变膜刚度。 */
     function wallPlane3(corners) {
       var xs = corners.map(function (c) { return c.x; });
       var ys = corners.map(function (c) { return c.y; });
@@ -1111,45 +1556,103 @@
       var corners = a.nodes.map(nodeById).filter(Boolean);
       if (corners.length < 3) { return; }
       var plane = wallPlane3(corners);
-      if (!plane) { skippedArea3D++; return; }
-      var dofs = dofsOf3(plane);
-      var fix = plane === "xy" ? nzS(corners[0]) : plane === "xz" ? corners[0].y : corners[0].x;
+      var isShell6 = (a.etype === "shell");
+      if (!plane && !isShell6) { skippedArea3D++; return; }
+      var dofs = plane ? dofsOf3(plane) : [0, 1];
+      var fix = plane === "xy" ? nzS(corners[0]) : plane === "xz" ? corners[0].y : plane === "yz" ? corners[0].x : 0;
       var mat = areaMatOf(a.id), sec = areaSecOf(a.id);
       var Dmat = planeD(mat.E, mat.nu, sec.kind === "strain" || sec.kind === "shell-thick" ? "strain" : "stress");
       var t = Math.max(1e-6, sec.t || 0.2);
       var dv = areaDivUse3[a.id] || effAreaDiv(a), nx = dv.nx, ny = dv.ny;
+      var frA = isShell6 ? shellFrame3D(
+        [corners[0].x, corners[0].y, nzS(corners[0])],
+        [corners[1].x, corners[1].y, nzS(corners[1])],
+        [corners[2].x, corners[2].y, nzS(corners[2])],
+        plane
+      ) : null;
+
       if (corners.length >= 4) {
-        var P = [corners[0], corners[1], corners[2], corners[3]].map(function (n) { return locOf3(plane, n.x, n.y, nzS(n)); });
-        areaGrid[a.id] = { nx: nx, ny: ny, P: P, t: t, plane: plane };
-        var sub = quadSubCells(P, nx, ny), gid = [], r, c;
+        var P3d = [0, 1, 2, 3].map(function (ci) { return [corners[ci].x, corners[ci].y, nzS(corners[ci])]; });
+        var P = plane ? P3d.map(function (p) { return locOf3(plane, p[0], p[1], p[2]); }) : P3d.map(function (p) { return projToShell2D(frA, p); });
+        areaGrid[a.id] = { nx: nx, ny: ny, P: P, t: t, plane: plane || "3d" };
+        var gid = [], r, c;
         for (r = 0; r <= ny; r++) {
           gid[r] = [];
           for (c = 0; c <= nx; c++) {
             var onC = (r === 0 && c === 0) ? 0 : (r === 0 && c === nx) ? 1 : (r === ny && c === nx) ? 2 : (r === ny && c === 0) ? 3 : -1;
-            gid[r][c] = onC >= 0 ? idx[a.nodes[onC]] : nodeOf3(plane, sub.grid[r][c][0], sub.grid[r][c][1], fix);
+            if (onC >= 0) {
+              gid[r][c] = idx[a.nodes[onC]];
+            } else {
+              var s = c / nx, tt = r / ny;
+              var wx = (1 - s) * (1 - tt) * P3d[0][0] + s * (1 - tt) * P3d[1][0] + s * tt * P3d[2][0] + (1 - s) * tt * P3d[3][0];
+              var wy = (1 - s) * (1 - tt) * P3d[0][1] + s * (1 - tt) * P3d[1][1] + s * tt * P3d[2][1] + (1 - s) * tt * P3d[3][1];
+              var wz = (1 - s) * (1 - tt) * P3d[0][2] + s * (1 - tt) * P3d[1][2] + s * tt * P3d[2][2] + (1 - s) * tt * P3d[3][2];
+              gid[r][c] = ensureNode(wx, wy, wz);
+            }
           }
         }
-        sub.cells.forEach(function (cell) {
-          var g = [gid[Math.floor(cell[0] / (nx + 1))][cell[0] % (nx + 1)], gid[Math.floor(cell[1] / (nx + 1))][cell[1] % (nx + 1)], gid[Math.floor(cell[2] / (nx + 1))][cell[2] % (nx + 1)], gid[Math.floor(cell[3] / (nx + 1))][cell[3] % (nx + 1)]];
-          var coords = g.map(function (gi2) { return locOf3(plane, all[gi2][0], all[gi2][1], all[gi2][2]); });
-          var q = q4Stiffness(coords, Dmat, t);
-          areaElems.push({ aid: a.id, etype: a.etype, kind: "q4", g: g, B: q.B0, Dmat: Dmat, t: t, plane: plane, dofs: dofs });
-        });
+        for (r = 0; r < ny; r++) {
+          for (c = 0; c < nx; c++) {
+            var g = [gid[r][c], gid[r][c + 1], gid[r + 1][c + 1], gid[r + 1][c]];
+            if (isShell6) {
+              var coordsS = g.map(function (gi2) { return projToShell2D(frA, all[gi2]); });
+              var sh = shell6LocalQ4(coordsS, mat.E, mat.nu, t, Dmat);
+              var Ts = shellRotMatrix(frA, 4);
+              areaElems.push({
+                aid: a.id, etype: a.etype, kind: "q4", shell6: true, g: g,
+                B: sh.Bm0, Bb0: sh.Bb0, Bs0: sh.Bs0, Db: sh.Db, Ds: sh.Ds,
+                kl: sh.kl, T: Ts, fr: frA, coords2: coordsS, area: sh.area,
+                Dmat: Dmat, t: t, plane: plane || "3d", dofs: dofs
+              });
+            } else {
+              var coords = g.map(function (gi2) { return locOf3(plane, all[gi2][0], all[gi2][1], all[gi2][2]); });
+              var q = q4Stiffness(coords, Dmat, t);
+              areaElems.push({ aid: a.id, etype: a.etype, kind: "q4", g: g, B: q.B0, Dmat: Dmat, t: t, plane: plane, dofs: dofs });
+            }
+          }
+        }
       } else {
-        var P3 = [corners[0], corners[1], corners[2]].map(function (n) { return locOf3(plane, n.x, n.y, nzS(n)); });
+        var P3t = [0, 1, 2].map(function (ci) { return [corners[ci].x, corners[ci].y, nzS(corners[ci])]; });
+        var P3 = plane ? P3t.map(function (p) { return locOf3(plane, p[0], p[1], p[2]); }) : P3t.map(function (p) { return projToShell2D(frA, p); });
         var sub3 = triSubCells(P3, nx), gmap = [];
+        // 对 3D 三角形利用重心坐标还原 3D 顶点，保证任意斜平面精准插值
+        var x1t = P3[0][0], y1t = P3[0][1], x2t = P3[1][0], y2t = P3[1][1], x3t = P3[2][0], y3t = P3[2][1];
+        var detT = (y2t - y3t) * (x1t - x3t) + (x3t - x2t) * (y1t - y3t) || 1;
         sub3.pts.forEach(function (p) {
           var gi3 = -1, k2;
           for (k2 = 0; k2 < 3; k2++) {
             if (Math.hypot(p[0] - P3[k2][0], p[1] - P3[k2][1]) < 1e-9) { gi3 = idx[a.nodes[k2]]; break; }
           }
-          gmap.push(gi3 >= 0 ? gi3 : nodeOf3(plane, p[0], p[1], fix));
+          if (gi3 >= 0) { gmap.push(gi3); }
+          else if (plane) { gmap.push(nodeOf3(plane, p[0], p[1], fix)); }
+          else {
+            var l1 = ((y2t - y3t) * (p[0] - x3t) + (x3t - x2t) * (p[1] - y3t)) / detT;
+            var l2 = ((y3t - y1t) * (p[0] - x3t) + (x1t - x3t) * (p[1] - y3t)) / detT;
+            var l3 = 1 - l1 - l2;
+            gmap.push(ensureNode(
+              l1 * P3t[0][0] + l2 * P3t[1][0] + l3 * P3t[2][0],
+              l1 * P3t[0][1] + l2 * P3t[1][1] + l3 * P3t[2][1],
+              l1 * P3t[0][2] + l2 * P3t[1][2] + l3 * P3t[2][2]
+            ));
+          }
         });
         sub3.tris.forEach(function (tr) {
           var g = [gmap[tr[0]], gmap[tr[1]], gmap[tr[2]]];
-          var coords = g.map(function (gi2) { return locOf3(plane, all[gi2][0], all[gi2][1], all[gi2][2]); });
-          var cs = cstStiffness(coords, Dmat, t);
-          areaElems.push({ aid: a.id, etype: a.etype, kind: "cst", g: g, B: cs.B, Dmat: Dmat, t: t, plane: plane, dofs: dofs });
+          if (isShell6) {
+            var coordsT = g.map(function (gi2) { return projToShell2D(frA, all[gi2]); });
+            var shT = shell6LocalTri(coordsT, mat.E, mat.nu, t, Dmat);
+            var TsT = shellRotMatrix(frA, 3);
+            areaElems.push({
+              aid: a.id, etype: a.etype, kind: "cst", shell6: true, g: g,
+              B: shT.Bm0, Bb0: shT.Bb0, Bs0: shT.Bs0, Db: shT.Db, Ds: shT.Ds,
+              kl: shT.kl, T: TsT, fr: frA, coords2: coordsT, area: shT.area,
+              Dmat: Dmat, t: t, plane: plane || "3d", dofs: dofs
+            });
+          } else {
+            var coords = g.map(function (gi2) { return locOf3(plane, all[gi2][0], all[gi2][1], all[gi2][2]); });
+            var cs = cstStiffness(coords, Dmat, t);
+            areaElems.push({ aid: a.id, etype: a.etype, kind: "cst", g: g, B: cs.B, Dmat: Dmat, t: t, plane: plane, dofs: dofs });
+          }
         });
       }
     });
@@ -1208,25 +1711,74 @@
       var st = stiff3Of(el.member);
       var ax3 = beamAxes3D(p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]);
       var Lsub = Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]) || el.Lsub;
-      var kl = beamKe3D(st.EA, st.EIz, st.EIy, st.GJ, Lsub);
+      var rzMul = el.isRigidZone ? 100 : 1;
+      var kl = beamKe3D(
+        st.EA * rzMul,
+        st.EIz * (el.eiFactor || 1) * rzMul,
+        st.EIy * (el.member.isCouplingBeam ? (el.eiFactor || 1) : 1) * rzMul,
+        st.GJ * (el.gjFactor || 1) * rzMul,
+        Lsub
+      );
+      var pLocal = elemLoadLocal(el);
+      var rel = C.memReleases[el.key] || el.member.releases || null;
+      if (rel || el.member.releaseA || el.member.releaseB) {
+        var rDofs = [];
+        if (el.isFirst) {
+          if ((rel && (rel.startM || rel.releaseA)) || el.member.releaseA) { rDofs.push(4, 5); }
+          else {
+            if (rel && rel.startMy) { rDofs.push(4); }
+            if (rel && rel.startMz) { rDofs.push(5); }
+          }
+        }
+        if (el.isLast) {
+          if ((rel && (rel.endM || rel.releaseB)) || el.member.releaseB) { rDofs.push(10, 11); }
+          else {
+            if (rel && rel.endMy) { rDofs.push(10); }
+            if (rel && rel.endMz) { rDofs.push(11); }
+          }
+        }
+        if (rDofs.length) {
+          var cond = condenseLocalSystem(kl, pLocal, rDofs);
+          kl = cond.kl; pLocal = cond.pl;
+        }
+      }
       var R = rot12(ax3);
+      var ecc = C.memEcc[el.key] || el.member.ecc || null;
+      if (ecc && (el.isFirst || el.isLast)) {
+        var eA = el.isFirst ? [ecc.dxA || 0, ecc.dyA || 0, ecc.dzA || 0] : [0, 0, 0];
+        var eB = el.isLast ? [ecc.dxB || 0, ecc.dyB || 0, ecc.dzB || 0] : [0, 0, 0];
+        if (eA[0] || eA[1] || eA[2] || eB[0] || eB[1] || eB[2]) {
+          R = matMul(R, eccMat3D(eA, eB));
+        }
+      }
       var Rt = transpose(R);
-      var kg = zeros(12, 12), i, j, a, b;
-      for (i = 0; i < 12; i++) { for (j = 0; j < 12; j++) { var s = 0; for (a = 0; a < 12; a++) { for (b = 0; b < 12; b++) { s += Rt[i][a] * kl[a][b] * R[b][j]; } } kg[i][j] = s; } }
+      var kg = matMul(matMul(Rt, kl), R);
       el.R = R; el.kl = kl;
-      el.pLocal = elemLoadLocal(el);
+      el.pLocal = pLocal;
       el.p = matVec(Rt, el.pLocal);
       var map = [6 * el.a, 6 * el.a + 1, 6 * el.a + 2, 6 * el.a + 3, 6 * el.a + 4, 6 * el.a + 5,
                  6 * el.b, 6 * el.b + 1, 6 * el.b + 2, 6 * el.b + 3, 6 * el.b + 4, 6 * el.b + 5];
-      for (i = 0; i < 12; i++) { for (j = 0; j < 12; j++) { K[map[i]][map[j]] += kg[i][j]; } }
+      for (var i = 0; i < 12; i++) { for (var j = 0; j < 12; j++) { K[map[i]][map[j]] += kg[i][j]; } }
     });
     areaElems.forEach(function (ae) {
+      var nn = ae.g.length, a2, i2, j2;
+      if (ae.shell6 && ae.kl && ae.T) {
+        var kgS = matMul(matMul(transpose(ae.T), ae.kl), ae.T);
+        var map6 = [];
+        for (a2 = 0; a2 < nn; a2++) {
+          var b0 = 6 * ae.g[a2];
+          map6.push(b0, b0 + 1, b0 + 2, b0 + 3, b0 + 4, b0 + 5);
+        }
+        var n6 = 6 * nn;
+        for (i2 = 0; i2 < n6; i2++) { for (j2 = 0; j2 < n6; j2++) { K[map6[i2]][map6[j2]] += kgS[i2][j2]; } }
+        return;
+      }
       var pl = ae.plane || "xy", df = ae.dofs || [0, 1];
       var coords = ae.g.map(function (gi) { return locOf3(pl, all[gi][0], all[gi][1], all[gi][2]); });
       var ke = ae.kind === "q4" ? q4Stiffness(coords, ae.Dmat, ae.t).ke : cstStiffness(coords, ae.Dmat, ae.t).ke;
-      var nn = ae.g.length, map2 = [], a2;
+      var map2 = [];
       for (a2 = 0; a2 < nn; a2++) { map2.push(6 * ae.g[a2] + df[0], 6 * ae.g[a2] + df[1]); }
-      for (var i2 = 0; i2 < 2 * nn; i2++) { for (var j2 = 0; j2 < 2 * nn; j2++) { K[map2[i2]][map2[j2]] += ke[i2][j2]; } }
+      for (i2 = 0; i2 < 2 * nn; i2++) { for (j2 = 0; j2 < 2 * nn; j2++) { K[map2[i2]][map2[j2]] += ke[i2][j2]; } }
     });
 
     var F = new Array(ndof).fill(0);
@@ -1244,7 +1796,45 @@
     });
     areaElems.forEach(function (ae) {
       var ld = C.areaLoads[ae.aid];
-      if (!ld || (!ld.qx && !ld.qy && !ld.qz)) { return; }
+      if (!ld || (!ld.qx && !ld.qy && !ld.qz && !ld.pNormal)) { return; }
+      if (ae.shell6 && ae.coords2) {
+        // 真 3D 壳荷载：支持整体三向面压 (qx,qy,qz) 与法向面压 pNormal（isSurface=true 或水平板 qz 按 kN/m² 计，其余按旧约定乘厚度）
+        var fScale = (ld.isSurface || ld.pNormal || (ae.plane === "xy" && ld.qz)) ? 1.0 : ae.t;
+        var qxG = (ld.qx || 0) * (ld.isSurface ? 1.0 : ae.t);
+        var qyG = (ld.qy || 0) * (ld.isSurface ? 1.0 : ae.t);
+        var qzG = (ld.qz || 0) * ((ld.isSurface || ae.plane === "xy" || ae.plane === "3d") ? 1.0 : ae.t);
+        if (ld.pNormal && ae.fr) {
+          qxG += ld.pNormal * ae.fr.e3[0];
+          qyG += ld.pNormal * ae.fr.e3[1];
+          qzG += ld.pNormal * ae.fr.e3[2];
+        }
+        if (ae.kind === "q4") {
+          var coordsS = ae.coords2, gS = 1 / Math.sqrt(3);
+          [[-gS, -gS, 1], [gS, -gS, 1], [gS, gS, 1], [-gS, gS, 1]].forEach(function (gp) {
+            var xi = gp[0], et = gp[1], w = gp[2], N = q4N(xi, et), J = [[0, 0], [0, 0]], a;
+            for (a = 0; a < 4; a++) {
+              var dNx = [-(1 - et) / 4, (1 - et) / 4, (1 + et) / 4, -(1 + et) / 4][a];
+              var dNe = [-(1 - xi) / 4, -(1 + xi) / 4, (1 + xi) / 4, (1 - xi) / 4][a];
+              J[0][0] += dNx * coordsS[a][0]; J[0][1] += dNx * coordsS[a][1];
+              J[1][0] += dNe * coordsS[a][0]; J[1][1] += dNe * coordsS[a][1];
+            }
+            var det = Math.abs(J[0][0] * J[1][1] - J[0][1] * J[1][0]);
+            for (a = 0; a < 4; a++) {
+              F[6 * ae.g[a]]     += N[a] * qxG * det * w;
+              F[6 * ae.g[a] + 1] += N[a] * qyG * det * w;
+              F[6 * ae.g[a] + 2] += N[a] * qzG * det * w;
+            }
+          });
+        } else {
+          var As = ae.area || 0;
+          for (var a3s = 0; a3s < 3; a3s++) {
+            F[6 * ae.g[a3s]]     += qxG * As / 3;
+            F[6 * ae.g[a3s] + 1] += qyG * As / 3;
+            F[6 * ae.g[a3s] + 2] += qzG * As / 3;
+          }
+        }
+        return;
+      }
       var pl = ae.plane || "xy", df = ae.dofs || [0, 1];
       // 面荷载为整体坐标三向 (qx, qy, qz)：按所在共面取对应面内两个分量（XY→qx/qy，XZ→qx/qz，YZ→qy/qz）
       var qu = pl === "yz" ? (ld.qy || 0) : (ld.qx || 0);
@@ -1281,15 +1871,138 @@
 
     var fixed = {}, supportFixed = {}, free = [];
     var BCKEY = ["ux", "uy", "uz", "rx", "ry", "rz"];
+    var SPKEY = ["kx", "ky", "kz", "krx", "kry", "krz"];
     nodes.forEach(function (n) {
       var ni = idx[n.id], bc = n.bc || {};
       for (var d = 0; d < 6; d++) { if (bc[BCKEY[d]]) { fixed[6 * ni + d] = true; supportFixed[6 * ni + d] = true; } }
+      var sp = n.springs;
+      if (sp) {
+        for (var ds = 0; ds < 6; ds++) {
+          var kv = sp[SPKEY[ds]];
+          if (kv > 0) { K[6 * ni + ds][6 * ni + ds] += kv; }
+        }
+      }
     });
+
+    /* 地下室侧向土弹簧（m 法：k_s = m * z_depth * A_trib，施加于地下室外围节点 ux/uy） */
+    var soilSpringsApplied = 0;
+    if (C.soilM > 0 && model.storyMeta && Array.isArray(model.storyMeta.stories)) {
+      var bsmtStories = model.storyMeta.stories.filter(function (s) { return s.isBasement; });
+      if (bsmtStories.length) {
+        var groundZ = bsmtStories[bsmtStories.length - 1].topElev;
+        var minX3 = Infinity, maxX3 = -Infinity, minY3 = Infinity, maxY3 = -Infinity;
+        nodes.forEach(function (n) {
+          if (n.x < minX3) { minX3 = n.x; } if (n.x > maxX3) { maxX3 = n.x; }
+          if (n.y < minY3) { minY3 = n.y; } if (n.y > maxY3) { maxY3 = n.y; }
+        });
+        var BxS = Math.max(1, maxX3 - minX3), ByS = Math.max(1, maxY3 - minY3);
+        bsmtStories.forEach(function (bst) {
+          var zDepth = Math.max(0.5, groundZ - (bst.baseElev + 0.5 * bst.h));
+          var nList = (bst.nodeIds || []).map(nodeById).filter(Boolean);
+          var perimX = nList.filter(function (n) { return Math.abs(n.x - minX3) < 0.1 || Math.abs(n.x - maxX3) < 0.1; });
+          var perimY = nList.filter(function (n) { return Math.abs(n.y - minY3) < 0.1 || Math.abs(n.y - maxY3) < 0.1; });
+          if (perimX.length) {
+            var kxEach = C.soilM * zDepth * (2 * ByS * bst.h) / perimX.length;
+            perimX.forEach(function (n) { var gi = idx[n.id]; if (gi !== undefined) { K[6 * gi][6 * gi] += kxEach; soilSpringsApplied++; } });
+          }
+          if (perimY.length) {
+            var kyEach = C.soilM * zDepth * (2 * BxS * bst.h) / perimY.length;
+            perimY.forEach(function (n) { var gi = idx[n.id]; if (gi !== undefined) { K[6 * gi + 1][6 * gi + 1] += kyEach; soilSpringsApplied++; } });
+          }
+        });
+      }
+    }
+
+    /* YJK 3D 刚性楼板隔板约束（Rigid Diaphragm）：
+     * 对 model.storyMeta.diaphragms 中 mode==="rigid" 的楼层，施加对称半正定自平衡面内刚体运动学耦合：
+     *   ux_i = ux_m - (y_i - y_m) * rz_m,  uy_i = uy_m + (x_i - x_m) * rz_m,  rz_i = rz_m
+     * 竖向 uz 与面外转角 rx, ry 保持完全自由；因仅耦合非支座节点且严格自平衡，基底反力静力平衡不受影响。
+     * 同时作用于静态求解与 response_spectrum 模态刚度阵 (_returnSystem)。
+     */
+    /* 记录未施加刚域与隔板罚项前的常规自由度主元量级，避免高刚度刚域/罚系数拉大零刚度判据误锁正常转动自由度 */
+    var rzNodeSet = {};
+    elems.forEach(function (el) {
+      if (el.isRigidZone) { rzNodeSet[el.a] = true; rzNodeSet[el.b] = true; }
+    });
+    var mdNormal = 0;
+    for (var dNorm = 0; dNorm < ndof; dNorm++) {
+      var niNorm = Math.floor(dNorm / 6);
+      if (!rzNodeSet[niNorm]) { mdNormal = Math.max(mdNormal, Math.abs(K[dNorm][dNorm])); }
+    }
+    if (mdNormal <= 0) {
+      for (var dAll0 = 0; dAll0 < ndof; dAll0++) { mdNormal = Math.max(mdNormal, Math.abs(K[dAll0][dAll0])); }
+    }
+
+    var activeDiaphragms = 0;
+    if (model.storyMeta && Array.isArray(model.storyMeta.diaphragms) && model.storyMeta.diaphragms.length) {
+      var maxDiagU = 0, maxDiagR = 0;
+      for (var dDiag = 0; dDiag < all.length; dDiag++) {
+        if (rzNodeSet[dDiag]) { continue; }
+        maxDiagU = Math.max(maxDiagU, Math.abs(K[6 * dDiag][6 * dDiag]), Math.abs(K[6 * dDiag + 1][6 * dDiag + 1]));
+        maxDiagR = Math.max(maxDiagR, Math.abs(K[6 * dDiag + 5][6 * dDiag + 5]));
+      }
+      if (maxDiagU <= 0) {
+        for (var dDiag2 = 0; dDiag2 < all.length; dDiag2++) {
+          maxDiagU = Math.max(maxDiagU, Math.abs(K[6 * dDiag2][6 * dDiag2]), Math.abs(K[6 * dDiag2 + 1][6 * dDiag2 + 1]));
+          maxDiagR = Math.max(maxDiagR, Math.abs(K[6 * dDiag2 + 5][6 * dDiag2 + 5]));
+        }
+      }
+      var penU = (maxDiagU > 0 ? maxDiagU : 1e7) * 1e4;
+      var penR = (maxDiagR > 0 ? maxDiagR : 1e6) * 1e4;
+      function addQuadConstraint(terms, alpha) {
+        for (var p = 0; p < terms.length; p++) {
+          var dp = terms[p][0], cp = terms[p][1];
+          for (var q = 0; q < terms.length; q++) {
+            K[dp][terms[q][0]] += alpha * cp * terms[q][1];
+          }
+        }
+      }
+      model.storyMeta.diaphragms.forEach(function (diaph) {
+        if (!diaph || diaph.mode !== "rigid" || !Array.isArray(diaph.nodeIds) || diaph.nodeIds.length < 2) { return; }
+        var idSet = {};
+        diaph.nodeIds.forEach(function (nid) { idSet[nid] = true; });
+        // 收集该层全部参与节点（含两端均在该层刚性楼板内的梁细分内节点，排除地面支座约束节点）
+        var gSet = {};
+        diaph.nodeIds.forEach(function (nid) {
+          var gi = idx[nid];
+          if (gi !== undefined && !supportFixed[6 * gi] && !supportFixed[6 * gi + 1]) { gSet[gi] = true; }
+        });
+        elems.forEach(function (el) {
+          if (idSet[el.member.a] && idSet[el.member.b]) {
+            if (!supportFixed[6 * el.a] && !supportFixed[6 * el.a + 1]) { gSet[el.a] = true; }
+            if (!supportFixed[6 * el.b] && !supportFixed[6 * el.b + 1]) { gSet[el.b] = true; }
+          }
+        });
+        var gList = Object.keys(gSet).map(Number);
+        if (gList.length < 2) { return; }
+        // 选取最靠近楼层平面几何中心的节点作为主节点（数值条件最佳）
+        var cx = 0, cy = 0;
+        gList.forEach(function (gi) { cx += all[gi][0]; cy += all[gi][1]; });
+        cx /= gList.length; cy /= gList.length;
+        var masterG = gList[0], bestDist = Infinity;
+        gList.forEach(function (gi) {
+          var dd2 = Math.hypot(all[gi][0] - cx, all[gi][1] - cy);
+          if (dd2 < bestDist) { bestDist = dd2; masterG = gi; }
+        });
+        var xm = all[masterG][0], ym = all[masterG][1];
+        var dMx = 6 * masterG, dMy = 6 * masterG + 1, dMrz = 6 * masterG + 5;
+        gList.forEach(function (gi) {
+          if (gi === masterG) { return; }
+          var dx = all[gi][0] - xm, dy = all[gi][1] - ym;
+          // ux_i - ux_m + dy * rz_m = 0
+          addQuadConstraint([[6 * gi, 1], [dMx, -1], [dMrz, dy]], penU);
+          // uy_i - uy_m - dx * rz_m = 0
+          addQuadConstraint([[6 * gi + 1, 1], [dMy, -1], [dMrz, -dx]], penU);
+          // rz_i - rz_m = 0
+          addQuadConstraint([[6 * gi + 5, 1], [dMrz, -1]], penR);
+        });
+        activeDiaphragms++;
+      });
+    }
+
     (function () {
-      var md = 0, d;
-      for (d = 0; d < ndof; d++) { md = Math.max(md, Math.abs(K[d][d])); }
-      var eps = md * 1e-12;
-      for (d = 0; d < ndof; d++) { if (!fixed[d] && Math.abs(K[d][d]) <= eps) { fixed[d] = true; } }
+      var eps = mdNormal * 1e-12;
+      for (var d = 0; d < ndof; d++) { if (!fixed[d] && Math.abs(K[d][d]) <= eps) { fixed[d] = true; } }
     })();
     for (var dd = 0; dd < ndof; dd++) { if (!fixed[dd]) { free.push(dd); } }
 
@@ -1297,16 +2010,50 @@
       return {
         is3D: true, stride: 6, ndof: ndof, model: model, nodes: nodes, all: all.map(function (p) { return [p[0], p[2]]; }), all3: all,
         idx: idx, elems: elems, areaElems: areaElems, areaGrid: areaGrid, K: K, fixed: fixed, supportFixed: supportFixed, free: free,
-        skippedArea3D: skippedArea3D
+        skippedArea3D: skippedArea3D, activeDiaphragms: activeDiaphragms
       };
     }
 
-    var Kr = zeros(free.length, free.length);
-    for (var r = 0; r < free.length; r++) { for (var cc = 0; cc < free.length; cc++) { Kr[r][cc] = K[free[r]][free[cc]]; } }
-    var ur = solveLin(Kr, free.map(function (d) { return F[d]; }));
-    var u = new Array(ndof).fill(0);
-    free.forEach(function (d, k) { u[d] = ur[k]; });
+    function solveWithK3(Kmat) {
+      var Kr = zeros(free.length, free.length);
+      for (var r = 0; r < free.length; r++) { for (var cc = 0; cc < free.length; cc++) { Kr[r][cc] = Kmat[free[r]][free[cc]]; } }
+      var ur = solveLin(Kr, free.map(function (d) { return F[d]; }));
+      var uOut = new Array(ndof).fill(0);
+      free.forEach(function (d, k) { uOut[d] = ur[k]; });
+      return uOut;
+    }
+    var u = solveWithK3(K);
     var ok = u.every(function (v) { return isFinite(v); });
+    var pDeltaInfo3 = { enabled: false, iterations: 0, ampRatio: 1.0 };
+    if (C.pDelta && ok && free.length > 0) {
+      var maxU03 = 0;
+      for (var ii03 = 0; ii03 < all.length; ii03++) { maxU03 = Math.max(maxU03, Math.hypot(u[6 * ii03], u[6 * ii03 + 1], u[6 * ii03 + 2])); }
+      var iters3 = 0;
+      for (var it3 = 0; it3 < 3; it3++) {
+        var Ktot3 = K.map(function (row) { return row.slice(); });
+        elems.forEach(function (el) {
+          var ue = [u[6 * el.a], u[6 * el.a + 1], u[6 * el.a + 2], u[6 * el.a + 3], u[6 * el.a + 4], u[6 * el.a + 5],
+                    u[6 * el.b], u[6 * el.b + 1], u[6 * el.b + 2], u[6 * el.b + 3], u[6 * el.b + 4], u[6 * el.b + 5]];
+          var fl = matVec(el.kl, matVec(el.R, ue));
+          var Ncurr = -(fl[0] - el.pLocal[0]);
+          if (Math.abs(Ncurr) < 1e-9) { return; }
+          var kgLoc = beamKg3D(Ncurr, el.Lsub);
+          var kgGlob = matMul(matMul(transpose(el.R), kgLoc), el.R);
+          var map = [6 * el.a, 6 * el.a + 1, 6 * el.a + 2, 6 * el.a + 3, 6 * el.a + 4, 6 * el.a + 5,
+                     6 * el.b, 6 * el.b + 1, 6 * el.b + 2, 6 * el.b + 3, 6 * el.b + 4, 6 * el.b + 5];
+          for (var r3 = 0; r3 < 12; r3++) { for (var c3 = 0; c3 < 12; c3++) { Ktot3[map[r3]][map[c3]] += kgGlob[r3][c3]; } }
+        });
+        var uNext3 = solveWithK3(Ktot3);
+        if (!uNext3.every(isFinite)) { break; }
+        var diff3 = 0, norm3 = 1e-12;
+        for (var dd3 = 0; dd3 < ndof; dd3++) { diff3 = Math.max(diff3, Math.abs(uNext3[dd3] - u[dd3])); norm3 = Math.max(norm3, Math.abs(uNext3[dd3])); }
+        u = uNext3; iters3 = it3 + 1;
+        if (diff3 / norm3 < 1e-4) { break; }
+      }
+      var maxU13 = 0;
+      for (var ii13 = 0; ii13 < all.length; ii13++) { maxU13 = Math.max(maxU13, Math.hypot(u[6 * ii13], u[6 * ii13 + 1], u[6 * ii13 + 2])); }
+      pDeltaInfo3 = { enabled: true, iterations: iters3, ampRatio: maxU03 > 1e-12 ? (maxU13 / maxU03) : 1.0 };
+    }
 
     var maxM = 0, maxV = 0, maxN = 0, maxT = 0, byMember = {};
     elems.forEach(function (el) {
@@ -1342,7 +2089,28 @@
     var maxVM = 0, maxSX = 0;
     areaElems.forEach(function (ae) {
       var nn = ae.g.length, ue = [], a4, df = ae.dofs || [0, 1], pl = ae.plane || "xy";
-      for (a4 = 0; a4 < nn; a4++) { ue.push(u[6 * ae.g[a4] + df[0]], u[6 * ae.g[a4] + df[1]]); }
+      var mx = 0, my = 0, mxy = 0, vx = 0, vy = 0;
+      if (ae.shell6 && ae.T && ae.Bb0 && ae.Db) {
+        var ug = [];
+        for (a4 = 0; a4 < nn; a4++) {
+          var g0 = 6 * ae.g[a4];
+          ug.push(u[g0], u[g0 + 1], u[g0 + 2], u[g0 + 3], u[g0 + 4], u[g0 + 5]);
+        }
+        var ul = matVec(ae.T, ug);
+        for (a4 = 0; a4 < nn; a4++) { ue.push(ul[6 * a4], ul[6 * a4 + 1]); }
+        var ub = [];
+        for (a4 = 0; a4 < nn; a4++) { ub.push(ul[6 * a4 + 2], ul[6 * a4 + 3], ul[6 * a4 + 4]); }
+        var kap = matVec(ae.Bb0, ub);
+        var mb = matVec(ae.Db, kap);
+        mx = mb[0]; my = mb[1]; mxy = mb[2];
+        if (ae.Bs0 && ae.Ds) {
+          var gam = matVec(ae.Bs0, ub);
+          var vb = matVec(ae.Ds, gam);
+          vx = vb[0]; vy = vb[1];
+        }
+      } else {
+        for (a4 = 0; a4 < nn; a4++) { ue.push(u[6 * ae.g[a4] + df[0]], u[6 * ae.g[a4] + df[1]]); }
+      }
       var eps = [0, 0, 0], r3, c3;
       for (r3 = 0; r3 < 3; r3++) { var s3 = 0; for (c3 = 0; c3 < 2 * nn; c3++) { s3 += ae.B[r3][c3] * ue[c3]; } eps[r3] = s3; }
       var stt = [0, 0, 0];
@@ -1350,13 +2118,17 @@
       var sx = stt[0], sy = stt[1], txy = stt[2];
       var avg = (sx + sy) / 2, R = Math.hypot((sx - sy) / 2, txy);
       var s1 = avg + R, s2 = avg - R;
-      var vm = Math.sqrt(sx * sx - sx * sy + sy * sy + 3 * txy * txy);
+      var vm = Math.sqrt(Math.max(0, sx * sx - sx * sy + sy * sy + 3 * txy * txy));
       ae.s = {
         sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm,
-        nx: sx * ae.t, ny: sy * ae.t, nz: sy * ae.t, nxy: txy * ae.t, nxz: txy * ae.t
+        nx: sx * ae.t, ny: sy * ae.t, nz: sy * ae.t, nxy: txy * ae.t, nxz: txy * ae.t,
+        mx: mx, my: my, mxy: mxy, vx: vx, vy: vy
       };
       ae.cx = 0; ae.cy = 0;
-      for (var a5 = 0; a5 < nn; a5++) { var _lp = locOf3(pl, all[ae.g[a5]][0], all[ae.g[a5]][1], all[ae.g[a5]][2]); ae.cx += _lp[0]; ae.cy += _lp[1]; }
+      for (var a5 = 0; a5 < nn; a5++) {
+        var _lp = (pl === "3d" && ae.fr) ? projToShell2D(ae.fr, all[ae.g[a5]]) : locOf3(pl, all[ae.g[a5]][0], all[ae.g[a5]][1], all[ae.g[a5]][2]);
+        ae.cx += _lp[0]; ae.cy += _lp[1];
+      }
       ae.cx /= nn; ae.cy /= nn;
       maxVM = Math.max(maxVM, Math.abs(vm)); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sy));
       for (var a6 = 0; a6 < nn; a6++) {
@@ -1436,6 +2208,7 @@
       nodes: nodes, all: all.map(function (p) { return [p[0], p[2]]; }), all3: all, elems: elems, u: u, ok: ok, idx: idx, byMember: byMember,
       areaElems: areaElems, areaNodal: areaNodal, areaGrid: areaGrid, shellCuts: shellCuts,
       cutResults: cutResults, reactions: reactions3, dof: 6, is3D: true, skippedArea3D: skippedArea3D,
+      pDelta: pDeltaInfo3, soilSpringsApplied: soilSpringsApplied,
       warn3D: skippedArea3D ? ("3D 内置求解跳过 " + skippedArea3D + " 个真斜面单元（仅共面 XY/XZ/YZ 者以膜刚度参与；精确解请用 OpenSees 真 3D 路径）") : null,
       res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxT: maxT, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
     };
@@ -1499,7 +2272,26 @@
     var areaElems = (sys.areaElems || []).map(function (ae0) {
       var ae = Object.assign({}, ae0);
       var nn = ae.g.length, ue = [], df = is3D ? (ae.dofs || [0, 1]) : [0, 1];
-      for (var a4 = 0; a4 < nn; a4++) { ue.push(u[st * ae.g[a4] + df[0]] || 0, u[st * ae.g[a4] + df[1]] || 0); }
+      var mx = 0, my = 0, mxy = 0, vx = 0, vy = 0;
+      if (is3D && ae.shell6 && ae.T && ae.Bb0 && ae.Db) {
+        var ug = [];
+        for (var a4s = 0; a4s < nn; a4s++) {
+          var g0s = 6 * ae.g[a4s];
+          ug.push(u[g0s] || 0, u[g0s + 1] || 0, u[g0s + 2] || 0, u[g0s + 3] || 0, u[g0s + 4] || 0, u[g0s + 5] || 0);
+        }
+        var uls = matVec(ae.T, ug);
+        for (var a4m = 0; a4m < nn; a4m++) { ue.push(uls[6 * a4m], uls[6 * a4m + 1]); }
+        var ubs = [];
+        for (var a4b = 0; a4b < nn; a4b++) { ubs.push(uls[6 * a4b + 2], uls[6 * a4b + 3], uls[6 * a4b + 4]); }
+        var mb = matVec(ae.Db, matVec(ae.Bb0, ubs));
+        mx = mb[0]; my = mb[1]; mxy = mb[2];
+        if (ae.Bs0 && ae.Ds) {
+          var vb = matVec(ae.Ds, matVec(ae.Bs0, ubs));
+          vx = vb[0]; vy = vb[1];
+        }
+      } else {
+        for (var a4 = 0; a4 < nn; a4++) { ue.push(u[st * ae.g[a4] + df[0]] || 0, u[st * ae.g[a4] + df[1]] || 0); }
+      }
       var eps = [0, 0, 0], r3, c3;
       for (r3 = 0; r3 < 3; r3++) { var s3 = 0; for (c3 = 0; c3 < 2 * nn; c3++) { s3 += ae.B[r3][c3] * ue[c3]; } eps[r3] = s3; }
       var stt = [0, 0, 0];
@@ -1508,7 +2300,7 @@
       var avg = (sx + sy) / 2, R = Math.hypot((sx - sy) / 2, txy);
       var s1 = avg + R, s2 = avg - R;
       var vm = Math.sqrt(Math.max(0, sx * sx - sx * sy + sy * sy + 3 * txy * txy));
-      ae.s = { sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm, nx: sx * ae.t, ny: sy * ae.t, nz: sy * ae.t, nxy: txy * ae.t, nxz: txy * ae.t };
+      ae.s = { sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm, nx: sx * ae.t, ny: sy * ae.t, nz: sy * ae.t, nxy: txy * ae.t, nxz: txy * ae.t, mx: mx, my: my, mxy: mxy, vx: vx, vy: vy };
       ae.cx = 0; ae.cy = 0; ae.cz = 0;
       if (!is3D) {
         for (var a5 = 0; a5 < nn; a5++) { ae.cx += all[ae.g[a5]][0]; ae.cy += all[ae.g[a5]][1]; }
@@ -1557,11 +2349,11 @@
     return {
       name: "FrameLab built-in solver", version: VERSION,
       method: "direct stiffness, linear elastic",
-      frame: "2D X-Z: Timoshenko beam-column (ux,uz,ry); 3D(auto): Euler beam 12x12 (ux,uy,uz,rx,ry,rz) + torsion + biaxial bending",
+      frame: "2D X-Z: Timoshenko beam-column (ux,uz,ry) + end releases/ecc; 3D(auto): Euler beam 12x12 (ux,uy,uz,rx,ry,rz) + torsion + biaxial bending + end releases/ecc + rigid diaphragms",
       plane: "Q4 (2x2 Gauss, center stress) / CST, plane stress or plane strain; stress sx,sz,txz",
-      shell: "membrane only (N=sigma*t), no plate bending",
+      shell: "3D 6DOF flat shell (membrane + Mindlin-Reissner SRI bending/shear + drilling) supporting arbitrary 3D orientation, plate moments mx/my/mxy & shears vx/vy",
       units: "m, kN, kN*m, kPa; roof/maxDisp in mm",
-      limits: ["linear only", "no buckling/dynamics", "shell has no out-of-plane bending", "3D skewed shells skipped (use OpenSees)"]
+      limits: ["linear elastic", "no material nonlinearity"]
     };
   }
 
