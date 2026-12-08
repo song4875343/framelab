@@ -970,6 +970,7 @@
             <option value="SRSS">SRSS 法（平方和开方）</option>
           </select>
           <button type="button" class="rbtn" data-rclick="btn-rs-report" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
+          <button type="button" class="rbtn" data-rclick="btn-rs-xara" title="用 OpenSees (xara) 跑模态与反应谱并与自研模块交叉印证">⚖ OpenSees 对标</button>
           <span class="rib-sep"></span>
           <button type="button" class="rbtn" data-rclick="btn-xara-run" data-i18n="rib.osRun">OpenSees 求解</button>
           <button type="button" class="rbtn" data-rclick="btn-xara-back" data-i18n="rib.osBack">回到内置</button>
@@ -1126,7 +1127,8 @@
               <label class="chk" style="margin-top:6px"><input type="checkbox" id="rs-autoinject" checked /> 自动将 Ex/Ey 并入规范地震荷载组合</label>
               <div class="inline-row" style="margin-top:6px;gap:5px">
                 <button class="ibtn pri" id="btn-rs-report" type="button" style="flex:1">📊 反应谱报告</button>
-                <button class="ibtn" id="btn-rs-cfg" type="button" style="flex:1">⚙ 地震参数</button>
+                <button class="ibtn" id="btn-rs-xara" type="button" style="flex:1" title="调用 OpenSees (xara) 跑模态与 CQC/SRSS 反应谱并自动交叉印证">⚖ OpenSees对标</button>
+                <button class="ibtn" id="btn-rs-cfg" type="button" title="打开地震与反应谱参数">⚙</button>
               </div>
               <div class="ov-brief-box" id="rs-summary-box" style="margin-top:6px">尚未运行反应谱分析；点击「计算反应谱」按 GB 50011 求解模态与 CQC/SRSS 响应。</div>
             </div>
@@ -2609,6 +2611,7 @@
     loadCombos = [];
     caseAnas = {};
     if (typeof rsRes !== "undefined") { rsRes = null; }
+    if (typeof rsCrossCheck !== "undefined") { rsCrossCheck = null; rsOsRes = null; }
     if (typeof rsOwnedModal !== "undefined" && rsOwnedModal) { extModalSpectrum = null; rsOwnedModal = false; }
     if (typeof updateRsSummary === "function") { updateRsSummary(); }
     syncActiveCaseRefs();
@@ -8335,7 +8338,7 @@
 
   /* ================= 设计模块（YJK/PKPM 多工况包络 + 总信息整体指标报表 + 交互式图文详细计算书） ================= */
   var designRes = null, overallRes = null, extModalSpectrum = null, designKeep = false;
-  var rsRes = null, rsOwnedModal = false;
+  var rsRes = null, rsOwnedModal = false, rsCrossCheck = null, rsOsRes = null;
   var currentCalcMid = null, calcPaneMode = "member";
 
   function buildNodesMap() {
@@ -8617,7 +8620,8 @@
     var prevScroll = keepScroll ? body.scrollTop : 0;
     lastCalcTitle = "振型分解反应谱分析报告（" + rsRes.method + "法 · " + rsRes.spectrum.levelLabel + " · " + rsRes.summary.nModes + "阶）";
     lastCalcMd = "";
-    lastCalcHtml = FrameResponseSpectrum.renderReportHtml(rsRes, { isLight: !!D.light });
+    var cmpHtml = (rsCrossCheck && window.FrameXara && FrameXara.renderCompareHtml) ? FrameXara.renderCompareHtml(rsCrossCheck) : "";
+    lastCalcHtml = FrameResponseSpectrum.renderReportHtml(rsRes, { isLight: !!D.light, crossCheckHtml: cmpHtml });
     $("calcTitle").textContent = lastCalcTitle;
     body.innerHTML = lastCalcHtml;
     function downloadRsDoc(filename, content, mime) {
@@ -8630,10 +8634,12 @@
     }
     FrameResponseSpectrum.bindReportInteractions(body, {
       onMethodChange: function (newMethod) {
+        rsCrossCheck = null; rsOsRes = null;
         runResponseSpectrumFromUI({ method: newMethod, keepView: true });
         openResponseSpectrumReport(false);
       },
       onLevelChange: function (newLevel) {
+        rsCrossCheck = null; rsOsRes = null;
         runResponseSpectrumFromUI({ seismicLevel: newLevel, keepView: true });
         openResponseSpectrumReport(false);
       },
@@ -8661,6 +8667,13 @@
             document.execCommand("copy"); document.body.removeChild(ta);
             alert("已复制 YJK WZQ.OUT 风格反应谱文本报告到剪贴板。");
           } catch (eC) { alert("复制失败，请使用「导出 HTML / Word」。"); }
+        }
+      },
+      onCrossCheck: function () {
+        if (window.FrameXara && FrameXara.runSpectrumFromUI) {
+          FrameXara.runSpectrumFromUI({}).catch(function () {});
+        } else {
+          alert("缺少 xara.js，请确认文件与本页面同目录。");
         }
       },
       onOpenOverall: function () {
@@ -10874,12 +10887,22 @@
     runResponseSpectrum: function (opts) { return runResponseSpectrumFromUI(opts || { silent: true }); },
     getResponseSpectrum: function () { return rsRes; },
     openResponseSpectrumReport: function () { openResponseSpectrumReport(false); return rsRes; },
+    setSpectrumCrossCheck: function (cmp, osRes) {
+      rsCrossCheck = cmp || null; rsOsRes = osRes || null;
+      if (calcPaneMode === "spectrum" && !$("calcPane").classList.contains("hidden")) { openResponseSpectrumReport(true); }
+      return rsCrossCheck;
+    },
+    getSpectrumCrossCheck: function () { return rsCrossCheck; },
+    compareSpectrumWithOpenSees: function (opts) {
+      if (!window.FrameXara || !FrameXara.runSpectrumFromUI) { return Promise.reject(new Error("FrameXara 未加载")); }
+      return FrameXara.runSpectrumFromUI(opts || {});
+    },
     previewMode: function (modeNum) { return previewModeShape(modeNum); },
     previewSpectrumDir: function (dirKey) { return previewSpectrumDirection(dirKey); },
     newDoc: newDocument,
     listDocs: function () { return docs.map(function (d) { return { id: d.id, name: d.name, active: d.id === activeDocId }; }); },
     switchDoc: switchToDoc,
-    state: function () { return { D: D, model: model, ana: ana, memStiff: memStiff, memMat: memMat, memSec: memSec, memRebar: memRebar, areaRebar: areaRebar, memLoads: memLoads, nodeLoads: nodeLoads, areaMat: areaMat, areaSec: areaSec, areaLoads: areaLoads, memDiv: memDiv, areaDiv: areaDiv, design: designRes }; },
+    state: function () { return { D: D, model: model, ana: ana, memStiff: memStiff, memMat: memMat, memSec: memSec, memRebar: memRebar, areaRebar: areaRebar, memLoads: memLoads, nodeLoads: nodeLoads, loadCaseStore: loadCaseStore, overallCfg: ensureOverallCfg(), areaMat: areaMat, areaSec: areaSec, areaLoads: areaLoads, memDiv: memDiv, areaDiv: areaDiv, design: designRes }; },
     solverContext: collectSolverContext,
     solverSource: function () { return anaSource; },
     recomputeDerived: function () {

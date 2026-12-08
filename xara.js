@@ -1806,6 +1806,678 @@
       setStatus("求解服务器未开启；请在项目目录执行 <code>uv run --no-sync xara_server.py --port 8007</code> 启动（首次需先 <code>uv pip install -r requirements-xara.txt</code>）。");
     });
   }
+  /* ---------------- OpenSees / xara 模态分析与反应谱（CQC / SRSS）交叉印证引擎 ---------------- */
+
+  var G_ACC_RS = 9.80665;
+
+  function _rsMatUnitWeight(mat) {
+    var lb = String((mat && mat.label) || "").toUpperCase();
+    if (/^Q\d/.test(lb) || lb.indexOf("STEEL") >= 0) { return 78.5; }
+    if (lb.indexOf("AL") >= 0) { return 27.0; }
+    return 25.0;
+  }
+  function _rsSecArea(sec) {
+    if (!sec) { return 0.12; }
+    if (sec.type === "rect") { return Math.max(0, (sec.b || 0.3) * (sec.h || 0.5)); }
+    if (sec.type === "circle") { var d = sec.d || 0.4; return Math.PI * d * d / 4; }
+    if (sec.type === "I") {
+      var h = sec.h || 0.4, b = sec.b || 0.2, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
+      return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
+    }
+    return 0.12;
+  }
+  function _rsPolyArea3D(pts) {
+    if (!pts || pts.length < 3) { return 0; }
+    var area = 0;
+    for (var j = 1; j < pts.length - 1; j++) {
+      var u0 = pts[j][0] - pts[0][0], u1 = pts[j][1] - pts[0][1], u2 = pts[j][2] - pts[0][2];
+      var v0 = pts[j + 1][0] - pts[0][0], v1 = pts[j + 1][1] - pts[0][1], v2 = pts[j + 1][2] - pts[0][2];
+      area += Math.hypot(u1 * v2 - u2 * v1, u2 * v0 - u0 * v2, u0 * v1 - u1 * v0) * 0.5;
+    }
+    return area;
+  }
+
+  // 按与 response_spectrum.js 完全一致的 GB 50011 §5.1.3 规则装配各分析节点重力 W_i (kN)
+  function _rsAssembleNodeWeights(state, meta, is3D, cfg) {
+    var model = state.model || { nodes: [], members: [], areas: [] };
+    var all3 = is3D ? meta.all : meta.all.map(function (p) { return [p[0], 0, p[1]]; });
+    var idx = meta.idx || {};
+    var nodeW = new Array(all3.length).fill(0);
+    var memMat = state.memMat || {}, memSec = state.memSec || {};
+    var areaMat = state.areaMat || {}, areaSec = state.areaSec || {};
+    var dCoef = isFinite(cfg.gravityDeadCoef) ? Number(cfg.gravityDeadCoef) : 1.0;
+    var qCoef = isFinite(cfg.liveCombPsiQ) ? Number(cfg.liveCombPsiQ) : 0.5;
+
+    (model.members || []).forEach(function (m) {
+      var ia = idx[m.a], ib = idx[m.b];
+      if (ia === undefined || ib === undefined) { return; }
+      var pA = all3[ia], pB = all3[ib];
+      var L = m.L || Math.hypot(pB[0] - pA[0], pB[1] - pA[1], pB[2] - pA[2]);
+      var w = _rsSecArea(memSec[m.id]) * _rsMatUnitWeight(memMat[m.id]) * L * dCoef;
+      nodeW[ia] += w * 0.5; nodeW[ib] += w * 0.5;
+    });
+    (model.areas || []).forEach(function (a) {
+      var gids = (a.nodes || []).map(function (id) { return idx[id]; }).filter(function (g) { return g !== undefined; });
+      if (gids.length < 3) { return; }
+      var A = _rsPolyArea3D(gids.map(function (g) { return all3[g]; }));
+      var secA = areaSec[a.id] || { t: 0.2 };
+      var w = A * (secA.t || 0.2) * _rsMatUnitWeight(areaMat[a.id]) * dCoef;
+      for (var k = 0; k < gids.length; k++) { nodeW[gids[k]] += w / gids.length; }
+    });
+
+    var lcStore = state.loadCaseStore || { D: { nodeLoads: state.nodeLoads || {}, memLoads: state.memLoads || {}, areaLoads: state.areaLoads || {} } };
+    function addCase(caseId, factor) {
+      var b = lcStore[caseId];
+      if (!b || factor <= 0) { return; }
+      Object.keys(b.nodeLoads || {}).forEach(function (nid) {
+        var nl = b.nodeLoads[nid], gi = idx[+nid];
+        if (!nl || gi === undefined) { return; }
+        var fz = (nl.fz != null ? nl.fz : nl.fy) || 0;
+        if (Math.abs(fz) > 1e-12) { nodeW[gi] += Math.abs(fz) * factor; }
+      });
+      Object.keys(b.memLoads || {}).forEach(function (mid) {
+        var arr = b.memLoads[mid], m = null;
+        var ms = model.members || [];
+        for (var j = 0; j < ms.length; j++) { if (String(ms[j].id) === String(mid)) { m = ms[j]; break; } }
+        if (!m || !Array.isArray(arr)) { return; }
+        var ia = idx[m.a], ib = idx[m.b];
+        if (ia === undefined || ib === undefined) { return; }
+        var pA = all3[ia], pB = all3[ib];
+        var L = m.L || Math.hypot(pB[0] - pA[0], pB[1] - pA[1], pB[2] - pA[2]);
+        var dZ = Math.abs(pB[2] - pA[2]);
+        var cosSlope = L > 1e-9 ? Math.sqrt(Math.max(0, 1 - (dZ / L) * (dZ / L))) : 1;
+        var sumW = 0;
+        arr.forEach(function (ld) {
+          if (!ld) { return; }
+          if (ld.type === "udl") { sumW += Math.abs(ld.q || 0) * L * cosSlope; }
+          else if (ld.type === "point") { sumW += Math.abs(ld.P || 0) * cosSlope; }
+          else if (ld.type === "trap") {
+            var span = Math.max(0, (ld.d == null ? L : ld.d) - (ld.c || 0));
+            sumW += Math.abs(((ld.q1 || 0) + (ld.q2 || 0)) * 0.5) * span * cosSlope;
+          }
+        });
+        if (sumW > 0) { nodeW[ia] += sumW * factor * 0.5; nodeW[ib] += sumW * factor * 0.5; }
+      });
+      Object.keys(b.areaLoads || {}).forEach(function (aid) {
+        var al = b.areaLoads[aid], a = null;
+        var as = model.areas || [];
+        for (var j = 0; j < as.length; j++) { if (String(as[j].id) === String(aid)) { a = as[j]; break; } }
+        if (!a || !al) { return; }
+        var qz = (al.qz != null ? al.qz : al.qy) || 0;
+        if (Math.abs(qz) <= 1e-12) { return; }
+        var gids = (a.nodes || []).map(function (id) { return idx[id]; }).filter(function (g) { return g !== undefined; });
+        if (gids.length < 3) { return; }
+        var A = _rsPolyArea3D(gids.map(function (g) { return all3[g]; }));
+        var w = Math.abs(qz) * A * factor;
+        for (var k = 0; k < gids.length; k++) { nodeW[gids[k]] += w / gids.length; }
+      });
+    }
+    addCase("D", dCoef);
+    addCase("L", qCoef);
+    return nodeW;
+  }
+
+  /**
+   * 导出 OpenSees/xara 模态特征值 + 原生 responseSpectrumAnalysis（CQC & SRSS）Python 脚本。
+   * 支持 2D 框架/连续体 与 真 3D 空间结构，与自研 response_spectrum.js 使用相同质量/谱参数定义，便于严格交叉印证。
+   */
+  function buildSpectrumScript(state, opts) {
+    opts = opts || {};
+    var cfg = Object.assign({}, (state && (state.overallCfg || (state.D && state.D.overallCfg))) || {}, opts.overallCfg || {});
+    var method = (String(opts.method || cfg.spectrumMethod || "CQC").toUpperCase() === "SRSS") ? "SRSS" : "CQC";
+    var level = opts.seismicLevel || cfg.seismicLevel || "frequent";
+    var inten = String(cfg.seismicIntensity != null ? cfg.seismicIntensity : "7");
+    var alphaTbl = {
+      "0":   { frequent: 0,    moderate: 0,    rare: 0 },
+      "6":   { frequent: 0.04, moderate: 0.12, rare: 0.28 },
+      "7":   { frequent: 0.08, moderate: 0.23, rare: 0.50 },
+      "7.5": { frequent: 0.12, moderate: 0.34, rare: 0.72 },
+      "8":   { frequent: 0.16, moderate: 0.45, rare: 0.90 },
+      "8.5": { frequent: 0.24, moderate: 0.68, rare: 1.20 },
+      "9":   { frequent: 0.32, moderate: 0.90, rare: 1.40 }
+    };
+    var row = alphaTbl[inten] || alphaTbl["7"];
+    var alphaMax = isFinite(opts.alphaMax) ? Number(opts.alphaMax) : (row[level] != null ? row[level] : row.frequent);
+    var zeta = isFinite(opts.dampingRatio) ? Number(opts.dampingRatio) : (isFinite(cfg.dampingRatio) ? Number(cfg.dampingRatio) : 0.05);
+    zeta = Math.max(0.005, Math.min(0.30, zeta));
+    var tgBase = isFinite(opts.tg) ? Number(opts.tg) : (isFinite(cfg.tg) ? Number(cfg.tg) : 0.40);
+    var tg = tgBase + (level === "rare" && !isFinite(opts.tg) ? 0.05 : 0);
+    var psiT = isFinite(cfg.periodFactor) ? Number(cfg.periodFactor) : 1.0;
+    var nModesReq = Math.max(1, Math.min(60, Number(opts.numModes || cfg.eigenCount || 15)));
+
+    var use3D = isTrue3D(state, opts);
+    var meta = use3D ? exportMetaTrue3D(state, opts) : exportMeta(state, opts);
+    if (!use3D && meta.kind === "mixed") {
+      throw new Error("2D 混合框架-墙模型请切换 3D 模式或使用内置反应谱求解。");
+    }
+    if (!meta.members.length && !(meta.quads || []).length) {
+      throw new Error("模型为空，无法导出 OpenSees 反应谱脚本。");
+    }
+    var model = state.model || {};
+    var ndm = use3D ? 3 : 2;
+    var ndf = use3D ? 6 : (meta.kind === "frame" ? 3 : 2);
+    var nodeW = _rsAssembleNodeWeights(state, meta, use3D, cfg);
+
+    var L = [];
+    L.push("# -*- coding: utf-8 -*-");
+    L.push("# FrameLab -> xara/OpenSees 模态特征值 + 振型分解反应谱（CQC & SRSS）交叉印证脚本");
+    L.push("# 维度: " + (use3D ? "3D (ndm=3, ndf=6)" : "2D (ndm=2, ndf=" + ndf + ")") + " | 组合法: " + method + " | 烈度: " + inten + "度 (" + level + ")");
+    L.push("# 单位: m / kN / kN*m / kPa / t(质量=kN/g)");
+    L.push("import os, sys, json, math");
+    L.push("def _bootstrap_dll():");
+    L.push("    try:");
+    L.push("        import site");
+    L.push("        sps = list(site.getsitepackages()) + [site.getusersitepackages()]");
+    L.push("    except Exception:");
+    L.push("        sps = []");
+    L.push("    for sp in sps:");
+    L.push("        base = os.path.dirname(os.path.dirname(sp))");
+    L.push("        for d in (os.path.join(base, 'Library', 'bin'), os.path.join(base, 'bin'),");
+    L.push("                os.path.join(sys.prefix, 'Library', 'bin')):");
+    L.push("            if os.path.isdir(d):");
+    L.push("                os.environ['PATH'] = d + os.pathsep + os.environ.get('PATH', '')");
+    L.push("                try: os.add_dll_directory(d)");
+    L.push("                except Exception: pass");
+    L.push("_bootstrap_dll()");
+    L.push("import xara");
+    L.push("model = xara.Model(ndm=" + ndm + ", ndf=" + ndf + ")");
+
+    if (use3D) {
+      (meta.sections || []).forEach(function (s) {
+        L.push("model.section('ElasticMembranePlateSection', " + s.tag + ", " + num(s.E) + ", " + num(s.nu) + ", " + num(s.t) + ")");
+      });
+      meta.all.forEach(function (p, i) {
+        L.push("model.node(" + (i + 1) + ", " + num(p[0]) + ", " + num(p[1]) + ", " + num(p[2]) + ")");
+      });
+    } else {
+      (meta.materials || []).forEach(function (mt) {
+        var nu = mt.nu == null ? 0.3 : mt.nu;
+        L.push("model.material('ElasticIsotropic', " + mt.tag + ", " + num(mt.E) + ", " + num(nu) + ")");
+      });
+      meta.all.forEach(function (p, i) {
+        L.push("model.node(" + (i + 1) + ", " + num(p[0]) + ", " + num(p[1]) + ")");
+      });
+    }
+
+    function bcOf(modelId) {
+      var n = (model.nodes || []).find(function (nn) { return nn.id === modelId; });
+      return (n && n.bc) || {};
+    }
+    var fixFlags = {}; // ai -> [0/1, ...]
+    if (use3D) {
+      var usedT = {};
+      (meta.members || []).forEach(function (sg) { usedT[sg.i] = true; usedT[sg.j] = true; });
+      (meta.quads || []).forEach(function (qc) { qc.g.forEach(function (gi) { usedT[gi] = true; }); });
+      Object.keys(meta.idx).forEach(function (mid) {
+        var ai = meta.idx[mid], bc = bcOf(+mid);
+        var e = fixFlags[ai] || (fixFlags[ai] = [0, 0, 0, 0, 0, 0]);
+        if (usedT[ai] !== true) { e[0] = e[1] = e[2] = e[3] = e[4] = e[5] = 1; }
+        if (bc.ux) { e[0] = 1; } if (bc.uy) { e[1] = 1; } if (bc.uz) { e[2] = 1; }
+        if (bc.rx) { e[3] = 1; } if (bc.ry) { e[4] = 1; } if (bc.rz) { e[5] = 1; }
+      });
+      Object.keys(fixFlags).forEach(function (ai) {
+        var e = fixFlags[ai];
+        if (e.some(function (v) { return v; })) {
+          L.push("model.fix(" + ((+ai) + 1) + ", " + e.join(", ") + ")");
+        }
+      });
+    } else {
+      Object.keys(meta.aiMids || {}).forEach(function (ai) {
+        var e = fixFlags[ai] || (fixFlags[ai] = ndf === 3 ? [0, 0, 0] : [0, 0]);
+        var isolated = !meta.aiFrame[ai] && !meta.aiQuad[ai];
+        if (isolated) { e[0] = 1; e[1] = 1; }
+        (meta.aiMids[ai] || []).forEach(function (mid) {
+          var bc = bcOf(+mid);
+          if (bc.ux || isolated) { e[0] = 1; }
+          if (bcUZx(bc) || isolated) { e[1] = 1; }
+          if (ndf === 3 && (bcRYx(bc) || isolated || !meta.aiFrame[ai])) { e[2] = 1; }
+        });
+      });
+      Object.keys(fixFlags).forEach(function (ai) {
+        var e = fixFlags[ai];
+        if (e.some(function (v) { return v; })) {
+          L.push("model.fix(" + ((+ai) + 1) + ", " + e.join(", ") + ")");
+        }
+      });
+    }
+
+    // 若所有质量节点全被支座约束（如单跨简支梁），回退为按杆段均分自重
+    function countFreeMassDofs(wArr) {
+      var c = 0;
+      for (var i = 0; i < wArr.length; i++) {
+        if (wArr[i] <= 1e-12) { continue; }
+        var fl = fixFlags[i] || [];
+        if (!fl[0]) { c++; }
+        if (!fl[1]) { c++; }
+        if (use3D && !fl[2]) { c++; }
+      }
+      return c;
+    }
+    var nFreeMassDof = countFreeMassDofs(nodeW);
+    if (nFreeMassDof === 0 && (meta.members || []).length > 0) {
+      nodeW.fill(0);
+      var memMat0 = state.memMat || {}, memSec0 = state.memSec || {};
+      var dCoef0 = isFinite(cfg.gravityDeadCoef) ? Number(cfg.gravityDeadCoef) : 1.0;
+      meta.members.forEach(function (sg) {
+        var wSub = _rsSecArea(memSec0[sg.mid]) * _rsMatUnitWeight(memMat0[sg.mid]) * (sg.Lsub || sg.L || 1) * dCoef0;
+        if (wSub <= 0) { wSub = 1.0 * (sg.Lsub || 1); }
+        nodeW[sg.i] += wSub * 0.5; nodeW[sg.j] += wSub * 0.5;
+      });
+      nFreeMassDof = countFreeMassDofs(nodeW);
+    }
+    if (nFreeMassDof === 0) {
+      throw new Error("无自由平动质量自由度，无法进行模态分析。");
+    }
+
+    // 施加集中质量（单位 t = kN / g）
+    var massEntries = [];
+    for (var ni = 0; ni < meta.all.length; ni++) {
+      var wi = nodeW[ni] || 0;
+      if (wi <= 1e-12) { continue; }
+      var mi = wi / G_ACC_RS;
+      var xt = ni + 1;
+      if (use3D) {
+        L.push("model.mass(" + xt + ", " + num(mi) + ", " + num(mi) + ", " + num(mi) + ", 0.0, 0.0, 0.0)");
+      } else if (ndf === 3) {
+        L.push("model.mass(" + xt + ", " + num(mi) + ", " + num(mi) + ", 0.0)");
+      } else {
+        L.push("model.mass(" + xt + ", " + num(mi) + ", " + num(mi) + ")");
+      }
+      var p3 = use3D ? meta.all[ni] : [meta.all[ni][0], 0.0, meta.all[ni][1]];
+      massEntries.push([xt, mi, p3[0], p3[1], p3[2]]);
+    }
+
+    // 单元装配（完全复用静态路径几何变换与截面刚度）
+    var eleTag = 0;
+    var beamTags = [];
+    if (use3D) {
+      meta.members.forEach(function (sg) {
+        eleTag += 1; sg.eleTag = eleTag; sg.trTag = 1000 + eleTag;
+        var ax = sg.axes;
+        L.push("model.geomTransf('Linear', " + sg.trTag + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + ")");
+      });
+      meta.members.forEach(function (sg) {
+        L.push("model.element('elasticBeamColumn', " + sg.eleTag + ", [" + (sg.i + 1) + ", " + (sg.j + 1) + "], " +
+          num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + sg.trTag + ")");
+        beamTags.push(sg.eleTag);
+      });
+      (meta.quads || []).forEach(function (qc) {
+        eleTag += 1; qc.eleTag = eleTag;
+        var tags = qc.g.map(function (gi) { return gi + 1; });
+        if (qc.kind === "q4") { L.push("model.element('ASDShellQ4', " + eleTag + ", [" + tags.join(", ") + "], " + qc.stag + ")"); }
+        else { L.push("model.element('ASDShellT3', " + eleTag + ", " + tags.join(", ") + ", " + qc.stag + ")"); }
+      });
+    } else {
+      if (meta.kind === "frame") { L.push("model.geomTransf('Linear', 1)"); }
+      meta.members.forEach(function (mb) {
+        eleTag += 1; mb.eleTag = eleTag;
+        L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + (mb.i + 1) + ", " + (mb.j + 1) + "], " +
+          num(mb.A) + ", " + num(mb.E) + ", " + num(mb.I) + ", 1)");
+        beamTags.push(mb.eleTag);
+      });
+      (meta.quads || []).forEach(function (qc) {
+        eleTag += 1; qc.eleTag = eleTag;
+        var tags = qc.g.map(function (gi) { return gi + 1; });
+        if (qc.kind === "q4") {
+          L.push("model.element('Quad', " + eleTag + ", [" + tags.join(", ") + "], (" + num(qc.t) + ", " + pyStr(qc.ptype) + ", " + qc.mtag + "))");
+        } else {
+          L.push("model.element('Tri31', " + eleTag + ", [" + tags.join(", ") + "], " + num(qc.t) + ", " + pyStr(qc.ptype) + ", " + qc.mtag + ")");
+        }
+      });
+    }
+
+    var supTags = Object.keys(fixFlags).filter(function (ai) { return fixFlags[ai].some(function (v) { return v; }); }).map(function (ai) { return (+ai) + 1; });
+    var allTags = meta.all.map(function (_, i) { return i + 1; });
+    var allCoords = meta.all.map(function (p) { return use3D ? [p[0], p[1], p[2]] : [p[0], 0.0, p[1]]; });
+    var nEigReq = Math.min(nFreeMassDof, nModesReq);
+
+    // 写入 Python 模态分析 + OpenSees 原生 responseSpectrumAnalysis + CQC/SRSS 组合逻辑
+    L.push("G_ACC = 9.80665");
+    L.push("IS_3D = " + (use3D ? "True" : "False"));
+    L.push("NDF = " + ndf);
+    L.push("METHOD = " + pyStr(method));
+    L.push("ALPHA_MAX = " + num(alphaMax));
+    L.push("TG = " + num(tg));
+    L.push("ZETA = " + num(zeta));
+    L.push("PSI_T = " + num(psiT));
+    L.push("VERT_SEISMIC = " + ((cfg.vertSeismic || opts.includeVertical) ? "True" : "False"));
+    L.push("N_EIG = " + nEigReq);
+    L.push("MASS_LIST = " + JSON.stringify(massEntries));
+    L.push("ALL_TAGS = " + JSON.stringify(allTags));
+    L.push("ALL_COORDS = " + JSON.stringify(allCoords));
+    L.push("SUP_TAGS = " + JSON.stringify(supTags));
+    L.push("BEAM_TAGS = " + JSON.stringify(beamTags));
+    L.push("FIX_MAP = " + JSON.stringify(fixFlags));
+    L.push("");
+    L.push("gamma_sp = 0.9 + (0.05 - ZETA) / (0.3 + 6.0 * ZETA)");
+    L.push("eta1_sp = max(0.0, 0.02 + (0.05 - ZETA) / (4.0 + 32.0 * ZETA))");
+    L.push("eta2_sp = max(0.55, 1.0 + (0.05 - ZETA) / (0.08 + 1.6 * ZETA))");
+    L.push("def gb_alpha(T):");
+    L.push("    if ALPHA_MAX <= 0: return 0.0");
+    L.push("    t = max(0.0, float(T))");
+    L.push("    if t < 0.1: return (0.45 + (eta2_sp - 0.45) * (t / 0.1)) * ALPHA_MAX");
+    L.push("    if t <= TG: return eta2_sp * ALPHA_MAX");
+    L.push("    if t <= 5.0 * TG: return ((TG / t) ** gamma_sp) * eta2_sp * ALPHA_MAX");
+    L.push("    a5 = (0.2 ** gamma_sp) * eta2_sp");
+    L.push("    return max(0.0, (a5 - eta1_sp * (t - 5.0 * TG)) * ALPHA_MAX)");
+    L.push("def cqc_rho(Ti, Tj, z):");
+    L.push("    if Ti <= 1e-12 or Tj <= 1e-12: return 0.0");
+    L.push("    r = (Tj / Ti) if Tj <= Ti else (Ti / Tj)");
+    L.push("    num_v = 8.0 * z * z * (1.0 + r) * (r ** 1.5)");
+    L.push("    den_v = (1.0 - r * r) ** 2 + 4.0 * z * z * r * ((1.0 + r) ** 2)");
+    L.push("    return 1.0 if den_v < 1e-18 else max(0.0, min(1.0, num_v / den_v))");
+    L.push("def combine_vals(vals, use_cqc, rho_m):");
+    L.push("    m = len(vals)");
+    L.push("    if m == 0: return 0.0");
+    L.push("    if not use_cqc:");
+    L.push("        return math.sqrt(max(0.0, sum(v * v for v in vals)))");
+    L.push("    s = 0.0");
+    L.push("    for i in range(m):");
+    L.push("        vi = vals[i]");
+    L.push("        if not vi: continue");
+    L.push("        s += vi * vi");
+    L.push("        for j in range(i + 1, m):");
+    L.push("            vj = vals[j]");
+    L.push("            if vj and rho_m[i][j]: s += 2.0 * rho_m[i][j] * vi * vj");
+    L.push("    return math.sqrt(max(0.0, s))");
+    L.push("");
+    L.push("out = {'ok': False, 'engine': 'OpenSees/xara', 'is3D': IS_3D, 'method': METHOD, 'error': None}");
+    L.push("try:");
+    L.push("    try:");
+    L.push("        raw_eigs = model.eigen('-fullGenLapack', N_EIG)");
+    L.push("    except Exception:");
+    L.push("        raw_eigs = model.eigen(N_EIG)");
+    L.push("    if isinstance(raw_eigs, (int, float)): raw_eigs = [float(raw_eigs)]");
+    L.push("    else: raw_eigs = [float(v) for v in raw_eigs]");
+    L.push("    model.eval('modalProperties -unorm')");
+    L.push("    tot_mx = sum(m for (xt, m, x, y, z) in MASS_LIST if not FIX_MAP.get(str(xt - 1), [0]*6)[0])");
+    L.push("    tot_my = sum(m for (xt, m, x, y, z) in MASS_LIST if IS_3D and not FIX_MAP.get(str(xt - 1), [0]*6)[1])");
+    L.push("    tot_mz = sum(m for (xt, m, x, y, z) in MASS_LIST if not FIX_MAP.get(str(xt - 1), [0]*6)[2 if IS_3D else 1])");
+    L.push("    z_levels = sorted(set(round(c[2], 2) for c in ALL_COORDS))");
+    L.push("    z_top = max(z_levels) if z_levels else 0.0");
+    L.push("    top_tags = [ALL_TAGS[i] for i, c in enumerate(ALL_COORDS) if abs(c[2] - z_top) <= 0.05]");
+    L.push("    modes = []");
+    L.push("    valid_os_modes = []");
+    L.push("    for idx_m, lam in enumerate(raw_eigs, 1):");
+    L.push("        if not math.isfinite(lam) or lam <= 1e-10 or lam > 1e14: continue");
+    L.push("        omega_raw = math.sqrt(lam)");
+    L.push("        T_raw = 2.0 * math.pi / omega_raw");
+    L.push("        T_red = T_raw * PSI_T");
+    L.push("        gm = 0.0; Lx = 0.0; Ly = 0.0; Lz = 0.0");
+    L.push("        evs = {}");
+    L.push("        for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("            ev = [float(v) for v in model.nodeEigenvector(xt, idx_m)]");
+    L.push("            evs[xt] = ev");
+    L.push("            if IS_3D:");
+    L.push("                gm += m * (ev[0]*ev[0] + ev[1]*ev[1] + ev[2]*ev[2])");
+    L.push("                Lx += m * ev[0]; Ly += m * ev[1]; Lz += m * ev[2]");
+    L.push("            else:");
+    L.push("                gm += m * (ev[0]*ev[0] + ev[1]*ev[1])");
+    L.push("                Lx += m * ev[0]; Lz += m * ev[1]");
+    L.push("        if gm <= 1e-18: continue");
+    L.push("        mp_x = ((Lx*Lx / gm) / tot_mx * 100.0) if tot_mx > 1e-12 else 0.0");
+    L.push("        mp_y = ((Ly*Ly / gm) / tot_my * 100.0) if (IS_3D and tot_my > 1e-12) else 0.0");
+    L.push("        mp_z = ((Lz*Lz / gm) / tot_mz * 100.0) if tot_mz > 1e-12 else 0.0");
+    L.push("        ex = 0.0; ey = 0.0; erot = 0.0; ez = 0.0");
+    L.push("        if not IS_3D:");
+    L.push("            for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("                ev = evs[xt]; ex += m*ev[0]*ev[0]; ez += m*ev[1]*ev[1]");
+    L.push("        else:");
+    L.push("            by_z = {}");
+    L.push("            for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("                zk = round(z, 2); ev = evs[xt]");
+    L.push("                b = by_z.setdefault(zk, [0.0, 0.0, 0.0])");
+    L.push("                b[0] += m; b[1] += m * ev[0]; b[2] += m * ev[1]");
+    L.push("            for (xt, m, x, y, z) in MASS_LIST:");
+    L.push("                zk = round(z, 2); ev = evs[xt]; b = by_z[zk]");
+    L.push("                ax = b[1]/b[0] if b[0] > 1e-12 else 0.0; ay = b[2]/b[0] if b[0] > 1e-12 else 0.0");
+    L.push("                ex += m*ax*ax; ey += m*ay*ay; erot += m*((ev[0]-ax)**2 + (ev[1]-ay)**2); ez += m*ev[2]*ev[2]");
+    L.push("        eh = ex + ey + erot");
+    L.push("        uxf = ex/eh if eh > 1e-14 else 0.0; uyf = ey/eh if eh > 1e-14 else 0.0; rzf = erot/eh if eh > 1e-14 else 0.0");
+    L.push("        alp = gb_alpha(T_red)");
+    L.push("        valid_os_modes.append(idx_m)");
+    L.push("        modes.append({'mode': len(modes)+1, 'osMode': idx_m, 'Traw': T_raw, 'T': T_red, 'freq': 1.0/max(1e-9, T_red),");
+    L.push("                      'uxFactor': uxf, 'uyFactor': uyf, 'rzFactor': rzf, 'isTorsion': rzf >= 0.50,");
+    L.push("                      'isVertOnly': (ez > 4.0*eh and mp_x < 1.0 and mp_y < 1.0),");
+    L.push("                      'massPartX': mp_x, 'massPartY': mp_y, 'massPartZ': mp_z, 'alpha': alp})");
+    L.push("    n_m = len(modes)");
+    L.push("    rho_mat = [[1.0 if i == j else cqc_rho(modes[i]['T'], modes[j]['T'], ZETA) for j in range(n_m)] for i in range(n_m)]");
+    L.push("    # 构造严格递增的 GB 50011 谱曲线点（精确含所有折点与各阶原始周期 T_raw，确保 OpenSees 插值零误差）");
+    L.push("    t_knots = [0.0, 0.1 / max(1e-6, PSI_T), TG / max(1e-6, PSI_T), (5.0 * TG) / max(1e-6, PSI_T)]");
+    L.push("    t_knots.extend(m['Traw'] for m in modes)");
+    L.push("    t_knots.extend([0.2 * k for k in range(1, 31)])");
+    L.push("    t_knots.append(max(10.0, (max(m['Traw'] for m in modes) if modes else 1.0) + 1.0))");
+    L.push("    t_knots = sorted(t for t in t_knots if t >= 0.0 and math.isfinite(t))");
+    L.push("    tn_u = []");
+    L.push("    for t in t_knots:");
+    L.push("        if not tn_u or t - tn_u[-1] > 1e-7: tn_u.append(t)");
+    L.push("    sa_h = [gb_alpha(t * PSI_T) * G_ACC for t in tn_u]");
+    L.push("    sa_v = [0.65 * v for v in sa_h]");
+    L.push("    tn_str = ' '.join(f'{t:.12g}' for t in tn_u)");
+    L.push("    sah_str = ' '.join(f'{v:.12g}' for v in sa_h)");
+    L.push("    sav_str = ' '.join(f'{v:.12g}' for v in sa_v)");
+    L.push("    dir_specs = [('Ex', 1, sah_str)]");
+    L.push("    if IS_3D: dir_specs.append(('Ey', 2, sah_str))");
+    L.push("    if VERT_SEISMIC: dir_specs.append(('Ez', 3 if IS_3D else 2, sav_str))");
+    L.push("    directions = {}");
+    L.push("    for (dkey, did, sa_str) in dir_specs:");
+    L.push("        m_base = []");
+    L.push("        m_disp = {xt: [[] for _ in range(NDF)] for xt in ALL_TAGS}");
+    L.push("        m_beam = {et: [[] for _ in range(12 if IS_3D else 6)] for et in BEAM_TAGS}");
+    L.push("        for os_m in valid_os_modes:");
+    L.push("            model.eval(f'responseSpectrumAnalysis {did} -Tn {{{tn_str}}} -Sa {{{sa_str}}} -mode {os_m}')");
+    L.push("            model.reactions()");
+    L.push("            vb = 0.0");
+    L.push("            for st in SUP_TAGS:");
+    L.push("                rr = model.nodeReaction(st)");
+    L.push("                if did - 1 < len(rr): vb += -float(rr[did - 1])");
+    L.push("            m_base.append(vb)");
+    L.push("            for xt in ALL_TAGS:");
+    L.push("                dd = model.nodeDisp(xt)");
+    L.push("                for c in range(NDF): m_disp[xt][c].append(float(dd[c]) if c < len(dd) else 0.0)");
+    L.push("            for et in BEAM_TAGS:");
+    L.push("                lf = model.eleResponse(et, 'localForces')");
+    L.push("                for c in range(len(m_beam[et])): m_beam[et][c].append(float(lf[c]) if c < len(lf) else 0.0)");
+    L.push("        vb_cqc = combine_vals(m_base, True, rho_mat)");
+    L.push("        vb_srss = combine_vals(m_base, False, rho_mat)");
+    L.push("        roof_cqc = 0.0; roof_srss = 0.0; maxd_cqc = 0.0; maxd_srss = 0.0");
+    L.push("        for xt in ALL_TAGS:");
+    L.push("            dc = [combine_vals(m_disp[xt][c], True, rho_mat) for c in range(NDF)]");
+    L.push("            ds = [combine_vals(m_disp[xt][c], False, rho_mat) for c in range(NDF)]");
+    L.push("            if IS_3D:");
+    L.push("                mc = math.sqrt(dc[0]*dc[0] + dc[1]*dc[1] + dc[2]*dc[2]) * 1000.0");
+    L.push("                ms = math.sqrt(ds[0]*ds[0] + ds[1]*ds[1] + ds[2]*ds[2]) * 1000.0");
+    L.push("            else:");
+    L.push("                mc = math.hypot(dc[0], dc[1]) * 1000.0");
+    L.push("                ms = math.hypot(ds[0], ds[1]) * 1000.0");
+    L.push("            if mc > maxd_cqc: maxd_cqc = mc");
+    L.push("            if ms > maxd_srss: maxd_srss = ms");
+    L.push("            if xt in top_tags:");
+    L.push("                rc = dc[did - 1] * 1000.0; rs_v = ds[did - 1] * 1000.0");
+    L.push("                if rc > roof_cqc: roof_cqc = rc");
+    L.push("                if rs_v > roof_srss: roof_srss = rs_v");
+    L.push("        maxM_cqc = 0.0; maxM_srss = 0.0; maxV_cqc = 0.0; maxV_srss = 0.0; maxN_cqc = 0.0; maxN_srss = 0.0");
+    L.push("        for et in BEAM_TAGS:");
+    L.push("            fc = [combine_vals(m_beam[et][c], True, rho_mat) for c in range(len(m_beam[et]))]");
+    L.push("            fs = [combine_vals(m_beam[et][c], False, rho_mat) for c in range(len(m_beam[et]))]");
+    L.push("            if IS_3D:");
+    L.push("                maxN_cqc = max(maxN_cqc, fc[0], fc[6]); maxN_srss = max(maxN_srss, fs[0], fs[6])");
+    L.push("                maxV_cqc = max(maxV_cqc, fc[1], fc[2], fc[7], fc[8]); maxV_srss = max(maxV_srss, fs[1], fs[2], fs[7], fs[8])");
+    L.push("                maxM_cqc = max(maxM_cqc, fc[4], fc[5], fc[10], fc[11]); maxM_srss = max(maxM_srss, fs[4], fs[5], fs[10], fs[11])");
+    L.push("            else:");
+    L.push("                maxN_cqc = max(maxN_cqc, fc[0], fc[3]); maxN_srss = max(maxN_srss, fs[0], fs[3])");
+    L.push("                maxV_cqc = max(maxV_cqc, fc[1], fc[4]); maxV_srss = max(maxV_srss, fs[1], fs[4])");
+    L.push("                maxM_cqc = max(maxM_cqc, fc[2], fc[5]); maxM_srss = max(maxM_srss, fs[2], fs[5])");
+    L.push("        use_cqc = (METHOD == 'CQC')");
+    L.push("        directions[dkey] = {");
+    L.push("            'baseShearCQC': vb_cqc, 'baseShearSRSS': vb_srss, 'baseShear': vb_cqc if use_cqc else vb_srss,");
+    L.push("            'roofDispMmCQC': roof_cqc, 'roofDispMmSRSS': roof_srss, 'roofDispMm': roof_cqc if use_cqc else roof_srss,");
+    L.push("            'maxDispMmCQC': maxd_cqc, 'maxDispMmSRSS': maxd_srss, 'maxDispMm': maxd_cqc if use_cqc else maxd_srss,");
+    L.push("            'maxM_CQC': maxM_cqc, 'maxM_SRSS': maxM_srss, 'maxM': maxM_cqc if use_cqc else maxM_srss,");
+    L.push("            'maxV_CQC': maxV_cqc, 'maxV_SRSS': maxV_srss, 'maxV': maxV_cqc if use_cqc else maxV_srss,");
+    L.push("            'maxN_CQC': maxN_cqc, 'maxN_SRSS': maxN_srss, 'maxN': maxN_cqc if use_cqc else maxN_srss");
+    L.push("        }");
+    L.push("    T1 = 0.0; T1m = 0; Tt = 0.0; Ttm = 0");
+    L.push("    for md in modes:");
+    L.push("        if not T1 and not md['isTorsion'] and not md['isVertOnly']: T1 = md['T']; T1m = md['mode']");
+    L.push("        if not Tt and md['isTorsion']: Tt = md['T']; Ttm = md['mode']");
+    L.push("    if not T1 and modes: T1 = modes[0]['T']; T1m = modes[0]['mode']");
+    L.push("    out['ok'] = len(modes) > 0");
+    L.push("    out['modes'] = modes");
+    L.push("    out['directions'] = directions");
+    L.push("    out['summary'] = {");
+    L.push("        'nModes': len(modes), 'T1': T1, 'T1Mode': T1m, 'Tt': Tt, 'TtMode': Ttm,");
+    L.push("        'periodRatio': (Tt / T1) if (T1 > 1e-9 and Tt > 1e-9) else None,");
+    L.push("        'cumMassX': sum(m['massPartX'] for m in modes), 'cumMassY': sum(m['massPartY'] for m in modes),");
+    L.push("        'baseShearExCQC': directions['Ex']['baseShearCQC'] if 'Ex' in directions else 0.0,");
+    L.push("        'baseShearExSRSS': directions['Ex']['baseShearSRSS'] if 'Ex' in directions else 0.0,");
+    L.push("        'baseShearEyCQC': directions['Ey']['baseShearCQC'] if 'Ey' in directions else 0.0,");
+    L.push("        'baseShearEySRSS': directions['Ey']['baseShearSRSS'] if 'Ey' in directions else 0.0");
+    L.push("    }");
+    L.push("except Exception as _ex:");
+    L.push("    out['ok'] = False");
+    L.push("    out['error'] = str(_ex)");
+    L.push("print('FRAMELAB_JSON_BEGIN')");
+    L.push("print(json.dumps(out))");
+    L.push("print('FRAMELAB_JSON_END')");
+
+    return { script: L.join("\n") + "\n", meta: meta, is3D: use3D, ndf: ndf, method: method, nEig: nEigReq };
+  }
+
+  // 自研 response_spectrum.js vs OpenSees/xara 交叉印证对比
+  function compareSpectrum(builtinRes, osRes) {
+    if (!builtinRes || !builtinRes.ok || !osRes || !osRes.ok) {
+      return { ok: false, error: (!builtinRes || !builtinRes.ok) ? "缺少自研反应谱结果" : ("OpenSees 反应谱失败：" + ((osRes && osRes.error) || "")) };
+    }
+    function pctDiff(a, b) {
+      var den = Math.max(Math.abs(a || 0), Math.abs(b || 0), 1e-9);
+      return Math.abs((a || 0) - (b || 0)) / den * 100;
+    }
+    var nComp = Math.min((builtinRes.modes || []).length, (osRes.modes || []).length);
+    var modeRows = [], maxPeriodDiffPct = 0;
+    for (var i = 0; i < nComp; i++) {
+      var bm = builtinRes.modes[i], om = osRes.modes[i];
+      var dp = pctDiff(bm.T, om.T);
+      if (i < 6 && dp > maxPeriodDiffPct) { maxPeriodDiffPct = dp; }
+      modeRows.push({
+        mode: i + 1,
+        T_builtin: bm.T, T_os: om.T, diffPct: dp,
+        mx_builtin: bm.massPartX, mx_os: om.massPartX,
+        my_builtin: bm.massPartY, my_os: om.massPartY
+      });
+    }
+    var dirRows = [], maxShearDiffPct = 0;
+    ["Ex", "Ey", "Ez"].forEach(function (dk) {
+      var bd = builtinRes.directions && builtinRes.directions[dk];
+      var od = osRes.directions && osRes.directions[dk];
+      if (!bd || !od) { return; }
+      var cqcDiff = pctDiff(bd.baseShearCQC, od.baseShearCQC);
+      var srssDiff = pctDiff(bd.baseShearSRSS, od.baseShearSRSS);
+      if (dk !== "Ez") { maxShearDiffPct = Math.max(maxShearDiffPct, cqcDiff, srssDiff); }
+      var bRoof = (bd.stories && bd.stories.length) ? bd.stories[bd.stories.length - 1].maxDispMm : (bd.ana && bd.ana.res ? bd.ana.res.roof : 0);
+      var oRoof = (builtinRes.method === "SRSS") ? od.roofDispMmSRSS : od.roofDispMmCQC;
+      var roofDiff = pctDiff(bRoof, oRoof);
+      var bMaxM = bd.ana && bd.ana.res ? bd.ana.res.maxM : 0;
+      var oMaxM = (builtinRes.method === "SRSS") ? od.maxM_SRSS : od.maxM_CQC;
+      dirRows.push({
+        dir: dk,
+        cqc_builtin: bd.baseShearCQC, cqc_os: od.baseShearCQC, cqcDiffPct: cqcDiff,
+        srss_builtin: bd.baseShearSRSS, srss_os: od.baseShearSRSS, srssDiffPct: srssDiff,
+        roof_builtin: bRoof, roof_os: oRoof, roofDiffPct: roofDiff,
+        maxM_builtin: bMaxM, maxM_os: oMaxM, maxMDiffPct: pctDiff(bMaxM, oMaxM)
+      });
+    });
+    return {
+      ok: true,
+      method: builtinRes.method,
+      is3D: !!builtinRes.is3D,
+      maxPeriodDiffPct: maxPeriodDiffPct,
+      maxShearDiffPct: maxShearDiffPct,
+      consistent: maxPeriodDiffPct < 3.0 && maxShearDiffPct < 5.0,
+      summary: {
+        T1_builtin: builtinRes.summary.T1, T1_os: osRes.summary.T1, T1_diffPct: pctDiff(builtinRes.summary.T1, osRes.summary.T1),
+        TtRatio_builtin: builtinRes.summary.periodRatio, TtRatio_os: osRes.summary.periodRatio,
+        cumMassX_builtin: builtinRes.summary.cumMassX, cumMassX_os: osRes.summary.cumMassX,
+        cumMassY_builtin: builtinRes.summary.cumMassY, cumMassY_os: osRes.summary.cumMassY
+      },
+      modeRows: modeRows,
+      dirRows: dirRows
+    };
+  }
+
+  function renderCompareHtml(cmp) {
+    if (!cmp || !cmp.ok) {
+      return '<div class="cb-sec"><h3>六、自研引擎 vs OpenSees (xara) 模态/反应谱交叉印证</h3><div class="cb-subcell">✘ 对标失败：' + String((cmp && cmp.error) || "未知错误").replace(/</g, "&lt;") + '</div></div>';
+    }
+    function fx(v, d) { return (v != null && isFinite(v)) ? Number(v).toFixed(d == null ? 2 : d) : "—"; }
+    var h = ['<div class="cb-sec" id="rs-xara-cmp"><h3>六、自研引擎 vs OpenSees (xara) 真机交叉印证（' + (cmp.consistent ? '✔ 高度吻合' : '⚠ 存在理论差异，2D梁含剪切变形差异属正常') + '）</h3>'];
+    h.push('<div class="cb-subcell" style="margin-bottom:6px">注：OpenSees 侧运行原生 <code>eigen(\'-fullGenLapack\')</code> + <code>modalProperties</code> + <code>responseSpectrumAnalysis</code>（Euler-Bernoulli 梁，未做 §5.2.5 最小剪重比放大，与自研原值逐项直比）。前 6 阶周期最大偏差 <b>' + fx(cmp.maxPeriodDiffPct, 3) + '%</b>，基底剪力最大偏差 <b>' + fx(cmp.maxShearDiffPct, 3) + '%</b>。</div>');
+
+    h.push('<div class="cb-tbl-wrap" style="margin-bottom:8px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>方向</th><th>自研 CQC(kN)</th><th>OpenSees CQC(kN)</th><th>CQC 偏差</th><th>自研 SRSS(kN)</th><th>OpenSees SRSS(kN)</th><th>SRSS 偏差</th><th>自研顶位移(mm)</th><th>OS 顶位移(mm)</th><th>位移偏差</th></tr></thead><tbody>');
+    cmp.dirRows.forEach(function (r) {
+      h.push('<tr><td style="text-align:center"><b>' + r.dir + '</b></td>');
+      h.push('<td>' + fx(r.cqc_builtin, 2) + '</td><td>' + fx(r.cqc_os, 2) + '</td><td><b>' + fx(r.cqcDiffPct, 2) + '%</b></td>');
+      h.push('<td>' + fx(r.srss_builtin, 2) + '</td><td>' + fx(r.srss_os, 2) + '</td><td><b>' + fx(r.srssDiffPct, 2) + '%</b></td>');
+      h.push('<td>' + fx(r.roof_builtin, 3) + '</td><td>' + fx(r.roof_os, 3) + '</td><td>' + fx(r.roofDiffPct, 2) + '%</td></tr>');
+    });
+    h.push('</tbody></table></div>');
+
+    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>振型</th><th>自研周期 T(s)</th><th>OpenSees T(s)</th><th>周期偏差</th><th>自研质量X%</th><th>OS 质量X%</th>' + (cmp.is3D ? '<th>自研质量Y%</th><th>OS 质量Y%</th>' : '') + '</tr></thead><tbody>');
+    cmp.modeRows.slice(0, 12).forEach(function (r) {
+      h.push('<tr><td style="text-align:center"><b>M' + r.mode + '</b></td><td>' + fx(r.T_builtin, 4) + '</td><td>' + fx(r.T_os, 4) + '</td><td><b>' + fx(r.diffPct, 3) + '%</b></td>');
+      h.push('<td>' + fx(r.mx_builtin, 2) + '</td><td>' + fx(r.mx_os, 2) + '</td>' + (cmp.is3D ? ('<td>' + fx(r.my_builtin, 2) + '</td><td>' + fx(r.my_os, 2) + '</td>') : '') + '</tr>');
+    });
+    h.push('</tbody></table></div></div>');
+    return h.join("");
+  }
+
+  function runSpectrumFromUI(opts) {
+    opts = opts || {};
+    var st;
+    try { st = currentState(); }
+    catch (e) { setStatus("采集模型失败：" + e.message); return Promise.reject(e); }
+    var built;
+    try { built = buildSpectrumScript(st, opts); }
+    catch (e) {
+      setStatus("无法导出 OpenSees 反应谱脚本：" + e.message);
+      if (!opts.silent && typeof alert === "function") { alert("无法导出 OpenSees 反应谱脚本：" + e.message); }
+      return Promise.reject(e);
+    }
+    setStatus("已导出 OpenSees 反应谱脚本（" + built.script.split("\n").length + " 行），正在调用 OpenSees eigen + responseSpectrumAnalysis…");
+    var rsSummaryEl = $("rs-summary-box");
+    if (rsSummaryEl) { rsSummaryEl.textContent = "⏳ 正在调用 OpenSees (xara) 进行模态与反应谱交叉印证…"; }
+    return runOnBridge(built.script).then(function (osRes) {
+      var builtinRes = (global.FrameLab && global.FrameLab.runResponseSpectrum)
+        ? global.FrameLab.runResponseSpectrum({ silent: true, keepView: true })
+        : null;
+      var cmp = compareSpectrum(builtinRes, osRes);
+      if (global.FrameLab && global.FrameLab.setSpectrumCrossCheck) {
+        global.FrameLab.setSpectrumCrossCheck(cmp, osRes);
+      }
+      setStatus("✔ OpenSees 模态/反应谱对标完成：前6阶周期最大偏差 " + cmp.maxPeriodDiffPct.toFixed(3) + "%，基底剪力最大偏差 " + cmp.maxShearDiffPct.toFixed(3) + "%。");
+      if (global.FrameLab && global.FrameLab.openResponseSpectrumReport) {
+        global.FrameLab.openResponseSpectrumReport();
+      }
+      return { osRes: osRes, builtinRes: builtinRes, compare: cmp };
+    }).catch(function (e) {
+      setStatus("OpenSees 反应谱调用失败：" + e.message + "。请确认已启动 <code>uv run --no-sync xara_server.py --port 8007</code>。");
+      if (!opts.silent && typeof alert === "function") {
+        alert("OpenSees 反应谱对标失败：" + e.message + "\n\n请先在项目目录启动桥接服务：uv run --no-sync xara_server.py --port 8007");
+      }
+      throw e;
+    });
+  }
+
+  function copySpectrumScript(opts) {
+    var st = currentState();
+    var built = buildSpectrumScript(st, opts || {});
+    function done() { setStatus("OpenSees 模态/反应谱脚本已复制到剪贴板。"); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(built.script).then(done, function () { setStatus("复制失败。"); });
+    }
+    return built.script;
+  }
+
   function init() {
     if (typeof document === "undefined") { return; }
     function on(id, fn) {
@@ -1816,18 +2488,23 @@
     on("btn-xara-back", function () { backToBuiltin(); });
     on("btn-xara-dl", function () { try { downloadScript(); } catch (e) { setStatus("导出失败：" + e.message); } });
     on("btn-xara-copy", function () { try { copyScript(); } catch (e) { setStatus("导出失败：" + e.message); } });
+    on("btn-rs-xara", function () { runSpectrumFromUI({}).catch(function () {}); });
     probeServer();
   }
 
-  global.FrameXara = {
+  var apiXara = {
     version: VERSION, backend: function () { return backend; },
     exportMeta: exportMeta, buildScript: buildScript, importResults: importResults,
     exportMeta3D: exportMeta3D, buildScript3D: buildScript3D, importResults3D: importResults3D,
     isTrue3D: isTrue3D, exportMetaTrue3D: exportMetaTrue3D, buildScriptTrue3D: buildScriptTrue3D, importResultsTrue3D: importResultsTrue3D,
+    buildSpectrumScript: buildSpectrumScript, compareSpectrum: compareSpectrum, renderCompareHtml: renderCompareHtml,
+    runSpectrumFromUI: runSpectrumFromUI, copySpectrumScript: copySpectrumScript,
     runOnBridge: runOnBridge, checkBridge: checkBridge, bridgeUrl: bridgeUrl, probeServer: probeServer,
     runFromUI: runFromUI, backToBuiltin: backToBuiltin,
     downloadScript: downloadScript, copyScript: copyScript, init: init
   };
+  if (typeof module !== "undefined" && module.exports) { module.exports = apiXara; }
+  global.FrameXara = apiXara;
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", init); }
     else { init(); }

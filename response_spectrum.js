@@ -1237,6 +1237,7 @@
       h.push('<button type="button" class="cb-btn-reset" data-rs-act="exportHtml">导出 HTML</button>');
       h.push('<button type="button" class="cb-btn-reset" data-rs-act="exportWord">导出 Word</button>');
       h.push('<button type="button" class="cb-btn-reset" data-rs-act="copyText">复制 WZQ</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-rs-act="crossCheck">⚖ OpenSees 对标</button>');
       h.push('<button type="button" class="cb-btn-reset" data-rs-act="openOverall">📊 转到 10 章综合指标</button>');
       h.push('</div>');
     }
@@ -1343,6 +1344,10 @@
         h.push('</tbody></table></div></details>');
       });
       h.push('</div>');
+    }
+
+    if (opts.crossCheckHtml) {
+      h.push(opts.crossCheckHtml);
     }
 
     h.push('</div>');
@@ -1453,6 +1458,7 @@
         b.addEventListener("click", function () {
           var act = b.getAttribute("data-rs-act");
           if (act === "openOverall" && typeof cb.onOpenOverall === "function") { cb.onOpenOverall(); }
+          else if (act === "crossCheck" && typeof cb.onCrossCheck === "function") { cb.onCrossCheck(); }
           else if (act === "exportHtml" && typeof cb.onExportHtml === "function") { cb.onExportHtml(); }
           else if (act === "exportWord" && typeof cb.onExportWord === "function") { cb.onExportWord(); }
           else if (act === "copyText" && typeof cb.onCopyText === "function") { cb.onCopyText(); }

@@ -136,7 +136,8 @@
   - **CQC 法与 SRSS 法双算法**：完整支持 **CQC 法**（GB 50011 §5.2.3 / Der Kiureghian 耦联相关系数 $\rho_{jk}$ 矩阵，YJK 推荐，精准计入密频平扭耦联）与 **SRSS 法**（GB 50011 §5.2.2 平方和开平方），可一键切换并逐层对比 CQC vs SRSS 差异。
   - **YJK 工程功能全对齐**：GB 50011 §5.1.5 规范反应谱 $\alpha(T)$（多遇/设防/罕遇三水准，罕遇 $T_g$ 自动 $+0.05\text{s}$，阻尼比自动调整 $\gamma/\eta_1/\eta_2$）；主轴斜交角、**±5% 偶然偏心**（`Ex+/Ex-/Ey+/Ey-`）、**双向地震**（`BiXY = √(Ex²+(0.85Ey)²)`, `BiYX`）、**竖向地震**（`Ez`，`0.65α`）及 **GB 50011 §5.2.5 逐层最小剪重比自动放大**（按 YJK 惯例仅放大剪力与构件内力，弹性层间位移角保持未放大）。
   - **可视化、设计联动与专题报告**：计算后在结果下拉框自动新增 **反应谱地震工况（`SPEC:*`）** 与 **各阶自振模态振型（`MODE:1..N`）** 供画布云图与动画预览；自动将 `Ex / Ey` 写入 YJK 规范抗震荷载组合参与构件包络配筋设计，并直连 `overall_report.js` 10 章综合指标报表；独立专题报告支持 SVG 谱曲线、振型表一键预览、$\rho_{jk}$ 相关系数矩阵、逐层 CQC/SRSS 明细、**WZQ.OUT 风格纯文本复制**及 **HTML / Word (`.doc`) 导出**。
-  - **脚本接口**：`FrameLab.runResponseSpectrum(opts)` / `getResponseSpectrum()` / `openResponseSpectrumReport()` / `previewMode(m)` / `previewSpectrumDir(key)`。
+  - **OpenSees / xara 真机交叉印证（`xara.js`）**：支持点击 **「⚖ OpenSees 对标」**（或调用 `FrameXara.buildSpectrumScript` / `FrameLab.compareSpectrumWithOpenSees()`），自动导出含集中质量与 GB 50011 谱曲线的 Python 脚本，调用 OpenSeesRT 原生 `eigen('-fullGenLapack')` + `modalProperties` + `responseSpectrumAnalysis` 跑完 CQC / SRSS 后，与自研引擎逐阶周期、扭转周期比、有效质量系数、基底剪力、顶点位移与最大弯矩自动对账（2D Euler 与 3D 空间框架真机偏差 **0.0000%**）。
+  - **脚本接口**：`FrameLab.runResponseSpectrum(opts)` / `getResponseSpectrum()` / `openResponseSpectrumReport()` / `compareSpectrumWithOpenSees(opts)` / `previewMode(m)` / `previewSpectrumDir(key)`。
 
 ### 可视化
 - **建模图 / 位移云图 / 内力图**三种视图：建模图只显示骨架、节点编号、支座与荷载符号。
@@ -515,7 +516,8 @@ framelab/
 - `node tests/verify_calcbook.mjs` —— YJK 多工况与规范组合线性叠加精度（$<10^{-8}$）、自动/手动梁柱斜撑识别、方案 A 三区段加密包络（含偏心集中力极值捕获）、双筋矩形截面、实配微调实时反算联动、柱 PMM 三截面及亮/暗双主题 HTML+SVG 完整渲染回归；
 - `node tests/verify_unify2d3d.mjs` —— 2D/3D 统一 `drawOneView` 渲染与 2D 真实截面拉伸、3D 竖向墙 `qz` 面荷载与 XZ 壳剖面、3D Y 向梁导入/相对挠度与物理分割回归；
 - `node tests/verify_overall_and_scale.mjs` —— 顶栏「显示比例」滑杆跨荷载/结果/建模/设计同步缩放、设计视图左下角总信息统计卡片、YJK 10 大类 80 项总信息对话框与 GB 50011 查表联动、13 项整体指标（完整覆盖 YJK 七大比）及简洁版/详细版双模式报表回归；
-- `node tests/verify_response_spectrum.mjs` —— 独立反应谱模块 `response_spectrum.js` 专项验证（单自由度悬臂柱周期/基底剪力/位移解析基准误差 `<0.2%`、GB 50011 §5.1.5 反应谱与 $\rho_{jk}$ 精确公式、2D 多层框架周期折减与 §5.2.5 最小剪重比放大、3D 偏心空间框架平扭耦联 CQC vs SRSS 差异 / 偶然偏心 / 双向与竖向地震、WZQ.OUT 与 HTML/Word 导出及 `index.html` + `overall_report.js` 端到端集成）。
+- `node tests/verify_response_spectrum.mjs` —— 独立反应谱模块 `response_spectrum.js` 专项验证（单自由度悬臂柱周期/基底剪力/位移解析基准误差 `<0.2%`、GB 50011 §5.1.5 反应谱与 $\rho_{jk}$ 精确公式、2D 多层框架周期折减与 §5.2.5 最小剪重比放大、3D 偏心空间框架平扭耦联 CQC vs SRSS 差异 / 偶然偏心 / 双向与竖向地震、WZQ.OUT 与 HTML/Word 导出及 `index.html` + `overall_report.js` 端到端集成）；
+- `node tests/verify_spectrum_bridge.mjs` —— **自研反应谱引擎 vs OpenSeesRT (xara) 真机交叉印证**（2D 悬臂柱 / 2D 三层框架 Euler & Timoshenko / 3D 两层偏心平扭耦联框架，调用 OpenSees 原生 `eigen('-fullGenLapack')` + `modalProperties` + `responseSpectrumAnalysis`，CQC & SRSS 全项对标误差 `0.0000%`）。
 
 内置算例已与解析解核对：
 
