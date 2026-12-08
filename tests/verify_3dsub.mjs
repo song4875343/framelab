@@ -169,13 +169,6 @@ check("楼面壳 3x2 剖分为 6 子单元",
   st.ana && st.ana.areaElems && st.ana.areaElems.length === 6,
   "areaElems=" + ((st.ana && st.ana.areaElems) || []).length);
 // 壳形心投影到主窗像素，调真实拾取函数
-function proj3(kind, x, y, z) {
-  if (kind === "plan") { return [x, y]; }
-  if (kind === "secX") { return [x, z]; }
-  if (kind === "secY") { return [y, z]; }
-  const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
-  return [(x - y) * c, z + (x + y) * s * 0.5];
-}
 const v = globalThis.window.__view3d && globalThis.window.__view3d.cv;
 check("主窗视图参数已生成", !!v, v ? v.kind : "none");
 if (v) {
@@ -184,7 +177,7 @@ if (v) {
   const xb0 = (v.cw - (v.X1 - v.X0) * v.bs0) / 2, yb0 = (v.ch - (v.Y1 - v.Y0) * v.bs0) / 2;
   const SX = (u) => v.cw / 2 + (xb0 + (u - v.X0) * v.bs0 - v.cw / 2) * z + (cam.px || 0);
   const SY = (w) => v.ch / 2 + (yb0 + (v.Y1 - w) * v.bs0 - v.ch / 2) * z + (cam.py || 0);
-  const pr = proj3(v.kind, 3, 3, 4);
+  const pr = FL.proj3(v.kind, 3, 3, 4);
   const hit = FL.pick3D("cv", SX(pr[0]), SY(pr[1]));
   check("壳形心点中壳（真实 pickInView3）", hit && hit.area === shellId, JSON.stringify(hit));
   const miss = FL.pick3D("cv", -1000, -1000);
