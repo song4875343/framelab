@@ -813,13 +813,13 @@
       }
     });
 
-    var fixed = {}, free = [];
+    var fixed = {}, supportFixed = {}, free = [];
     nodes.forEach(function (n) {
       var ni = idx[n.id];
       var bc = n.bc || {};
-      if (bc.ux) { fixed[3 * ni] = true; }
-      if (bcUZ(bc)) { fixed[3 * ni + 1] = true; }
-      if (bcRY(bc)) { fixed[3 * ni + 2] = true; }
+      if (bc.ux) { fixed[3 * ni] = true; supportFixed[3 * ni] = true; }
+      if (bcUZ(bc)) { fixed[3 * ni + 1] = true; supportFixed[3 * ni + 1] = true; }
+      if (bcRY(bc)) { fixed[3 * ni + 2] = true; supportFixed[3 * ni + 2] = true; }
     });
     (function () {
       var md = 0, d;
@@ -894,10 +894,39 @@
     nodes.forEach(function (n) { if (Math.abs(nv(n) - ymax) < 1e-6) { roof += u[3 * idx[n.id]]; nr++; } });
     roof = nr ? roof / nr : 0;
 
+    // 精确支座反力与外荷载静力平衡统计（R = K*u - F）
+    var extFx = 0, extFz = 0, rxSum = 0, rzSum = 0, rmySum = 0, reactByNode = {};
+    for (var iEq = 0; iEq < all.length; iEq++) {
+      extFx += F[3 * iEq] || 0;
+      extFz += F[3 * iEq + 1] || 0;
+    }
+    if (ok) {
+      nodes.forEach(function (n) {
+        var ni = idx[n.id], d0 = 3 * ni;
+        if (!supportFixed[d0] && !supportFixed[d0 + 1] && !supportFixed[d0 + 2]) { return; }
+        function rowKu(d) {
+          var s = 0, row = K[d];
+          for (var j = 0; j < ndof; j++) { if (row[j] && u[j]) { s += row[j] * u[j]; } }
+          return s - (F[d] || 0);
+        }
+        var rfx = supportFixed[d0] ? rowKu(d0) : 0;
+        var rfz = supportFixed[d0 + 1] ? rowKu(d0 + 1) : 0;
+        var rmy = supportFixed[d0 + 2] ? rowKu(d0 + 2) : 0;
+        rxSum += rfx; rzSum += rfz; rmySum += rmy;
+        reactByNode[n.id] = { rx: rfx, ry: 0, rz: rfz, rmx: 0, rmy: rmy, rmz: 0 };
+      });
+    }
+    var reactions = {
+      extFx: extFx, extFy: 0, extFz: extFz,
+      rx: rxSum, ry: 0, rz: rzSum, rmx: 0, rmy: rmySum, rmz: 0,
+      errFx: extFx + rxSum, errFy: 0, errFz: extFz + rzSum,
+      byNode: reactByNode
+    };
+
     return {
       nodes: nodes, all: all, elems: elems, u: u, ok: ok, idx: idx, byMember: byMember,
       areaElems: areaElems, areaNodal: areaNodal, areaGrid: areaGrid, shellCuts: shellCuts,
-      cutResults: cutResults,
+      cutResults: cutResults, reactions: reactions,
       res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
     };
   }
@@ -1243,11 +1272,11 @@
       }
     });
 
-    var fixed = {}, free = [];
+    var fixed = {}, supportFixed = {}, free = [];
     var BCKEY = ["ux", "uy", "uz", "rx", "ry", "rz"];
     nodes.forEach(function (n) {
       var ni = idx[n.id], bc = n.bc || {};
-      for (var d = 0; d < 6; d++) { if (bc[BCKEY[d]]) { fixed[6 * ni + d] = true; } }
+      for (var d = 0; d < 6; d++) { if (bc[BCKEY[d]]) { fixed[6 * ni + d] = true; supportFixed[6 * ni + d] = true; } }
     });
     (function () {
       var md = 0, d;
@@ -1353,10 +1382,44 @@
     });
     roof = nr ? roof / nr : 0;
 
+    // 3D 精确支座反力与外荷载静力平衡统计（R = K*u - F）
+    var extFx3 = 0, extFy3 = 0, extFz3 = 0, rxSum3 = 0, rySum3 = 0, rzSum3 = 0, rmxSum3 = 0, rmySum3 = 0, rmzSum3 = 0, reactByNode3 = {};
+    for (var iEq3 = 0; iEq3 < all.length; iEq3++) {
+      extFx3 += F[6 * iEq3] || 0;
+      extFy3 += F[6 * iEq3 + 1] || 0;
+      extFz3 += F[6 * iEq3 + 2] || 0;
+    }
+    if (ok) {
+      nodes.forEach(function (n) {
+        var ni = idx[n.id], d0 = 6 * ni, hasSup = false;
+        for (var k = 0; k < 6; k++) { if (supportFixed[d0 + k]) { hasSup = true; break; } }
+        if (!hasSup) { return; }
+        function rowKu3(d) {
+          var s = 0, row = K[d];
+          for (var j = 0; j < ndof; j++) { if (row[j] && u[j]) { s += row[j] * u[j]; } }
+          return s - (F[d] || 0);
+        }
+        var rfx = supportFixed[d0] ? rowKu3(d0) : 0;
+        var rfy = supportFixed[d0 + 1] ? rowKu3(d0 + 1) : 0;
+        var rfz = supportFixed[d0 + 2] ? rowKu3(d0 + 2) : 0;
+        var rmx = supportFixed[d0 + 3] ? rowKu3(d0 + 3) : 0;
+        var rmy = supportFixed[d0 + 4] ? rowKu3(d0 + 4) : 0;
+        var rmz = supportFixed[d0 + 5] ? rowKu3(d0 + 5) : 0;
+        rxSum3 += rfx; rySum3 += rfy; rzSum3 += rfz; rmxSum3 += rmx; rmySum3 += rmy; rmzSum3 += rmz;
+        reactByNode3[n.id] = { rx: rfx, ry: rfy, rz: rfz, rmx: rmx, rmy: rmy, rmz: rmz };
+      });
+    }
+    var reactions3 = {
+      extFx: extFx3, extFy: extFy3, extFz: extFz3,
+      rx: rxSum3, ry: rySum3, rz: rzSum3, rmx: rmxSum3, rmy: rmySum3, rmz: rmzSum3,
+      errFx: extFx3 + rxSum3, errFy: extFy3 + rySum3, errFz: extFz3 + rzSum3,
+      byNode: reactByNode3
+    };
+
     return {
       nodes: nodes, all: all.map(function (p) { return [p[0], p[2]]; }), all3: all, elems: elems, u: u, ok: ok, idx: idx, byMember: byMember,
       areaElems: areaElems, areaNodal: areaNodal, areaGrid: areaGrid, shellCuts: shellCuts,
-      cutResults: cutResults, dof: 6, is3D: true, skippedArea3D: skippedArea3D,
+      cutResults: cutResults, reactions: reactions3, dof: 6, is3D: true, skippedArea3D: skippedArea3D,
       warn3D: skippedArea3D ? ("3D 内置求解跳过 " + skippedArea3D + " 个真斜面单元（仅共面 XY/XZ/YZ 者以膜刚度参与；精确解请用 OpenSees 真 3D 路径）") : null,
       res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxT: maxT, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
     };

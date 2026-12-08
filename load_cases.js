@@ -486,8 +486,32 @@
       if (Math.abs(ss.sx || 0) > maxSX) { maxSX = Math.abs(ss.sx || 0); }
     });
 
+    // 线性叠加支座反力与外荷载静力平衡（如有）
+    var reactions = null;
+    if (keys.some(function (k) { return caseAnas[k] && caseAnas[k].reactions; })) {
+      reactions = { extFx: 0, extFy: 0, extFz: 0, rx: 0, ry: 0, rz: 0, rmx: 0, rmy: 0, rmz: 0, errFx: 0, errFy: 0, errFz: 0, byNode: {} };
+      keys.forEach(function (k) {
+        var c = factors[k], sr = caseAnas[k] && caseAnas[k].reactions;
+        if (!sr) { return; }
+        ["extFx", "extFy", "extFz", "rx", "ry", "rz", "rmx", "rmy", "rmz"].forEach(function (f) {
+          reactions[f] += c * (sr[f] || 0);
+        });
+        if (sr.byNode) {
+          Object.keys(sr.byNode).forEach(function (nid) {
+            if (!reactions.byNode[nid]) { reactions.byNode[nid] = { rx: 0, ry: 0, rz: 0, rmx: 0, rmy: 0, rmz: 0 }; }
+            var bn = sr.byNode[nid], dst = reactions.byNode[nid];
+            ["rx", "ry", "rz", "rmx", "rmy", "rmz"].forEach(function (f) { dst[f] += c * (bn[f] || 0); });
+          });
+        }
+      });
+      reactions.errFx = reactions.extFx + reactions.rx;
+      reactions.errFy = reactions.extFy + reactions.ry;
+      reactions.errFz = reactions.extFz + reactions.rz;
+    }
+
     return Object.assign({}, base, {
       u: u, elems: elems, byMember: byMember, areaElems: areaElems, areaNodal: areaNodal,
+      reactions: reactions || base.reactions,
       res: Object.assign({}, base.res || {}, {
         roof: roof, maxDisp: maxDisp, maxM: maxM, maxV: maxV, maxN: maxN, maxVM: maxVM, maxSX: maxSX
       })

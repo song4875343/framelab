@@ -748,21 +748,35 @@
   .cb-badge { display: inline-block; padding: 1px 6px; border-radius: 99px; font-size: 10.5px; font-weight: 700; }
   .cb-badge.ok { background: rgba(34,197,94,.16); color: #22c55e; border: 1px solid rgba(34,197,94,.45); }
   .cb-badge.fail { background: rgba(239,68,68,.18); color: #ef4444; border: 1px solid rgba(239,68,68,.45); }
-  .cb-badge.info { background: rgba(148,163,184,.18); color: var(--tx-2); border: 1px solid var(--bd-ctrl); font-weight: 600; }
+  .cb-badge.info, .or-badge-info { background: rgba(148,163,184,.18); color: var(--tx-2); border: 1px solid var(--bd-ctrl); font-weight: 600; }
   body.light .cb-badge.ok { background: #dcfce7; color: #15803d; border-color: #86efac; }
   body.light .cb-badge.fail { background: #fee2e2; color: #dc2626; border-color: #fca5a5; }
-  body.light .cb-badge.info { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+  body.light .cb-badge.info, body.light .or-badge-info { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
   .or-row-fail td { background: rgba(239,68,68,.08); }
   body.light .or-row-fail td { background: #fef2f2; }
+  .or-txt-fail { color: #ef4444; font-weight: 700; }
+  body.light .or-txt-fail { color: #dc2626; }
+  .cb-row-total td { background: rgba(148,163,184,.12); font-weight: 700; }
+  body.light .cb-row-total td { background: #f1f5f9; }
   .or-jump-btn { font-size: 10.5px; padding: 1px 6px; height: 20px; }
+  .or-chnav { position: sticky; top: 0; z-index: 12; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; margin: 0 0 8px; background: var(--bg-panel); border: 1px solid var(--bd-hair); border-radius: 5px; box-shadow: 0 2px 8px rgba(0,0,0,.16); }
+  .or-ch-btn { padding: 2px 7px; font-size: 10.8px; border-radius: 3px; border: 1px solid var(--bd-ctrl); background: var(--bg-input); color: var(--tx-2); cursor: pointer; font-family: inherit; transition: all .12s; }
+  .or-ch-btn:hover { background: var(--bg-btn-active); color: var(--accent-tx); border-color: var(--accent-bd); }
+  .or-alert-banner { border: 1px solid rgba(239,68,68,.45); background: rgba(239,68,68,.10); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 11px; color: var(--tx-1); }
+  body.light .or-alert-banner { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+  .or-ab-head { font-weight: 700; color: #ef4444; margin-bottom: 4px; }
+  body.light .or-ab-head { color: #b91c1c; }
+  .or-ab-list span { display: block; line-height: 1.5; }
+  .or-api-hint { border: 1px dashed var(--bd-strong); background: var(--bg-input); padding: 8px 10px; border-radius: 5px; font-size: 11px; color: var(--tx-2); line-height: 1.55; margin-top: 6px; }
+  .or-api-hint code { background: var(--bg-panel); padding: 1px 4px; border-radius: 3px; font-family: Consolas, monospace; font-size: 10.5px; color: var(--accent-tx); }
   .or-seven-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
   .or-seven-card { background: var(--bg-input); border: 1px solid var(--bd-ctrl); border-radius: 5px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; border-left: 3px solid var(--bd-strong); }
   .or-seven-card.ok { border-left-color: #22c55e; }
   .or-seven-card.fail { border-left-color: #ef4444; background: rgba(239,68,68,.08); }
   body.light .or-seven-card.fail { background: #fef2f2; }
-  .or-s-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--tx-1); }
-  .or-s-val { font-size: 10.8px; color: var(--tx-1); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .or-s-lim { font-size: 9.8px; color: var(--tx-3); }
+  .or-s-top, .or-sc-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--tx-1); }
+  .or-s-val, .or-sc-val { font-size: 10.8px; color: var(--tx-1); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .or-s-lim, .or-sc-lim { font-size: 9.8px; color: var(--tx-3); }
   .or-plain-pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 4px; background: var(--bg-panel); border: 1px solid var(--bd-hair); font-family: Consolas, "Courier New", monospace; font-size: 10.5px; line-height: 1.48; color: var(--tx-1); overflow-x: auto; max-height: 360px; white-space: pre; }
   /* YJK / PKPM 大型总信息计算参数对话框 */
   .yjk-modal-box { width: min(1000px, 95vw); height: min(720px, 88vh); max-height: 90vh; }
@@ -8244,7 +8258,7 @@
   updateSecInfo();
 
   /* ================= 设计模块（YJK/PKPM 多工况包络 + 总信息整体指标报表 + 交互式图文详细计算书） ================= */
-  var designRes = null, overallRes = null, designKeep = false;
+  var designRes = null, overallRes = null, extModalSpectrum = null, designKeep = false;
   var currentCalcMid = null, calcPaneMode = "member";
 
   function buildNodesMap() {
@@ -8398,6 +8412,7 @@
       ana: ana, caseAnas: useCaseAnas, loadCaseStore: loadCaseStore,
       combos: (designRes && designRes.combos) || loadCombos,
       designRes: designRes, overallCfg: D.overallCfg,
+      modalSpectrum: extModalSpectrum,
       dim: D.dim || "2d", autoSelfWeight: !!D.autoSelfWeight
     });
     return overallRes;
@@ -8804,11 +8819,19 @@
     var body = $("calcBody");
     var prevScroll = keepScroll ? body.scrollTop : 0;
     var rMode = (D.overallReportMode === "brief") ? "brief" : "detail";
-    lastCalcTitle = (rMode === "brief" ? "主要指标汇总表（简洁版 · " : "工程指标汇总详细报表（YJK全量 · ") + rep.itemStats.total + "项）";
+    lastCalcTitle = (rMode === "brief" ? "结构综合指标汇总表（简洁版 · " : "结构综合指标详细计算书（10章 · ") + rep.itemStats.total + "项）";
     lastCalcMd = "";
     lastCalcHtml = FrameOverallReport.renderHtml(rep, { isLight: !!D.light, reportMode: rMode });
     $("calcTitle").textContent = lastCalcTitle;
     body.innerHTML = lastCalcHtml;
+    function downloadReportDoc(filename, content, mime) {
+      var blob = new Blob(["\ufeff" + content], { type: mime });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+    }
     FrameOverallReport.bindInteractions(body, {
       onOpenMember: function (mid) {
         selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
@@ -8823,16 +8846,24 @@
       onOpenParams: function () {
         openOverallDialog();
       },
+      onExportHtml: function () {
+        var doc = FrameOverallReport.buildExportHtml(rep, { reportMode: rMode, asWord: false });
+        downloadReportDoc("FrameLab_综合指标计算书_" + (rMode === "brief" ? "简洁版" : "详细版") + ".html", doc, "text/html;charset=utf-8");
+      },
+      onExportWord: function () {
+        var doc = FrameOverallReport.buildExportHtml(rep, { reportMode: rMode, asWord: true });
+        downloadReportDoc("FrameLab_综合指标计算书_" + (rMode === "brief" ? "简洁版" : "详细版") + ".doc", doc, "application/msword;charset=utf-8");
+      },
       onCopyText: function () {
         var txt = FrameOverallReport.toYjkPlainText(rep);
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(txt).then(function () { alert("已复制仿 YJK WMASS/WDISP/WZQ 纯文本计算报告到剪贴板。"); }, function () { alert(txt.slice(0, 1200)); });
+          navigator.clipboard.writeText(txt).then(function () { alert("已复制结构综合指标纯文本摘要到剪贴板。"); }, function () { alert(txt.slice(0, 1200)); });
         } else {
           try {
             var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select();
             document.execCommand("copy"); document.body.removeChild(ta);
-            alert("已复制仿 YJK 纯文本计算报告到剪贴板。");
-          } catch (eC) { alert("复制失败，请展开第九章手动复制。"); }
+            alert("已复制结构综合指标纯文本摘要到剪贴板。");
+          } catch (eC) { alert("复制失败，请使用「导出 HTML / Word」。"); }
         }
       }
     });
@@ -10467,6 +10498,24 @@
     setStation: function (s) { D.station = s; $("st-pos").value = Math.round(s * 100); updateStation(); draw(); },
     runDesign: function () { runDesignFromUI(); return designRes; },
     designResult: function () { return designRes; },
+    overallReport: function () { return overallRes || evaluateOverallFromUI(); },
+    openOverallReport: function (mode) {
+      if (mode === "brief" || mode === "detail") { D.overallReportMode = mode; }
+      openOverallReport(false);
+      return overallRes;
+    },
+    setModalSpectrum: function (data) {
+      extModalSpectrum = data || null;
+      if (designRes) { evaluateOverallFromUI(); }
+      if (calcPaneMode === "overall" && !$("calcPane").classList.contains("hidden")) { openOverallReport(true); }
+      return overallRes;
+    },
+    getModalSpectrum: function () { return extModalSpectrum; },
+    clearModalSpectrum: function () {
+      extModalSpectrum = null;
+      if (designRes) { evaluateOverallFromUI(); }
+      if (calcPaneMode === "overall" && !$("calcPane").classList.contains("hidden")) { openOverallReport(true); }
+    },
     newDoc: newDocument,
     listDocs: function () { return docs.map(function (d) { return { id: d.id, name: d.name, active: d.id === activeDocId }; }); },
     switchDoc: switchToDoc,

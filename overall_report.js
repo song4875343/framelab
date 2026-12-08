@@ -1,14 +1,18 @@
-/* FrameLab 结构总信息计算参数与整体指标评判报表模块
- * 深度仿照盈建科 (YJK) / PKPM (SATWE) 计算参数对话框与 WMASS.OUT / WDISP.OUT / WZQ.OUT / WV02Q.OUT 体系
+/* FrameLab 结构总信息计算参数与新版「综合指标」评判报表模块
+ * 深度对标盈建科 (YJK) 新版「综合指标」十章体系 + 10 选项卡 80 项工程计算参数对话框，
+ * 并内置标准化的反应谱/模态分析扩展接口（modalSpectrum / registerSpectrumProvider）。
  * 零外部依赖，可同时在浏览器 (window.FrameOverallReport) 与 Node (module.exports) 中运行。
  *
- * 模块包含三大核心能力：
- *   1. YJK / PKPM 10 大选项卡、80 项工程计算参数体系（PARAM_TABS + 规范查表联动 + 底部即时条文帮助）；
- *   2. 基于真实有限元模型与分析/设计结果的 13 项整体控制指标计算（完整覆盖 YJK「七大比」：
- *      轴压比、周期比、位移比、刚度比、剪重比、刚重比、受剪承载力比 + 层间位移角、顶点侧移/高宽比、
- *      楼层质量比、抗倾覆、全楼构件承载力、正常使用挠度裂缝）；
- *   3. 「简洁版（审图核心指标）」与「详细版（YJK全量章节 + 双矢量SVG + 仿WMASS/WDISP/WZQ等宽文本）」双模式报表，
- *      支持暗/亮双主题、打印/导出 PDF、超限构件直达单构件计算书与一键复制文本报告。
+ * 核心能力：
+ *   1. YJK / PKPM 10 大选项卡、80 项工程计算参数体系（PARAM_TABS + 规范查表联动 + 即时条文帮助）；
+ *   2. 标准化反应谱 / 模态分析扩展接口（modalSpectrum），含 GB 50011 §5.1.5 规范反应谱 α(T) 计算；
+ *   3. 基于真实有限元与设计结果的 10 大章节全量工程数据核算：
+ *      Ch1 工程概况/参数/荷载组合全表 · Ch2 综合指标与七大比 · Ch3 质量分布/质心/刚心/偏心率 ·
+ *      Ch4 动力特性/振型/反应谱曲线 · Ch5 分工况逐层位移/控制节点/位移比 · Ch6 双向刚度比/上三层均值/薄弱层 ·
+ *      Ch7 剪力/剪重比/刚重比/逐层倾覆/0.2V0 · Ch8 各工况精确静力平衡校核 · Ch9 全楼构件明细台账 ·
+ *      Ch10 分楼层与分材料等级工程量经济指标；
+ *   4. 「简洁版（审图速查）」与「详细版（新版综合指标 10 章 + 吸顶章节导航）」双模式报表，
+ *      支持 4 张矢量 SVG、一键导出独立 HTML / Word (.doc)、打印 PDF 与复制纯文本摘要。
  */
 (function (global) {
   "use strict";
@@ -72,7 +76,6 @@
     "3": { id: "3", label: "三级（次要建筑，γ0=0.90）", gamma0: 0.90 }
   };
 
-  // GB 50011-2010 表 5.2.5 楼层最小地震剪力系数（剪重比 λ_min，%）
   var SEISMIC_INTENSITY = {
     "0":   { id: "0",   label: "非抗震（<6度）", ag: 0,    alphaMax: 0,    shearWeightLim: 0 },
     "6":   { id: "6",   label: "6度 (0.05g)",    ag: 0.05, alphaMax: 0.04, shearWeightLim: 0.8 },
@@ -83,7 +86,6 @@
     "9":   { id: "9",   label: "9度 (0.40g)",    ag: 0.40, alphaMax: 0.32, shearWeightLim: 6.4 }
   };
 
-  // GB 50011-2010 表 5.1.4-2 特征周期 Tg (s)
   var TG_TABLE = {
     "1": { I0: 0.20, I1: 0.25, II: 0.35, III: 0.45, IV: 0.65 },
     "2": { I0: 0.25, I1: 0.30, II: 0.40, III: 0.55, IV: 0.75 },
@@ -104,6 +106,11 @@
     "2a": { beamCover: 25, colCover: 25, wallCover: 20, crackLim: 0.20 },
     "2b": { beamCover: 35, colCover: 35, wallCover: 25, crackLim: 0.20 },
     "3a": { beamCover: 40, colCover: 40, wallCover: 30, crackLim: 0.20 }
+  };
+
+  var CASE_LABELS = {
+    D: "恒载 D", L: "活载 L", Wx: "X向风载 Wx", Wy: "Y向风载 Wy",
+    Ex: "X向地震 Ex", Ey: "Y向地震 Ey", T: "温度作用 T"
   };
 
   function lookupTg(siteClass, seismicGroup) {
@@ -283,7 +290,7 @@
           options: [["1", "一类（室内正常，w≤0.30）"], ["2a", "二a类（露天/潮湿，w≤0.20）"], ["2b", "二b类（干湿交替，w≤0.20）"], ["3a", "三a类（氯盐/近海，w≤0.20）"]],
           help: "GB 50010 表3.5.2 & 表3.4.5：自动联动梁/柱保护层厚度与最大裂缝宽度限值 [w]。" },
         { key: "colAxialLimAdj", label: "柱最大轴压比限值 [μN]", type: "number", unit: "", min: 0.50, max: 1.05, step: 0.05,
-          help: "GB 50011 表6.3.6：框架柱一级0.65、二级0.75、三级0.85、四级0.90、非抗震1.00，直接参与整体指标第10项校核。" },
+          help: "GB 50011 表6.3.6：框架柱一级0.65、二级0.75、三级0.85、四级0.90、非抗震1.00，直接参与整体指标轴压比校核。" },
         { key: "shearCapRatioLim", label: "楼层受剪承载力比限值", type: "number", unit: "", min: 0.50, max: 1.00, step: 0.05,
           help: "GB 50011 §3.4.3 / JGJ 3 §3.5.3：楼层抗侧力构件受剪承载力不宜小于相邻上一层的 80%（A级高规不应小于 65%）。" },
         { key: "steelNetGross", label: "钢构件净截面与毛截面比 An/A", type: "number", unit: "", min: 0.70, max: 1.00, step: 0.05,
@@ -355,96 +362,27 @@
 
   function defaultConfig(overrides) {
     var base = {
-      // 1. 总信息
-      structSys: "frame",
-      structMat: "rc",
-      safetyGrade: "2",
-      designLife: "50",
-      horizAngle: 0,
-      floorLoadMethod: "sim1",
-      baseStories: 0,
-      embedFloor: 1,
-      podiumStories: 0,
-      transferFloor: 0,
-      rigidFloor: true,
-      // 2. 计算控制
-      calcPDelta: true,
-      calcMemSecondOrder: true,
-      rigidZone: false,
-      wallOutPlane: true,
-      stiffRatioMethod: "shear",
-      eigenCount: 15,
-      effMassLim: 90,
-      periodRatioLim: 0.90,
-      // 3. 风荷载
-      windW0: 0.40,
-      windW0_100: 0.45,
-      windRoughness: "B",
-      windShapeCoef: 1.30,
-      windDamping: 0.05,
-      windGust: true,
-      windCross: false,
-      windComfortLim: 0.25,
-      // 4. 地震信息
-      seismicIntensity: "7",
-      seismicCat: "C",
-      siteClass: "II",
-      seismicGroup: "2",
-      tg: 0.40,
-      dampingRatio: 0.05,
-      periodFactor: 0.70,
-      eccentricity: true,
-      biSeismic: false,
-      vertSeismic: false,
-      // 5. 活荷载
-      liveCombPsiC: 0.70,
-      liveCombPsiQ: 0.50,
-      gravityDeadCoef: 1.00,
-      livePattern: false,
-      liveColReduce: true,
-      liveBeamReduce: false,
-      // 6. 调整信息
-      beamStiffAmp: 2.00,
-      beamTorReduce: 0.40,
-      cbStiffReduce: 0.70,
-      beamEndMReduce: 0.85,
-      weakStoryAmp: 1.25,
-      strongColCoef: 1.00,
-      shearWeightAdj: true,
-      v02qAdj: false,
-      // 7. 设计信息
-      codeConc: "GB50010-2010",
-      codeSteel: "GB50017-2017",
-      frameSeismicGrade: "none",
-      wallSeismicGrade: "none",
-      envId: "1",
-      colAxialLimAdj: 1.00,
-      shearCapRatioLim: 0.80,
-      steelNetGross: 0.85,
-      // 8. 配筋裂缝
-      beamCover: 25,
-      colCover: 25,
-      wallCover: 20,
-      beamRhoMin: 0.20,
-      colRhoMin: 0.60,
-      beamMaxRho: 2.50,
-      crackLim: 0.30,
-      deflLimDen: 250,
-      // 9. 地下室
-      soilStiffRatio: 3.0,
-      baseEmbedRatioLim: 2.0,
-      outdoorElev: -0.45,
-      soilGamma: 18.0,
-      soilK0: 0.50,
-      // 10. 指标限值与组合
-      loadCode: "GB55001",
-      driftLimDen: 550,
-      dispRatioLim: 1.20,
-      stiffRatioLim: 0.70,
-      massRatioLim: 1.50,
-      shearWeightLim: 1.6,
-      stiffWeightLim: 10.0,
-      overturnLim: 1.50
+      structSys: "frame", structMat: "rc", safetyGrade: "2", designLife: "50",
+      horizAngle: 0, floorLoadMethod: "sim1", baseStories: 0, embedFloor: 1,
+      podiumStories: 0, transferFloor: 0, rigidFloor: true,
+      calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: true,
+      stiffRatioMethod: "shear", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
+      windW0: 0.40, windW0_100: 0.45, windRoughness: "B", windShapeCoef: 1.30,
+      windDamping: 0.05, windGust: true, windCross: false, windComfortLim: 0.25,
+      seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
+      tg: 0.40, dampingRatio: 0.05, periodFactor: 0.70, eccentricity: true,
+      biSeismic: false, vertSeismic: false,
+      liveCombPsiC: 0.70, liveCombPsiQ: 0.50, gravityDeadCoef: 1.00,
+      livePattern: false, liveColReduce: true, liveBeamReduce: false,
+      beamStiffAmp: 2.00, beamTorReduce: 0.40, cbStiffReduce: 0.70, beamEndMReduce: 0.85,
+      weakStoryAmp: 1.25, strongColCoef: 1.00, shearWeightAdj: true, v02qAdj: false,
+      codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "none",
+      wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelNetGross: 0.85,
+      beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+      beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
+      soilStiffRatio: 3.0, baseEmbedRatioLim: 2.0, outdoorElev: -0.45, soilGamma: 18.0, soilK0: 0.50,
+      loadCode: "GB55001", driftLimDen: 550, dispRatioLim: 1.20, stiffRatioLim: 0.70,
+      massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
     };
     if (overrides && typeof overrides === "object") {
       Object.keys(base).forEach(function (k) {
@@ -462,23 +400,14 @@
     var sys = STRUCT_SYSTEMS[sysId] || STRUCT_SYSTEMS.frame;
     var sei = SEISMIC_INTENSITY[String(intensityId != null ? intensityId : "7")] || SEISMIC_INTENSITY["7"];
     var out = {
-      structMat: sys.structMat,
-      dampingRatio: sys.dampingRatio,
-      windDamping: sys.windDamping,
-      periodFactor: sys.periodFactor,
-      periodRatioLim: sys.periodRatioLim,
-      driftLimDen: sys.driftLimDen,
-      dispRatioLim: sys.dispRatioLim,
-      stiffRatioLim: sys.stiffRatioLim,
-      massRatioLim: sys.massRatioLim,
-      shearCapRatioLim: sys.shearCapRatioLim,
-      stiffWeightLim: sys.stiffWeightLim,
-      shearWeightLim: sei.shearWeightLim,
-      v02qAdj: (sysId === "frame_wall" || sysId === "frame_core")
+      structMat: sys.structMat, dampingRatio: sys.dampingRatio, windDamping: sys.windDamping,
+      periodFactor: sys.periodFactor, periodRatioLim: sys.periodRatioLim,
+      driftLimDen: sys.driftLimDen, dispRatioLim: sys.dispRatioLim,
+      stiffRatioLim: sys.stiffRatioLim, massRatioLim: sys.massRatioLim,
+      shearCapRatioLim: sys.shearCapRatioLim, stiffWeightLim: sys.stiffWeightLim,
+      shearWeightLim: sei.shearWeightLim, v02qAdj: (sysId === "frame_wall" || sysId === "frame_core")
     };
-    if (siteClass || seismicGroup) {
-      out.tg = lookupTg(siteClass || "II", seismicGroup || "2");
-    }
+    if (siteClass || seismicGroup) { out.tg = lookupTg(siteClass || "II", seismicGroup || "2"); }
     if (gradeId != null) {
       out.colAxialLimAdj = SEISMIC_MU_LIM[gradeId] != null ? SEISMIC_MU_LIM[gradeId] : 1.00;
       out.strongColCoef = SEISMIC_STRONG_COL[gradeId] != null ? SEISMIC_STRONG_COL[gradeId] : 1.00;
@@ -493,7 +422,126 @@
     return out;
   }
 
-  /* ==================== 3. 辅助计算工具 ==================== */
+  /* ==================== 3. 反应谱 / 模态分析标准化扩展接口（GB 50011 §5.1.5） ==================== */
+
+  var _spectrumProvider = null;
+
+  function registerSpectrumProvider(fn) {
+    _spectrumProvider = (typeof fn === "function") ? fn : null;
+  }
+  function getSpectrumProvider() { return _spectrumProvider; }
+
+  // GB 50011-2010 §5.1.5 地震影响系数曲线参数
+  function codeSpectrumParams(cfg, overrides) {
+    var c = defaultConfig(cfg);
+    var sei = SEISMIC_INTENSITY[c.seismicIntensity] || SEISMIC_INTENSITY["7"];
+    var zeta = (overrides && isFinite(overrides.zeta)) ? overrides.zeta : (c.dampingRatio || 0.05);
+    var tg = (overrides && isFinite(overrides.tg)) ? overrides.tg : (c.tg || 0.40);
+    var alphaMax = (overrides && isFinite(overrides.alphaMax)) ? overrides.alphaMax : (sei.alphaMax || 0.08);
+    var gamma = (overrides && isFinite(overrides.gamma)) ? overrides.gamma : (0.9 + (0.05 - zeta) / (0.3 + 6 * zeta));
+    var eta1 = (overrides && isFinite(overrides.eta1)) ? overrides.eta1 : Math.max(0, 0.02 + (0.05 - zeta) / (4 + 32 * zeta));
+    var eta2 = (overrides && isFinite(overrides.eta2)) ? overrides.eta2 : Math.max(0.55, 1 + (0.05 - zeta) / (0.08 + 1.6 * zeta));
+    return { alphaMax: alphaMax, tg: tg, zeta: zeta, gamma: gamma, eta1: eta1, eta2: eta2 };
+  }
+
+  function codeSpectrumAlpha(T, cfg, specParams) {
+    var sp = specParams || codeSpectrumParams(cfg);
+    if (sp.alphaMax <= 0) { return 0; }
+    var t = Math.max(0, Number(T) || 0);
+    if (t < 0.1) {
+      return (0.45 + (sp.eta2 - 0.45) * (t / 0.1)) * sp.alphaMax;
+    }
+    if (t <= sp.tg) {
+      return sp.eta2 * sp.alphaMax;
+    }
+    if (t <= 5 * sp.tg) {
+      return Math.pow(sp.tg / t, sp.gamma) * sp.eta2 * sp.alphaMax;
+    }
+    var a5 = Math.pow(0.2, sp.gamma) * sp.eta2;
+    return Math.max(0, (a5 - sp.eta1 * (t - 5 * sp.tg)) * sp.alphaMax);
+  }
+
+  function normalizeModalSpectrum(raw, cfg, is3D) {
+    var baseSpec = codeSpectrumParams(cfg, raw && raw.spectrumCurve);
+    if (!raw || typeof raw !== "object") {
+      return {
+        connected: false, source: null, modes: [], directions: {},
+        spectrumCurve: baseSpec,
+        T1: 0, T1Mode: 0, Tt: 0, TtMode: 0, periodRatio: null,
+        cumMassX: 0, cumMassY: 0, cumMassRz: 0,
+        effMassLim: cfg.effMassLim || 90, effMassOk: null, localModes: []
+      };
+    }
+    var rawModes = Array.isArray(raw.modes) ? raw.modes : [];
+    var modes = rawModes.map(function (m, idx) {
+      var T = Number(m.T) || 0;
+      var freq = isFinite(m.freq) && m.freq > 0 ? Number(m.freq) : (T > 1e-9 ? 1 / T : 0);
+      var uxF = Number(m.uxFactor || 0), uyF = Number(m.uyFactor || 0), rzF = Number(m.rzFactor || 0);
+      var mX = Number(m.massPartX || 0), mY = Number(m.massPartY || 0), mRz = Number(m.massPartRz || 0);
+      var alpha = isFinite(m.alpha) ? Number(m.alpha) : codeSpectrumAlpha(T, cfg, baseSpec);
+      var isTorsion = rzF >= 0.50;
+      var domType = isTorsion ? "扭转" : (uxF >= uyF ? "X平动" : "Y平动");
+      return {
+        mode: m.mode != null ? m.mode : (idx + 1),
+        T: T, freq: freq,
+        angleDeg: isFinite(m.angleDeg) ? Number(m.angleDeg) : (uxF >= uyF ? 0 : 90),
+        uxFactor: uxF, uyFactor: uyF, rzFactor: rzF,
+        massPartX: mX, massPartY: mY, massPartRz: mRz,
+        alpha: alpha,
+        baseShearX: isFinite(m.baseShearX) ? Number(m.baseShearX) : null,
+        baseShearY: isFinite(m.baseShearY) ? Number(m.baseShearY) : null,
+        isLocal: !!m.isLocal,
+        isTorsion: isTorsion,
+        domType: domType
+      };
+    });
+
+    var T1 = 0, T1Mode = 0, Tt = 0, TtMode = 0;
+    var cumX = 0, cumY = 0, cumRz = 0, localModes = [];
+    modes.forEach(function (m) {
+      cumX += m.massPartX;
+      cumY += m.massPartY;
+      cumRz += m.massPartRz;
+      if (m.isLocal) { localModes.push(m.mode); }
+      if (!T1 && !m.isTorsion && !m.isLocal && m.T > 0) { T1 = m.T; T1Mode = m.mode; }
+      if (!Tt && m.isTorsion && !m.isLocal && m.T > 0) { Tt = m.T; TtMode = m.mode; }
+    });
+    if (!T1 && modes.length && modes[0].T > 0) { T1 = modes[0].T; T1Mode = modes[0].mode; }
+    var periodRatio = (T1 > 1e-9 && Tt > 1e-9) ? (Tt / T1) : null;
+    var effLim = cfg.effMassLim || 90;
+    var effMassOk = modes.length ? (cumX >= effLim - 1e-6 && (!is3D || cumY >= effLim - 1e-6)) : null;
+
+    var directions = {};
+    if (raw.directions && typeof raw.directions === "object") {
+      Object.keys(raw.directions).forEach(function (dk) {
+        var d = raw.directions[dk];
+        if (!d) { return; }
+        directions[dk] = {
+          key: dk,
+          label: d.label || ("反应谱 " + dk),
+          angleDeg: isFinite(d.angleDeg) ? Number(d.angleDeg) : ((dk.indexOf("y") >= 0 || dk.indexOf("Y") >= 0) ? 90 : 0),
+          eccSign: d.eccSign || 0,
+          baseShear: isFinite(d.baseShear) ? Number(d.baseShear) : 0,
+          overturnM: isFinite(d.overturnM) ? Number(d.overturnM) : 0,
+          effMassRatio: isFinite(d.effMassRatio) ? Number(d.effMassRatio) : null,
+          stories: Array.isArray(d.stories) ? d.stories.slice() : []
+        };
+      });
+    }
+
+    return {
+      connected: modes.length > 0 || Object.keys(directions).length > 0,
+      source: raw.source || "response_spectrum",
+      modes: modes,
+      directions: directions,
+      spectrumCurve: baseSpec,
+      T1: T1, T1Mode: T1Mode, Tt: Tt, TtMode: TtMode, periodRatio: periodRatio,
+      cumMassX: cumX, cumMassY: cumY, cumMassRz: cumRz,
+      effMassLim: effLim, effMassOk: effMassOk, localModes: localModes
+    };
+  }
+
+  /* ==================== 4. 辅助计算工具 ==================== */
 
   function fx(v, d) {
     return (v != null && isFinite(v)) ? Number(v).toFixed(d == null ? 2 : d) : "—";
@@ -532,6 +580,17 @@
     }
     return 0.3 * Math.pow(0.5, 3) / 12;
   }
+  function sectionIy(sec) {
+    if (!sec) { return 0.5 * Math.pow(0.3, 3) / 12; }
+    if (sec.type === "rect") { return (sec.h || 0.5) * Math.pow(sec.b || 0.3, 3) / 12; }
+    if (sec.type === "circle") { return Math.PI * Math.pow(sec.d || 0.4, 4) / 64; }
+    if (sec.type === "I") {
+      var h = sec.h || 0.4, b = sec.b || 0.2, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
+      var hw = Math.max(0, h - 2 * tf);
+      return (2 * tf * Math.pow(b, 3) + hw * Math.pow(tw, 3)) / 12;
+    }
+    return 0.5 * Math.pow(0.3, 3) / 12;
+  }
   function sectionText(sec) {
     if (!sec) { return "—"; }
     if (sec.type === "rect") { return Math.round((sec.b || 0.3) * 1000) + "×" + Math.round((sec.h || 0.5) * 1000); }
@@ -549,24 +608,42 @@
     if (/^Q\d/.test(lb)) { return 2.06e8; }
     return 3.0e7;
   }
+  function isSteelLabel(lb) {
+    var s = String(lb || "").toUpperCase();
+    return /^Q\d/.test(s) || s.indexOf("STEEL") >= 0;
+  }
   function areaGeom3D(a, nodesMap, hasZ) {
-    if (!a || !a.nodes || a.nodes.length < 3) { return { area: 0, cz: 0 }; }
+    if (!a || !a.nodes || a.nodes.length < 3) { return { area: 0, cx: 0, cy: 0, cz: 0 }; }
     var pts = [];
     for (var i = 0; i < a.nodes.length; i++) {
       var nd = nodesMap[a.nodes[i]];
-      if (!nd) { return { area: 0, cz: 0 }; }
+      if (!nd) { return { area: 0, cx: 0, cy: 0, cz: 0 }; }
       pts.push([nd.x || 0, nodeY(nd, hasZ), nodeZ(nd, hasZ)]);
     }
-    var area = 0, cz = 0;
-    for (var k = 0; k < pts.length; k++) { cz += pts[k][2]; }
-    cz /= pts.length;
+    var area = 0, cx = 0, cy = 0, cz = 0;
+    for (var k = 0; k < pts.length; k++) { cx += pts[k][0]; cy += pts[k][1]; cz += pts[k][2]; }
+    cx /= pts.length; cy /= pts.length; cz /= pts.length;
     for (var j = 1; j < pts.length - 1; j++) {
       var u0 = pts[j][0] - pts[0][0], u1 = pts[j][1] - pts[0][1], u2 = pts[j][2] - pts[0][2];
       var v0 = pts[j + 1][0] - pts[0][0], v1 = pts[j + 1][1] - pts[0][1], v2 = pts[j + 1][2] - pts[0][2];
-      var cx = u1 * v2 - u2 * v1, cy = u2 * v0 - u0 * v2, cz2 = u0 * v1 - u1 * v0;
-      area += Math.hypot(cx, cy, cz2) * 0.5;
+      var nx = u1 * v2 - u2 * v1, ny = u2 * v0 - u0 * v2, nz = u0 * v1 - u1 * v0;
+      area += Math.hypot(nx, ny, nz) * 0.5;
     }
-    return { area: area, cz: cz };
+    return { area: area, cx: cx, cy: cy, cz: cz };
+  }
+  function formatComboFormula(cb, lcMod) {
+    if (lcMod && typeof lcMod.comboFormula === "function") {
+      try { return lcMod.comboFormula(cb); } catch (e) {}
+    }
+    if (!cb || !cb.factors) { return "—"; }
+    var parts = [];
+    Object.keys(cb.factors).forEach(function (k) {
+      var f = cb.factors[k];
+      if (!f || Math.abs(f) < 1e-9) { return; }
+      var sgn = f < 0 ? " - " : (parts.length ? " + " : "");
+      parts.push(sgn + Math.abs(f).toFixed(2).replace(/\.00$/, ".0") + k);
+    });
+    return parts.length ? parts.join("") : "—";
   }
 
   function memberFailBrief(r) {
@@ -587,7 +664,7 @@
     return (tags.length ? tags.slice(0, 2).join("/") : "超限");
   }
 
-  /* ==================== 4. 核心整体指标计算引擎（13 项含 YJK 完整七大比） ==================== */
+  /* ==================== 5. 核心综合指标计算引擎（完整 10 章工程数据） ==================== */
 
   function evaluate(args) {
     var model = (args && args.model) || { nodes: [], members: [], areas: [] };
@@ -627,7 +704,13 @@
     var By = Math.max(0, maxY - minY);
     var is3D = (dim === "3d") || By > 1e-6;
 
-    // 4.1 楼层聚类
+    // 反应谱/模态扩展数据获取（优先传入参数，其次注册的 provider）
+    var rawModal = (args && args.modalSpectrum) || (_spectrumProvider ? (function () {
+      try { return _spectrumProvider({ model: model, memMat: memMat, memSec: memSec, cfg: cfg, dim: dim }); } catch (e) { return null; }
+    })() : null);
+    var modal = normalizeModalSpectrum(rawModal, cfg, is3D);
+
+    // 5.1 楼层聚类
     var zRaw = nodes.map(function (n) { return { id: n.id, z: nodeZ(n, hasZ) }; })
       .sort(function (a, b) { return a.z - b.z; });
     var levels = [];
@@ -649,36 +732,59 @@
       }
       return bi;
     }
+    function memberStoryIdx(m) {
+      var A = nodesMap[m.a], B = nodesMap[m.b];
+      if (!A || !B || nStories <= 0) { return 0; }
+      var lA = nearestLevelIdx(nodeZ(A, hasZ)), lB = nearestLevelIdx(nodeZ(B, hasZ));
+      return Math.max(1, Math.min(nStories, Math.max(lA, lB)));
+    }
 
-    // 4.2 楼层重力荷载代表值 Gi = gravityDeadCoef * D + liveCombPsiQ * L
+    // 5.2 楼层质量、重力荷载代表值与质心坐标 (Xm, Ym)
     var storyD = levels.map(function () { return 0; });
     var storyL = levels.map(function () { return 0; });
+    var storyDX = levels.map(function () { return 0; });
+    var storyDY = levels.map(function () { return 0; });
+    var storyLX = levels.map(function () { return 0; });
+    var storyLY = levels.map(function () { return 0; });
     var selfWeightTot = 0;
+
+    function addMassPt(arrW, arrX, arrY, lvIdx, w, x, y) {
+      if (w <= 0) { return; }
+      arrW[lvIdx] += w;
+      arrX[lvIdx] += w * x;
+      arrY[lvIdx] += w * y;
+    }
+
     members.forEach(function (m) {
       var A = nodesMap[m.a], B = nodesMap[m.b];
       if (!A || !B) { return; }
-      var L = m.L || Math.hypot((B.x || 0) - (A.x || 0), nodeY(B, hasZ) - nodeY(A, hasZ), nodeZ(B, hasZ) - nodeZ(A, hasZ));
+      var xA = A.x || 0, yA = nodeY(A, hasZ), zA = nodeZ(A, hasZ);
+      var xB = B.x || 0, yB = nodeY(B, hasZ), zB = nodeZ(B, hasZ);
+      var L = m.L || Math.hypot(xB - xA, yB - yA, zB - zA);
       var w = sectionArea(memSec[m.id]) * matUnitWeight(memMat[m.id]) * L;
       selfWeightTot += w;
-      var iA = nearestLevelIdx(nodeZ(A, hasZ)), iB = nearestLevelIdx(nodeZ(B, hasZ));
-      storyD[iA] += w * 0.5;
-      storyD[iB] += w * 0.5;
+      var iA = nearestLevelIdx(zA), iB = nearestLevelIdx(zB);
+      addMassPt(storyD, storyDX, storyDY, iA, w * 0.5, (xA + xB) * 0.5, (yA + yB) * 0.5);
+      addMassPt(storyD, storyDX, storyDY, iB, w * 0.5, (xA + xB) * 0.5, (yA + yB) * 0.5);
     });
     areas.forEach(function (a) {
       var ag = areaGeom3D(a, nodesMap, hasZ);
       var secA = areaSec[a.id] || { t: 0.2 };
       var w = ag.area * (secA.t || 0.2) * matUnitWeight(areaMat[a.id]);
       selfWeightTot += w;
-      storyD[nearestLevelIdx(ag.cz)] += w;
+      addMassPt(storyD, storyDX, storyDY, nearestLevelIdx(ag.cz), w, ag.cx, ag.cy);
     });
-    function addVerticalCase(caseId, targetArr) {
+
+    function addVerticalCase(caseId, arrW, arrX, arrY) {
       var b = loadCaseStore[caseId];
       if (!b) { return; }
       Object.keys(b.nodeLoads || {}).forEach(function (nid) {
         var nl = b.nodeLoads[nid], nd = nodesMap[+nid];
         if (!nl || !nd) { return; }
         var fz = (nl.fz != null ? nl.fz : nl.fy) || 0;
-        if (Math.abs(fz) > 1e-12) { targetArr[nearestLevelIdx(nodeZ(nd, hasZ))] += Math.abs(fz); }
+        if (Math.abs(fz) > 1e-12) {
+          addMassPt(arrW, arrX, arrY, nearestLevelIdx(nodeZ(nd, hasZ)), Math.abs(fz), nd.x || 0, nodeY(nd, hasZ));
+        }
       });
       Object.keys(b.memLoads || {}).forEach(function (mid) {
         var arr = b.memLoads[mid], m = null;
@@ -686,8 +792,10 @@
         if (!m || !Array.isArray(arr)) { return; }
         var A = nodesMap[m.a], B = nodesMap[m.b];
         if (!A || !B) { return; }
-        var L = m.L || Math.hypot((B.x || 0) - (A.x || 0), nodeY(B, hasZ) - nodeY(A, hasZ), nodeZ(B, hasZ) - nodeZ(A, hasZ));
-        var dZ = Math.abs(nodeZ(B, hasZ) - nodeZ(A, hasZ));
+        var xA = A.x || 0, yA = nodeY(A, hasZ), zA = nodeZ(A, hasZ);
+        var xB = B.x || 0, yB = nodeY(B, hasZ), zB = nodeZ(B, hasZ);
+        var L = m.L || Math.hypot(xB - xA, yB - yA, zB - zA);
+        var dZ = Math.abs(zB - zA);
         var cosSlope = L > 1e-9 ? Math.sqrt(Math.max(0, 1 - (dZ / L) * (dZ / L))) : 1;
         var sumW = 0;
         arr.forEach(function (ld) {
@@ -700,9 +808,9 @@
           }
         });
         if (sumW > 0) {
-          var iA = nearestLevelIdx(nodeZ(A, hasZ)), iB = nearestLevelIdx(nodeZ(B, hasZ));
-          targetArr[iA] += sumW * 0.5;
-          targetArr[iB] += sumW * 0.5;
+          var iA = nearestLevelIdx(zA), iB = nearestLevelIdx(zB);
+          addMassPt(arrW, arrX, arrY, iA, sumW * 0.5, (xA + xB) * 0.5, (yA + yB) * 0.5);
+          addMassPt(arrW, arrX, arrY, iB, sumW * 0.5, (xA + xB) * 0.5, (yA + yB) * 0.5);
         }
       });
       Object.keys(b.areaLoads || {}).forEach(function (aid) {
@@ -712,21 +820,32 @@
         var qz = (al.qz != null ? al.qz : al.qy) || 0;
         if (Math.abs(qz) > 1e-12) {
           var ag = areaGeom3D(a, nodesMap, hasZ);
-          targetArr[nearestLevelIdx(ag.cz)] += Math.abs(qz) * ag.area;
+          addMassPt(arrW, arrX, arrY, nearestLevelIdx(ag.cz), Math.abs(qz) * ag.area, ag.cx, ag.cy);
         }
       });
     }
-    addVerticalCase("D", storyD);
-    addVerticalCase("L", storyL);
+    addVerticalCase("D", storyD, storyDX, storyDY);
+    addVerticalCase("L", storyL, storyLX, storyLY);
 
     var dCoef = cfg.gravityDeadCoef || 1.0;
     var qCoef = cfg.liveCombPsiQ != null ? cfg.liveCombPsiQ : 0.5;
     var storyG = levels.map(function (_, i) { return storyD[i] * dCoef + storyL[i] * qCoef; });
+    var storyXm = levels.map(function (_, i) {
+      var g = storyG[i];
+      return g > 1e-9 ? ((storyDX[i] * dCoef + storyLX[i] * qCoef) / g) : ((minX + maxX) * 0.5);
+    });
+    var storyYm = levels.map(function (_, i) {
+      var g = storyG[i];
+      return g > 1e-9 ? ((storyDY[i] * dCoef + storyLY[i] * qCoef) / g) : ((minY + maxY) * 0.5);
+    });
     var totalD = 0, totalL = 0, totalG = 0;
     for (var gi = 1; gi <= nStories; gi++) { totalD += storyD[gi]; totalL += storyL[gi]; totalG += storyG[gi]; }
     if (totalG < 1e-6) { totalG = selfWeightTot; }
 
-    // 4.3 水平外力与层剪力
+    var floorAreaOne = is3D ? Math.max(1e-3, Bx * By) : Math.max(1e-3, Bx * 6.0);
+    var equivTotalArea = nStories > 0 ? (floorAreaOne * nStories) : Math.max(1, floorAreaOne);
+
+    // 5.3 水平外力、层剪力与逐层倾覆力矩
     function lateralForcesOfCase(caseId) {
       var fxArr = levels.map(function () { return 0; });
       var fyArr = levels.map(function () { return 0; });
@@ -779,6 +898,15 @@
       for (var i = arr.length - 1; i >= 1; i--) { s += arr[i]; V[i] = Math.abs(s); }
       return V;
     }
+    function cumOverturn(shearArr) {
+      var M = shearArr.map(function () { return 0; }), s = 0;
+      for (var i = shearArr.length - 1; i >= 1; i--) {
+        var dh = Math.max(0, levels[i].z - levels[i - 1].z);
+        s += (shearArr[i] || 0) * dh;
+        M[i] = s;
+      }
+      return M;
+    }
 
     var latD = lateralForcesOfCase("D");
     var latWx = lateralForcesOfCase("Wx"), latWy = lateralForcesOfCase("Wy");
@@ -787,7 +915,7 @@
     var hasQuakeY = is3D && latEy.hasAny && !!caseAnas.Ey;
     var hasWindX = latWx.hasAny && !!caseAnas.Wx;
     var hasWindY = is3D && latWy.hasAny && !!caseAnas.Wy;
-    var hasAnyLateral = hasQuakeX || hasQuakeY || hasWindX || hasWindY || latD.hasAny;
+    var hasAnyLateral = hasQuakeX || hasQuakeY || hasWindX || hasWindY || latD.hasAny || Object.keys(modal.directions).length > 0;
 
     var refLatCaseId = hasQuakeX ? "Ex" : (hasWindX ? "Wx" : (latD.hasAny ? "D" : (hasQuakeY ? "Ey" : (hasWindY ? "Wy" : null))));
     var refLatAxis = (refLatCaseId === "Ey" || refLatCaseId === "Wy") ? "y" : "x";
@@ -803,30 +931,54 @@
     var quakeShearX = hasQuakeX ? cumShear(latEx.fx) : null;
     var quakeShearY = hasQuakeY ? cumShear(latEy.fy) : null;
 
-    // 4.4 逐工况位移与位移比计算
-    function evalDispForAna(oneAna, name, axis) {
+    var windMoX = windShearX ? cumOverturn(windShearX) : null;
+    var windMoY = windShearY ? cumOverturn(windShearY) : null;
+    var quakeMoX = quakeShearX ? cumOverturn(quakeShearX) : null;
+    var quakeMoY = quakeShearY ? cumOverturn(quakeShearY) : null;
+
+    // 若已接入反应谱方向层剪力，合并进地震层剪力基准
+    var specStoryShear = levels.map(function () { return 0; });
+    var specStoryMo = levels.map(function () { return 0; });
+    Object.keys(modal.directions).forEach(function (dk) {
+      var d = modal.directions[dk];
+      (d.stories || []).forEach(function (sr) {
+        var si = sr.story;
+        if (si >= 1 && si <= nStories) {
+          if (Math.abs(sr.shear || 0) > specStoryShear[si]) { specStoryShear[si] = Math.abs(sr.shear || 0); }
+          if (Math.abs(sr.overturnM || 0) > specStoryMo[si]) { specStoryMo[si] = Math.abs(sr.overturnM || 0); }
+        }
+      });
+    });
+
+    // 5.4 逐工况位移、控制节点号与扭转位移比/层间位移比计算
+    function evalDispForAna(oneAna, name, axis, caseKey) {
       if (!oneAna || !oneAna.u || !oneAna.idx || !levels.length) { return null; }
       var st = (oneAna.all && oneAna.all.length && oneAna.u.length >= oneAna.all.length * 6 - 1e-9) ? 6 : 3;
       var comp = (axis === "y" && st === 6) ? 1 : 0;
       var lvlStats = levels.map(function (lv) {
-        var vals = [];
+        var vals = [], nids = [];
         lv.nodeIds.forEach(function (nid) {
           var gi = oneAna.idx[nid];
-          if (gi !== undefined) { vals.push(oneAna.u[st * gi + comp] || 0); }
+          if (gi !== undefined) { vals.push(oneAna.u[st * gi + comp] || 0); nids.push(nid); }
         });
-        if (!vals.length) { return { avg: 0, maxAbs: 0, dispRatio: 1.0, signedAvg: 0 }; }
-        var sum = 0, absSum = 0, maxA = 0;
-        vals.forEach(function (v) { sum += v; absSum += Math.abs(v); if (Math.abs(v) > maxA) { maxA = Math.abs(v); } });
+        if (!vals.length) { return { avg: 0, maxAbs: 0, dispRatio: 1.0, signedAvg: 0, maxNodeId: null }; }
+        var sum = 0, absSum = 0, maxA = -1, maxNid = nids[0];
+        for (var k = 0; k < vals.length; k++) {
+          var v = vals[k], av = Math.abs(v);
+          sum += v; absSum += av;
+          if (av > maxA) { maxA = av; maxNid = nids[k]; }
+        }
         var avg = sum / vals.length, absAvg = absSum / vals.length;
         var ratio = (is3D && vals.length >= 2 && absAvg > 1e-9) ? (maxA / absAvg) : 1.0;
-        return { avg: absAvg, signedAvg: avg, maxAbs: maxA, dispRatio: ratio };
+        return { avg: absAvg, signedAvg: avg, maxAbs: Math.max(0, maxA), dispRatio: ratio, maxNodeId: maxNid };
       });
       var stArr = [];
       for (var i = 1; i <= nStories; i++) {
         var dh = Math.max(1e-6, levels[i].z - levels[i - 1].z);
         var avgDrift = Math.abs(lvlStats[i].signedAvg - lvlStats[i - 1].signedAvg);
         var maxDrift = avgDrift;
-        if (is3D && levels[i].nodeIds.length >= 2) {
+        var driftNid = lvlStats[i].maxNodeId;
+        if (levels[i].nodeIds.length >= 1) {
           members.forEach(function (m) {
             var nA = nodesMap[m.a], nB = nodesMap[m.b];
             if (!nA || !nB) { return; }
@@ -835,50 +987,139 @@
               var gA = oneAna.idx[m.a], gB = oneAna.idx[m.b];
               if (gA !== undefined && gB !== undefined) {
                 var du = Math.abs((oneAna.u[st * gA + comp] || 0) - (oneAna.u[st * gB + comp] || 0));
-                if (du > maxDrift) { maxDrift = du; }
+                if (du > maxDrift + 1e-12) {
+                  maxDrift = du;
+                  driftNid = (lA === i) ? m.a : m.b;
+                }
               }
             }
           });
         }
         var driftRatio = (is3D && avgDrift > 1e-9) ? (maxDrift / avgDrift) : lvlStats[i].dispRatio;
+        var th = maxDrift / dh;
         stArr.push({
           story: i, h: dh, z0: levels[i - 1].z, z1: levels[i].z,
           dispMm: lvlStats[i].maxAbs * 1000, avgDispMm: lvlStats[i].avg * 1000,
+          dispNodeId: lvlStats[i].maxNodeId,
           driftMm: maxDrift * 1000, avgDriftMm: avgDrift * 1000,
-          theta: maxDrift / dh, dispRatio: Math.max(lvlStats[i].dispRatio, driftRatio),
+          driftNodeId: driftNid,
+          theta: th, thetaDen: th > 1e-9 ? Math.round(1 / th) : 0,
+          dispRatioOnly: lvlStats[i].dispRatio,
+          driftRatioOnly: driftRatio,
+          dispRatio: Math.max(lvlStats[i].dispRatio, driftRatio),
           caseName: name, axis: axis
         });
       }
-      return { levels: lvlStats, stories: stArr, topDispMm: lvlStats.length ? lvlStats[lvlStats.length - 1].maxAbs * 1000 : 0 };
+      var maxTh = 0, maxThSt = 0, maxDR = 1.0, maxDRSt = 0;
+      stArr.forEach(function (sr) {
+        if (sr.theta > maxTh) { maxTh = sr.theta; maxThSt = sr.story; }
+        if (sr.dispRatio > maxDR && sr.dispMm > 0.05) { maxDR = sr.dispRatio; maxDRSt = sr.story; }
+      });
+      return {
+        key: caseKey || name, name: name, axis: axis,
+        levels: lvlStats, stories: stArr,
+        topDispMm: lvlStats.length ? lvlStats[lvlStats.length - 1].maxAbs * 1000 : 0,
+        maxTheta: maxTh, maxThetaStory: maxThSt, maxDispRatio: maxDR, maxDispRatioStory: maxDRSt
+      };
     }
 
     var dispCandidates = [];
+    var dispByCase = [];
     ["Wx", "Wy", "Ex", "Ey", "D", "L"].forEach(function (cid) {
       if (caseAnas[cid]) {
-        dispCandidates.push({ ana: caseAnas[cid], name: cid, axis: (cid === "Wy" || cid === "Ey") ? "y" : "x" });
+        var ax = (cid === "Wy" || cid === "Ey") ? "y" : "x";
+        var lbl = (CASE_LABELS[cid] || cid) + (is3D ? (" (" + ax.toUpperCase() + "向)") : "");
+        dispCandidates.push({ ana: caseAnas[cid], name: cid, label: lbl, axis: ax, isPrimaryCase: true });
         if (is3D && (cid === "D" || cid === "L")) {
-          dispCandidates.push({ ana: caseAnas[cid], name: cid + "(Y)", axis: "y" });
+          dispCandidates.push({ ana: caseAnas[cid], name: cid + "(Y)", label: (CASE_LABELS[cid] || cid) + " (Y向)", axis: "y", isPrimaryCase: false });
         }
       }
     });
+    var comboDispEvals = [];
     if (lcMod && combos && combos.length && Object.keys(caseAnas).length) {
       combos.filter(function (c) { return c.enabled !== false && (c.category === "SLS-k" || c.seismic); }).forEach(function (cb) {
         var cAna = lcMod.combineAnas(caseAnas, cb.factors, ana);
         if (cAna) {
           var isY = !!(cb.factors && (Math.abs(cb.factors.Wy || 0) > 0 || Math.abs(cb.factors.Ey || 0) > 0) &&
                        Math.abs(cb.factors.Wx || 0) === 0 && Math.abs(cb.factors.Ex || 0) === 0);
-          dispCandidates.push({ ana: cAna, name: cb.name || cb.id, axis: isY ? "y" : "x" });
+          var cName = cb.name || cb.id;
+          dispCandidates.push({ ana: cAna, name: cName, label: "组合 " + cName, axis: isY ? "y" : "x", isCombo: true });
         }
       });
     }
     if (!dispCandidates.length && ana) {
-      dispCandidates.push({ ana: ana, name: "当前工况", axis: "x" });
-      if (is3D) { dispCandidates.push({ ana: ana, name: "当前工况(Y)", axis: "y" }); }
+      dispCandidates.push({ ana: ana, name: "当前工况", label: "当前分析工况 (X向)", axis: "x", isPrimaryCase: true });
+      if (is3D) { dispCandidates.push({ ana: ana, name: "当前工况(Y)", label: "当前分析工况 (Y向)", axis: "y", isPrimaryCase: true }); }
     }
 
-    // 4.5 逐层柱抗侧 D 值刚度 & 逐层竖向构件受剪承载力 Vu（YJK 七大比之七：受剪承载力比）
-    var storyColK = levels.map(function () { return 0; });
+    var evalCache = [];
+    var bestComboEv = null;
+    dispCandidates.forEach(function (cand) {
+      var ev = evalDispForAna(cand.ana, cand.name, cand.axis, cand.name);
+      if (!ev) { return; }
+      ev.label = cand.label || cand.name;
+      ev.isPrimaryCase = !!cand.isPrimaryCase;
+      ev.isCombo = !!cand.isCombo;
+      evalCache.push(ev);
+      if (cand.isPrimaryCase) { dispByCase.push(ev); }
+      if (cand.isCombo) {
+        comboDispEvals.push(ev);
+        if (!bestComboEv || ev.maxTheta > bestComboEv.maxTheta) { bestComboEv = ev; }
+      }
+    });
+    if (bestComboEv && bestComboEv.maxTheta > 1e-9) {
+      bestComboEv.label = "最不利控制组合：" + bestComboEv.name;
+      dispByCase.push(bestComboEv);
+    }
+
+    // 若已接入反应谱方向位移结果，一并加入 dispByCase 并在包络统计中参与对比
+    Object.keys(modal.directions).forEach(function (dk) {
+      var d = modal.directions[dk];
+      if (!d.stories || !d.stories.length) { return; }
+      var stMapped = [];
+      var maxTh = 0, maxThSt = 0, maxDR = 1.0, maxDRSt = 0, topD = 0;
+      for (var si = 1; si <= nStories; si++) {
+        var found = d.stories.filter(function (x) { return x.story === si; })[0];
+        var dh = Math.max(1e-6, levels[si].z - levels[si - 1].z);
+        var dMm = found ? Number(found.maxDispMm || 0) : 0;
+        var aMm = found ? Number(found.avgDispMm != null ? found.avgDispMm : dMm) : 0;
+        var drMm = found ? Number(found.driftMm || 0) : 0;
+        var adrMm = found ? Number(found.avgDriftMm != null ? found.avgDriftMm : drMm) : 0;
+        var th = (found && isFinite(found.theta)) ? Number(found.theta) : (drMm / 1000 / dh);
+        var dRat = (found && isFinite(found.dispRatio)) ? Number(found.dispRatio) : (aMm > 1e-6 ? dMm / aMm : 1.0);
+        var drRat = (found && isFinite(found.driftRatio)) ? Number(found.driftRatio) : (adrMm > 1e-6 ? drMm / adrMm : dRat);
+        var mRat = Math.max(dRat, drRat);
+        if (th > maxTh) { maxTh = th; maxThSt = si; }
+        if (mRat > maxDR && dMm > 0.05) { maxDR = mRat; maxDRSt = si; }
+        if (si === nStories) { topD = dMm; }
+        stMapped.push({
+          story: si, h: dh, z0: levels[si - 1].z, z1: levels[si].z,
+          dispMm: dMm, avgDispMm: aMm, dispNodeId: found && found.dispNodeId != null ? found.dispNodeId : null,
+          driftMm: drMm, avgDriftMm: adrMm, driftNodeId: found && found.driftNodeId != null ? found.driftNodeId : null,
+          theta: th, thetaDen: th > 1e-9 ? Math.round(1 / th) : 0,
+          dispRatioOnly: dRat, driftRatioOnly: drRat, dispRatio: mRat,
+          caseName: d.label, axis: (Math.abs(d.angleDeg - 90) < 45) ? "y" : "x"
+        });
+      }
+      var specEv = {
+        key: "SPEC_" + dk, name: d.label, label: d.label + "（CQC反应谱）",
+        axis: (Math.abs(d.angleDeg - 90) < 45) ? "y" : "x", isSpectrum: true,
+        stories: stMapped, topDispMm: topD, maxTheta: maxTh, maxThetaStory: maxThSt,
+        maxDispRatio: maxDR, maxDispRatioStory: maxDRSt
+      };
+      evalCache.push(specEv);
+      dispByCase.push(specEv);
+    });
+
+    // 5.5 逐层柱抗侧 D 值刚度(X/Y双向)、刚心 (Xr, Yr)、受剪承载力 Vu 与柱框架剪力分担 Vf (0.2V0)
+    var storyColKx = levels.map(function () { return 0; });
+    var storyColKy = levels.map(function () { return 0; });
+    var storyRxNum = levels.map(function () { return 0; });
+    var storyRyNum = levels.map(function () { return 0; });
     var storyVu = levels.map(function () { return 0; });
+    var storyColShearV = levels.map(function () { return 0; });
+    var colMembersByStory = levels.map(function () { return []; });
+
     members.forEach(function (m) {
       var nA = nodesMap[m.a], nB = nodesMap[m.b];
       if (!nA || !nB) { return; }
@@ -886,16 +1127,21 @@
       if (lA === lB) { return; }
       var lo = Math.min(lA, lB), hi = Math.max(lA, lB);
       var dh = Math.max(0.5, levels[hi].z - levels[lo].z);
-      var EI = matE_kPa(memMat[m.id]) * sectionI(memSec[m.id]);
-      var kc = 12 * EI / Math.pow(dh, 3);
+      var E = matE_kPa(memMat[m.id]);
+      var sec = memSec[m.id];
+      var kcx = 12 * E * sectionI(sec) / Math.pow(dh, 3);
+      var kcy = 12 * E * sectionIy(sec) / Math.pow(dh, 3);
+      var cx = ((nA.x || 0) + (nB.x || 0)) * 0.5;
+      var cy = (nodeY(nA, hasZ) + nodeY(nB, hasZ)) * 0.5;
+
       var vuMem = 0;
       var rm = designRes && designRes.members ? designRes.members[m.id] : null;
       if (rm) {
         if (rm.type === "steel") {
           var fv = (rm.zones && rm.zones[0] && rm.zones[0].fv) || 125;
-          var sec = memSec[m.id] || rm.sec;
-          var Av = (sec && sec.type === "I") ? ((sec.h || 0.4) * (sec.tw || 0.008) * 1e6) : (sectionArea(sec) * 1e6 * 0.6);
-          vuMem = Av * fv / 1000; // kN
+          var s2 = sec || rm.sec;
+          var Av = (s2 && s2.type === "I") ? ((s2.h || 0.4) * (s2.tw || 0.008) * 1e6) : (sectionArea(s2) * 1e6 * 0.6);
+          vuMem = Av * fv / 1000;
         } else if (rm.zones && rm.zones.length) {
           var minVu = Infinity;
           rm.zones.forEach(function (z) {
@@ -905,35 +1151,61 @@
           if (isFinite(minVu) && minVu > 0) { vuMem = minVu; }
         }
       }
+
+      // 提取该柱在参考水平荷载工况下的实际剪力（用于 0.2V0 框架剪力分担统计）
+      var memV = 0;
+      if (refLatAna && refLatAna.byMember && refLatAna.byMember[m.id]) {
+        var els = refLatAna.byMember[m.id];
+        els.forEach(function (el) {
+          (el.forces || []).forEach(function (p) {
+            var vv = Math.abs(refLatAxis === "y" && p.Vz != null ? p.Vz : (p.S != null ? p.S : (p.Vy || 0)));
+            if (vv > memV) { memV = vv; }
+          });
+        });
+      }
+
+      var spanSt = Math.max(1, hi - lo);
       for (var s = lo + 1; s <= hi; s++) {
-        storyColK[s] += kc / Math.max(1, hi - lo);
+        storyColKx[s] += kcx / spanSt;
+        storyColKy[s] += kcy / spanSt;
+        storyRxNum[s] += (kcy / spanSt) * cx;
+        storyRyNum[s] += (kcx / spanSt) * cy;
         storyVu[s] += vuMem;
+        storyColShearV[s] += memV;
+        colMembersByStory[s].push(m.id);
       }
     });
 
-    // 4.6 构造逐层包络数据表
-    var storyRows = [];
+    // 若有 X/Y 单独的侧向工况，分别计算双向实际剪切刚度 Kx / Ky
+    var evalWx = caseAnas.Wx ? evalDispForAna(caseAnas.Wx, "Wx", "x") : null;
+    var evalWy = caseAnas.Wy ? evalDispForAna(caseAnas.Wy, "Wy", "y") : null;
+    var evalEx = caseAnas.Ex ? evalDispForAna(caseAnas.Ex, "Ex", "x") : null;
+    var evalEy = caseAnas.Ey ? evalDispForAna(caseAnas.Ey, "Ey", "y") : null;
     var refDispEval = refLatAna ? evalDispForAna(refLatAna, refLatCaseId || "当前", refLatAxis) : null;
+
+    // 5.6 构造逐层综合指标表
+    var storyRows = [];
     var maxTheta = 0, maxThetaStory = 0, maxThetaCase = "—";
     var maxTopDispMm = 0, maxTopDispCase = "—";
     var maxDispRatio = 1.0, maxDispRatioStory = 0, maxDispRatioCase = "—";
 
     for (var sIdx = 1; sIdx <= nStories; sIdx++) {
       var bestTheta = 0, bestDriftMm = 0, bestCase = "—", bestDispMm = 0, bestAvgDispMm = 0;
+      var bestDispNode = null, bestDriftNode = null;
       var bestDR = 1.0, bestDRCase = "—";
-      dispCandidates.forEach(function (cand) {
-        var ev = evalDispForAna(cand.ana, cand.name, cand.axis);
+      evalCache.forEach(function (ev) {
         if (!ev || !ev.stories[sIdx - 1]) { return; }
         var sr = ev.stories[sIdx - 1];
         if (sr.theta >= bestTheta) {
           bestTheta = sr.theta; bestDriftMm = sr.driftMm; bestCase = sr.caseName;
           bestDispMm = sr.dispMm; bestAvgDispMm = sr.avgDispMm;
+          bestDispNode = sr.dispNodeId; bestDriftNode = sr.driftNodeId;
         }
         if (sr.dispRatio > bestDR && sr.dispMm > 0.05) {
           bestDR = sr.dispRatio; bestDRCase = sr.caseName;
         }
         if (sIdx === nStories && ev.topDispMm >= maxTopDispMm) {
-          maxTopDispMm = ev.topDispMm; maxTopDispCase = cand.name;
+          maxTopDispMm = ev.topDispMm; maxTopDispCase = ev.name;
         }
       });
 
@@ -941,34 +1213,70 @@
       var refDriftM = (refDispEval && refDispEval.stories[sIdx - 1]) ? (refDispEval.stories[sIdx - 1].avgDriftMm / 1000) : 0;
       var vRef = refStoryShear[sIdx] || 0;
       var useDVal = cfg.stiffRatioMethod === "d_val";
-      var kLat = (!useDVal && vRef > 1e-6 && refDriftM > 1e-9) ? (vRef / refDriftM) : storyColK[sIdx];
+      var kLat = (!useDVal && vRef > 1e-6 && refDriftM > 1e-9) ? (vRef / refDriftM) : storyColKx[sIdx];
       var kSource = (!useDVal && vRef > 1e-6 && refDriftM > 1e-9) ? "V/Δu" : "D值法";
+
+      // 双向层刚度 Kx / Ky
+      var kxVal = storyColKx[sIdx], kyVal = storyColKy[sIdx];
+      if (!useDVal) {
+        if (quakeShearX && evalEx && evalEx.stories[sIdx - 1] && evalEx.stories[sIdx - 1].avgDriftMm > 1e-6 && quakeShearX[sIdx] > 1e-6) {
+          kxVal = quakeShearX[sIdx] / (evalEx.stories[sIdx - 1].avgDriftMm / 1000);
+        } else if (windShearX && evalWx && evalWx.stories[sIdx - 1] && evalWx.stories[sIdx - 1].avgDriftMm > 1e-6 && windShearX[sIdx] > 1e-6) {
+          kxVal = windShearX[sIdx] / (evalWx.stories[sIdx - 1].avgDriftMm / 1000);
+        }
+        if (quakeShearY && evalEy && evalEy.stories[sIdx - 1] && evalEy.stories[sIdx - 1].avgDriftMm > 1e-6 && quakeShearY[sIdx] > 1e-6) {
+          kyVal = quakeShearY[sIdx] / (evalEy.stories[sIdx - 1].avgDriftMm / 1000);
+        } else if (windShearY && evalWy && evalWy.stories[sIdx - 1] && evalWy.stories[sIdx - 1].avgDriftMm > 1e-6 && windShearY[sIdx] > 1e-6) {
+          kyVal = windShearY[sIdx] / (evalWy.stories[sIdx - 1].avgDriftMm / 1000);
+        }
+      }
 
       var cumG = 0;
       for (var j = sIdx; j <= nStories; j++) { cumG += storyG[j]; }
-      var qV = Math.max(quakeShearX ? quakeShearX[sIdx] : 0, quakeShearY ? quakeShearY[sIdx] : 0);
+      var qV = Math.max(quakeShearX ? quakeShearX[sIdx] : 0, quakeShearY ? quakeShearY[sIdx] : 0, specStoryShear[sIdx] || 0);
       var wV = Math.max(windShearX ? windShearX[sIdx] : 0, windShearY ? windShearY[sIdx] : 0);
+      var moQ = Math.max(quakeMoX ? quakeMoX[sIdx] : 0, quakeMoY ? quakeMoY[sIdx] : 0, specStoryMo[sIdx] || 0);
+      var moW = Math.max(windMoX ? windMoX[sIdx] : 0, windMoY ? windMoY[sIdx] : 0);
       var shearWeightPct = (cumG > 1e-6 && qV > 0) ? (qV / cumG * 100) : 0;
+      var swLimNow = cfg.shearWeightLim != null ? cfg.shearWeightLim : seiInfo.shearWeightLim;
+      var swAdjFactor = (swLimNow > 0 && shearWeightPct > 1e-6 && shearWeightPct < swLimNow) ? (swLimNow / shearWeightPct) : 1.0;
       var frameSW = (storyG[sIdx] > 1e-6 && kLat > 0) ? (kLat * dh / storyG[sIdx]) : 0;
+
+      // 质心、刚心与偏心率
+      var xm = storyXm[sIdx], ym = storyYm[sIdx];
+      var xr = storyColKy[sIdx] > 1e-9 ? (storyRxNum[sIdx] / storyColKy[sIdx]) : ((minX + maxX) * 0.5);
+      var yr = storyColKx[sIdx] > 1e-9 ? (storyRyNum[sIdx] / storyColKx[sIdx]) : ((minY + maxY) * 0.5);
+      var ex = xm - xr, ey = is3D ? (ym - yr) : 0;
+      var exRatio = Bx > 1e-6 ? Math.abs(ex) / Bx : 0;
+      var eyRatio = (is3D && By > 1e-6) ? Math.abs(ey) / By : 0;
+      var unitMassKgM2 = floorAreaOne > 1e-6 ? (storyG[sIdx] * 1000 / 9.81 / floorAreaOne) : 0;
 
       storyRows.push({
         story: sIdx, z0: levels[sIdx - 1].z, z1: levels[sIdx].z, h: dh,
         Gd: storyD[sIdx], Gl: storyL[sIdx], G: storyG[sIdx], cumG: cumG,
-        Vref: vRef, Vq: qV, Vw: wV, Vu: storyVu[sIdx],
-        dispMm: bestDispMm, avgDispMm: bestAvgDispMm, driftMm: bestDriftMm,
+        unitMassKgM2: unitMassKgM2,
+        xm: xm, ym: ym, xr: xr, yr: yr, ex: ex, ey: ey, exRatio: exRatio, eyRatio: eyRatio,
+        Vref: vRef, Vq: qV, Vw: wV, MoQ: moQ, MoW: moW, Vu: storyVu[sIdx],
+        Vf: storyColShearV[sIdx], vfStoryShare: vRef > 1e-6 ? Math.min(100, storyColShearV[sIdx] / vRef * 100) : null,
+        vfBaseShare: null,
+        dispMm: bestDispMm, avgDispMm: bestAvgDispMm, dispNodeId: bestDispNode,
+        driftMm: bestDriftMm, driftNodeId: bestDriftNode,
         theta: bestTheta, thetaDen: bestTheta > 1e-9 ? Math.round(1 / bestTheta) : 0, thetaCase: bestCase,
         dispRatio: bestDR, dispRatioCase: bestDRCase,
-        K: kLat, kSource: kSource,
-        stiffRatio: null, shearCapRatio: null, massRatio: null,
-        shearWeightPct: shearWeightPct, frameSW: frameSW,
-        isWeakStiff: false, isWeakCap: false
+        K: kLat, Kx: kxVal, Ky: kyVal, kSource: kSource,
+        stiffRatio: null, stiffRatioY: null, stiffRatio3: null,
+        shearCapRatio: null, massRatio: null,
+        shearWeightPct: shearWeightPct, swAdjFactor: swAdjFactor, frameSW: frameSW,
+        isWeakStiff: false, isWeakCap: false, weakAmp: 1.0
       });
 
       if (bestTheta > maxTheta) { maxTheta = bestTheta; maxThetaStory = sIdx; maxThetaCase = bestCase; }
       if (bestDR > maxDispRatio) { maxDispRatio = bestDR; maxDispRatioStory = sIdx; maxDispRatioCase = bestDRCase; }
     }
 
+    var baseVref = storyRows.length ? Math.max(storyRows[0].Vref || 0, storyRows[0].Vq || 0) : 0;
     var minStiffRatio = Infinity, minStiffStory = 0;
+    var minStiffRatio3 = Infinity, minStiff3Story = 0;
     var minShearCapRatio = Infinity, minShearCapStory = 0;
     var maxMassRatio = 0, maxMassStory = 0;
     var minFrameSW = Infinity, minFrameSWStory = 0;
@@ -976,6 +1284,9 @@
 
     for (var rI = 0; rI < storyRows.length; rI++) {
       var cur = storyRows[rI];
+      if (baseVref > 1e-6 && cur.Vf > 0) {
+        cur.vfBaseShare = cur.Vf / baseVref * 100;
+      }
       if (rI < storyRows.length - 1) {
         var nxt = storyRows[rI + 1];
         if (nxt.K > 1e-6 && cur.K > 0) {
@@ -984,12 +1295,28 @@
           if (cur.stiffRatio < (cfg.stiffRatioLim || 0.70) - 1e-6) { cur.isWeakStiff = true; }
           if (cur.stiffRatio < minStiffRatio) { minStiffRatio = cur.stiffRatio; minStiffStory = cur.story; }
         }
+        if (is3D && nxt.Ky > 1e-6 && cur.Ky > 0) {
+          cur.stiffRatioY = cur.Ky / nxt.Ky;
+        }
+        // 高规 §3.5.2：相邻上三层侧向刚度平均值比值 (≥ 0.80)
+        var upperCnt = Math.min(3, storyRows.length - 1 - rI);
+        if (upperCnt >= 2) {
+          var uSum = 0;
+          for (var uk = 1; uk <= upperCnt; uk++) { uSum += storyRows[rI + uk].K || 0; }
+          var uAvg = uSum / upperCnt;
+          if (uAvg > 1e-6 && cur.K > 0) {
+            cur.stiffRatio3 = cur.K / uAvg;
+            if (cur.stiffRatio3 < 0.80 - 1e-6) { cur.isWeakStiff = true; }
+            if (cur.stiffRatio3 < minStiffRatio3) { minStiffRatio3 = cur.stiffRatio3; minStiff3Story = cur.story; }
+          }
+        }
         if (nxt.Vu > 1e-6 && cur.Vu > 0) {
           cur.shearCapRatio = cur.Vu / nxt.Vu;
           if (cur.shearCapRatio < (cfg.shearCapRatioLim || 0.80) - 1e-6) { cur.isWeakCap = true; }
           if (cur.shearCapRatio < minShearCapRatio) { minShearCapRatio = cur.shearCapRatio; minShearCapStory = cur.story; }
         }
       }
+      if (cur.isWeakStiff || cur.isWeakCap) { cur.weakAmp = cfg.weakStoryAmp || 1.25; }
       if (rI > 0 && (rI < storyRows.length - 1 || storyRows.length === 2)) {
         var prv = storyRows[rI - 1];
         if (prv.G > 1e-6 && cur.G > 0) {
@@ -1017,7 +1344,7 @@
       }
     }
 
-    // 4.7 瑞利法基本周期 T1
+    // 5.7 瑞利法基本周期 T1（或已接入模态特征值 T1）
     var T1raw = 0, T1red = 0, t1Method = "—";
     if (storyRows.length && totalG > 1e-6) {
       var numR = 0, denR = 0;
@@ -1048,25 +1375,63 @@
       }
       T1red = T1raw * (cfg.periodFactor || 1);
     }
+    if (modal.connected && modal.T1 > 0) {
+      T1raw = modal.T1;
+      T1red = modal.T1 * (cfg.periodFactor || 1);
+      t1Method = "模态特征值(振型" + modal.T1Mode + ")";
+    }
     var empTlo = nStories > 0 ? sys.periodCoefLo * nStories : 0;
     var empThi = nStories > 0 ? sys.periodCoefHi * nStories : 0;
 
-    // 4.8 抗倾覆力矩 MR / MO
+    // 5.8 抗倾覆力矩 MR / MO
     var Mo = 0, Mr = 0, overturnRatio = 0;
-    var MoWind = 0, MoQuake = 0;
+    var MoWind = storyRows.length ? storyRows[0].MoW : 0;
+    var MoQuake = storyRows.length ? storyRows[0].MoQ : 0;
     var baseWidth = refLatAxis === "y" ? (By || Bx) : (Bx || By);
     if (storyRows.length) {
       for (var oi = 1; oi <= nStories; oi++) {
         var dz = Math.max(0, levels[oi].z - minZ);
         if (refLatCaseId) { Mo += Math.abs(refLatVec[oi] || 0) * dz; }
-        MoWind += Math.max(Math.abs(latWx.fx[oi] || 0), Math.abs(latWy.fy[oi] || 0)) * dz;
-        MoQuake += Math.max(Math.abs(latEx.fx[oi] || 0), Math.abs(latEy.fy[oi] || 0)) * dz;
       }
+      Mo = Math.max(Mo, MoQuake, MoWind);
       Mr = totalG * (baseWidth * 0.5);
       if (Mo > 1e-6 && Mr > 0) { overturnRatio = Mr / Mo; }
     }
 
-    // 4.9 构件统计与超限诊断
+    // 5.9 第 8 章：各工况精确静力平衡校核表（直接读取 solver.js 的 reactions）
+    var equilibrium = [];
+    var eqIds = Object.keys(caseAnas || {});
+    if (eqIds.length) {
+      eqIds.forEach(function (cid) {
+        var one = caseAnas[cid];
+        if (!one || !one.reactions) { return; }
+        var rc = one.reactions;
+        var scale = Math.max(Math.abs(rc.extFx || 0), Math.abs(rc.extFy || 0), Math.abs(rc.extFz || 0), Math.abs(rc.rx || 0), Math.abs(rc.ry || 0), Math.abs(rc.rz || 0));
+        var maxErr = Math.max(Math.abs(rc.errFx || 0), Math.abs(rc.errFy || 0), Math.abs(rc.errFz || 0));
+        var errPct = scale > 1e-9 ? (maxErr / scale * 100) : 0;
+        equilibrium.push({
+          caseId: cid, label: CASE_LABELS[cid] || cid,
+          extFx: rc.extFx || 0, extFy: rc.extFy || 0, extFz: rc.extFz || 0,
+          rx: rc.rx || 0, ry: rc.ry || 0, rz: rc.rz || 0,
+          errFx: rc.errFx || 0, errFy: rc.errFy || 0, errFz: rc.errFz || 0,
+          maxErr: maxErr, errPct: errPct, ok: errPct < 0.05 || maxErr < 1e-3
+        });
+      });
+    } else if (ana && ana.reactions) {
+      var rc0 = ana.reactions;
+      var sc0 = Math.max(Math.abs(rc0.extFx || 0), Math.abs(rc0.extFy || 0), Math.abs(rc0.extFz || 0));
+      var me0 = Math.max(Math.abs(rc0.errFx || 0), Math.abs(rc0.errFy || 0), Math.abs(rc0.errFz || 0));
+      var ep0 = sc0 > 1e-9 ? (me0 / sc0 * 100) : 0;
+      equilibrium.push({
+        caseId: "CUR", label: "当前分析工况",
+        extFx: rc0.extFx || 0, extFy: rc0.extFy || 0, extFz: rc0.extFz || 0,
+        rx: rc0.rx || 0, ry: rc0.ry || 0, rz: rc0.rz || 0,
+        errFx: rc0.errFx || 0, errFy: rc0.errFy || 0, errFz: rc0.errFz || 0,
+        maxErr: me0, errPct: ep0, ok: ep0 < 0.05 || me0 < 1e-3
+      });
+    }
+
+    // 5.10 第 9 & 10 章：全楼构件明细台账、超限诊断、分楼层与分材料等级工程量统计
     var totalMembers = members.length;
     var designedMembers = 0, passedMembers = 0, failedCount = 0;
     var beamCnt = 0, colCnt = 0, braceCnt = 0, steelCnt = 0, concCnt = 0;
@@ -1078,71 +1443,193 @@
     var maxCrackMm = 0, maxCrackLim = cfg.crackLim || 0.30, maxCrackMid = null, crackFailCnt = 0;
     var maxSteelEta = 0, maxSteelMid = null;
     var failedList = [];
+    var memberLedgers = { cols: [], beams: [], steels: [] };
 
-    if (designRes && designRes.members) {
-      members.forEach(function (m) {
-        var r = designRes.members[m.id];
-        if (!r) { return; }
-        designedMembers++;
-        if (r.ok) { passedMembers++; } else { failedCount++; }
-        if (r.type === "steel") {
-          steelCnt++;
-          if (!r.ok) { steelFail++; }
-          if ((r.ratio || 0) > maxSteelEta) { maxSteelEta = r.ratio || 0; maxSteelMid = m.id; }
-        } else {
-          concCnt++;
-          if (r.kind === "col") { colCnt++; if (!r.ok) { colFail++; } }
-          else if (r.kind === "brace") { braceCnt++; if (!r.ok) { braceFail++; } }
-          else { beamCnt++; if (!r.ok) { beamFail++; } }
-          if (r.kind === "col" || r.kind === "brace") {
-            var colMuMax = 0;
-            (r.zones || []).forEach(function (z) { if (isFinite(z.muN) && z.muN > colMuMax) { colMuMax = z.muN; } });
-            if (colMuMax > maxMuN) { maxMuN = colMuMax; maxMuNMid = m.id; }
-            if (r.axialOk === false || colMuMax > muNLimUsed + 1e-6) { muNFailCnt++; }
-          } else {
-            var dr = (r.deflAllow > 1e-6) ? (r.defl / r.deflAllow) : 0;
-            if (dr > maxDeflRatio) { maxDeflRatio = dr; maxDeflMm = r.defl || 0; maxDeflMid = m.id; }
-            if (r.deflOk === false) { deflFailCnt++; }
-            if ((r.crack || 0) > maxCrackMm) { maxCrackMm = r.crack || 0; maxCrackLim = r.crackAllow || cfg.crackLim || 0.30; maxCrackMid = m.id; }
-            if (r.crackOk === false) { crackFailCnt++; }
-          }
-        }
-        if (!r.ok) {
-          var reasons = [], maxUtil = 0;
-          if (r.type === "steel") {
-            reasons.push("钢构件强度/稳定应力比 η=" + fx(r.ratio, 2) + " > 1.00"); maxUtil = r.ratio || 1;
-          } else if (r.kind === "col" || r.kind === "brace") {
-            var wz = r.worstZone || (r.zones && r.zones[0]);
-            if (r.axialOk === false && wz) { reasons.push("轴压比 μN=" + fx(wz.muN, 3) + " > " + fx(wz.muLim, 2)); maxUtil = Math.max(maxUtil, wz.muN / (wz.muLim || 1)); }
-            if (r.bendOk === false && wz) { reasons.push("PMM压弯利用比 η=" + fx(wz.etaPMM, 3) + " > 1.00"); maxUtil = Math.max(maxUtil, wz.etaPMM || 1); }
-            if (r.shearOk === false && wz && wz.shear) { reasons.push("斜截面受剪超限 ηV=" + fx(wz.shear.etaBiShear, 3)); maxUtil = Math.max(maxUtil, wz.shear.etaBiShear || 1); }
-            if (r.minRebarOk === false) { reasons.push("纵筋配筋率不满足最小要求"); }
-          } else {
-            if (r.bendOk === false) { reasons.push("正截面受弯超筋/承载力不足"); }
-            if (r.shearOk === false) { reasons.push("斜截面受剪超限"); }
-            if (r.deflOk === false) { reasons.push("挠度 f=" + fx(r.defl, 2) + "mm > [" + fx(r.deflAllow, 2) + "]"); maxUtil = Math.max(maxUtil, r.defl / Math.max(r.deflAllow, 1e-6)); }
-            if (r.crackOk === false) { reasons.push("裂缝 w=" + fx(r.crack, 3) + "mm > [" + fx(r.crackAllow, 2) + "]"); maxUtil = Math.max(maxUtil, r.crack / Math.max(r.crackAllow, 1e-6)); }
-            (r.zones || []).forEach(function (z) {
-              if (z.top && z.top.etaM > maxUtil) { maxUtil = z.top.etaM; }
-              if (z.bot && z.bot.etaM > maxUtil) { maxUtil = z.bot.etaM; }
-              if (z.shear && z.shear.etaV > maxUtil) { maxUtil = z.shear.etaV; }
-            });
-          }
-          failedList.push({
-            mid: m.id,
-            kindLabel: (r.cls && r.cls.label) || (r.kind === "col" ? "柱" : r.kind === "brace" ? "斜撑" : "梁"),
-            mat: r.mat || "—", secText: sectionText(memSec[m.id] || r.sec),
-            brief: memberFailBrief(r), reasons: reasons.length ? reasons.join("；") : "设计验算不满足", maxUtil: maxUtil
-          });
-        }
+    // 分楼层材料桶 + 分材料等级桶
+    var storyMatBuckets = [];
+    for (var smi = 1; smi <= Math.max(1, nStories); smi++) {
+      storyMatBuckets.push({
+        story: nStories > 0 ? smi : 0,
+        label: nStories > 0 ? (smi + "F") : "全楼",
+        beamConc: 0, colConc: 0, braceConc: 0, wallConc: 0, totConc: 0,
+        rebarKg: 0, steelKg: 0
       });
     }
+    var gradeMap = {};
+    function touchGrade(lb, isSt) {
+      var k = String(lb || "C30");
+      if (!gradeMap[k]) { gradeMap[k] = { grade: k, isSteel: !!isSt, count: 0, concVol: 0, rebarKg: 0, steelKg: 0 }; }
+      return gradeMap[k];
+    }
 
-    // 等效楼面面积估算（用于 YJK 单方含钢量 kg/m² 与单方砼量 m³/m² 经济指标参考）
-    var floorAreaOne = is3D ? (Bx * By) : (Bx * 6.0); // 2D 框架按常规 6m 柱距估算从属面积
-    var equivTotalArea = nStories > 0 && floorAreaOne > 1e-3 ? (floorAreaOne * nStories) : Math.max(1, Bx * 6.0);
+    members.forEach(function (m) {
+      var stIdx = memberStoryIdx(m);
+      var sb = storyMatBuckets[Math.max(0, Math.min(storyMatBuckets.length - 1, (stIdx || 1) - 1))];
+      var sec = memSec[m.id] || { type: "rect", b: 0.3, h: 0.5 };
+      var matObj = memMat[m.id] || { label: "C30" };
+      var matLb = matObj.label || "C30";
+      var A_m2 = sectionArea(sec);
+      var L = m.L || 0;
+      var r = (designRes && designRes.members) ? designRes.members[m.id] : null;
+      var isSt = r ? (r.type === "steel") : isSteelLabel(matLb);
+      var gm = touchGrade(matLb, isSt);
+      gm.count++;
 
-    // 4.10 严格汇总 13 项整体控制指标（含完整 YJK「七大比」）
+      if (isSt) {
+        var stKg = A_m2 * L * 7850;
+        sb.steelKg += stKg;
+        gm.steelKg += stKg;
+      } else {
+        var vol = (r && isFinite(r.concVol)) ? r.concVol : (A_m2 * L);
+        var kindGuess = r ? r.kind : (m.type === "col" ? "col" : (m.type === "brace" ? "brace" : "beam"));
+        if (kindGuess === "col") { sb.colConc += vol; }
+        else if (kindGuess === "brace") { sb.braceConc += vol; }
+        else { sb.beamConc += vol; }
+        sb.totConc += vol;
+        gm.concVol += vol;
+        // 估算该构件钢筋重量（与 design.js 口径一致）
+        var rKg = 0;
+        if (r && r.asReal && isFinite(r.asReal.area)) {
+          rKg = (r.asReal.area * 1e-6) * L * 7850 * 1.25;
+        } else {
+          rKg = vol * 110;
+        }
+        sb.rebarKg += rKg;
+        gm.rebarKg += rKg;
+      }
+
+      if (!r) { return; }
+      designedMembers++;
+      if (r.ok) { passedMembers++; } else { failedCount++; }
+
+      if (r.type === "steel") {
+        steelCnt++;
+        if (!r.ok) { steelFail++; }
+        if ((r.ratio || 0) > maxSteelEta) { maxSteelEta = r.ratio || 0; maxSteelMid = m.id; }
+        memberLedgers.steels.push({
+          mid: m.id, story: stIdx, kindLabel: (r.cls && r.cls.label) || "钢构件",
+          mat: r.mat || matLb, secText: sectionText(sec || r.sec), L: L,
+          N: r.ctrl ? r.ctrl.N : 0, M: r.ctrl ? r.ctrl.M : 0, V: r.ctrl ? r.ctrl.V : 0,
+          sigma: r.stress || 0, allow: r.allow || 0, ratio: r.ratio || 0, yjkEta: r.yjkEta || fx(r.ratio, 2),
+          ok: !!r.ok, brief: memberFailBrief(r)
+        });
+      } else {
+        concCnt++;
+        if (r.kind === "col") { colCnt++; if (!r.ok) { colFail++; } }
+        else if (r.kind === "brace") { braceCnt++; if (!r.ok) { braceFail++; } }
+        else { beamCnt++; if (!r.ok) { beamFail++; } }
+
+        if (r.kind === "col" || r.kind === "brace") {
+          var colMuMax = 0, colEtaV = 0;
+          (r.zones || []).forEach(function (z) {
+            if (isFinite(z.muN) && z.muN > colMuMax) { colMuMax = z.muN; }
+            if (z.shear && isFinite(z.shear.etaBiShear) && z.shear.etaBiShear > colEtaV) { colEtaV = z.shear.etaBiShear; }
+          });
+          if (colMuMax > maxMuN) { maxMuN = colMuMax; maxMuNMid = m.id; }
+          if (r.axialOk === false || colMuMax > muNLimUsed + 1e-6) { muNFailCnt++; }
+          var wzC = r.worstZone || (r.zones && r.zones[0]) || {};
+          memberLedgers.cols.push({
+            mid: m.id, story: stIdx, kindLabel: (r.cls && r.cls.label) || (r.kind === "col" ? "框架柱" : "斜撑"),
+            mat: r.mat || matLb, secText: sectionText(sec || r.sec), L: L,
+            Nd: wzC.Nd || 0, Mx: wzC.Mx || 0, My: wzC.My || 0, Vx: wzC.shear ? wzC.shear.Vx : 0,
+            muN: colMuMax, muLim: wzC.muLim || muNLimUsed,
+            etaPMM: wzC.etaPMM || 0, etaV: colEtaV,
+            cageText: (r.cage && (r.cage.shortText || r.cage.text)) || (r.asReal && r.asReal.text) || "—",
+            stirText: (r.stirrup && r.stirrup.text) || "—",
+            rhoPct: (r.rhoAllActual || 0) * 100,
+            ok: !!r.ok, brief: memberFailBrief(r)
+          });
+        } else {
+          var dr = (r.deflAllow > 1e-6) ? (r.defl / r.deflAllow) : 0;
+          if (dr > maxDeflRatio) { maxDeflRatio = dr; maxDeflMm = r.defl || 0; maxDeflMid = m.id; }
+          if (r.deflOk === false) { deflFailCnt++; }
+          if ((r.crack || 0) > maxCrackMm) { maxCrackMm = r.crack || 0; maxCrackLim = r.crackAllow || cfg.crackLim || 0.30; maxCrackMid = m.id; }
+          if (r.crackOk === false) { crackFailCnt++; }
+          var zL = r.zones && r.zones[0], zM = r.zones && r.zones[1], zR = r.zones && r.zones[2];
+          var etaMmax = 0, etaVmax = 0;
+          (r.zones || []).forEach(function (z) {
+            if (z.top && z.top.etaM > etaMmax) { etaMmax = z.top.etaM; }
+            if (z.bot && z.bot.etaM > etaMmax) { etaMmax = z.bot.etaM; }
+            if (z.shear && z.shear.etaV > etaVmax) { etaVmax = z.shear.etaV; }
+          });
+          memberLedgers.beams.push({
+            mid: m.id, story: stIdx, kindLabel: (r.cls && r.cls.label) || "框架梁",
+            mat: r.mat || matLb, secText: sectionText(sec || r.sec), L: L,
+            MtopL: zL && zL.top ? zL.top.Md : 0,
+            MbotM: zM && zM.bot ? zM.bot.Md : 0,
+            MtopR: zR && zR.top ? zR.top.Md : 0,
+            Vmax: r.ctrl ? r.ctrl.V : 0,
+            topBars: (zL && zL.top && zL.top.bar ? zL.top.bar.text : "—") + " / " + (zR && zR.top && zR.top.bar ? zR.top.bar.text : "—"),
+            botBars: zM && zM.bot && zM.bot.bar ? zM.bot.bar.text : ((r.asRealBot && r.asRealBot.text) || "—"),
+            stirText: (r.stirrup && r.stirrup.text) || "—",
+            etaM: etaMmax, etaV: etaVmax,
+            defl: r.defl || 0, deflAllow: r.deflAllow || 0,
+            crack: r.crack || 0, crackAllow: r.crackAllow || 0.3,
+            ok: !!r.ok, brief: memberFailBrief(r)
+          });
+        }
+      }
+
+      if (!r.ok) {
+        var reasons = [], maxUtil = 0;
+        if (r.type === "steel") {
+          reasons.push("钢构件强度/稳定应力比 η=" + fx(r.ratio, 2) + " > 1.00"); maxUtil = r.ratio || 1;
+        } else if (r.kind === "col" || r.kind === "brace") {
+          var wz = r.worstZone || (r.zones && r.zones[0]);
+          if (r.axialOk === false && wz) { reasons.push("轴压比 μN=" + fx(wz.muN, 3) + " > " + fx(wz.muLim, 2)); maxUtil = Math.max(maxUtil, wz.muN / (wz.muLim || 1)); }
+          if (r.bendOk === false && wz) { reasons.push("PMM压弯利用比 η=" + fx(wz.etaPMM, 3) + " > 1.00"); maxUtil = Math.max(maxUtil, wz.etaPMM || 1); }
+          if (r.shearOk === false && wz && wz.shear) { reasons.push("斜截面受剪超限 ηV=" + fx(wz.shear.etaBiShear, 3)); maxUtil = Math.max(maxUtil, wz.shear.etaBiShear || 1); }
+          if (r.minRebarOk === false) { reasons.push("纵筋配筋率不满足最小要求"); }
+        } else {
+          if (r.bendOk === false) { reasons.push("正截面受弯超筋/承载力不足"); }
+          if (r.shearOk === false) { reasons.push("斜截面受剪超限"); }
+          if (r.deflOk === false) { reasons.push("挠度 f=" + fx(r.defl, 2) + "mm > [" + fx(r.deflAllow, 2) + "]"); maxUtil = Math.max(maxUtil, r.defl / Math.max(r.deflAllow, 1e-6)); }
+          if (r.crackOk === false) { reasons.push("裂缝 w=" + fx(r.crack, 3) + "mm > [" + fx(r.crackAllow, 2) + "]"); maxUtil = Math.max(maxUtil, r.crack / Math.max(r.crackAllow, 1e-6)); }
+          (r.zones || []).forEach(function (z) {
+            if (z.top && z.top.etaM > maxUtil) { maxUtil = z.top.etaM; }
+            if (z.bot && z.bot.etaM > maxUtil) { maxUtil = z.bot.etaM; }
+            if (z.shear && z.shear.etaV > maxUtil) { maxUtil = z.shear.etaV; }
+          });
+        }
+        failedList.push({
+          mid: m.id, story: stIdx,
+          kindLabel: (r.cls && r.cls.label) || (r.kind === "col" ? "柱" : r.kind === "brace" ? "斜撑" : "梁"),
+          mat: r.mat || "—", secText: sectionText(sec || r.sec),
+          brief: memberFailBrief(r), reasons: reasons.length ? reasons.join("；") : "设计验算不满足", maxUtil: maxUtil
+        });
+      }
+    });
+
+    // 面单元（剪力墙/板）混凝土用量并入分楼层和分等级统计
+    areas.forEach(function (a) {
+      var ag = areaGeom3D(a, nodesMap, hasZ);
+      var secA = areaSec[a.id] || { t: 0.2 };
+      var matA = areaMat[a.id] || { label: "C30" };
+      var vol = ag.area * (secA.t || 0.2);
+      var stI = Math.max(1, Math.min(storyMatBuckets.length, nearestLevelIdx(ag.cz) || 1));
+      var sb = storyMatBuckets[stI - 1];
+      var isSt = isSteelLabel(matA.label);
+      var gm = touchGrade(matA.label, isSt);
+      gm.count++;
+      if (isSt) { sb.steelKg += vol * 7850; gm.steelKg += vol * 7850; }
+      else { sb.wallConc += vol; sb.totConc += vol; gm.concVol += vol; sb.rebarKg += vol * 95; gm.rebarKg += vol * 95; }
+    });
+    var gradeMaterials = Object.keys(gradeMap).map(function (k) { return gradeMap[k]; });
+
+    // 荷载组合清单（第 1 章）
+    var combosList = (combos || []).map(function (cb, idx) {
+      return {
+        index: idx + 1,
+        id: cb.id || ("C" + (idx + 1)),
+        name: cb.name || cb.id || ("组合" + (idx + 1)),
+        category: cb.category || "ULS",
+        seismic: !!cb.seismic,
+        enabled: cb.enabled !== false,
+        formula: formatComboFormula(cb, lcMod)
+      };
+    });
+
+    // 5.11 严格汇总整体控制指标（13 项基准 + 接入反应谱时自动扩展有效质量参与系数为第 14 项）
     var items = [];
     function pushItem(cat, name, sevenTag, clause, calcText, limitText, ratioText, status, note) {
       items.push({
@@ -1195,15 +1682,18 @@
         is3D ? "施加水平风/震荷载后实算扭转位移比" : "2D 平面模型不发生空间扭转，3D 空间模型自动实算");
     }
 
-    // 4. 侧向刚度比（七大比 #4）
+    // 4. 侧向刚度比（七大比 #4，含上三层均值比校核）
     if (nStories >= 2 && isFinite(minStiffRatio)) {
-      var srOk = minStiffRatio >= (cfg.stiffRatioLim || 0.70) - 1e-6;
+      var sr1Ok = minStiffRatio >= (cfg.stiffRatioLim || 0.70) - 1e-6;
+      var sr3Ok = !isFinite(minStiffRatio3) || (minStiffRatio3 >= 0.80 - 1e-6);
+      var srOk = sr1Ok && sr3Ok;
+      var srTxt = fx(minStiffRatio, 3) + "（" + minStiffStory + "F/" + (minStiffStory + 1) + "F）" +
+        (isFinite(minStiffRatio3) ? ("；上三层比 " + fx(minStiffRatio3, 3) + "(" + minStiff3Story + "F)") : "");
       pushItem("竖向规则性", "楼层最小侧向刚度比 Ki/Ki+1", "刚度比", "GB 50011 §3.4.3 / JGJ 3 §3.5.2",
-        fx(minStiffRatio, 3) + "（第" + minStiffStory + "层/第" + (minStiffStory + 1) + "层，" + storyRows[minStiffStory - 1].kSource + "）",
-        "≥ " + fx(cfg.stiffRatioLim, 2),
+        srTxt, "≥ " + fx(cfg.stiffRatioLim, 2) + "（上三层均值≥0.80）",
         fx((cfg.stiffRatioLim || 0.70) / Math.max(minStiffRatio, 1e-6), 3),
         srOk ? "pass" : "fail",
-        srOk ? "竖向侧向刚度连续，无刚度软弱层" : "第" + minStiffStory + "层为刚度软弱层，地震剪力应按总信息放大 " + fx(cfg.weakStoryAmp, 2) + " 倍");
+        srOk ? "竖向相邻层及上三层刚度连续，无刚度软弱层" : "检出刚度软弱层，该层地震剪力应放大 " + fx(cfg.weakStoryAmp, 2) + " 倍");
     } else {
       pushItem("竖向规则性", "楼层最小侧向刚度比 Ki/Ki+1", "刚度比", "GB 50011 §3.4.3", "层数 < 2", "≥ " + fx(cfg.stiffRatioLim, 2), "—", "info", "多层结构（≥2层）自动触发软弱层判别");
     }
@@ -1217,7 +1707,7 @@
         "≥ " + fx(scrLim, 2) + "（严控0.65）",
         fx(scrLim / Math.max(minShearCapRatio, 1e-6), 3),
         scrOk ? "pass" : "fail",
-        scrOk ? "各楼层抗侧力构件受剪承载力连续，无承载力薄弱层" : "第" + minShearCapStory + "层为承载力薄弱层，建议加大该层柱截面或加密箍筋");
+        scrOk ? "各楼层抗侧力构件受剪承载力连续，无承载力薄弱层" : "第" + minShearCapStory + "层为承载力薄弱层，建议加大柱截面或加密箍筋");
     } else {
       pushItem("竖向规则性", "楼层受剪承载力比 Vu,i/Vu,i+1", "受剪承载力比", "JGJ 3 §3.5.3", nStories < 2 ? "层数 < 2" : "无竖向柱受剪数据", "≥ " + fx(cfg.shearCapRatioLim || 0.80, 2), "—", "info", "多层含柱结构完成构件设计后自动核算");
     }
@@ -1263,22 +1753,31 @@
         "≥ " + fx(swMinLim, 2) + "%（" + seiInfo.label + "）",
         fx(swMinLim / Math.max(minShearWeightPct, 1e-6), 3),
         qOk ? "pass" : "fail",
-        qOk ? "地震基底及各层剪重比满足规范下限" : "剪重比不足，应按表5.2.5放大楼层地震剪力或提高抗侧刚度");
+        qOk ? "地震基底及各层剪重比满足规范下限" : "剪重比不足，应按第7章放大系数放大楼层地震剪力或提高抗侧刚度");
     } else {
-      pushItem("抗震与稳定", "楼层最小剪重比 λ = VE/ΣG", "剪重比", "GB 50011 表5.2.5", "未施加 Ex/Ey 工况", "≥ " + fx(swMinLim, 2) + "%", "—", "info", "在荷载面板 Ex/Ey 工况施加水平地震后自动核算");
+      pushItem("抗震与稳定", "楼层最小剪重比 λ = VE/ΣG", "剪重比", "GB 50011 表5.2.5", "未施加 Ex/Ey 或反应谱工况", "≥ " + fx(swMinLim, 2) + "%", "—", "info", "施加水平地震工况或接入反应谱模块后自动核算");
     }
 
-    // 9. 基本自振周期与周期比（七大比 #2）
-    if (T1raw > 0) {
+    // 9. 基本自振周期与扭转周期比（七大比 #2 — 接入 modalSpectrum 后自动实算真 Tt/T1！）
+    if (modal.connected && modal.periodRatio != null) {
+      var prLim = cfg.periodRatioLim || 0.90;
+      var prOk = modal.periodRatio <= prLim + 1e-6;
+      pushItem("动力特性", "扭转周期比 Tt/T1（实算模态）", "周期比", "JGJ 3 §3.4.5 / §4.3.17",
+        "Tt/T1=" + fx(modal.periodRatio, 3) + "（T1=" + fx(modal.T1, 3) + "s[M" + modal.T1Mode + "], Tt=" + fx(modal.Tt, 3) + "s[M" + modal.TtMode + "]）",
+        "≤ " + fx(prLim, 2),
+        fx(modal.periodRatio / prLim, 3),
+        prOk ? "pass" : "fail",
+        prOk ? "扭转周期比满足高规要求，抗扭刚度充足" : "扭转周期比超限：建议加强外围抗侧构件刚度或削弱核心局部刚度");
+    } else if (T1raw > 0) {
       var tInRange = (empTlo <= 0) || (T1red >= empTlo * 0.5 && T1red <= empThi * 1.6);
-      pushItem("动力特性", "基本自振周期 T1 与周期比说明", "周期比", "JGJ 3 §4.3.17 / §3.4.5",
+      pushItem("动力特性", "基本自振周期 T1 与周期比", "周期比", "JGJ 3 §4.3.17 / §3.4.5",
         "T1=" + fx(T1raw, 3) + "s，折减 " + fx(T1red, 3) + "s（" + t1Method + "）",
         "经验 " + fx(empTlo, 2) + "~" + fx(empThi, 2) + "s；Tt/T1≤" + fx(cfg.periodRatioLim, 2),
         empThi > 0 ? fx(T1red / ((empTlo + empThi) * 0.5), 2) : "—",
         tInRange ? "pass" : "info",
-        "折减系数 ψT=" + fx(cfg.periodFactor, 2) + "、场地 Tg=" + fx(cfg.tg, 2) + "s；扭转周期比 Tt/T1 需模态特征值分析专项复核");
+        "折减系数 ψT=" + fx(cfg.periodFactor, 2) + "、场地 Tg=" + fx(cfg.tg, 2) + "s；真 Tt/T1 待接入反应谱/模态特征值接口后自动实算");
     } else {
-      pushItem("动力特性", "基本自振周期 T1 与周期比说明", "周期比", "JGJ 3 §4.3.17", "—", "Tt/T1 ≤ " + fx(cfg.periodRatioLim, 2), "—", "info", "内置静力法未触发多层侧向瑞利周期");
+      pushItem("动力特性", "基本自振周期 T1 与周期比", "周期比", "JGJ 3 §4.3.17", "待接入模态/反应谱", "Tt/T1 ≤ " + fx(cfg.periodRatioLim, 2), "—", "info", "已预留 FrameLab.setModalSpectrum() 扩展接口");
     }
 
     // 10. 结构整体抗倾覆
@@ -1309,15 +1808,13 @@
 
     // 12. 全楼构件承载力/配筋/应力比
     if (designedMembers > 0) {
-      var capFail = failedList.filter(function (f) {
-        return /受弯|受剪|PMM|轴压比|η=|配筋率/.test(f.brief);
-      }).length;
+      var capFail = failedList.filter(function (f) { return /受弯|受剪|PMM|轴压比|η=|配筋率/.test(f.brief); }).length;
       pushItem("构件承载力", "全楼构件承载力 / 配筋 / 应力比", "", "GB 50010 / GB 50017",
         "已设计 " + designedMembers + " 根（通过 " + (designedMembers - capFail) + " / 承载力超限 " + capFail + " 根）" + (steelCnt ? "；钢最大η=" + fx(maxSteelEta, 2) : ""),
         "超限构件数 = 0（η≤1.00）",
         fx((designedMembers - capFail) / designedMembers * 100, 1) + "%",
         capFail === 0 ? "pass" : "fail",
-        capFail === 0 ? "全部设计构件强度、配筋及压弯承载力满足要求" : "存在承载力超限构件，详见超限杆件清单");
+        capFail === 0 ? "全部设计构件强度、配筋及压弯承载力满足要求" : "存在承载力超限构件，详见第 9 章超限杆件诊断表");
     } else {
       pushItem("构件承载力", "全楼构件承载力 / 配筋 / 应力比", "", "GB 50010 / GB 50017", "尚未执行设计", "超限构件数 = 0", "—", "info", "请先点击「开始设计」");
     }
@@ -1335,16 +1832,25 @@
       pushItem("正常使用", "混凝土梁挠度与裂缝宽度汇总", "", "GB 50010 §7.1 / §7.2", "无混凝土受弯梁", "f≤[f]；w≤[w]", "—", "info", "当前模型不含混凝土梁构件");
     }
 
-    // 汇总 YJK 七大比专表（顺序固定：轴压比、周期比、位移比、刚度比、剪重比、刚重比、受剪承载力比）
+    // 14. 若已接入模态分析数据，自动追加有效质量参与系数控制项（JGJ 3 §5.1.13）
+    if (modal.connected && modal.modes.length > 0) {
+      var effOk = !!modal.effMassOk;
+      var minEff = is3D ? Math.min(modal.cumMassX, modal.cumMassY) : modal.cumMassX;
+      pushItem("动力特性", "振型有效质量参与系数 ΣM*", "", "JGJ 3 §5.1.13 / GB 50011 §5.2.2",
+        "X向 " + fx(modal.cumMassX, 1) + "%" + (is3D ? (" / Y向 " + fx(modal.cumMassY, 1) + "%") : "") + "（共 " + modal.modes.length + " 阶）",
+        "≥ " + fx(modal.effMassLim, 0) + "%",
+        fx(modal.effMassLim / Math.max(minEff, 1e-6), 3),
+        effOk ? "pass" : "fail",
+        effOk ? "各主轴方向振型有效质量系数满足规范 90% 要求" : "有效质量参与系数不足 90%，请在总信息中增加计算振型个数");
+    }
+
+    // 汇总 YJK 七大比专表
     var sevenOrder = ["轴压比", "周期比", "位移比", "刚度比", "剪重比", "刚重比", "受剪承载力比"];
     var sevenRatios = sevenOrder.map(function (tag) {
       var it = items.filter(function (x) { return x.sevenTag === tag; })[0];
       return {
-        tag: tag,
-        value: it ? it.calcText : "—",
-        limit: it ? it.limitText : "—",
-        status: it ? it.status : "info",
-        clause: it ? it.clause : ""
+        tag: tag, value: it ? it.calcText : "—", limit: it ? it.limitText : "—",
+        status: it ? it.status : "info", clause: it ? it.clause : ""
       };
     });
 
@@ -1355,9 +1861,9 @@
       else { infoItems++; }
     });
     var overallOk = (failItems === 0 && failedCount === 0 && designedMembers > 0);
-    var concVol = (designRes && designRes.concVol) || 0;
-    var rebarWt = (designRes && designRes.rebarWt) || 0;
-    var steelWt = (designRes && designRes.steelWt) || 0;
+    var concVol = (designRes && designRes.concVol) || storyMatBuckets.reduce(function (a, b) { return a + b.totConc; }, 0);
+    var rebarWt = (designRes && designRes.rebarWt) || storyMatBuckets.reduce(function (a, b) { return a + b.rebarKg; }, 0);
+    var steelWt = (designRes && designRes.steelWt) || storyMatBuckets.reduce(function (a, b) { return a + b.steelKg; }, 0);
 
     return {
       cfg: cfg, sys: sys, safety: safety, seismicIntensity: seiInfo,
@@ -1369,9 +1875,17 @@
       geometry: {
         nodes: nodes.length, members: totalMembers, areas: areas.length,
         stories: nStories, height: H, Bx: Bx, By: By,
+        minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ,
         totalD: totalD, totalL: totalL, totalG: totalG, selfWeightTot: selfWeightTot,
-        equivArea: equivTotalArea
+        floorAreaOne: floorAreaOne, equivArea: equivTotalArea
       },
+      combosList: combosList,
+      modal: modal,
+      dispByCase: dispByCase,
+      equilibrium: equilibrium,
+      memberLedgers: memberLedgers,
+      storyMaterials: storyMatBuckets,
+      gradeMaterials: gradeMaterials,
       memberStats: {
         total: totalMembers, designed: designedMembers, passed: passedMembers, failed: failedCount,
         passRate: designedMembers > 0 ? (passedMembers / designedMembers * 100) : 0,
@@ -1390,6 +1904,7 @@
         maxTopDispMm: maxTopDispMm, maxTopDispCase: maxTopDispCase,
         maxDispRatio: maxDispRatio,
         minStiffRatio: isFinite(minStiffRatio) ? minStiffRatio : null,
+        minStiffRatio3: isFinite(minStiffRatio3) ? minStiffRatio3 : null,
         minShearCapRatio: isFinite(minShearCapRatio) ? minShearCapRatio : null,
         maxMassRatio: maxMassRatio || null,
         overallSW: overallSW,
@@ -1406,53 +1921,65 @@
       overallOk: overallOk,
       hasLateral: hasAnyLateral,
       autoSelfWeight: autoSelfWeight,
-      comboCount: (combos || []).filter(function (c) { return c.enabled !== false; }).length
+      comboCount: combosList.filter(function (c) { return c.enabled; }).length
     };
   }
 
-  /* ==================== 5. 仿 YJK 纯文本 WMASS / WDISP / WZQ 报告生成 ==================== */
+  /* ==================== 6. 纯文本摘要生成（用于剪贴板粘贴/邮件归档） ==================== */
 
-  function padR(s, n) { s = String(s == null ? "" : s); while (s.length < n) { s += " "; } return s; }
   function padL(s, n) { s = String(s == null ? "" : s); while (s.length < n) { s = " " + s; } return s; }
 
   function toYjkPlainText(rep) {
     var L = [], c = rep.cfg, g = rep.geometry, ms = rep.memberStats, st = rep.itemStats, km = rep.keyMetrics;
     L.push("================================================================================");
-    L.push("  FrameLab 结构总信息与整体指标计算报告（仿 YJK WMASS.OUT / WDISP.OUT / WZQ.OUT）");
+    L.push("  FrameLab 结构综合指标评判报告（对标 YJK 新版综合指标 10 章体系）");
     L.push("================================================================================");
-    L.push("【一、总信息参数摘要 (WMASS.OUT)】");
-    L.push("  结构体系        : " + rep.sys.label + " (" + rep.dim + ")");
-    L.push("  结构安全等级    : " + rep.safety.label + "   设计使用年限: " + c.designLife + " 年");
+    L.push("【第 1 章 工程概况与主要计算参数】");
+    L.push("  结构体系        : " + rep.sys.label + " (" + rep.dim + ")   安全等级: " + rep.safety.label);
     L.push("  抗震设防烈度    : " + rep.seismicIntensity.label + "   抗震等级(框/墙): " + (SEISMIC_LABELS[c.frameSeismicGrade] || "非抗震") + " / " + (SEISMIC_LABELS[c.wallSeismicGrade] || "非抗震"));
     L.push("  场地类别与分组  : " + (SITE_CLASSES[c.siteClass] || c.siteClass) + " / 第" + c.seismicGroup + "组   特征周期 Tg = " + fx(c.tg, 2) + " s");
     L.push("  阻尼比 / 折减   : ζ = " + fx(c.dampingRatio, 2) + "   周期折减 ψT = " + fx(c.periodFactor, 2) + "   中梁刚度放大 = " + fx(c.beamStiffAmp, 2));
-    L.push("  基本风压 w0     : " + fx(c.windW0, 2) + " kN/m² (粗糙度 " + c.windRoughness + " 类，体型系数 " + fx(c.windShapeCoef, 2) + ")");
-    L.push("  结构规模与重力  : " + g.stories + " 层 / 总高 H=" + fx(g.height, 2) + " m / 总重力代表值 ΣG=" + fx(g.totalG, 1) + " kN (恒 " + fx(g.totalD, 1) + " + " + fx(c.liveCombPsiQ, 2) + "×活 " + fx(g.totalL, 1) + ")");
+    L.push("  结构规模与重力  : " + g.stories + " 层 / 总高 H=" + fx(g.height, 2) + " m / 总重力 ΣG=" + fx(g.totalG, 1) + " kN / 启用组合 " + rep.comboCount + " 组");
     L.push("");
-    L.push("【二、YJK 七大比及 13 项整体指标校核结论】 共 " + st.total + " 项：通过 " + st.pass + " / 超限 " + st.fail + " / 提示 " + st.info);
+    L.push("【第 2 章 综合指标与七大比校核】 共 " + st.total + " 项：通过 " + st.pass + " / 超限 " + st.fail + " / 提示 " + st.info);
     rep.items.forEach(function (it) {
       var stTxt = it.status === "pass" ? "[PASS]" : (it.status === "fail" ? "[FAIL]" : "[INFO]");
       L.push("  " + padL(it.index, 2) + ". " + stTxt + " " + it.name + " : " + it.calcText + "  (限值: " + it.limitText + ")");
     });
     L.push("");
+    if (rep.modal && rep.modal.connected && rep.modal.modes.length) {
+      L.push("【第 4 章 模态特征值与有效质量】 共 " + rep.modal.modes.length + " 阶，累计有效质量 X=" + fx(rep.modal.cumMassX, 1) + "% / Y=" + fx(rep.modal.cumMassY, 1) + "%");
+      rep.modal.modes.slice(0, 12).forEach(function (md) {
+        L.push("  Mode " + padL(md.mode, 2) + ": T=" + fx(md.T, 3) + "s  f=" + fx(md.freq, 2) + "Hz  " + md.domType +
+          "  (Ux=" + fx(md.uxFactor, 2) + ", Uy=" + fx(md.uyFactor, 2) + ", Rz=" + fx(md.rzFactor, 2) + ")  α=" + fx(md.alpha, 4));
+      });
+      L.push("");
+    }
     if (rep.stories && rep.stories.length) {
-      L.push("【三、各楼层指标明细 (WMASS + WDISP)】");
-      L.push("  Floor  Elev(m)   H(m)    Gi(kN)   Vref(kN)   Drift(mm)    Theta   DispRat  StiffRat  CapRat  ShearWt%");
+      L.push("【第 3/5/6/7 章 逐层综合指标明细】");
+      L.push("  Floor  Elev(m)  Gi(kN)   Drift(mm)   Theta   DispRat  StiffRat  Rat3   CapRat  ShearWt%");
       for (var i = rep.stories.length - 1; i >= 0; i--) {
         var sr = rep.stories[i];
-        L.push("  " + padL(sr.story + "F", 5) + padL(fx(sr.z1, 2), 9) + padL(fx(sr.h, 2), 7) +
-          padL(fx(sr.G, 1), 10) + padL(sr.Vref > 1e-6 ? fx(sr.Vref, 1) : "0.0", 11) +
-          padL(fx(sr.driftMm, 2), 12) + padL(sr.thetaDen ? ("1/" + sr.thetaDen) : "0", 9) +
+        L.push("  " + padL(sr.story + "F", 5) + padL(fx(sr.z1, 2), 9) + padL(fx(sr.G, 1), 9) +
+          padL(fx(sr.driftMm, 2), 10) + padL(sr.thetaDen ? ("1/" + sr.thetaDen) : "0", 9) +
           padL(fx(sr.dispRatio, 2), 9) + padL(sr.stiffRatio != null ? fx(sr.stiffRatio, 2) : "—", 10) +
+          padL(sr.stiffRatio3 != null ? fx(sr.stiffRatio3, 2) : "—", 7) +
           padL(sr.shearCapRatio != null ? fx(sr.shearCapRatio, 2) : "—", 8) +
           padL(sr.Vq > 0 ? (fx(sr.shearWeightPct, 2) + "%") : "—", 10));
       }
       L.push("");
     }
-    L.push("【四、全楼构件统计与材料经济指标】");
-    L.push("  模型总构件: " + ms.total + " 根   已设计: " + ms.designed + " 根   通过: " + ms.passed + " 根   超限: " + ms.failed + " 根 (通过率 " + fx(ms.passRate, 1) + "%)");
+    if (rep.equilibrium && rep.equilibrium.length) {
+      L.push("【第 8 章 各工况静力平衡校核】");
+      rep.equilibrium.forEach(function (eq) {
+        L.push("  " + padL(eq.caseId, 4) + ": 外荷载(Fx=" + fx(eq.extFx, 1) + ", Fz=" + fx(eq.extFz, 1) + ")  支座反力(Rx=" + fx(eq.rx, 1) + ", Rz=" + fx(eq.rz, 1) + ")  误差=" + fx(eq.errPct, 4) + "% [" + (eq.ok ? "OK" : "CHECK") + "]");
+      });
+      L.push("");
+    }
+    L.push("【第 9/10 章 构件统计与材料经济指标】");
+    L.push("  总构件: " + ms.total + " 根   已设计: " + ms.designed + " 根   通过: " + ms.passed + " 根   超限: " + ms.failed + " 根 (通过率 " + fx(ms.passRate, 1) + "%)");
     L.push("  混凝土: " + fx(rep.materials.concVol, 2) + " m³ (" + fx(rep.materials.concPerM2, 3) + " m³/m²)   钢筋: " + fx(rep.materials.rebarWt / 1000, 2) + " t (" + fx(rep.materials.rebarPerM2, 1) + " kg/m²)   型钢: " + fx(rep.materials.steelWt / 1000, 2) + " t");
-    L.push("  基本自振周期(瑞利法): T1=" + fx(km.T1raw, 3) + "s   折减后 T1'=" + fx(km.T1red, 3) + "s   抗倾覆 MR/MO=" + (km.overturnRatio > 0 ? fx(km.overturnRatio, 2) : "—"));
+    L.push("  基本周期: T1=" + fx(km.T1raw, 3) + "s / T1'=" + fx(km.T1red, 3) + "s   抗倾覆 MR/MO=" + (km.overturnRatio > 0 ? fx(km.overturnRatio, 2) : "—"));
     if (rep.failedMembers.length) {
       L.push("  超限杆件明细:");
       rep.failedMembers.forEach(function (fm) {
@@ -1462,15 +1989,104 @@
     return L.join("\n");
   }
 
-  /* ==================== 6. 矢量 SVG 图表 ==================== */
+  /* ==================== 7. 四大矢量 SVG 图表 ==================== */
 
   function palette(isLight) {
     if (isLight) {
-      return { bg: "#ffffff", card: "#f6f8fc", border: "#cbd5e6", text: "#1e293b", muted: "#5a6b88", grid: "#dbe3f0", primary: "#0b7fa8", ok: "#15803d", fail: "#dc2626", bar2: "#6366f1" };
+      return { bg: "#ffffff", card: "#f6f8fc", border: "#cbd5e6", text: "#1e293b", muted: "#5a6b88", grid: "#dbe3f0", primary: "#0b7fa8", ok: "#15803d", fail: "#dc2626", bar2: "#6366f1", warn: "#d97706" };
     }
-    return { bg: "#262c3e", card: "#2f364c", border: "#485270", text: "#edf0f7", muted: "#9aa5c2", grid: "#3d4662", primary: "#e5b567", ok: "#4ade80", fail: "#ff6b6b", bar2: "#60a5fa" };
+    return { bg: "#262c3e", card: "#2f364c", border: "#485270", text: "#edf0f7", muted: "#9aa5c2", grid: "#3d4662", primary: "#e5b567", ok: "#4ade80", fail: "#ff6b6b", bar2: "#60a5fa", warn: "#fbbf24" };
   }
 
+  // 图1：第 3 章 楼层质心/刚心平面偏心示意图
+  function drawPlanEccentricitySVG(rep, isLight) {
+    var pal = palette(isLight), stories = rep.stories || [], g = rep.geometry;
+    var W = 330, H = 210, padL = 36, padR = 20, padT = 26, padB = 28;
+    var pw = W - padL - padR, ph = H - padT - padB;
+    var svg = ['<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'];
+    svg.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="4" fill="' + pal.card + '" stroke="' + pal.border + '"/>');
+    svg.push('<text x="' + (W / 2) + '" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">各楼层质心(M)与刚心(R)分布示意</text>');
+    if (!stories.length) {
+      svg.push('<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" font-size="11" fill="' + pal.muted + '">无楼层数据</text></svg>');
+      return svg.join("");
+    }
+    var spanX = Math.max(1e-3, g.Bx), spanY = Math.max(1e-3, g.By > 1e-6 ? g.By : g.Bx * 0.5);
+    var yBase = g.By > 1e-6 ? g.minY : -spanY * 0.5;
+    function mapX(x) { return padL + ((x - g.minX) / spanX) * pw; }
+    function mapY(y) { return padT + ph - ((y - yBase) / spanY) * ph; }
+    // 建筑外框
+    svg.push('<rect x="' + padL + '" y="' + padT + '" width="' + pw + '" height="' + ph + '" fill="none" stroke="' + pal.border + '" stroke-dasharray="4,2"/>');
+    svg.push('<line x1="' + (padL + pw / 2) + '" y1="' + padT + '" x2="' + (padL + pw / 2) + '" y2="' + (padT + ph) + '" stroke="' + pal.grid + '"/>');
+    svg.push('<line x1="' + padL + '" y1="' + (padT + ph / 2) + '" x2="' + (padL + pw) + '" y2="' + (padT + ph / 2) + '" stroke="' + pal.grid + '"/>');
+    stories.forEach(function (s) {
+      var mx = mapX(s.xm), my = mapY(s.ym), rx = mapX(s.xr), ry = mapY(s.yr);
+      svg.push('<line x1="' + mx.toFixed(1) + '" y1="' + my.toFixed(1) + '" x2="' + rx.toFixed(1) + '" y2="' + ry.toFixed(1) + '" stroke="' + pal.fail + '" stroke-width="1.3"/>');
+      svg.push('<circle cx="' + mx.toFixed(1) + '" cy="' + my.toFixed(1) + '" r="4" fill="' + pal.primary + '"/>');
+      svg.push('<path d="M' + (rx - 4).toFixed(1) + ',' + ry.toFixed(1) + ' L' + (rx + 4).toFixed(1) + ',' + ry.toFixed(1) + ' M' + rx.toFixed(1) + ',' + (ry - 4).toFixed(1) + ' L' + rx.toFixed(1) + ',' + (ry + 4).toFixed(1) + '" stroke="' + pal.bar2 + '" stroke-width="1.8"/>');
+      svg.push('<text x="' + (mx + 5).toFixed(1) + '" y="' + (my - 3).toFixed(1) + '" font-size="8.5" fill="' + pal.muted + '">' + s.story + 'F</text>');
+    });
+    svg.push('<circle cx="' + (padL + 8) + '" cy="' + (H - 11) + '" r="3.5" fill="' + pal.primary + '"/><text x="' + (padL + 15) + '" y="' + (H - 8) + '" font-size="9" fill="' + pal.muted + '">质心 M</text>');
+    svg.push('<path d="M' + (padL + 66) + ',' + (H - 11) + ' L' + (padL + 74) + ',' + (H - 11) + ' M' + (padL + 70) + ',' + (H - 15) + ' L' + (padL + 70) + ',' + (H - 7) + '" stroke="' + pal.bar2 + '" stroke-width="1.6"/><text x="' + (padL + 78) + '" y="' + (H - 8) + '" font-size="9" fill="' + pal.muted + '">刚心 R</text>');
+    svg.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="8.5" fill="' + pal.muted + '">X:' + fx(g.Bx, 1) + 'm' + (g.By > 1e-6 ? (' × Y:' + fx(g.By, 1) + 'm') : ' (2D投影)') + '</text>');
+    svg.push('</svg>');
+    return svg.join("");
+  }
+
+  // 图2：第 4 章 GB 50011 规范设计反应谱 α(T) 与结构自振周期对照图
+  function drawSpectrumCurveSVG(rep, isLight) {
+    var pal = palette(isLight), sp = (rep.modal && rep.modal.spectrumCurve) || codeSpectrumParams(rep.cfg);
+    var W = 380, H = 210, padL = 44, padR = 20, padT = 26, padB = 30;
+    var pw = W - padL - padR, ph = H - padT - padB;
+    var Tmax = Math.max(3.0, Math.min(6.0, Math.ceil((sp.tg * 5 + 0.5) * 2) / 2));
+    var aPeak = Math.max(0.04, sp.alphaMax * sp.eta2 * 1.15);
+    function mapT(t) { return padL + Math.min(1, Math.max(0, t / Tmax)) * pw; }
+    function mapA(a) { return padT + ph - Math.min(1, Math.max(0, a / aPeak)) * ph; }
+
+    var svg = ['<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'];
+    svg.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="4" fill="' + pal.card + '" stroke="' + pal.border + '"/>');
+    svg.push('<text x="' + (W / 2) + '" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">GB 50011 地震影响系数曲线 α(T)（Tg=' + fx(sp.tg, 2) + 's, ζ=' + fx(sp.zeta, 2) + '）</text>');
+    for (var gi = 0; gi <= 4; gi++) {
+      var gy = padT + ph * gi / 4;
+      svg.push('<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (padL + pw) + '" y2="' + gy.toFixed(1) + '" stroke="' + pal.grid + '" stroke-dasharray="2,2"/>');
+      svg.push('<text x="' + (padL - 5) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="8.5" fill="' + pal.muted + '">' + ((1 - gi / 4) * aPeak).toFixed(3) + '</text>');
+    }
+    for (var ti = 0; ti <= 5; ti++) {
+      var tv = Tmax * ti / 5, tx = mapT(tv);
+      svg.push('<line x1="' + tx.toFixed(1) + '" y1="' + padT + '" x2="' + tx.toFixed(1) + '" y2="' + (padT + ph) + '" stroke="' + pal.grid + '" stroke-dasharray="2,2"/>');
+      svg.push('<text x="' + tx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="8.5" fill="' + pal.muted + '">' + tv.toFixed(1) + 's</text>');
+    }
+    // 绘制曲线
+    var pts = [], N = 80;
+    for (var i = 0; i <= N; i++) {
+      var t = Tmax * i / N;
+      var a = codeSpectrumAlpha(t, rep.cfg, sp);
+      pts.push(mapT(t).toFixed(1) + "," + mapA(a).toFixed(1));
+    }
+    svg.push('<polyline fill="none" stroke="' + pal.primary + '" stroke-width="2.2" points="' + pts.join(" ") + '"/>');
+    // 标注 Tg
+    var tgX = mapT(sp.tg);
+    svg.push('<line x1="' + tgX.toFixed(1) + '" y1="' + padT + '" x2="' + tgX.toFixed(1) + '" y2="' + (padT + ph) + '" stroke="' + pal.muted + '" stroke-dasharray="3,2"/>');
+    svg.push('<text x="' + (tgX + 3).toFixed(1) + '" y="' + (padT + 10) + '" font-size="8.5" fill="' + pal.muted + '">Tg=' + fx(sp.tg, 2) + '</text>');
+    // 标注结构自振周期（接入模态则标 T1/T2/T3，否则标瑞利法 T1'）
+    var markers = [];
+    if (rep.modal && rep.modal.connected && rep.modal.modes.length) {
+      rep.modal.modes.slice(0, 3).forEach(function (md) {
+        if (md.T > 0) { markers.push({ label: "T" + md.mode + "=" + fx(md.T, 2) + "s", T: md.T, color: md.isTorsion ? pal.fail : pal.ok }); }
+      });
+    } else if (rep.keyMetrics.T1red > 0) {
+      markers.push({ label: "T1'=" + fx(rep.keyMetrics.T1red, 2) + "s", T: rep.keyMetrics.T1red, color: pal.bar2 });
+    }
+    markers.forEach(function (mk, idx) {
+      var mx = mapT(mk.T), ma = codeSpectrumAlpha(mk.T, rep.cfg, sp), my = mapA(ma);
+      svg.push('<line x1="' + mx.toFixed(1) + '" y1="' + my.toFixed(1) + '" x2="' + mx.toFixed(1) + '" y2="' + (padT + ph) + '" stroke="' + mk.color + '" stroke-width="1.3" stroke-dasharray="3,2"/>');
+      svg.push('<circle cx="' + mx.toFixed(1) + '" cy="' + my.toFixed(1) + '" r="3.5" fill="' + mk.color + '"/>');
+      svg.push('<text x="' + Math.min(W - 48, mx + 4).toFixed(1) + '" y="' + (padT + 22 + idx * 12) + '" font-size="8.5" font-weight="700" fill="' + mk.color + '">' + mk.label + '</text>');
+    });
+    svg.push('</svg>');
+    return svg.join("");
+  }
+
+  // 图3：第 5 章 楼层层间位移角分布图
   function drawStoryDriftSVG(rep, isLight) {
     var pal = palette(isLight), stories = rep.stories || [];
     var W = 330, H = 210, padL = 44, padR = 24, padT = 26, padB = 30;
@@ -1480,7 +2096,7 @@
     stories.forEach(function (s) { if (s.theta > maxV) { maxV = s.theta * 1.15; } });
     var svg = ['<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'];
     svg.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="4" fill="' + pal.card + '" stroke="' + pal.border + '"/>');
-    svg.push('<text x="' + (W / 2) + '" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">各楼层层间位移角 θ 与规范限值</text>');
+    svg.push('<text x="' + (W / 2) + '" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">各楼层包络层间位移角 θ 与规范限值</text>');
     if (!stories.length) {
       svg.push('<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" font-size="11" fill="' + pal.muted + '">无多层数据</text></svg>');
       return svg.join("");
@@ -1491,122 +2107,89 @@
       svg.push('<text x="' + gx.toFixed(1) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="9" fill="' + pal.muted + '">' + (maxV * g / 4 * 1000).toFixed(1) + '‰</text>');
     }
     var limX = padL + pw * (limTheta / maxV);
-    svg.push('<line x1="' + limX.toFixed(1) + '" y1="' + padT + '" x2="' + limX.toFixed(1) + '" y2="' + (padT + ph) + '" stroke="' + pal.fail + '" stroke-width="1.5" stroke-dasharray="4,3"/>');
-    svg.push('<text x="' + Math.min(W - 6, limX + 3).toFixed(1) + '" y="' + (padT + 10) + '" font-size="9" font-weight="700" fill="' + pal.fail + '">限值1/' + Math.round(rep.keyMetrics.driftLimDen) + '</text>');
-    var rowH = ph / stories.length, pts = [];
+    svg.push('<line x1="' + limX.toFixed(1) + '" y1="' + padT + '" x2="' + limX.toFixed(1) + '" y2="' + (padT + ph) + '" stroke="' + pal.fail + '" stroke-width="1.4" stroke-dasharray="4,2"/>');
+    svg.push('<text x="' + Math.min(W - 4, limX + 3).toFixed(1) + '" y="' + (padT + 10) + '" font-size="8.5" font-weight="700" fill="' + pal.fail + '">限1/' + Math.round(rep.keyMetrics.driftLimDen) + '</text>');
+    var n = stories.length, rowH = ph / n, barH = Math.max(7, Math.min(18, rowH * 0.58));
     stories.forEach(function (s, idx) {
-      var cy = padT + ph - (idx + 0.5) * rowH;
-      var cx = padL + pw * Math.min(1, s.theta / maxV);
-      var bh = Math.min(16, rowH * 0.56);
-      var col = (s.theta > limTheta + 1e-9) ? pal.fail : pal.primary;
-      svg.push('<rect x="' + padL + '" y="' + (cy - bh / 2).toFixed(1) + '" width="' + Math.max(1.5, cx - padL).toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + col + '" opacity="0.72"/>');
-      svg.push('<text x="' + (padL - 5) + '" y="' + (cy + 3).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + pal.text + '">' + s.story + 'F</text>');
-      svg.push('<text x="' + Math.min(W - 6, cx + 4).toFixed(1) + '" y="' + (cy + 3).toFixed(1) + '" font-size="9" fill="' + pal.text + '">' + (s.theta > 1e-9 ? ("1/" + s.thetaDen) : "0") + '</text>');
-      pts.push(cx.toFixed(1) + "," + cy.toFixed(1));
+      var yMid = padT + ph - (idx + 0.5) * rowH;
+      var bw = Math.max(1.5, pw * (s.theta / maxV));
+      var col = (s.theta <= limTheta + 1e-9) ? pal.ok : pal.fail;
+      svg.push('<text x="' + (padL - 6) + '" y="' + (yMid + 3).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + pal.text + '">' + s.story + 'F</text>');
+      svg.push('<rect x="' + padL + '" y="' + (yMid - barH / 2).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + barH.toFixed(1) + '" rx="2" fill="' + col + '" fill-opacity="0.82"/>');
+      if (s.thetaDen > 0) {
+        svg.push('<text x="' + (padL + bw + 4).toFixed(1) + '" y="' + (yMid + 3).toFixed(1) + '" font-size="8.5" fill="' + pal.muted + '">1/' + s.thetaDen + '</text>');
+      }
     });
-    if (pts.length >= 2) { svg.push('<polyline fill="none" stroke="' + pal.text + '" stroke-width="1.2" opacity="0.55" points="' + pts.join(" ") + '"/>'); }
-    svg.push('<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (padT + ph) + '" stroke="' + pal.muted + '"/>');
-    svg.push('<line x1="' + padL + '" y1="' + (padT + ph) + '" x2="' + (padL + pw) + '" y2="' + (padT + ph) + '" stroke="' + pal.muted + '"/></svg>');
+    svg.push('</svg>');
     return svg.join("");
   }
 
+  // 图4：第 6 章 楼层重力代表值 Gi 与侧向刚度 Ki 竖向分布图
   function drawStoryGravityStiffSVG(rep, isLight) {
     var pal = palette(isLight), stories = rep.stories || [];
-    var W = 330, H = 210, padL = 44, padR = 24, padT = 26, padB = 30;
+    var W = 330, H = 210, padL = 44, padR = 20, padT = 26, padB = 30;
     var pw = W - padL - padR, ph = H - padT - padB;
-    var maxG = 1e-6, maxK = 1e-6;
+    var maxG = 1, maxK = 1;
     stories.forEach(function (s) { if (s.G > maxG) { maxG = s.G; } if (s.K > maxK) { maxK = s.K; } });
     var svg = ['<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'];
     svg.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="4" fill="' + pal.card + '" stroke="' + pal.border + '"/>');
-    svg.push('<text x="' + (W / 2) + '" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">楼层重力 Gi (柱) 与侧向刚度 Ki (折线)</text>');
+    svg.push('<text x="' + (W / 2) + '" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">楼层重力 Gi (黄) 与侧向刚度 Ki (蓝)</text>');
     if (!stories.length) {
       svg.push('<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" font-size="11" fill="' + pal.muted + '">无多层数据</text></svg>');
       return svg.join("");
     }
-    var rowH = ph / stories.length, kPts = [];
+    var n = stories.length, rowH = ph / n, bh = Math.max(4, Math.min(9, rowH * 0.34));
     stories.forEach(function (s, idx) {
-      var cy = padT + ph - (idx + 0.5) * rowH;
-      var gx = padL + pw * 0.85 * (s.G / maxG);
-      var kx = padL + pw * 0.85 * (s.K / maxK);
-      var bh = Math.min(15, rowH * 0.52);
-      svg.push('<rect x="' + padL + '" y="' + (cy - bh / 2).toFixed(1) + '" width="' + Math.max(2, gx - padL).toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + pal.bar2 + '" opacity="0.55"/>');
-      svg.push('<text x="' + (padL - 5) + '" y="' + (cy + 3).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + pal.text + '">' + s.story + 'F</text>');
-      svg.push('<text x="' + (gx + 4).toFixed(1) + '" y="' + (cy + 3).toFixed(1) + '" font-size="8.8" fill="' + pal.muted + '">' + fx(s.G, 0) + 'kN</text>');
-      kPts.push(kx.toFixed(1) + "," + cy.toFixed(1));
+      var yMid = padT + ph - (idx + 0.5) * rowH;
+      var gw = Math.max(1.5, pw * (s.G / maxG));
+      var kw = Math.max(1.5, pw * (s.K / maxK));
+      svg.push('<text x="' + (padL - 6) + '" y="' + (yMid + 3).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + pal.text + '">' + s.story + 'F</text>');
+      svg.push('<rect x="' + padL + '" y="' + (yMid - bh - 0.5).toFixed(1) + '" width="' + gw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="1.5" fill="' + pal.primary + '" fill-opacity="0.88"/>');
+      svg.push('<rect x="' + padL + '" y="' + (yMid + 0.5).toFixed(1) + '" width="' + kw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="1.5" fill="' + pal.bar2 + '" fill-opacity="0.82"/>');
     });
-    if (kPts.length >= 2) { svg.push('<polyline fill="none" stroke="' + pal.primary + '" stroke-width="2" points="' + kPts.join(" ") + '"/>'); }
-    stories.forEach(function (s, idx) {
-      var cy = padT + ph - (idx + 0.5) * rowH, kx = padL + pw * 0.85 * (s.K / maxK);
-      svg.push('<circle cx="' + kx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="3.2" fill="' + pal.primary + '" stroke="' + pal.bg + '" stroke-width="1"/>');
-    });
-    svg.push('<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (padT + ph) + '" stroke="' + pal.muted + '"/>');
-    svg.push('<line x1="' + padL + '" y1="' + (padT + ph) + '" x2="' + (padL + pw) + '" y2="' + (padT + ph) + '" stroke="' + pal.muted + '"/>');
-    svg.push('<text x="' + padL + '" y="' + (H - 10) + '" font-size="9" fill="' + pal.bar2 + '">■ 层重力 Gi</text>');
-    svg.push('<text x="' + (padL + 95) + '" y="' + (H - 10) + '" font-size="9" fill="' + pal.primary + '">● 层抗侧刚度 Ki</text></svg>');
+    svg.push('<text x="' + padL + '" y="' + (H - 11) + '" font-size="8.5" fill="' + pal.primary + '">■ Gi max=' + fx(maxG, 0) + ' kN</text>');
+    svg.push('<text x="' + (W - padR) + '" y="' + (H - 11) + '" text-anchor="end" font-size="8.5" fill="' + pal.bar2 + '">■ Ki max=' + fx(maxK, 0) + ' kN/m</text>');
+    svg.push('</svg>');
     return svg.join("");
   }
 
-  /* ==================== 7. 报表 HTML 渲染（「简洁版」与「详细版」双模式） ==================== */
+  /* ==================== 8. 新版「综合指标」双模式 HTML 报表渲染器 ==================== */
 
-  function statusBadge(status) {
-    if (status === "pass") { return '<span class="cb-badge ok">✔ 满足</span>'; }
-    if (status === "fail") { return '<span class="cb-badge fail">✘ 超限</span>'; }
-    return '<span class="cb-badge info">ℹ 提示</span>';
+  function statusBadge(st) {
+    if (st === "pass") { return '<span class="cb-badge ok">✔ 满足</span>'; }
+    if (st === "fail") { return '<span class="cb-badge fail">✘ 超限</span>'; }
+    return '<span class="cb-badge or-badge-info">ℹ 提示</span>';
   }
 
   function renderSevenRatioCards(rep) {
     var h = ['<div class="or-seven-grid">'];
-    rep.sevenRatios.forEach(function (sr) {
-      var cls = sr.status === "fail" ? "fail" : (sr.status === "pass" ? "ok" : "info");
+    (rep.sevenRatios || []).forEach(function (sr) {
+      var cls = sr.status === "pass" ? "ok" : (sr.status === "fail" ? "fail" : "info");
       h.push('<div class="or-seven-card ' + cls + '">');
-      h.push('<div class="or-s-top"><span>' + esc(sr.tag) + '</span>' + statusBadge(sr.status) + '</div>');
-      h.push('<div class="or-s-val" title="' + esc(sr.value) + '">' + esc(sr.value) + '</div>');
-      h.push('<div class="or-s-lim">限值：' + esc(sr.limit) + '</div>');
+      h.push('<div class="or-sc-top"><b>' + esc(sr.tag) + '</b>' + statusBadge(sr.status) + '</div>');
+      h.push('<div class="or-sc-val">' + esc(sr.value) + '</div>');
+      h.push('<div class="or-sc-lim">限值：' + esc(sr.limit) + '</div>');
       h.push('</div>');
     });
     h.push('</div>');
     return h.join("");
   }
 
-  function renderMemberSummarySection(rep, numPrefix, isBrief) {
-    var ms = rep.memberStats, h = [];
-    h.push('<div class="cb-sec"><h3>' + numPrefix + '构件设计统计与超限杆件清单</h3>');
-    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
-    h.push('<th>构件类别</th><th>模型总数</th><th>已设计数</th><th>通过数</th><th>超限数</th><th>通过率</th>');
-    h.push('</tr></thead><tbody>');
-    function catRow(nm, tot, fail) {
-      var okN = Math.max(0, tot - fail);
-      h.push('<tr><td>' + nm + '</td><td>' + tot + '</td><td>' + tot + '</td><td>' + okN + '</td><td style="' + (fail > 0 ? 'color:#ef4444;font-weight:700' : '') + '">' + fail + '</td><td>' + (tot > 0 ? fx(okN / tot * 100, 1) + '%' : '—') + '</td></tr>');
+  function renderOverlimitBanner(rep) {
+    var failIts = rep.items.filter(function (x) { return x.status === "fail"; });
+    var fm = rep.failedMembers || [];
+    if (!failIts.length && !fm.length) { return ""; }
+    var h = ['<div class="or-alert-banner">'];
+    h.push('<div class="or-ab-head">⚠ 超限预警速览：共检出 ' + failIts.length + ' 项整体控制指标超限、' + fm.length + ' 根构件设计超限</div>');
+    h.push('<div class="or-ab-list">');
+    failIts.forEach(function (it) {
+      h.push('<span>• <b>[' + esc(it.category) + '] ' + esc(it.name) + '</b>：' + esc(it.calcText) + '（限值 ' + esc(it.limitText) + '）</span>');
+    });
+    if (fm.length) {
+      var topF = fm.slice(0, 6).map(function (m) { return 'M' + m.mid + '(' + m.kindLabel + ':' + m.brief + ')'; }).join("、");
+      h.push('<span>• <b>超限构件</b>：' + esc(topF) + (fm.length > 6 ? (' 等共 ' + fm.length + ' 根') : '') + '</span>');
     }
-    h.push('<tr><td><b>全楼合计</b></td><td><b>' + ms.total + '</b></td><td><b>' + ms.designed + '</b></td><td><b>' + ms.passed + '</b></td><td style="' + (ms.failed > 0 ? 'color:#ef4444;font-weight:700' : 'color:#22c55e;font-weight:700') + '"><b>' + ms.failed + '</b></td><td><b>' + fx(ms.passRate, 1) + '%</b></td></tr>');
-    if (!isBrief) {
-      if (ms.beamCnt) { catRow("混凝土梁", ms.beamCnt, ms.beamFail); }
-      if (ms.colCnt) { catRow("混凝土柱", ms.colCnt, ms.colFail); }
-      if (ms.braceCnt) { catRow("混凝土斜撑", ms.braceCnt, ms.braceFail); }
-      if (ms.steelCnt) { catRow("钢结构构件", ms.steelCnt, ms.steelFail); }
-    }
-    h.push('</tbody></table></div>');
-
-    if (rep.failedMembers.length) {
-      h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
-      h.push('<th>杆件号</th><th>类型</th><th>材料</th><th>截面(mm)</th><th>超限原因</th><th>利用比</th><th>操作</th>');
-      h.push('</tr></thead><tbody>');
-      rep.failedMembers.forEach(function (fm) {
-        h.push('<tr class="or-row-fail">');
-        h.push('<td style="text-align:center"><b>M' + fm.mid + '</b></td>');
-        h.push('<td style="text-align:center">' + esc(fm.kindLabel) + '</td>');
-        h.push('<td style="text-align:center">' + esc(fm.mat) + '</td>');
-        h.push('<td style="text-align:center">' + esc(fm.secText) + '</td>');
-        h.push('<td style="text-align:left">' + esc(fm.reasons) + '</td>');
-        h.push('<td style="text-align:center">' + (fm.maxUtil > 0 ? fx(fm.maxUtil, 2) : '—') + '</td>');
-        h.push('<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + fm.mid + '">查看计算书</button></td>');
-        h.push('</tr>');
-      });
-      h.push('</tbody></table></div>');
-    } else if (ms.designed > 0) {
-      h.push('<div class="cb-conclusion ok"><div class="cb-con-t">✔ 全楼 ' + ms.designed + ' 根已设计构件全部满足要求，无超限杆件。</div></div>');
-    }
-    h.push('</div>');
+    h.push('</div></div>');
     return h.join("");
   }
 
@@ -1620,29 +2203,81 @@
     return String(val == null ? "—" : val) + (f.unit ? (" " + f.unit) : "");
   }
 
+  function renderMemberSummaryTable(rep, forPrint) {
+    var ms = rep.memberStats, h = [];
+    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+    h.push('<th>构件类别</th><th>已设计数</th><th>通过数</th><th>超限数</th><th>通过率</th>');
+    h.push('</tr></thead><tbody>');
+    if (ms.beamCnt) { h.push('<tr><td>混凝土梁</td><td>' + ms.beamCnt + '</td><td>' + (ms.beamCnt - ms.beamFail) + '</td><td' + (ms.beamFail ? ' class="or-txt-fail"' : '') + '>' + ms.beamFail + '</td><td>' + fx((ms.beamCnt - ms.beamFail) / ms.beamCnt * 100, 1) + '%</td></tr>'); }
+    if (ms.colCnt) { h.push('<tr><td>混凝土柱</td><td>' + ms.colCnt + '</td><td>' + (ms.colCnt - ms.colFail) + '</td><td' + (ms.colFail ? ' class="or-txt-fail"' : '') + '>' + ms.colFail + '</td><td>' + fx((ms.colCnt - ms.colFail) / ms.colCnt * 100, 1) + '%</td></tr>'); }
+    if (ms.braceCnt) { h.push('<tr><td>混凝土斜撑</td><td>' + ms.braceCnt + '</td><td>' + (ms.braceCnt - ms.braceFail) + '</td><td' + (ms.braceFail ? ' class="or-txt-fail"' : '') + '>' + ms.braceFail + '</td><td>' + fx((ms.braceCnt - ms.braceFail) / ms.braceCnt * 100, 1) + '%</td></tr>'); }
+    if (ms.steelCnt) { h.push('<tr><td>钢结构构件</td><td>' + ms.steelCnt + '</td><td>' + (ms.steelCnt - ms.steelFail) + '</td><td' + (ms.steelFail ? ' class="or-txt-fail"' : '') + '>' + ms.steelFail + '</td><td>' + fx((ms.steelCnt - ms.steelFail) / ms.steelCnt * 100, 1) + '%</td></tr>'); }
+    h.push('<tr class="cb-row-total"><td><b>全楼合计（总模型 ' + ms.total + ' 根）</b></td><td><b>' + ms.designed + '</b></td><td><b>' + ms.passed + '</b></td><td' + (ms.failed ? ' class="or-txt-fail"' : '') + '><b>' + ms.failed + '</b></td><td><b>' + fx(ms.passRate, 1) + '%</b></td></tr>');
+    h.push('</tbody></table></div>');
+
+    if (rep.failedMembers && rep.failedMembers.length) {
+      h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+      h.push('<th>杆号</th><th>楼层</th><th>类别</th><th>材料/截面</th><th>超限诊断详情</th><th>最大利用比</th>' + (forPrint ? '' : '<th>操作</th>'));
+      h.push('</tr></thead><tbody>');
+      rep.failedMembers.forEach(function (fm) {
+        h.push('<tr class="or-row-fail">');
+        h.push('<td style="text-align:center"><b>M' + fm.mid + '</b></td>');
+        h.push('<td style="text-align:center">' + (fm.story ? (fm.story + 'F') : '—') + '</td>');
+        h.push('<td style="text-align:center">' + esc(fm.kindLabel) + '</td>');
+        h.push('<td style="text-align:center">' + esc(fm.mat) + ' / ' + esc(fm.secText) + '</td>');
+        h.push('<td style="text-align:left">' + esc(fm.reasons) + '</td>');
+        h.push('<td style="text-align:center">' + (fm.maxUtil > 0 ? fx(fm.maxUtil, 2) : '—') + '</td>');
+        if (!forPrint) { h.push('<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + fm.mid + '">计算书</button></td>'); }
+        h.push('</tr>');
+      });
+      h.push('</tbody></table></div>');
+    } else if (ms.designed > 0) {
+      h.push('<div class="cb-conclusion ok" style="margin-top:6px"><div class="cb-con-t">✔ 全楼 ' + ms.designed + ' 根已设计构件全部满足规范要求，无超限杆件。</div></div>');
+    }
+    return h.join("");
+  }
+
   function renderHtml(rep, opts) {
     opts = opts || {};
     var isLight = !!opts.isLight;
-    var mode = opts.reportMode === "brief" ? "brief" : "detail"; // "brief" 简洁版 | "detail" 详细版
+    var forPrint = !!opts.forPrint;
+    var mode = opts.reportMode === "brief" ? "brief" : "detail";
     var ms = rep.memberStats, g = rep.geometry, st = rep.itemStats, km = rep.keyMetrics, m = rep.materials;
+    var detAttr = forPrint ? " open" : "";
     var h = [];
     h.push('<div class="cb-doc or-doc">');
 
-    // 顶部交互工具条：简洁版 / 详细版切换 + 打开总信息设置 + 复制 YJK 纯文本
-    if (!opts.forPrint) {
+    // 顶部交互工具条
+    if (!forPrint) {
       h.push('<div class="cb-toolbar">');
-      h.push('<button type="button" class="cb-btn-reset" data-or-act="openParams">⚙ 修改总信息参数</button>');
-      h.push('<button type="button" class="cb-btn-reset" data-or-act="copyTxt">📋 复制 YJK 文本报告</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="openParams">⚙ 总信息参数</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="exportHtml">📄 导出 HTML</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="exportWord">📝 导出 Word</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="copyTxt">📋 复制摘要</button>');
       h.push('<div class="cb-seg">');
-      h.push('<button type="button" data-or-mode="brief" class="' + (mode === "brief" ? "active" : "") + '">简洁版（审图核心）</button>');
-      h.push('<button type="button" data-or-mode="detail" class="' + (mode === "detail" ? "active" : "") + '">详细版（YJK全量）</button>');
+      h.push('<button type="button" data-or-mode="brief" class="' + (mode === "brief" ? "active" : "") + '">简洁版（审图速查）</button>');
+      h.push('<button type="button" data-or-mode="detail" class="' + (mode === "detail" ? "active" : "") + '">详细版（综合指标10章）</button>');
       h.push('</div></div>');
+    }
+
+    // 详细版吸顶 10 章快速跳转导航条
+    if (mode === "detail" && !forPrint) {
+      var chLinks = [
+        ["or-ch1", "1.概况参数"], ["or-ch2", "2.综合指标"], ["or-ch3", "3.质心刚心"],
+        ["or-ch4", "4.动力反应谱"], ["or-ch5", "5.分工况位移"], ["or-ch6", "6.刚度薄弱层"],
+        ["or-ch7", "7.剪重倾覆"], ["or-ch8", "8.静力平衡"], ["or-ch9", "9.构件台账"], ["or-ch10", "10.工程量"]
+      ];
+      h.push('<div class="or-chnav">');
+      chLinks.forEach(function (c) {
+        h.push('<button type="button" class="or-ch-btn" data-or-jump="' + c[0] + '">' + c[1] + '</button>');
+      });
+      h.push('</div>');
     }
 
     // 顶部总评头卡片
     h.push('<div class="cb-header-card ' + (rep.overallOk ? 'ok' : 'fail') + '">');
     h.push('<div class="cb-hc-top">');
-    h.push('<div><div class="cb-hc-title">' + (mode === "brief" ? '主要指标汇总表（简洁版 · YJK 审图速查）' : '结构总信息与工程指标汇总详细报表（YJK / PKPM 全量版）') + '</div>');
+    h.push('<div><div class="cb-hc-title">' + (mode === "brief" ? '结构综合指标汇总表（简洁版 · 审图速查）' : '结构综合指标详细计算书（对标 YJK 新版综合指标 10 章）') + '</div>');
     h.push('<div class="cb-hc-sub">' + esc(rep.sys.label) + ' · ' + esc(rep.dim) + ' · ' + esc(rep.codeConc) + ' / ' + esc(rep.codeSteel) + ' · ' + esc(rep.seismicIntensity.label) + ' · ' + esc(rep.seismicGradeLabel) + ' · Tg=' + fx(rep.cfg.tg, 2) + 's</div></div>');
     h.push(rep.overallOk ? '<span class="cb-badge ok">✔ 整体评判通过</span>' : '<span class="cb-badge fail">✘ 存在超限指标</span>');
     h.push('</div>');
@@ -1651,16 +2286,18 @@
     h.push('<div><span>全楼构件统计</span><b>共 ' + ms.total + ' 根 · 已设计 ' + ms.designed + ' · 超限 ' + ms.failed + '</b></div>');
     h.push('<div><span>建筑规模（层数 / 总高）</span><b>' + g.stories + ' 层 / ' + fx(g.height, 2) + ' m（' + g.nodes + ' 节点）</b></div>');
     h.push('<div><span>总重力代表值 ΣG</span><b>' + fx(g.totalG, 1) + ' kN（恒 ' + fx(g.totalD, 0) + ' / 活 ' + fx(g.totalL, 0) + '）</b></div>');
-    h.push('<div><span>层间位移角 / 瑞利周期</span><b>' + (km.maxThetaDen ? ('1/' + km.maxThetaDen) : '≈0') + ' / T1\'=' + fx(km.T1red, 3) + 's</b></div>');
+    h.push('<div><span>最大位移角 / 基本周期</span><b>' + (km.maxThetaDen ? ('1/' + km.maxThetaDen) : '≈0') + ' / T1\'=' + fx(km.T1red, 3) + 's</b></div>');
     h.push('<div><span>技术经济指标（含钢量参考）</span><b>砼 ' + fx(m.concVol, 2) + 'm³ · 筋 ' + fx(m.rebarWt / 1000, 2) + 't (' + fx(m.rebarPerM2, 1) + 'kg/m²)</b></div>');
     h.push('</div></div>');
 
-    // YJK 七大比速查矩阵（两版共有，一眼审图）
-    h.push('<div class="cb-sec"><h3>YJK「七大比」核心控制指标速查</h3>' + renderSevenRatioCards(rep) + '</div>');
+    // 超限置顶预警条（两种模式均优先提示）
+    h.push(renderOverlimitBanner(rep));
 
     if (mode === "brief") {
-      // ===== 简洁版：紧缩 13 项审图对比表 + 构件统计 + 材料经济简表 =====
-      h.push('<div class="cb-sec"><h3>一、总体控制指标严格对比表（共 ' + st.total + ' 项：通过 ' + st.pass + ' · 超限 ' + st.fail + ' · 提示 ' + st.info + '）</h3>');
+      // ===== 简洁版（审图速查：1~2 页） =====
+      h.push('<div class="cb-sec"><h3>一、YJK「七大比」核心控制指标速查</h3>' + renderSevenRatioCards(rep) + '</div>');
+
+      h.push('<div class="cb-sec"><h3>二、总体控制指标严格对比表（共 ' + st.total + ' 项：通过 ' + st.pass + ' · 超限 ' + st.fail + ' · 提示 ' + st.info + '）</h3>');
       h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
       h.push('<th>序</th><th>类别</th><th>总体指标项</th><th>计算结果</th><th>规范限值</th><th>比值</th><th>结论</th>');
       h.push('</tr></thead><tbody>');
@@ -1677,40 +2314,53 @@
       });
       h.push('</tbody></table></div></div>');
 
-      h.push(renderMemberSummarySection(rep, "二、", true));
+      h.push('<div class="cb-sec"><h3>三、全楼构件统计与超限清单</h3>' + renderMemberSummaryTable(rep, forPrint) + '</div>');
 
-      h.push('<div class="cb-sec"><h3>三、技术经济与材料用量简表</h3>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>项目</th><th>混凝土用量</th><th>钢筋总重</th><th>型钢总重</th><th>等效楼面面积</th><th>单方含钢量参考</th></tr></thead><tbody>');
-      h.push('<tr><td>全楼汇总</td><td>' + fx(m.concVol, 2) + ' m³</td><td>' + fx(m.rebarWt / 1000, 2) + ' t</td><td>' + fx(m.steelWt / 1000, 2) + ' t</td><td>' + fx(g.equivArea, 1) + ' m²</td><td>' + fx(m.rebarPerM2 + m.steelPerM2, 1) + ' kg/m²</td></tr>');
+      h.push('<div class="cb-sec"><h3>四、材料用量与经济指标简表</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>汇总范围</th><th>混凝土用量</th><th>钢筋总重</th><th>型钢总重</th><th>等效楼面面积</th><th>单方砼量</th><th>单方含钢量</th></tr></thead><tbody>');
+      h.push('<tr><td>全楼汇总</td><td>' + fx(m.concVol, 2) + ' m³</td><td>' + fx(m.rebarWt / 1000, 2) + ' t</td><td>' + fx(m.steelWt / 1000, 2) + ' t</td><td>' + fx(g.equivArea, 1) + ' m²</td><td>' + fx(m.concPerM2, 3) + ' m³/m²</td><td>' + fx(m.rebarPerM2 + m.steelPerM2, 1) + ' kg/m²</td></tr>');
       h.push('</tbody></table></div></div>');
     } else {
-      // ===== 详细版：对标 YJK 完整计算书（8 大章 + 可折叠 WMASS/WDISP/WZQ 纯文本） =====
+      // ==================== 详细版：新版「综合指标」10 大标准章节 ====================
 
-      // 第一章：10 大类 80 项总信息计算参数全表（WMASS.OUT 头部）
-      h.push('<div class="cb-sec"><h3>第一章、结构总信息与计算参数全览（对标 YJK WMASS.OUT，共 ' + PARAM_TABS.reduce(function (a, t) { return a + t.fields.length; }, 0) + ' 项）</h3>');
+      // 第 1 章：工程概况、80项计算控制参数与全荷载组合表
+      h.push('<div class="cb-sec" id="or-ch1"><h3>第 1 章 工程概况、计算控制参数与荷载组合全表</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><tbody>');
+      h.push('<tr><th>结构体系 / 维度</th><td>' + esc(rep.sys.label) + '（' + esc(rep.dim) + '）</td><th>模型规模</th><td>' + g.nodes + ' 节点 / ' + g.members + ' 杆件 / ' + g.areas + ' 面单元</td></tr>');
+      h.push('<tr><th>几何包络 (Bx×By×H)</th><td>' + fx(g.Bx, 2) + ' m × ' + fx(g.By, 2) + ' m × ' + fx(g.height, 2) + ' m（' + g.stories + ' 层）</td><th>等效楼面面积</th><td>单层 ' + fx(g.floorAreaOne, 1) + ' m² / 合计 ' + fx(g.equivArea, 1) + ' m²</td></tr>');
+      h.push('<tr><th>现行设计规范</th><td>' + esc(rep.codeConc) + ' / ' + esc(rep.codeSteel) + ' / ' + esc(rep.cfg.loadCode) + '</td><th>动力/反应谱数据源</th><td>' + (rep.modal.connected ? ('已接入（' + esc(rep.modal.source) + '，' + rep.modal.modes.length + ' 阶振型）') : '静力等效/瑞利法（反应谱接口已就绪）') + '</td></tr>');
+      h.push('</tbody></table></div>');
+
       PARAM_TABS.forEach(function (tab) {
-        h.push('<details class="cb-details" ' + (tab.id === "general" || tab.id === "seismic" || tab.id === "limits" ? "open" : "") + '>');
-        h.push('<summary>' + esc(tab.title) + '（' + tab.fields.length + ' 项）</summary>');
-        h.push('<div class="cb-tbl-wrap" style="margin-top:5px"><table class="cb-tbl cb-tbl-compact"><tbody>');
+        var openTab = forPrint || tab.id === "general" || tab.id === "seismic" || tab.id === "limits";
+        h.push('<details class="cb-details"' + (openTab ? ' open' : '') + '>');
+        h.push('<summary>' + esc(tab.title) + '（' + tab.fields.length + ' 项计算参数）</summary>');
+        h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><tbody>');
         for (var fi = 0; fi < tab.fields.length; fi += 2) {
           var f1 = tab.fields[fi], f2 = tab.fields[fi + 1];
-          h.push('<tr>');
-          h.push('<th style="width:24%">' + esc(f1.label) + '</th><td style="text-align:left;width:26%">' + esc(fmtParamValue(f1, rep.cfg[f1.key])) + '</td>');
-          if (f2) {
-            h.push('<th style="width:24%">' + esc(f2.label) + '</th><td style="text-align:left;width:26%">' + esc(fmtParamValue(f2, rep.cfg[f2.key])) + '</td>');
-          } else {
-            h.push('<th></th><td></td>');
-          }
+          h.push('<tr><th style="width:24%">' + esc(f1.label) + '</th><td style="text-align:left;width:26%">' + esc(fmtParamValue(f1, rep.cfg[f1.key])) + '</td>');
+          if (f2) { h.push('<th style="width:24%">' + esc(f2.label) + '</th><td style="text-align:left;width:26%">' + esc(fmtParamValue(f2, rep.cfg[f2.key])) + '</td>'); }
+          else { h.push('<th></th><td></td>'); }
           h.push('</tr>');
         }
         h.push('</tbody></table></div></details>');
       });
+
+      if (rep.combosList && rep.combosList.length) {
+        h.push('<details class="cb-details"' + detAttr + '><summary>荷载组合定义全表（共 ' + rep.combosList.length + ' 组，启用 ' + rep.comboCount + ' 组）</summary>');
+        h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>序</th><th>组合编号</th><th>组合名称</th><th>类别</th><th>抗震</th><th>状态</th><th>组合表达式</th></tr></thead><tbody>');
+        rep.combosList.forEach(function (cb) {
+          h.push('<tr><td style="text-align:center">' + cb.index + '</td><td style="text-align:center">' + esc(cb.id) + '</td><td style="text-align:left">' + esc(cb.name) + '</td><td style="text-align:center">' + esc(cb.category) + '</td><td style="text-align:center">' + (cb.seismic ? '是' : '否') + '</td><td style="text-align:center">' + (cb.enabled ? '启用' : '停用') + '</td><td style="text-align:left;font-family:var(--mono,monospace)">' + esc(cb.formula) + '</td></tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
       h.push('</div>');
 
-      // 第二章：13 项总体控制指标规范深度对比评判表
-      h.push('<div class="cb-sec"><h3>第二章、整体控制指标规范逐条深度评判表（共 ' + st.total + ' 项：实算校核 ' + st.checked + ' · 通过 ' + st.pass + ' · 超限 ' + st.fail + ' · 提示 ' + st.info + '）</h3>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
-      h.push('<th>序</th><th>类别</th><th>总体控制指标与工程调改建议</th><th>规范条文</th><th>计算结果</th><th>规范限值</th><th>比值</th><th>结论</th>');
+      // 第 2 章：总体控制指标与七大比超限核查汇总
+      h.push('<div class="cb-sec" id="or-ch2"><h3>第 2 章 总体控制指标与 YJK「七大比」深度核查</h3>');
+      h.push(renderSevenRatioCards(rep));
+      h.push('<div class="cb-tbl-wrap" style="margin-top:8px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+      h.push('<th>序</th><th>类别</th><th>控制指标与工程调改建议</th><th>规范条文</th><th>计算结果</th><th>规范限值</th><th>比值</th><th>结论</th>');
       h.push('</tr></thead><tbody>');
       rep.items.forEach(function (it) {
         h.push('<tr' + (it.status === "fail" ? ' class="or-row-fail"' : '') + '>');
@@ -1726,33 +2376,138 @@
       });
       h.push('</tbody></table></div></div>');
 
-      // 第三章：双矢量 SVG 指标分布图
+      // 第 3 章：质量分布、质心、刚心与偏心率
+      h.push('<div class="cb-sec" id="or-ch3"><h3>第 3 章 楼层质量分布、质心、刚心与偏心率</h3>');
       if (rep.stories && rep.stories.length) {
-        h.push('<div class="cb-sec"><h3>第三章、楼层整体指标分布图</h3><div class="cb-pmm-grid">');
-        h.push('<div>' + drawStoryDriftSVG(rep, isLight) + '</div>');
-        h.push('<div>' + drawStoryGravityStiffSVG(rep, isLight) + '</div>');
-        h.push('</div></div>');
-      }
+        h.push('<div class="cb-pmm-grid" style="margin-bottom:8px"><div>' + drawPlanEccentricitySVG(rep, isLight) + '</div><div>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><tbody>');
+        h.push('<tr><th>总恒载质量 D</th><td>' + fx(g.totalD, 1) + ' kN（' + fx(g.totalD / 9.81, 1) + ' t）</td></tr>');
+        h.push('<tr><th>总活载质量 L</th><td>' + fx(g.totalL, 1) + ' kN（ψq=' + fx(rep.cfg.liveCombPsiQ, 2) + '）</td></tr>');
+        h.push('<tr><th>总重力代表值 ΣG</th><td><b>' + fx(g.totalG, 1) + ' kN（' + fx(g.totalG / 9.81, 1) + ' t）</b></td></tr>');
+        h.push('<tr><th>单位面积质量参考</th><td>' + fx(g.equivArea > 0 ? (g.totalG * 1000 / 9.81 / g.equivArea) : 0, 1) + ' kg/m²</td></tr>');
+        h.push('<tr><th>最大楼层质量比</th><td>' + (km.maxMassRatio ? fx(km.maxMassRatio, 3) : '—') + '（限值 ≤ ' + fx(rep.cfg.massRatioLim, 2) + '）</td></tr>');
+        h.push('</tbody></table></div></div></div>');
 
-      // 第四章：质量、刚度、受剪承载力与刚重比明细（WMASS.OUT）
-      h.push('<div class="cb-sec"><h3>第四章、各楼层质量、刚度、受剪承载力与刚重比明细（仿 WMASS.OUT）</h3>');
-      if (rep.stories && rep.stories.length) {
         h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
-        h.push('<th>层号</th><th>标高(m)</th><th>层高(m)</th><th>恒载D(kN)</th><th>活载L(kN)</th><th>重力代表Gi</th><th>质量比</th><th>侧向刚度Ki</th><th>刚度比</th><th>受剪承载力Vu</th><th>承载力比</th><th>层刚重比</th>');
+        h.push('<th>层号</th><th>标高(m)</th><th>层高(m)</th><th>恒载D(kN)</th><th>活载L(kN)</th><th>重力代表Gi</th><th>累计ΣG</th><th>单位质量(kg/m²)</th><th>质量比</th><th>质心(Xm,Ym)</th><th>刚心(Xr,Yr)</th><th>偏心(ex,ey)</th><th>偏心率</th>');
         h.push('</tr></thead><tbody>');
-        for (var si = rep.stories.length - 1; si >= 0; si--) {
-          var sr = rep.stories[si];
-          h.push('<tr' + ((sr.isWeakStiff || sr.isWeakCap) ? ' class="or-row-fail"' : '') + '>');
-          h.push('<td style="text-align:center"><b>' + sr.story + 'F</b></td>');
-          h.push('<td>' + fx(sr.z1, 2) + '</td><td>' + fx(sr.h, 2) + '</td>');
-          h.push('<td>' + fx(sr.Gd, 1) + '</td><td>' + fx(sr.Gl, 1) + '</td><td><b>' + fx(sr.G, 1) + '</b></td>');
-          h.push('<td>' + (sr.massRatio != null ? fx(sr.massRatio, 2) : '—') + '</td>');
-          h.push('<td>' + (sr.K > 0 ? fx(sr.K, 0) : '—') + '</td>');
-          h.push('<td>' + (sr.stiffRatio != null ? (fx(sr.stiffRatio, 2) + (sr.isWeakStiff ? ' ✘' : '')) : '—') + '</td>');
-          h.push('<td>' + (sr.Vu > 0 ? fx(sr.Vu, 1) : '—') + '</td>');
-          h.push('<td>' + (sr.shearCapRatio != null ? (fx(sr.shearCapRatio, 2) + (sr.isWeakCap ? ' ✘' : '')) : '—') + '</td>');
-          h.push('<td>' + (sr.frameSW > 0 ? fx(sr.frameSW, 1) : '—') + '</td>');
-          h.push('</tr>');
+        for (var m3 = rep.stories.length - 1; m3 >= 0; m3--) {
+          var s3 = rep.stories[m3];
+          var mrFail = s3.massRatio != null && s3.massRatio > (rep.cfg.massRatioLim || 1.5) + 1e-6;
+          h.push('<tr' + (mrFail ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>' + s3.story + 'F</b></td>');
+          h.push('<td>' + fx(s3.z1, 2) + '</td><td>' + fx(s3.h, 2) + '</td>');
+          h.push('<td>' + fx(s3.Gd, 1) + '</td><td>' + fx(s3.Gl, 1) + '</td><td><b>' + fx(s3.G, 1) + '</b></td>');
+          h.push('<td>' + fx(s3.cumG, 1) + '</td><td>' + fx(s3.unitMassKgM2, 0) + '</td>');
+          h.push('<td>' + (s3.massRatio != null ? fx(s3.massRatio, 2) : '—') + '</td>');
+          h.push('<td>(' + fx(s3.xm, 2) + ', ' + fx(s3.ym, 2) + ')</td>');
+          h.push('<td>(' + fx(s3.xr, 2) + ', ' + fx(s3.yr, 2) + ')</td>');
+          h.push('<td>(' + fx(s3.ex, 2) + ', ' + fx(s3.ey, 2) + ')</td>');
+          h.push('<td>' + fx(Math.max(s3.exRatio, s3.eyRatio) * 100, 1) + '%</td></tr>');
+        }
+        h.push('</tbody></table></div>');
+      } else {
+        h.push('<div class="cb-subcell">当前为单层/平面梁模型，无楼层竖向质量划分。</div>');
+      }
+      h.push('</div>');
+
+      // 第 4 章：动力特性与反应谱信息（含预留反应谱/模态接口）
+      var md = rep.modal, sp = md.spectrumCurve;
+      h.push('<div class="cb-sec" id="or-ch4"><h3>第 4 章 动力特性、自振振型与设计反应谱信息</h3>');
+      h.push('<div class="cb-pmm-grid" style="margin-bottom:8px"><div>' + drawSpectrumCurveSVG(rep, isLight) + '</div><div>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><tbody>');
+      h.push('<tr><th>αmax / 阻尼比 ζ</th><td>' + fx(sp.alphaMax, 3) + ' / ' + fx(sp.zeta, 2) + '</td></tr>');
+      h.push('<tr><th>特征周期 Tg</th><td>' + fx(sp.tg, 2) + ' s（' + esc(SITE_CLASSES[rep.cfg.siteClass] || rep.cfg.siteClass) + '·第' + esc(rep.cfg.seismicGroup) + '组）</td></tr>');
+      h.push('<tr><th>谱曲线调整参数</th><td>γ=' + fx(sp.gamma, 3) + ' · η1=' + fx(sp.eta1, 4) + ' · η2=' + fx(sp.eta2, 3) + '</td></tr>');
+      h.push('<tr><th>基本周期 T1 / T1\'</th><td><b>' + fx(km.T1raw, 3) + ' s</b> / ' + fx(km.T1red, 3) + ' s（' + esc(km.t1Method) + '）</td></tr>');
+      h.push('<tr><th>周期比 Tt/T1</th><td>' + (md.periodRatio != null ? ('<b>' + fx(md.periodRatio, 3) + '</b>（限值 ≤' + fx(rep.cfg.periodRatioLim, 2) + '）') : '待接入模态特征值（限值 ≤' + fx(rep.cfg.periodRatioLim, 2) + '）') + '</td></tr>');
+      h.push('<tr><th>有效质量参与系数</th><td>' + (md.modes.length ? ('X: <b>' + fx(md.cumMassX, 1) + '%</b>' + (rep.dim === "3D" ? (' / Y: <b>' + fx(md.cumMassY, 1) + '%</b>') : '') + ' / Rz: ' + fx(md.cumMassRz, 1) + '%') : '等待接入反应谱/模态数据') + '</td></tr>');
+      h.push('</tbody></table></div></div></div>');
+
+      if (md.connected && md.modes.length) {
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>振型</th><th>周期 T(s)</th><th>频率 f(Hz)</th><th>主方向角(°)</th><th>平动 X</th><th>平动 Y</th><th>扭转 Rz</th><th>主导形态</th><th>质量参与X(%)</th><th>质量参与Y(%)</th><th>地震影响α</th><th>局部振型</th>');
+        h.push('</tr></thead><tbody>');
+        md.modes.forEach(function (mm) {
+          h.push('<tr' + (mm.isLocal ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>' + mm.mode + '</b></td>');
+          h.push('<td>' + fx(mm.T, 4) + '</td><td>' + fx(mm.freq, 3) + '</td><td>' + fx(mm.angleDeg, 1) + '</td>');
+          h.push('<td>' + fx(mm.uxFactor, 2) + '</td><td>' + fx(mm.uyFactor, 2) + '</td><td>' + fx(mm.rzFactor, 2) + '</td>');
+          h.push('<td style="text-align:center">' + esc(mm.domType) + '</td>');
+          h.push('<td>' + fx(mm.massPartX, 2) + '</td><td>' + fx(mm.massPartY, 2) + '</td>');
+          h.push('<td>' + fx(mm.alpha, 4) + '</td><td style="text-align:center">' + (mm.isLocal ? '⚠ 是' : '否') + '</td></tr>');
+        });
+        h.push('<tr class="cb-row-total"><td colspan="8" style="text-align:right"><b>累计有效质量参与系数（规范限值 ≥ ' + fx(md.effMassLim, 0) + '%）</b></td><td><b>' + fx(md.cumMassX, 2) + '%</b></td><td><b>' + fx(md.cumMassY, 2) + '%</b></td><td colspan="2" style="text-align:center">' + (md.effMassOk ? '<span class="cb-badge ok">✔ 满足</span>' : '<span class="cb-badge fail">✘ 不足</span>') + '</td></tr>');
+        h.push('</tbody></table></div>');
+      } else {
+        h.push('<div class="or-api-hint">ℹ <b>反应谱 / 模态扩展接口已就绪</b>：当前内置求解器按静力等效与瑞利法估算基本周期。后期接入反应谱模块时，调用 <code>FrameLab.setModalSpectrum(data)</code> 或 <code>FrameOverallReport.registerSpectrumProvider(fn)</code> 后，本章将自动展开完整振型表、有效质量系数校核与真扭转周期比 Tt/T1，第 5 章与第 7 章同步显示 CQC 多方向地震位移与剪力。</div>');
+      }
+      h.push('</div>');
+
+      // 第 5 章：分工况逐层位移、层间位移角与扭转位移比
+      h.push('<div class="cb-sec" id="or-ch5"><h3>第 5 章 分工况逐层位移、层间位移角与扭转位移比</h3>');
+      if (rep.stories && rep.stories.length) {
+        var dLim = 1 / Math.max(10, km.driftLimDen || 550);
+        h.push('<div class="cb-pmm-grid" style="margin-bottom:8px"><div>' + drawStoryDriftSVG(rep, isLight) + '</div><div>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>层号</th><th>最大位移(mm)</th><th>控制节点</th><th>最大层间位移</th><th>层间位移角</th><th>控制工况</th><th>位移比</th><th>判别</th></tr></thead><tbody>');
+        for (var e5 = rep.stories.length - 1; e5 >= 0; e5--) {
+          var s5 = rep.stories[e5], ok5 = s5.theta <= dLim + 1e-9;
+          h.push('<tr' + (!ok5 ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>' + s5.story + 'F</b></td><td>' + fx(s5.dispMm, 2) + '</td><td style="text-align:center">' + (s5.dispNodeId != null ? ('N' + s5.dispNodeId) : '—') + '</td>');
+          h.push('<td>' + fx(s5.driftMm, 2) + '</td><td><b>' + (s5.thetaDen ? ('1/' + s5.thetaDen) : '≈0') + '</b></td><td style="text-align:center">' + esc(s5.thetaCase) + '</td><td>' + fx(s5.dispRatio, 2) + '</td><td style="text-align:center">' + (ok5 ? '✔' : '✘') + '</td></tr>');
+        }
+        h.push('</tbody></table></div></div></div>');
+
+        // 分工况/分组合/分反应谱方向逐层明细表
+        (rep.dispByCase || []).forEach(function (ev, idx) {
+          var openCase = forPrint || idx < 2 || ev.isSpectrum;
+          h.push('<details class="cb-details"' + (openCase ? ' open' : '') + '>');
+          h.push('<summary>分工况位移表 · ' + esc(ev.label || ev.name) + '（顶点 ' + fx(ev.topDispMm, 2) + ' mm · 最大层间角 ' + (ev.maxTheta > 1e-9 ? ('1/' + Math.round(1 / ev.maxTheta) + ' [' + ev.maxThetaStory + 'F]') : '≈0') + ' · 最大位移比 ' + fx(ev.maxDispRatio, 3) + '）</summary>');
+          h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+          h.push('<th>层号</th><th>最大位移 Dmax(mm)</th><th>平均位移 Dave(mm)</th><th>位移控制节点</th><th>位移比 Dmax/Dave</th><th>最大层间位移 Δmax(mm)</th><th>平均层间 Δave(mm)</th><th>层间控制节点</th><th>层间位移比</th><th>层间位移角 θ</th><th>判别</th>');
+          h.push('</tr></thead><tbody>');
+          for (var k = ev.stories.length - 1; k >= 0; k--) {
+            var r5 = ev.stories[k], okR = r5.theta <= dLim + 1e-9;
+            h.push('<tr' + (!okR ? ' class="or-row-fail"' : '') + '>');
+            h.push('<td style="text-align:center"><b>' + r5.story + 'F</b></td>');
+            h.push('<td>' + fx(r5.dispMm, 2) + '</td><td>' + fx(r5.avgDispMm, 2) + '</td><td style="text-align:center">' + (r5.dispNodeId != null ? ('N' + r5.dispNodeId) : '—') + '</td><td>' + fx(r5.dispRatioOnly, 3) + '</td>');
+            h.push('<td>' + fx(r5.driftMm, 2) + '</td><td>' + fx(r5.avgDriftMm, 2) + '</td><td style="text-align:center">' + (r5.driftNodeId != null ? ('N' + r5.driftNodeId) : '—') + '</td><td>' + fx(r5.driftRatioOnly, 3) + '</td>');
+            h.push('<td><b>' + (r5.thetaDen ? ('1/' + r5.thetaDen) : '≈0') + '</b></td><td style="text-align:center">' + (okR ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td></tr>');
+          }
+          h.push('</tbody></table></div></details>');
+        });
+      } else {
+        h.push('<div class="cb-subcell">当前模型无多层楼层划分。</div>');
+      }
+      h.push('</div>');
+
+      // 第 6 章：楼层侧向刚度比、上三层均值比、受剪承载力比与薄弱层判别
+      h.push('<div class="cb-sec" id="or-ch6"><h3>第 6 章 楼层侧向刚度比、受剪承载力比与薄弱层判别</h3>');
+      if (rep.stories && rep.stories.length) {
+        h.push('<div class="cb-pmm-grid" style="margin-bottom:8px"><div>' + drawStoryGravityStiffSVG(rep, isLight) + '</div><div>');
+        var weakFloors = rep.stories.filter(function (s) { return s.isWeakStiff || s.isWeakCap; });
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><tbody>');
+        h.push('<tr><th>刚度比算法</th><td>' + esc(rep.cfg.stiffRatioMethod === "d_val" ? "柱抗侧 D 值法" : (rep.cfg.stiffRatioMethod === "shear_h" ? "层高修正剪切刚度 (高规§3.5.2)" : "剪力位移比 Vi/Δui")) + '</td></tr>');
+        h.push('<tr><th>最小相邻层刚度比</th><td><b>' + (km.minStiffRatio != null ? fx(km.minStiffRatio, 3) : '—') + '</b>（限值 ≥ ' + fx(rep.cfg.stiffRatioLim, 2) + '）</td></tr>');
+        h.push('<tr><th>最小上三层均值比</th><td><b>' + (km.minStiffRatio3 != null ? fx(km.minStiffRatio3, 3) : '—') + '</b>（高规 §3.5.2 限值 ≥ 0.80）</td></tr>');
+        h.push('<tr><th>最小受剪承载力比</th><td><b>' + (km.minShearCapRatio != null ? fx(km.minShearCapRatio, 3) : '—') + '</b>（限值 ≥ ' + fx(rep.cfg.shearCapRatioLim, 2) + '）</td></tr>');
+        h.push('<tr><th>薄弱层自动判别</th><td>' + (weakFloors.length ? ('<b class="or-txt-fail">检出 ' + weakFloors.map(function (w) { return w.story + 'F'; }).join("、") + '（放大系数 ' + fx(rep.cfg.weakStoryAmp, 2) + '）</b>') : '<b style="color:var(--ok,#22c55e)">✔ 无刚度软弱层或承载力薄弱层</b>') + '</td></tr>');
+        h.push('</tbody></table></div></div></div>');
+
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>层号</th><th>算法</th><th>X向刚度 Kx(kN/m)</th>' + (rep.dim === "3D" ? '<th>Y向刚度 Ky(kN/m)</th>' : '') + '<th>相邻刚度比 Ki/Ki+1</th><th>上三层均值比</th><th>受剪承载力 Vu(kN)</th><th>承载力比 Vu,i/Vu,i+1</th><th>薄弱层判定</th><th>地震放大系数</th>');
+        h.push('</tr></thead><tbody>');
+        for (var k6 = rep.stories.length - 1; k6 >= 0; k6--) {
+          var s6 = rep.stories[k6], isW = s6.isWeakStiff || s6.isWeakCap;
+          h.push('<tr' + (isW ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>' + s6.story + 'F</b></td><td style="text-align:center">' + esc(s6.kSource) + '</td>');
+          h.push('<td>' + fx(s6.Kx, 0) + '</td>' + (rep.dim === "3D" ? ('<td>' + fx(s6.Ky, 0) + '</td>') : ''));
+          h.push('<td>' + (s6.stiffRatio != null ? (fx(s6.stiffRatio, 3) + (s6.stiffRatio < (rep.cfg.stiffRatioLim || 0.7) - 1e-6 ? ' ✘' : '')) : '—') + '</td>');
+          h.push('<td>' + (s6.stiffRatio3 != null ? (fx(s6.stiffRatio3, 3) + (s6.stiffRatio3 < 0.80 - 1e-6 ? ' ✘' : '')) : '—') + '</td>');
+          h.push('<td>' + (s6.Vu > 0 ? fx(s6.Vu, 1) : '—') + '</td>');
+          h.push('<td>' + (s6.shearCapRatio != null ? (fx(s6.shearCapRatio, 3) + (s6.isWeakCap ? ' ✘' : '')) : '—') + '</td>');
+          h.push('<td style="text-align:center">' + (isW ? '<span class="cb-badge fail">薄弱层</span>' : '<span class="cb-badge ok">正常</span>') + '</td>');
+          h.push('<td style="text-align:center">' + fx(s6.weakAmp, 2) + '</td></tr>');
         }
         h.push('</tbody></table></div>');
       } else {
@@ -1760,69 +2515,209 @@
       }
       h.push('</div>');
 
-      // 第五章：位移、层间位移角与扭转位移比明细（WDISP.OUT）
-      h.push('<div class="cb-sec"><h3>第五章、各楼层位移、层间位移角与扭转位移比明细（仿 WDISP.OUT）</h3>');
-      if (rep.stories && rep.stories.length) {
-        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
-        h.push('<th>层号</th><th>最大位移(mm)</th><th>平均位移(mm)</th><th>最大层间位移(mm)</th><th>层间位移角</th><th>控制工况/组合</th><th>扭转位移比</th><th>位移角判别</th>');
-        h.push('</tr></thead><tbody>');
-        var dLim = 1 / Math.max(10, km.driftLimDen || 550);
-        for (var di = rep.stories.length - 1; di >= 0; di--) {
-          var s2 = rep.stories[di], okS = s2.theta <= dLim + 1e-9;
-          h.push('<tr' + (!okS ? ' class="or-row-fail"' : '') + '>');
-          h.push('<td style="text-align:center"><b>' + s2.story + 'F</b></td>');
-          h.push('<td>' + fx(s2.dispMm, 2) + '</td><td>' + fx(s2.avgDispMm, 2) + '</td>');
-          h.push('<td>' + fx(s2.driftMm, 2) + '</td><td><b>' + (s2.thetaDen ? ('1/' + s2.thetaDen) : '≈0') + '</b></td>');
-          h.push('<td style="text-align:center">' + esc(s2.thetaCase) + '</td>');
-          h.push('<td>' + fx(s2.dispRatio, 3) + '</td>');
-          h.push('<td style="text-align:center">' + (okS ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td>');
-          h.push('</tr>');
-        }
-        h.push('</tbody></table></div>');
-      }
-      h.push('</div>');
-
-      // 第六章：动力特性、剪重比与抗倾覆明细（WZQ.OUT & 抗倾覆）
-      h.push('<div class="cb-sec"><h3>第六章、动力特性、地震剪重比与抗倾覆明细（仿 WZQ.OUT）</h3>');
+      // 第 7 章：楼层剪力、剪重比、刚重比、逐层倾覆力矩与 0.2V0 框架剪力分担
+      h.push('<div class="cb-sec" id="or-ch7"><h3>第 7 章 楼层剪力、剪重比、刚重比、倾覆力矩与 0.2V0 分担</h3>');
       h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><tbody>');
-      h.push('<tr><th>瑞利法估算基本周期 T1</th><td>' + fx(km.T1raw, 3) + ' s（' + esc(km.t1Method) + '）</td><th>折减后基本周期 T1\'</th><td>' + fx(km.T1red, 3) + ' s（ψT=' + fx(rep.cfg.periodFactor, 2) + '）</td></tr>');
-      h.push('<tr><th>场地特征周期 Tg</th><td>' + fx(rep.cfg.tg, 2) + ' s（' + esc(SITE_CLASSES[rep.cfg.siteClass] || rep.cfg.siteClass) + '·第' + esc(rep.cfg.seismicGroup) + '组）</td><th>风/震倾覆力矩 MO</th><td>风 ' + fx(km.MoWind, 1) + ' / 震 ' + fx(km.MoQuake, 1) + ' kN·m</td></tr>');
-      h.push('<tr><th>基底抗倾覆力矩 MR</th><td>' + fx(km.Mr, 1) + ' kN·m</td><th>抗倾覆安全系数 MR/MO</th><td><b>' + (km.overturnRatio > 0 ? fx(km.overturnRatio, 2) : '—') + '</b>（限值 ≥ ' + fx(rep.cfg.overturnLim, 2) + '）</td></tr>');
+      h.push('<tr><th>整体稳定刚重比</th><td><b>' + (km.overallSW > 0 ? fx(km.overallSW, 2) : '—') + '</b>（限值 ≥ ' + fx(rep.cfg.stiffWeightLim, 1) + '，免 P-Δ ≥ ' + fx(rep.sys.stiffWeightPDeltaLim, 1) + '）</td><th>基底倾覆 / 抗倾覆</th><td>MO=' + fx(km.Mo, 1) + ' / MR=' + fx(km.Mr, 1) + ' kN·m（<b>MR/MO=' + (km.overturnRatio > 0 ? fx(km.overturnRatio, 2) : '—') + '</b>）</td></tr>');
+      h.push('<tr><th>风荷载基底倾覆力矩</th><td>' + fx(km.MoWind, 1) + ' kN·m</td><th>地震作用基底倾覆力矩</th><td>' + fx(km.MoQuake, 1) + ' kN·m</td></tr>');
       h.push('</tbody></table></div>');
       if (rep.stories && rep.stories.length) {
-        h.push('<div class="cb-tbl-wrap" style="margin-top:5px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>层号</th><th>累计重力 ΣG(kN)</th><th>风载层剪力 Vw(kN)</th><th>地震层剪力 VE(kN)</th><th>地震剪重比 λ(%)</th><th>规范限值(%)</th></tr></thead><tbody>');
-        for (var qi = rep.stories.length - 1; qi >= 0; qi--) {
-          var s3 = rep.stories[qi];
-          h.push('<tr><td style="text-align:center"><b>' + s3.story + 'F</b></td><td>' + fx(s3.cumG, 1) + '</td><td>' + (s3.Vw > 1e-6 ? fx(s3.Vw, 1) : '—') + '</td><td>' + (s3.Vq > 1e-6 ? fx(s3.Vq, 1) : '—') + '</td><td>' + (s3.Vq > 0 ? (fx(s3.shearWeightPct, 2) + '%') : '—') + '</td><td>' + (rep.cfg.shearWeightLim > 0 ? ('≥ ' + fx(rep.cfg.shearWeightLim, 2) + '%') : '非抗震') + '</td></tr>');
+        h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>层号</th><th>累计重力 ΣG</th><th>风剪力 Vw(kN)</th><th>风倾覆 Mw(kN·m)</th><th>地震剪力 VE(kN)</th><th>震倾覆 Mq(kN·m)</th><th>剪重比 λ(%)</th><th>规范限值</th><th>剪力调整系数</th><th>层刚重比</th><th>框架柱剪力 Vf / 0.2V0</th>');
+        h.push('</tr></thead><tbody>');
+        for (var k7 = rep.stories.length - 1; k7 >= 0; k7--) {
+          var s7 = rep.stories[k7];
+          var swFail = s7.Vq > 0 && rep.cfg.shearWeightLim > 0 && s7.shearWeightPct < rep.cfg.shearWeightLim - 1e-6;
+          h.push('<tr' + (swFail ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>' + s7.story + 'F</b></td>');
+          h.push('<td>' + fx(s7.cumG, 1) + '</td>');
+          h.push('<td>' + (s7.Vw > 1e-6 ? fx(s7.Vw, 1) : '—') + '</td>');
+          h.push('<td>' + (s7.MoW > 1e-6 ? fx(s7.MoW, 1) : '—') + '</td>');
+          h.push('<td>' + (s7.Vq > 1e-6 ? fx(s7.Vq, 1) : '—') + '</td>');
+          h.push('<td>' + (s7.MoQ > 1e-6 ? fx(s7.MoQ, 1) : '—') + '</td>');
+          h.push('<td>' + (s7.Vq > 0 ? ('<b>' + fx(s7.shearWeightPct, 2) + '%</b>') : '—') + '</td>');
+          h.push('<td>' + (rep.cfg.shearWeightLim > 0 ? ('≥' + fx(rep.cfg.shearWeightLim, 2) + '%') : '非抗震') + '</td>');
+          h.push('<td style="text-align:center">' + (s7.Vq > 0 ? fx(s7.swAdjFactor, 2) : '—') + '</td>');
+          h.push('<td>' + (s7.frameSW > 0 ? fx(s7.frameSW, 1) : '—') + '</td>');
+          h.push('<td>' + (s7.Vf > 1e-6 ? (fx(s7.Vf, 1) + ' kN' + (s7.vfBaseShare != null ? (' (' + fx(s7.vfBaseShare, 1) + '%V0)') : '')) : '—') + '</td></tr>');
         }
+        h.push('</tbody></table></div>');
+      }
+      // 若接入了多方向反应谱，补充 CQC 方向基底剪力汇总子表
+      var specDirKeys = Object.keys((rep.modal && rep.modal.directions) || {});
+      if (specDirKeys.length) {
+        h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>反应谱方向工况</th><th>作用角(°)</th><th>偶然偏心</th><th>基底总剪力 V0(kN)</th><th>基底倾覆力矩 M0(kN·m)</th><th>基底剪重比(%)</th><th>有效质量系数(%)</th></tr></thead><tbody>');
+        specDirKeys.forEach(function (dk) {
+          var d = rep.modal.directions[dk];
+          var bSw = (g.totalG > 1e-6 && d.baseShear > 0) ? (d.baseShear / g.totalG * 100) : 0;
+          h.push('<tr><td><b>' + esc(d.label) + '</b></td><td>' + fx(d.angleDeg, 1) + '</td><td>' + (d.eccSign ? (d.eccSign > 0 ? '+5%' : '-5%') : '无') + '</td><td>' + fx(d.baseShear, 1) + '</td><td>' + fx(d.overturnM, 1) + '</td><td>' + (bSw > 0 ? (fx(bSw, 2) + '%') : '—') + '</td><td>' + (d.effMassRatio != null ? (fx(d.effMassRatio, 1) + '%') : '—') + '</td></tr>');
+        });
         h.push('</tbody></table></div>');
       }
       h.push('</div>');
 
-      // 第七章：构件设计统计与超限杆件清单
-      h.push(renderMemberSummarySection(rep, "第七章、", false));
-
-      // 第八章：全楼材料与经济指标统计
-      h.push('<div class="cb-sec"><h3>第八章、全楼材料用量与技术经济指标</h3>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>材料类别</th><th>全楼总量</th><th>等效楼面面积参考</th><th>单方含量指标</th></tr></thead><tbody>');
-      h.push('<tr><td>混凝土用量</td><td>' + fx(m.concVol, 2) + ' m³</td><td>' + fx(g.equivArea, 1) + ' m²</td><td>' + fx(m.concPerM2, 3) + ' m³/m²</td></tr>');
-      h.push('<tr><td>钢筋估算总重</td><td>' + fx(m.rebarWt / 1000, 2) + ' t（' + fx(m.rebarWt, 0) + ' kg）</td><td>' + fx(g.equivArea, 1) + ' m²</td><td>' + fx(m.rebarPerM2, 1) + ' kg/m²</td></tr>');
-      h.push('<tr><td>型钢估算总重</td><td>' + fx(m.steelWt / 1000, 2) + ' t（' + fx(m.steelWt, 0) + ' kg）</td><td>' + fx(g.equivArea, 1) + ' m²</td><td>' + fx(m.steelPerM2, 1) + ' kg/m²</td></tr>');
-      h.push('</tbody></table></div></div>');
-
-      // 第九章：仿 YJK 等宽文本预览
-      if (!opts.forPrint) {
-        h.push('<details class="cb-details"><summary>第九章、仿 YJK 纯文本报告预览（WMASS / WDISP / WZQ 格式）</summary>');
-        h.push('<pre class="or-plain-pre">' + esc(toYjkPlainText(rep)) + '</pre></details>');
+      // 第 8 章：各工况静力平衡校核表（外荷载合力 vs 支座总反力）
+      h.push('<div class="cb-sec" id="or-ch8"><h3>第 8 章 各工况静力平衡校核表（外荷载合力 vs 支座总反力）</h3>');
+      if (rep.equilibrium && rep.equilibrium.length) {
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>工况</th><th>外载 ΣFx(kN)</th><th>反力 ΣRx(kN)</th>' + (rep.dim === "3D" ? '<th>外载 ΣFy</th><th>反力 ΣRy</th>' : '') + '<th>外载 ΣFz(kN)</th><th>反力 ΣRz(kN)</th><th>最大残差(kN)</th><th>相对误差(%)</th><th>平衡校核</th>');
+        h.push('</tr></thead><tbody>');
+        rep.equilibrium.forEach(function (eq) {
+          h.push('<tr' + (!eq.ok ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>' + esc(eq.label) + '</b></td>');
+          h.push('<td>' + fx(eq.extFx, 2) + '</td><td>' + fx(eq.rx, 2) + '</td>');
+          if (rep.dim === "3D") { h.push('<td>' + fx(eq.extFy, 2) + '</td><td>' + fx(eq.ry, 2) + '</td>'); }
+          h.push('<td>' + fx(eq.extFz, 2) + '</td><td>' + fx(eq.rz, 2) + '</td>');
+          h.push('<td>' + eq.maxErr.toExponential(2) + '</td><td>' + fx(eq.errPct, 4) + '%</td>');
+          h.push('<td style="text-align:center">' + (eq.ok ? '<span class="cb-badge ok">✔ 平衡</span>' : '<span class="cb-badge fail">✘ 失衡</span>') + '</td></tr>');
+        });
+        h.push('</tbody></table></div>');
+      } else {
+        h.push('<div class="cb-subcell">请先执行有限元分析以获取各工况精确支座反力。</div>');
       }
+      h.push('</div>');
+
+      // 第 9 章：全楼构件设计明细台账与超限诊断
+      h.push('<div class="cb-sec" id="or-ch9"><h3>第 9 章 全楼构件设计明细台账与超限诊断</h3>');
+      h.push(renderMemberSummaryTable(rep, forPrint));
+      var lg = rep.memberLedgers;
+      if (lg.cols.length) {
+        h.push('<details class="cb-details"' + detAttr + '><summary>混凝土柱 / 斜撑全量设计台账（共 ' + lg.cols.length + ' 根）</summary>');
+        h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>杆号</th><th>楼层</th><th>材料/截面</th><th>Nd(kN)</th><th>Mx(kN·m)</th><th>轴压比 μN</th><th>PMM比 η</th><th>受剪比 ηV</th><th>全截面配筋</th><th>箍筋</th><th>配筋率%</th><th>结论</th>' + (forPrint ? '' : '<th>详情</th>'));
+        h.push('</tr></thead><tbody>');
+        lg.cols.forEach(function (c9) {
+          h.push('<tr' + (!c9.ok ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>M' + c9.mid + '</b></td><td style="text-align:center">' + (c9.story ? (c9.story + 'F') : '—') + '</td>');
+          h.push('<td>' + esc(c9.mat) + ' ' + esc(c9.secText) + '</td><td>' + fx(c9.Nd, 1) + '</td><td>' + fx(c9.Mx, 1) + '</td>');
+          h.push('<td>' + fx(c9.muN, 3) + '/' + fx(c9.muLim, 2) + '</td><td>' + fx(c9.etaPMM, 2) + '</td><td>' + fx(c9.etaV, 2) + '</td>');
+          h.push('<td>' + esc(c9.cageText) + '</td><td>' + esc(c9.stirText) + '</td><td>' + fx(c9.rhoPct, 2) + '</td>');
+          h.push('<td style="text-align:center">' + (c9.ok ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">' + esc(c9.brief || '✘') + '</span>') + '</td>');
+          if (!forPrint) { h.push('<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + c9.mid + '">计算书</button></td>'); }
+          h.push('</tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
+      if (lg.beams.length) {
+        h.push('<details class="cb-details"' + detAttr + '><summary>混凝土梁全量设计台账（共 ' + lg.beams.length + ' 根）</summary>');
+        h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>杆号</th><th>楼层</th><th>材料/截面</th><th>左负/跨中/右负(kN·m)</th><th>最大剪力V</th><th>支座上筋(左/右)</th><th>跨中下筋</th><th>箍筋</th><th>受弯/剪比</th><th>挠度(mm)</th><th>裂缝(mm)</th><th>结论</th>' + (forPrint ? '' : '<th>详情</th>'));
+        h.push('</tr></thead><tbody>');
+        lg.beams.forEach(function (b9) {
+          h.push('<tr' + (!b9.ok ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>M' + b9.mid + '</b></td><td style="text-align:center">' + (b9.story ? (b9.story + 'F') : '—') + '</td>');
+          h.push('<td>' + esc(b9.mat) + ' ' + esc(b9.secText) + '</td>');
+          h.push('<td>' + fx(b9.MtopL, 1) + ' / ' + fx(b9.MbotM, 1) + ' / ' + fx(b9.MtopR, 1) + '</td>');
+          h.push('<td>' + fx(b9.Vmax, 1) + '</td><td>' + esc(b9.topBars) + '</td><td>' + esc(b9.botBars) + '</td><td>' + esc(b9.stirText) + '</td>');
+          h.push('<td>' + fx(b9.etaM, 2) + '/' + fx(b9.etaV, 2) + '</td>');
+          h.push('<td>' + fx(b9.defl, 1) + '/' + fx(b9.deflAllow, 1) + '</td><td>' + fx(b9.crack, 2) + '/' + fx(b9.crackAllow, 2) + '</td>');
+          h.push('<td style="text-align:center">' + (b9.ok ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">' + esc(b9.brief || '✘') + '</span>') + '</td>');
+          if (!forPrint) { h.push('<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + b9.mid + '">计算书</button></td>'); }
+          h.push('</tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
+      if (lg.steels.length) {
+        h.push('<details class="cb-details"' + detAttr + '><summary>钢结构构件全量设计台账（共 ' + lg.steels.length + ' 根）</summary>');
+        h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>杆号</th><th>楼层</th><th>材料/截面</th><th>N(kN)</th><th>M(kN·m)</th><th>V(kN)</th><th>最大应力(MPa)</th><th>容许值(MPa)</th><th>三区段应力比 η</th><th>结论</th>' + (forPrint ? '' : '<th>详情</th>'));
+        h.push('</tr></thead><tbody>');
+        lg.steels.forEach(function (s9) {
+          h.push('<tr' + (!s9.ok ? ' class="or-row-fail"' : '') + '>');
+          h.push('<td style="text-align:center"><b>M' + s9.mid + '</b></td><td style="text-align:center">' + (s9.story ? (s9.story + 'F') : '—') + '</td>');
+          h.push('<td>' + esc(s9.mat) + ' ' + esc(s9.secText) + '</td><td>' + fx(s9.N, 1) + '</td><td>' + fx(s9.M, 1) + '</td><td>' + fx(s9.V, 1) + '</td>');
+          h.push('<td>' + fx(s9.sigma, 1) + '</td><td>' + fx(s9.allow, 1) + '</td><td><b>' + esc(s9.yjkEta) + '</b></td>');
+          h.push('<td style="text-align:center">' + (s9.ok ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td>');
+          if (!forPrint) { h.push('<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + s9.mid + '">计算书</button></td>'); }
+          h.push('</tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
+      h.push('</div>');
+
+      // 第 10 章：分楼层与分材料等级工程量统计与经济指标
+      h.push('<div class="cb-sec" id="or-ch10"><h3>第 10 章 分楼层材料工程量与技术经济指标</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+      h.push('<th>楼层</th><th>梁砼(m³)</th><th>柱砼(m³)</th><th>撑砼(m³)</th><th>墙/板砼(m³)</th><th>本层总砼(m³)</th><th>钢筋估算(kg)</th><th>型钢估算(kg)</th><th>单方砼(m³/m²)</th><th>单方含钢(kg/m²)</th>');
+      h.push('</tr></thead><tbody>');
+      var sumB = 0, sumC = 0, sumBr = 0, sumW = 0, sumAllC = 0, sumRb = 0, sumSt = 0;
+      for (var sm = rep.storyMaterials.length - 1; sm >= 0; sm--) {
+        var b10 = rep.storyMaterials[sm];
+        sumB += b10.beamConc; sumC += b10.colConc; sumBr += b10.braceConc; sumW += b10.wallConc;
+        sumAllC += b10.totConc; sumRb += b10.rebarKg; sumSt += b10.steelKg;
+        var aOne = g.floorAreaOne > 1e-6 ? g.floorAreaOne : 1;
+        h.push('<tr><td style="text-align:center"><b>' + esc(b10.label) + '</b></td>');
+        h.push('<td>' + fx(b10.beamConc, 2) + '</td><td>' + fx(b10.colConc, 2) + '</td><td>' + fx(b10.braceConc, 2) + '</td><td>' + fx(b10.wallConc, 2) + '</td>');
+        h.push('<td><b>' + fx(b10.totConc, 2) + '</b></td><td>' + fx(b10.rebarKg, 0) + '</td><td>' + fx(b10.steelKg, 0) + '</td>');
+        h.push('<td>' + fx(b10.totConc / aOne, 3) + '</td><td>' + fx((b10.rebarKg + b10.steelKg) / aOne, 1) + '</td></tr>');
+      }
+      h.push('<tr class="cb-row-total"><td style="text-align:center"><b>全楼合计</b></td><td><b>' + fx(sumB, 2) + '</b></td><td><b>' + fx(sumC, 2) + '</b></td><td><b>' + fx(sumBr, 2) + '</b></td><td><b>' + fx(sumW, 2) + '</b></td><td><b>' + fx(sumAllC, 2) + '</b></td><td><b>' + fx(sumRb, 0) + '</b></td><td><b>' + fx(sumSt, 0) + '</b></td><td><b>' + fx(m.concPerM2, 3) + '</b></td><td><b>' + fx(m.rebarPerM2 + m.steelPerM2, 1) + '</b></td></tr>');
+      h.push('</tbody></table></div>');
+
+      if (rep.gradeMaterials && rep.gradeMaterials.length) {
+        h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>材料强度等级</th><th>构件/单元数</th><th>混凝土总量(m³)</th><th>钢筋总重(t)</th><th>型钢总重(t)</th></tr></thead><tbody>');
+        rep.gradeMaterials.forEach(function (gm) {
+          h.push('<tr><td style="text-align:center"><b>' + esc(gm.grade) + '</b></td><td style="text-align:center">' + gm.count + '</td><td>' + (gm.concVol > 0 ? fx(gm.concVol, 2) : '—') + '</td><td>' + (gm.rebarKg > 0 ? fx(gm.rebarKg / 1000, 3) : '—') + '</td><td>' + (gm.steelKg > 0 ? fx(gm.steelKg / 1000, 3) : '—') + '</td></tr>');
+        });
+        h.push('</tbody></table></div>');
+      }
+      h.push('</div>');
     }
 
     // 底部结论卡片
     h.push('<div class="cb-conclusion ' + (rep.overallOk ? 'ok' : 'fail') + '">');
-    h.push('<div class="cb-con-t">' + (rep.overallOk ? '✔ 总体评判结论：全部已校核整体指标（七大比及控制项）与构件设计均满足规范要求。' : '✘ 总体评判结论：共检出 ' + st.fail + ' 项整体指标超限、' + ms.failed + ' 根构件超限，请按清单调整方案后复算。') + '</div>');
-    h.push('<div class="cb-sign-row"><span>报表模式：' + (mode === "brief" ? "简洁版（审图核心）" : "详细版（YJK全量）") + '</span><span>校核：' + st.total + ' 项整体指标 / ' + ms.designed + ' 构件</span></div>');
+    h.push('<div class="cb-con-t">' + (rep.overallOk ? '✔ 总体评判结论：全部已校核整体控制指标（七大比与全楼控制项）与构件设计均满足规范要求。' : '✘ 总体评判结论：共检出 ' + st.fail + ' 项整体控制指标超限、' + ms.failed + ' 根构件设计超限，请按清单调整方案后复算。') + '</div>');
+    h.push('<div class="cb-sign-row"><span>报表模式：' + (mode === "brief" ? "简洁版（审图速查）" : "详细版（新版综合指标 10 章）") + '</span><span>校核：' + st.total + ' 项整体指标 / ' + ms.designed + ' 构件</span></div>');
     h.push('</div></div>');
     return h.join("");
+  }
+
+  /* ==================== 9. 独立 HTML / Word (.doc) 完整文档导出生成器 ==================== */
+
+  function buildExportHtml(rep, opts) {
+    opts = opts || {};
+    var asWord = !!opts.asWord;
+    var mode = opts.reportMode === "brief" ? "brief" : "detail";
+    var bodyHtml = renderHtml(rep, { isLight: true, forPrint: true, reportMode: mode });
+    var title = "FrameLab 结构综合指标计算书（" + (mode === "brief" ? "简洁版" : "详细版10章") + "）";
+    var nsAttr = asWord ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"' : '';
+    var css = [
+      'body{margin:18px auto;max-width:1020px;padding:0 16px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;font-size:12px;color:#1e293b;background:#fff;line-height:1.55}',
+      '.cb-header-card{border:1px solid #cbd5e6;border-left:4px solid #15803d;border-radius:6px;padding:12px 14px;background:#f8fafc;margin-bottom:12px}',
+      '.cb-header-card.fail{border-left-color:#dc2626}',
+      '.cb-hc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px}',
+      '.cb-hc-title{font-size:16px;font-weight:700;color:#0f172a}.cb-hc-sub{font-size:11px;color:#475569;margin-top:2px}',
+      '.cb-kv-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 12px;font-size:11px}',
+      '.cb-kv-grid span{display:block;color:#64748b;font-size:10.5px}.cb-kv-grid b{color:#0f172a}',
+      '.cb-sec{margin:14px 0;page-break-inside:avoid}',
+      '.cb-sec h3{font-size:13.5px;margin:0 0 8px;padding:4px 8px;background:#eef3fa;border-left:3px solid #0b7fa8;color:#0f172a}',
+      '.cb-tbl{width:100%;border-collapse:collapse;font-size:11px;margin-bottom:6px}',
+      '.cb-tbl th,.cb-tbl td{border:1px solid #cbd5e6;padding:4px 6px;text-align:right}',
+      '.cb-tbl th{background:#f1f5f9;color:#334155;font-weight:600;text-align:center}',
+      '.cb-row-total td{background:#f8fafc;font-weight:700}',
+      '.or-row-fail td{background:#fef2f2;color:#991b1b}',
+      '.or-txt-fail{color:#dc2626;font-weight:700}',
+      '.cb-badge{display:inline-block;padding:1px 6px;border-radius:10px;font-size:10.5px;font-weight:700}',
+      '.cb-badge.ok{background:#dcfce7;color:#166534}.cb-badge.fail{background:#fee2e2;color:#b91c1c}.or-badge-info{background:#e2e8f0;color:#475569}',
+      '.or-seven-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}',
+      '.or-seven-card{border:1px solid #cbd5e6;border-radius:5px;padding:6px 8px;background:#f8fafc}',
+      '.or-seven-card.ok{border-top:2px solid #16a34a}.or-seven-card.fail{border-top:2px solid #dc2626;background:#fef2f2}',
+      '.or-sc-top{display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:3px}',
+      '.or-sc-val{font-size:11px;font-weight:700;color:#0f172a}.or-sc-lim{font-size:10px;color:#64748b;margin-top:2px}',
+      '.or-alert-banner{border:1px solid #fca5a5;background:#fef2f2;border-radius:6px;padding:8px 10px;margin-bottom:10px;color:#991b1b;font-size:11px}',
+      '.or-ab-head{font-weight:700;margin-bottom:4px}.or-ab-list span{display:block;margin-top:2px}',
+      '.or-api-hint{border:1px dashed #94a3b8;background:#f8fafc;padding:8px 10px;border-radius:5px;font-size:11px;color:#475569;margin-top:6px}',
+      '.cb-pmm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}',
+      '.cb-svg{width:100%;height:auto;display:block}',
+      '.cb-subcell{font-size:10.5px;color:#64748b;margin-top:2px}',
+      '.cb-details{margin:6px 0;border:1px solid #e2e8f0;border-radius:4px;padding:4px 8px}',
+      '.cb-details summary{font-weight:700;font-size:11.5px;color:#1e293b;cursor:pointer}',
+      '.cb-conclusion{margin-top:14px;padding:10px 12px;border-radius:6px;border:1px solid #bbf7d0;background:#f0fdf4}',
+      '.cb-conclusion.fail{border-color:#fecaca;background:#fef2f2}.cb-con-t{font-weight:700;font-size:12.5px}',
+      '.cb-sign-row{display:flex;justify-content:space-between;font-size:10.5px;color:#64748b;margin-top:6px}',
+      '@media print{body{margin:0;max-width:none}.cb-sec{page-break-inside:auto}}'
+    ].join("\n");
+    return '<!DOCTYPE html><html' + nsAttr + '><head><meta charset="utf-8"/><title>' + esc(title) + '</title><style>' + css + '</style></head><body>' + bodyHtml + '</body></html>';
   }
 
   function bindInteractions(root, cb) {
@@ -1844,6 +2739,19 @@
         });
       })(mBtns[j]);
     }
+    var jBtns = root.querySelectorAll("[data-or-jump]");
+    for (var q = 0; q < jBtns.length; q++) {
+      (function (btn) {
+        btn.addEventListener("click", function () {
+          var id = btn.getAttribute("data-or-jump");
+          var target = id ? root.querySelector("#" + id) : null;
+          if (target && typeof target.scrollIntoView === "function") {
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+          if (typeof cb.onJumpChapter === "function") { cb.onJumpChapter(id); }
+        });
+      })(jBtns[q]);
+    }
     var aBtns = root.querySelectorAll("[data-or-act]");
     for (var k = 0; k < aBtns.length; k++) {
       (function (btn) {
@@ -1851,12 +2759,14 @@
           var act = btn.getAttribute("data-or-act");
           if (act === "openParams" && typeof cb.onOpenParams === "function") { cb.onOpenParams(); }
           if (act === "copyTxt" && typeof cb.onCopyText === "function") { cb.onCopyText(); }
+          if (act === "exportHtml" && typeof cb.onExportHtml === "function") { cb.onExportHtml(); }
+          if (act === "exportWord" && typeof cb.onExportWord === "function") { cb.onExportWord(); }
         });
       })(aBtns[k]);
     }
   }
 
-  /* ==================== 8. YJK 大型「计算参数（总信息）」对话框渲染器 ==================== */
+  /* ==================== 10. YJK 大型「计算参数（总信息）」对话框渲染器 ==================== */
 
   function renderParamDialog(cfg, activeTabId) {
     var c = defaultConfig(cfg);
@@ -1901,7 +2811,6 @@
       panes.push('</div></div>');
     });
     panes.push('</div>');
-
     return '<div class="yjk-layout">' + nav.join("") + panes.join("") + '</div>';
   }
 
@@ -1947,10 +2856,16 @@
     lookupTg: lookupTg,
     defaultConfig: defaultConfig,
     presetsForSystem: presetsForSystem,
+    registerSpectrumProvider: registerSpectrumProvider,
+    getSpectrumProvider: getSpectrumProvider,
+    codeSpectrumParams: codeSpectrumParams,
+    codeSpectrumAlpha: codeSpectrumAlpha,
+    normalizeModalSpectrum: normalizeModalSpectrum,
     memberFailBrief: memberFailBrief,
     evaluate: evaluate,
     toYjkPlainText: toYjkPlainText,
     renderHtml: renderHtml,
+    buildExportHtml: buildExportHtml,
     bindInteractions: bindInteractions,
     renderParamDialog: renderParamDialog,
     readParamDialog: readParamDialog,

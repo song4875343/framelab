@@ -199,43 +199,149 @@ check("打开大型总信息对话框渲染全部 10 个选项卡及帮助属性
   (dlgHtml.match(/data-yjk-help="/g) || []).length === totalParamFields,
   `tabs=10, fields=${totalParamFields}`);
 
-console.log("\n## 5. 总体指标评判（13 项含 YJK 完整七大比）与 简洁版 / 详细版 双模式报表");
+console.log("\n## 5. 新版「综合指标」10 章全量数据、精确静力平衡与简洁版/详细版报表");
 const rep = app.getOverallRes();
-check("整体评判严格输出 13 项控制指标", rep && rep.items.length === 13 && rep.itemStats.total === 13, `pass=${rep.itemStats.pass} fail=${rep.itemStats.fail} info=${rep.itemStats.info}`);
+check("静态分析默认输出 13 项控制指标", rep && rep.items.length === 13 && rep.itemStats.total === 13, `pass=${rep.itemStats.pass} fail=${rep.itemStats.fail} info=${rep.itemStats.info}`);
 check("完整覆盖 YJK 七大比（轴压比/周期比/位移比/刚度比/剪重比/刚重比/受剪承载力比）",
   rep.sevenRatios.length === 7 && rep.sevenRatios.map(s => s.tag).join(",") === "轴压比,周期比,位移比,刚度比,剪重比,刚重比,受剪承载力比");
 check("楼层受剪承载力比实算产出 (>0)", rep.keyMetrics.minShearCapRatio != null && rep.keyMetrics.minShearCapRatio > 0, `Vu1/Vu2=${rep.keyMetrics.minShearCapRatio.toFixed(3)}`);
+check("第1章包含全量荷载组合清单", Array.isArray(rep.combosList) && rep.combosList.length >= 3 && rep.combosList[0].formula.length > 0, `combos=${rep.combosList.length}`);
+check("第3章实算各楼层质心(Xm,Ym)、刚心(Xr,Yr)与偏心率",
+  rep.stories.length === 2 && isFinite(rep.stories[0].xm) && isFinite(rep.stories[0].xr) && isFinite(rep.stories[0].unitMassKgM2) && rep.stories[0].unitMassKgM2 > 0,
+  `1F Xm=${rep.stories[0].xm.toFixed(2)}, Xr=${rep.stories[0].xr.toFixed(2)}, mass=${rep.stories[0].unitMassKgM2.toFixed(0)}kg/m2`);
+check("第5章分工况位移表包含独立工况与精确控制节点号 N#",
+  rep.dispByCase.length >= 3 && rep.dispByCase.some(e => e.stories[0].dispNodeId != null && e.stories[0].driftNodeId != null),
+  `cases=${rep.dispByCase.map(e => e.name).join(",")}`);
+check("第7章实算逐层倾覆力矩与 0.2V0 框架柱剪力分担",
+  rep.stories[0].MoQ > 0 && rep.stories[0].MoW > 0 && rep.stories[0].Vf > 0,
+  `MoQ=${rep.stories[0].MoQ.toFixed(1)}, MoW=${rep.stories[0].MoW.toFixed(1)}, Vf=${rep.stories[0].Vf.toFixed(1)}`);
+check("第8章各工况精确静力平衡校核全部通过（误差 < 1e-4%）",
+  rep.equilibrium.length >= 4 && rep.equilibrium.every(e => e.ok && e.errPct < 1e-4),
+  rep.equilibrium.map(e => `${e.caseId}:err=${e.errPct.toExponential(1)}%`).join(", "));
+check("第9章全楼构件明细台账覆盖全部柱与梁",
+  rep.memberLedgers.cols.length > 0 && rep.memberLedgers.beams.length > 0 &&
+  (rep.memberLedgers.cols.length + rep.memberLedgers.beams.length + rep.memberLedgers.steels.length) === rep.memberStats.designed,
+  `cols=${rep.memberLedgers.cols.length}, beams=${rep.memberLedgers.beams.length}`);
+check("第10章分楼层与分材料等级工程量汇总一致",
+  rep.storyMaterials.length === 2 && rep.gradeMaterials.length >= 1 &&
+  Math.abs(rep.storyMaterials.reduce((a, b) => a + b.totConc, 0) - rep.materials.concVol) < 1e-3,
+  `totConc=${rep.materials.concVol.toFixed(3)}m3, grades=${rep.gradeMaterials.map(g => g.grade).join(",")}`);
 
 // 简洁版
 D.overallReportMode = "brief";
 app.openOverallReport(false);
 const briefHtml = getEl("calcBody").innerHTML;
-check("简洁版报表包含审图核心标题、七大比卡片与 13 项紧凑表（不含第九章全文）",
-  briefHtml.includes("主要指标汇总表（简洁版") &&
+check("简洁版报表包含审图速查标题、七大比卡片与 13 项紧凑表（不含10章吸顶导航）",
+  briefHtml.includes("结构综合指标汇总表（简洁版") &&
   briefHtml.includes("or-seven-grid") &&
   briefHtml.includes("共 13 项") &&
-  !briefHtml.includes("第九章、仿 YJK 纯文本报告预览"),
+  !briefHtml.includes('class="or-chnav"'),
   `briefLen=${briefHtml.length}`);
 
-// 详细版
+// 详细版（10 章 + 吸顶导航 + 4 张 SVG + 导出 HTML/Word）
 D.overallReportMode = "detail";
 app.openOverallReport(false);
 const detailHtml = getEl("calcBody").innerHTML;
-check("详细版报表包含全部九章（参数全览+13项深度表+双SVG+WMASS+WDISP+WZQ+纯文本预览）",
-  detailHtml.includes("结构总信息与工程指标汇总详细报表") &&
-  detailHtml.includes("第一章、结构总信息与计算参数全览") &&
-  detailHtml.includes("第四章、各楼层质量、刚度、受剪承载力与刚重比明细") &&
-  detailHtml.includes("第五章、各楼层位移、层间位移角与扭转位移比明细") &&
-  detailHtml.includes("第六章、动力特性、地震剪重比与抗倾覆明细") &&
-  detailHtml.includes("第九章、仿 YJK 纯文本报告预览") &&
-  (detailHtml.match(/<svg /g) || []).length === 2 &&
-  detailHtml.length > briefHtml.length * 1.6,
-  `detailLen=${detailHtml.length} > briefLen=${briefHtml.length}`);
+const all10Chapters = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].every(n => detailHtml.includes(`id="or-ch${n}"`));
+check("详细版报表包含吸顶导航、全部 10 大标准章节与 4 张矢量 SVG",
+  detailHtml.includes("结构综合指标详细计算书") &&
+  detailHtml.includes('class="or-chnav"') &&
+  all10Chapters &&
+  detailHtml.includes('data-or-act="exportHtml"') &&
+  detailHtml.includes('data-or-act="exportWord"') &&
+  (detailHtml.match(/<svg /g) || []).length === 4 &&
+  detailHtml.length > briefHtml.length * 1.8,
+  `chapters=10, svgs=${(detailHtml.match(/<svg /g) || []).length}, detailLen=${detailHtml.length}`);
+
+const exportHtml = OR.buildExportHtml(rep, { reportMode: "detail", asWord: false });
+const exportWord = OR.buildExportHtml(rep, { reportMode: "detail", asWord: true });
+check("独立 HTML 与 Word (.doc) 导出文档格式完整且自动展开明细",
+  exportHtml.startsWith("<!DOCTYPE html>") && exportHtml.includes("第 10 章") &&
+  exportWord.includes("urn:schemas-microsoft-com:office:word") && !exportWord.includes('class="or-chnav"'),
+  `html=${exportHtml.length}B, word=${exportWord.length}B`);
 
 const plainTxt = OR.toYjkPlainText(rep);
-check("仿 YJK 纯文本报告包含 WMASS / WDISP / WZQ 关键段",
-  plainTxt.includes("WMASS.OUT") && plainTxt.includes("WDISP") && plainTxt.includes("基本自振周期"),
+check("纯文本摘要包含各核心章节与静力平衡信息",
+  plainTxt.includes("第 1 章") && plainTxt.includes("第 8 章") && plainTxt.includes("基本周期"),
   `txtLen=${plainTxt.length}`);
+
+console.log("\n## 6. 3D 求解精确支座反力静力平衡验证");
+const m3d = {
+  nodes: [
+    { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+    { id: 2, x: 6, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+    { id: 3, x: 0, y: 5, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+    { id: 4, x: 6, y: 5, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+    { id: 5, x: 0, y: 0, z: 3.6 }, { id: 6, x: 6, y: 0, z: 3.6 },
+    { id: 7, x: 0, y: 5, z: 3.6 }, { id: 8, x: 6, y: 5, z: 3.6 },
+  ],
+  members: [
+    { id: 1, a: 1, b: 5 }, { id: 2, a: 2, b: 6 }, { id: 3, a: 3, b: 7 }, { id: 4, a: 4, b: 8 },
+    { id: 5, a: 5, b: 6 }, { id: 6, a: 7, b: 8 }, { id: 7, a: 5, b: 7 }, { id: 8, a: 6, b: 8 },
+  ],
+  areas: []
+};
+const m3Mat = {}, m3Sec = {};
+m3d.members.forEach(m => { m3Mat[m.id] = { label: "C30", E: 3e7, nu: 0.2 }; m3Sec[m.id] = { type: "rect", b: 0.4, h: 0.4 }; });
+const ana3 = window.FrameSolver.solve({
+  model: m3d, memMat: m3Mat, memSec: m3Sec, areaMat: {}, areaSec: {},
+  nodeLoads: { 5: { fx: 30, fy: 15, fz: -50 }, 6: { fx: 20, fy: 10, fz: -40 } },
+  memLoads: { 5: [{ type: "udl", q: -12 }] }, areaLoads: {}
+});
+check("3D 空间框架支座反力与外荷载三向精确平衡（残差 < 1e-8 kN）",
+  ana3.ok && ana3.reactions &&
+  Math.abs(ana3.reactions.errFx) < 1e-8 && Math.abs(ana3.reactions.errFy) < 1e-8 && Math.abs(ana3.reactions.errFz) < 1e-8,
+  `err=(${ana3.reactions.errFx.toExponential(1)}, ${ana3.reactions.errFy.toExponential(1)}, ${ana3.reactions.errFz.toExponential(1)})`);
+
+console.log("\n## 7. 反应谱 / 模态分析扩展接口（GB 50011 α(T) + FrameLab.setModalSpectrum）");
+const spCfg = OR.defaultConfig({ seismicIntensity: "7", siteClass: "II", seismicGroup: "2", tg: 0.40, dampingRatio: 0.05 });
+check("GB 50011 §5.1.5 反应谱 α(T) 在平台段(0.1~Tg)等于 αmax=0.08 且长周期平滑衰减",
+  Math.abs(OR.codeSpectrumAlpha(0, spCfg) - 0.036) < 1e-6 &&
+  Math.abs(OR.codeSpectrumAlpha(0.25, spCfg) - 0.08) < 1e-6 &&
+  OR.codeSpectrumAlpha(1.0, spCfg) < 0.08 && OR.codeSpectrumAlpha(1.0, spCfg) > 0.03,
+  `α(0)=${OR.codeSpectrumAlpha(0, spCfg).toFixed(4)}, α(0.25)=${OR.codeSpectrumAlpha(0.25, spCfg).toFixed(4)}, α(1.0)=${OR.codeSpectrumAlpha(1.0, spCfg).toFixed(4)}`);
+
+const mockSpectrum = {
+  source: "MockCQC",
+  modes: [
+    { mode: 1, T: 0.520, uxFactor: 0.96, uyFactor: 0.02, rzFactor: 0.02, massPartX: 78.5, massPartY: 0.5, massPartRz: 0.4 },
+    { mode: 2, T: 0.374, uxFactor: 0.04, uyFactor: 0.06, rzFactor: 0.90, massPartX: 1.2, massPartY: 1.0, massPartRz: 86.0 },
+    { mode: 3, T: 0.185, uxFactor: 0.92, uyFactor: 0.04, rzFactor: 0.04, massPartX: 16.8, massPartY: 0.2, massPartRz: 0.5 },
+  ],
+  directions: {
+    Ex: {
+      label: "Ex (CQC 0°)", angleDeg: 0, eccSign: 0, baseShear: 68.4, overturnM: 342.0, effMassRatio: 96.5,
+      stories: [
+        { story: 1, shear: 68.4, overturnM: 342.0, maxDispMm: 3.1, avgDispMm: 2.9, dispNodeId: 3, driftMm: 3.1, avgDriftMm: 2.9, driftNodeId: 3, dispRatio: 1.07 },
+        { story: 2, shear: 41.2, overturnM: 148.3, maxDispMm: 5.8, avgDispMm: 5.3, dispNodeId: 5, driftMm: 2.7, avgDriftMm: 2.4, driftNodeId: 5, dispRatio: 1.09 }
+      ]
+    },
+    "Ex+": {
+      label: "Ex+ (偶然偏心+5%)", angleDeg: 0, eccSign: 1, baseShear: 71.2, overturnM: 356.0, effMassRatio: 96.5,
+      stories: [
+        { story: 1, shear: 71.2, overturnM: 356.0, maxDispMm: 3.4, avgDispMm: 3.0, dispNodeId: 3, driftMm: 3.4, avgDriftMm: 3.0, driftNodeId: 3, dispRatio: 1.13 },
+        { story: 2, shear: 43.0, overturnM: 154.8, maxDispMm: 6.3, avgDispMm: 5.5, dispNodeId: 5, driftMm: 2.9, avgDriftMm: 2.5, driftNodeId: 5, dispRatio: 1.15 }
+      ]
+    }
+  }
+};
+const repSpec = window.FrameLab.setModalSpectrum(mockSpectrum);
+check("注入反应谱数据后自动升级为 14 项指标（含有效质量系数 ≥90% 与真周期比 Tt/T1）",
+  repSpec && repSpec.modal.connected && repSpec.items.length === 14 &&
+  Math.abs(repSpec.modal.periodRatio - (0.374 / 0.520)) < 1e-4 &&
+  repSpec.modal.cumMassX > 90 && repSpec.modal.effMassOk === true,
+  `Tt/T1=${repSpec.modal.periodRatio.toFixed(3)}, ΣMX=${repSpec.modal.cumMassX.toFixed(1)}%, items=${repSpec.items.length}`);
+
+const specDetailHtml = getEl("calcBody").innerHTML;
+check("注入反应谱后第4/5/7章自动渲染振型明细表、CQC方向位移表与基底剪力子表",
+  specDetailHtml.includes("MockCQC") && specDetailHtml.includes("累计有效质量参与系数") &&
+  specDetailHtml.includes("Ex (CQC 0°)") && specDetailHtml.includes("Ex+ (偶然偏心+5%)") &&
+  !specDetailHtml.includes("反应谱 / 模态扩展接口已就绪"),
+  `specHtmlLen=${specDetailHtml.length}`);
+
+window.FrameLab.clearModalSpectrum();
+const repCleared = app.getOverallRes();
+check("清空反应谱数据后平滑回退为 13 项静力/瑞利模式", repCleared && !repCleared.modal.connected && repCleared.items.length === 13);
 
 console.log("\nRESULT: " + (nFail === 0 ? "ALL PASS" : nFail + " FAILED"));
 if (nFail > 0) { process.exit(1); }
