@@ -875,26 +875,36 @@
     quads.forEach(function (qc) {
       var ld = (state.areaLoads || {})[qc.aid];
       if (!ld || (!ld.qx && !ld.qy && !ld.qz)) { return; }
-      var qx = ld.qx || 0, qy = alQZx(ld);
+      var qx = ld.qx || 0, qy = ld.qy || 0, qz = ld.qz || 0;
+      function triArea3D(p1, p2, p3) {
+        var ux = p2[0] - p1[0], uy = p2[1] - p1[1], uz = (p2[2] || 0) - (p1[2] || 0);
+        var vx = p3[0] - p1[0], vy = p3[1] - p1[1], vz = (p3[2] || 0) - (p1[2] || 0);
+        var cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+        return Math.hypot(cx, cy, cz) / 2;
+      }
       if (qc.kind === "q4") {
-        var coords = qc.g.map(function (gi) { return [all[gi][0], all[gi][1]]; });
+        var p3c = qc.g.map(function (gi) { return [all[gi][0], all[gi][1], all[gi][2] || 0]; });
         var g = 1 / Math.sqrt(3);
         [[-g, -g, 1], [g, -g, 1], [g, g, 1], [-g, g, 1]].forEach(function (gp) {
           var xi = gp[0], et = gp[1], w = gp[2], NN = q4shapeT(xi, et);
-          var J = [[0, 0], [0, 0]], a;
+          var dXi = [0, 0, 0], dEt = [0, 0, 0], a;
           for (a = 0; a < 4; a++) {
             var dNx = [-(1 - et) / 4, (1 - et) / 4, (1 + et) / 4, -(1 + et) / 4][a];
             var dNe = [-(1 - xi) / 4, -(1 + xi) / 4, (1 + xi) / 4, (1 - xi) / 4][a];
-            J[0][0] += dNx * coords[a][0]; J[0][1] += dNx * coords[a][1];
-            J[1][0] += dNe * coords[a][0]; J[1][1] += dNe * coords[a][1];
+            dXi[0] += dNx * p3c[a][0]; dXi[1] += dNx * p3c[a][1]; dXi[2] += dNx * p3c[a][2];
+            dEt[0] += dNe * p3c[a][0]; dEt[1] += dNe * p3c[a][1]; dEt[2] += dNe * p3c[a][2];
           }
-          var det = Math.abs(J[0][0] * J[1][1] - J[0][1] * J[1][0]);
-          for (a = 0; a < 4; a++) { addN6(qc.g[a], NN[a] * qx * qc.t * det * w, NN[a] * qy * qc.t * det * w, 0, 0, 0, 0); }
+          var cx = dXi[1] * dEt[2] - dXi[2] * dEt[1];
+          var cy = dXi[2] * dEt[0] - dXi[0] * dEt[2];
+          var cz = dXi[0] * dEt[1] - dXi[1] * dEt[0];
+          var det = Math.hypot(cx, cy, cz);
+          for (a = 0; a < 4; a++) {
+            addN6(qc.g[a], NN[a] * qx * qc.t * det * w, NN[a] * qy * qc.t * det * w, NN[a] * qz * qc.t * det * w, 0, 0, 0);
+          }
         });
       } else {
-        var p1 = all[qc.g[0]], p2 = all[qc.g[1]], p3 = all[qc.g[2]];
-        var Ar = Math.abs((p2[0] - p1[0]) * (p3[1] - p1[1]) - (p3[0] - p1[0]) * (p2[1] - p1[1])) / 2;
-        for (var a3 = 0; a3 < 3; a3++) { addN6(qc.g[a3], qx * qc.t * Ar / 3, qy * qc.t * Ar / 3, 0, 0, 0, 0); }
+        var Ar = triArea3D(all[qc.g[0]], all[qc.g[1]], all[qc.g[2]]);
+        for (var a3 = 0; a3 < 3; a3++) { addN6(qc.g[a3], qx * qc.t * Ar / 3, qy * qc.t * Ar / 3, qz * qc.t * Ar / 3, 0, 0, 0); }
       }
     });
 
@@ -1095,7 +1105,7 @@
       var vm = Math.sqrt(sx * sx - sx * sy + sy * sy + 3 * txy * txy);
       var ae = {
         aid: qc.aid, etype: qc.etype, kind: qc.kind, g: qc.g.slice(), B: null, Dmat: null, t: qc.t,
-        s: { sx: sx, sy: sy, txy: txy, s1: s1, s2: s2, vm: vm, nx: sx * qc.t, ny: sy * qc.t, nxy: txy * qc.t },
+        s: { sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm, nx: sx * qc.t, ny: sy * qc.t, nz: sy * qc.t, nxy: txy * qc.t, nxz: txy * qc.t },
         cx: 0, cy: 0, fromXara: true
       };
       qc.g.forEach(function (gi) { ae.cx += all[gi][0]; ae.cy += all[gi][1]; });
@@ -1103,7 +1113,9 @@
       maxVM = Math.max(maxVM, Math.abs(vm)); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sy));
       qc.g.forEach(function (gi) {
         var acc = nodalAcc(gi);
-        acc.sx += sx; acc.sy += sy; acc.txy += txy; acc.vm += vm; acc.s1 += s1; acc.nx += sx * qc.t; acc.n++;
+        acc.sx += sx; acc.sy += sy; acc.sz += sy; acc.txy += txy; acc.txz += txy;
+        acc.vm += vm; acc.s1 += s1; acc.nx += sx * qc.t; acc.ny += sy * qc.t; acc.nz += sy * qc.t;
+        acc.nxy += txy * qc.t; acc.nxz += txy * qc.t; acc.n++;
       });
       areaElems.push(ae);
     });

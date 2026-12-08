@@ -973,7 +973,7 @@
     nodes.forEach(function (n) { idx[n.id] = ensureNode(n.x, n.y, nzS(n)); });
     var elems = [], areaElems = [], areaGrid = {}, areaNodal = [], skippedArea3D = 0;
     function nodalAcc(i) {
-      if (!areaNodal[i]) { areaNodal[i] = { sx: 0, sy: 0, txy: 0, vm: 0, s1: 0, nx: 0, n: 0 }; }
+      if (!areaNodal[i]) { areaNodal[i] = { sx: 0, sy: 0, sz: 0, txy: 0, txz: 0, vm: 0, s1: 0, nx: 0, ny: 0, nz: 0, nxy: 0, nxz: 0, n: 0 }; }
       return areaNodal[i];
     }
 
@@ -1208,11 +1208,11 @@
     });
     areaElems.forEach(function (ae) {
       var ld = C.areaLoads[ae.aid];
-      if (!ld || (!ld.qx && !ld.qy)) { return; }
+      if (!ld || (!ld.qx && !ld.qy && !ld.qz)) { return; }
       var pl = ae.plane || "xy", df = ae.dofs || [0, 1];
-      // 面荷载为整体坐标 qx/qy：竖向墙只取面内分量（XZ 取 qx，YZ 取 qy；z 向输入暂无）
+      // 面荷载为整体坐标三向 (qx, qy, qz)：按所在共面取对应面内两个分量（XY→qx/qy，XZ→qx/qz，YZ→qy/qz）
       var qu = pl === "yz" ? (ld.qy || 0) : (ld.qx || 0);
-      var qv = pl === "xy" ? (ld.qy || 0) : 0;
+      var qv = pl === "xy" ? (ld.qy || 0) : (ld.qz || 0);
       if (!qu && !qv) { return; }
       var qN = ae.g.map(function (gi) { return locOf3(pl, all[gi][0], all[gi][1], all[gi][2]); });
       if (ae.kind === "q4") {
@@ -1306,24 +1306,40 @@
       var avg = (sx + sy) / 2, R = Math.hypot((sx - sy) / 2, txy);
       var s1 = avg + R, s2 = avg - R;
       var vm = Math.sqrt(sx * sx - sx * sy + sy * sy + 3 * txy * txy);
-      ae.s = { sx: sx, sy: sy, txy: txy, s1: s1, s2: s2, vm: vm, nx: sx * ae.t, ny: sy * ae.t, nxy: txy * ae.t };
+      ae.s = {
+        sx: sx, sy: sy, sz: sy, txy: txy, txz: txy, s1: s1, s2: s2, vm: vm,
+        nx: sx * ae.t, ny: sy * ae.t, nz: sy * ae.t, nxy: txy * ae.t, nxz: txy * ae.t
+      };
       ae.cx = 0; ae.cy = 0;
       for (var a5 = 0; a5 < nn; a5++) { var _lp = locOf3(pl, all[ae.g[a5]][0], all[ae.g[a5]][1], all[ae.g[a5]][2]); ae.cx += _lp[0]; ae.cy += _lp[1]; }
       ae.cx /= nn; ae.cy /= nn;
       maxVM = Math.max(maxVM, Math.abs(vm)); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sy));
       for (var a6 = 0; a6 < nn; a6++) {
         var acc = nodalAcc(ae.g[a6]);
-        acc.sx += sx; acc.sy += sy; acc.txy += txy; acc.vm += vm; acc.s1 += s1; acc.nx += sx * ae.t; acc.n++;
+        acc.sx += sx; acc.sy += sy; acc.sz += sy; acc.txy += txy; acc.txz += txy;
+        acc.vm += vm; acc.s1 += s1; acc.nx += sx * ae.t; acc.ny += sy * ae.t; acc.nz += sy * ae.t;
+        acc.nxy += txy * ae.t; acc.nxz += txy * ae.t; acc.n++;
       }
     });
 
-    // 剖面切割仅处理 XY 平面单元（保持原有行为）；壳梁/壳柱参考线覆盖全部共面单元（XY/XZ/YZ），
-    // 使竖向墙在 3D 下与 2D 一致地输出壳梁/壳柱内力（退化投影由绘制端跳过，不画垃圾图）
+    // 壳梁/壳柱参考线覆盖全部共面单元（XY/XZ/YZ）；壳剖面按剖面所在平面匹配 XY/XZ/YZ 共面单元
     var xyElems3 = areaElems.filter(function (e) { return !e.plane || e.plane === "xy"; });
+    var xzElems3 = areaElems.filter(function (e) { return e.plane === "xz"; });
+    var yzElems3 = areaElems.filter(function (e) { return e.plane === "yz"; });
     var shellAreas3 = (model.areas || []).filter(function (a) { var g = areaGrid[a.id]; return g && g.plane; });
     var shellElems3 = areaElems.filter(function (e) { return e.plane; });
     var shellCuts = buildShellCuts(shellAreas3, areaGrid, shellElems3);
-    var cutResults = integrateCuts(model.cuts || [], xyElems3, all.map(function (p) { return [p[0], p[1]]; }));
+    var allXY3 = all.map(function (p) { return [p[0], p[1]]; });
+    var allXZ3 = all.map(function (p) { return [p[0], p[2]]; });
+    var allYZ3 = all.map(function (p) { return [p[1], p[2]]; });
+    var cutResults = {};
+    (model.cuts || []).forEach(function (cut) {
+      var pl = cut.plane || (xzElems3.length ? "xz" : (xyElems3.length ? "xy" : "yz"));
+      var subE = pl === "xz" ? xzElems3 : (pl === "yz" ? yzElems3 : xyElems3);
+      var subA = pl === "xz" ? allXZ3 : (pl === "yz" ? allYZ3 : allXY3);
+      var rOne = integrateCuts([cut], subE, subA);
+      cutResults[cut.id] = rOne[cut.id];
+    });
 
     var maxDisp = 0;
     for (var i2 = 0; i2 < all.length; i2++) { maxDisp = Math.max(maxDisp, Math.hypot(u[6 * i2], u[6 * i2 + 1], u[6 * i2 + 2])); }

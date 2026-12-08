@@ -504,9 +504,14 @@
         return;
       }
       var A = ctx.nodes[el.i], B = ctx.nodes[el.j];
-      var L = Math.hypot(B.x - A.x, vertOf(B) - vertOf(A));
+      var L = ctx.ndm === 3
+        ? Math.hypot(B.x - A.x, (B.y || 0) - (A.y || 0), (isNum(B.z) ? B.z : 0) - (isNum(A.z) ? A.z : 0))
+        : Math.hypot(B.x - A.x, vertOf(B) - vertOf(A));
       if (!(L > 1e-9)) { warn(ctx, "element " + el.tag + " 为零长杆件，已跳过。"); return; }
-      var m = { id: mid, a: tag2id[el.i], b: tag2id[el.j], type: memberType(A.x, vertOf(A), B.x, vertOf(B)) };
+      var mtype = ctx.ndm === 3
+        ? (Math.hypot(B.x - A.x, (B.y || 0) - (A.y || 0)) < 1e-6 ? "col" : (Math.abs((isNum(B.z) ? B.z : 0) - (isNum(A.z) ? A.z : 0)) < 1e-6 ? "beam" : "user"))
+        : memberType(A.x, vertOf(A), B.x, vertOf(B));
+      var m = { id: mid, a: tag2id[el.i], b: tag2id[el.j], type: mtype };
       members.push(m);
       ele2mid[el.tag] = mid;
       var EA = el.E * el.A, EI = el.E * el.Iz;
@@ -534,7 +539,7 @@
       for (i = 0; i < members.length; i++) { if (members[i].id === mm) { mb = members[i]; } }
       if (!mb) { return; }
       var nA = nodes[mb.a], nB = nodes[mb.b];
-      var L = Math.hypot(nB.x - nA.x, vertOf(nB) - vertOf(nA));
+      var L = Math.hypot(nB.x - nA.x, (nB.y || 0) - (nA.y || 0), (isNum(nB.z) ? nB.z : vertOf(nB)) - (isNum(nA.z) ? nA.z : vertOf(nA)));
       var list = memLoads[mm] || (memLoads[mm] = []);
       if (el2.kind === "udl") {
         if (Math.abs(el2.q) < 1e-12) { return; }

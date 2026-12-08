@@ -520,34 +520,39 @@
     return { N: 0, V: 0, M: 0, Vy: 0, Vz: 0, My: 0, Mz: 0, T: 0 };
   }
 
-  // 采样杆件局部横向相对挠度（相对于两端连线，mm），用于规范挠度校核参考
+  // 采样杆件局部横向相对挠度（相对于两端连线，mm；支持 2D/3D 任意空间方向），用于规范挠度校核参考
   function sampleMemberMaxRelDeflMm(anaObj, m, nodesMap) {
     if (!anaObj || !anaObj.idx || !anaObj.u || !m) { return 0; }
     var els = anaObj.byMember && anaObj.byMember[m.id];
     if (!els || !els.length) { return 0; }
     var A = nodesMap[m.a], B = nodesMap[m.b];
     if (!A || !B) { return 0; }
+    var ay = isFinite(A.z) ? (A.y || 0) : 0, by = isFinite(B.z) ? (B.y || 0) : 0;
     var az = isFinite(A.z) ? A.z : (A.y || 0), bz = isFinite(B.z) ? B.z : (B.y || 0);
-    var dx = B.x - A.x, dz = bz - az, L = Math.hypot(dx, dz);
+    var dx = B.x - A.x, dy = by - ay, dz = bz - az, L = Math.hypot(dx, dy, dz);
     if (L < 1e-9) { return 0; }
-    var nx = -dz / L, nz = dx / L;
+    var ex = dx / L, ey = dy / L, ez = dz / L;
     var st = (anaObj.all && anaObj.all.length && anaObj.u.length >= anaObj.all.length * 6 - 1e-9) ? 6 : 3;
     function nodeDisp(gid) {
-      if (gid === undefined || gid === null) { return [0, 0]; }
+      if (gid === undefined || gid === null) { return [0, 0, 0]; }
       var ux = anaObj.u[st * gid] || 0;
+      var uy = st === 6 ? (anaObj.u[st * gid + 1] || 0) : 0;
       var uz = st === 6 ? (anaObj.u[st * gid + 2] || 0) : (anaObj.u[st * gid + 1] || 0);
-      return [ux, uz];
+      return [ux, uy, uz];
     }
     var dA = nodeDisp(anaObj.idx[m.a]), dB = nodeDisp(anaObj.idx[m.b]);
-    var wA = dA[0] * nx + dA[1] * nz, wB = dB[0] * nx + dB[1] * nz;
     var maxRel = 0;
     els.forEach(function (el) {
       [el.a, el.b].forEach(function (gid, idx) {
         var x = idx === 0 ? el.xa : (el.xa + el.Lsub);
+        var t = x / L;
         var dd = nodeDisp(gid);
-        var w = dd[0] * nx + dd[1] * nz;
-        var wLin = wA + (wB - wA) * (x / L);
-        var rel = Math.abs(w - wLin) * 1000;
+        var rx = dd[0] - (dA[0] + (dB[0] - dA[0]) * t);
+        var ry = dd[1] - (dA[1] + (dB[1] - dA[1]) * t);
+        var rz = dd[2] - (dA[2] + (dB[2] - dA[2]) * t);
+        var axial = rx * ex + ry * ey + rz * ez;
+        var tx = rx - axial * ex, ty = ry - axial * ey, tz = rz - axial * ez;
+        var rel = Math.hypot(tx, ty, tz) * 1000;
         if (rel > maxRel) { maxRel = rel; }
       });
     });

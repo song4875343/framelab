@@ -17,6 +17,7 @@
 
   var ZH_CN = {
     "app.title": "FrameLab · 结构设计分析器",
+    "top.scale": "显示比例",
     "top.save": "保存",
     "top.open": "打开",
     "top.panel": "面板",
@@ -92,6 +93,8 @@
     "rib.dReal": "实配钢筋",
     "rib.dCrack": "挠度裂缝",
     "rib.dInfo": "总信息",
+    "rib.overallCfg": "⚙ 总信息设置",
+    "rib.overallReport": "总体指标报表",
     "rib.calcBook": "详细计算书",
     "rib.toolbox": "构件工具箱",
 
@@ -144,6 +147,8 @@
     "act.pdf": "输出PDF",
     "act.closeSplit": "关闭分栏",
     "act.genCalcBook": "生成详细计算书",
+    "act.overallCfg": "⚙ 总信息参数设置",
+    "act.overallReport": "📊 总体指标报表",
 
     "sec.modelStats": "模型统计",
     "sec.dispScale": "变形与图形比例",
@@ -156,6 +161,7 @@
     "sec.grid": "参数化框架网格",
     "sec.xara": "OpenSees / xara 求解器",
     "sec.designCtrl": "规范与设计控制",
+    "sec.overallCfg": "总信息设置（YJK / PKPM）",
     "sec.nodeCoord": "节点坐标 ({u})",
     "sec.xform": "平移 / 复制",
     "sec.stiff": "杆件刚度覆盖",
@@ -319,6 +325,7 @@
 
   var EN = {
     "app.title": "FrameLab · Structural Analysis & Design",
+    "top.scale": "Scale",
     "top.save": "Save",
     "top.open": "Open",
     "top.panel": "Panel",
@@ -394,6 +401,8 @@
     "rib.dReal": "Rebar Prov",
     "rib.dCrack": "Defl / Crack",
     "rib.dInfo": "Summary",
+    "rib.overallCfg": "⚙ Parameters",
+    "rib.overallReport": "Overall Report",
     "rib.calcBook": "Calc Report",
     "rib.toolbox": "Toolbox",
 
@@ -446,6 +455,8 @@
     "act.pdf": "Export PDF",
     "act.closeSplit": "Close",
     "act.genCalcBook": "Generate Calc Report",
+    "act.overallCfg": "⚙ Parameters",
+    "act.overallReport": "📊 Overall Report",
 
     "sec.modelStats": "Model Summary",
     "sec.dispScale": "Deformation & Diagram Scale",
@@ -458,6 +469,7 @@
     "sec.grid": "Parametric Frame Grid",
     "sec.xara": "OpenSees / xara Solver",
     "sec.designCtrl": "Codes & Design Control",
+    "sec.overallCfg": "Overall Parameters (YJK / PKPM)",
     "sec.nodeCoord": "Node Coords ({u})",
     "sec.xform": "Move / Copy",
     "sec.stiff": "Stiffness Override",
@@ -497,7 +509,7 @@
     "lab.spanY": "Span Y ({u})",
     "lab.mag": "Deformation Scale (0=Off, 1=True)",
     "lab.dscale": "Force Diagram Scale",
-    "lab.lscale": "Load Arrow Scale",
+    "lab.lscale": "Load Display Scale",
     "lab.dispCloud": "Disp Map",
     "lab.areaCloud": "Stress Map",
     "lab.steelCode": "Steel Code",
