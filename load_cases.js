@@ -826,44 +826,134 @@
       for (var i = 0; i < uLen; i++) { u[i] += c * (src[i] || 0); }
     });
 
-    // 合成杆件单元内力
-    var elems = (base.elems || []).map(function (be, ei) {
-      var axial = 0;
-      var fLen = (be.forces || []).length;
-      var forces = new Array(fLen);
-      for (var fi = 0; fi < fLen; fi++) {
-        var bf = be.forces[fi];
-        var nf = { t: bf.t, S: 0, M: 0 };
-        if (bf.Vy != null) { nf.Vy = 0; }
-        if (bf.Vz != null) { nf.Vz = 0; }
-        if (bf.My != null) { nf.My = 0; }
-        if (bf.Mz != null) { nf.Mz = 0; }
-        if (bf.M2 != null) { nf.M2 = 0; }
-        if (bf.M3 != null) { nf.M3 = 0; }
-        if (bf.T != null) { nf.T = 0; }
-        forces[fi] = nf;
-      }
-      keys.forEach(function (k) {
-        var c = factors[k];
-        var se = caseAnas[k].elems && caseAnas[k].elems[ei];
-        if (!se) { return; }
-        axial += c * (se.axial || 0);
-        for (var fi2 = 0; fi2 < fLen; fi2++) {
-          var sf = se.forces && se.forces[fi2];
-          if (!sf) { continue; }
-          var dst = forces[fi2];
-          dst.S += c * (sf.S || 0);
-          dst.M += c * (sf.M || 0);
-          if (dst.Vy != null) { dst.Vy += c * (sf.Vy || 0); }
-          if (dst.Vz != null) { dst.Vz += c * (sf.Vz || 0); }
-          if (dst.My != null) { dst.My += c * (sf.My || 0); }
-          if (dst.Mz != null) { dst.Mz += c * (sf.Mz || 0); }
-          if (dst.M2 != null) { dst.M2 += c * (sf.M2 || 0); }
-          if (dst.M3 != null) { dst.M3 += c * (sf.M3 || 0); }
-          if (dst.T != null) { dst.T += c * (sf.T || 0); }
+    // 合并各工况杆件分布/集中荷载（供单杆解析挠度曲线在组合工况下同样精确）
+    var combMemLoads = {};
+    keys.forEach(function (k) {
+      var c = factors[k], ml = caseAnas[k] && caseAnas[k].memLoads;
+      if (!ml) { return; }
+      Object.keys(ml).forEach(function (mid) {
+        var arr = ml[mid];
+        if (!Array.isArray(arr) || !arr.length) { return; }
+        if (!combMemLoads[mid]) { combMemLoads[mid] = []; }
+        for (var li = 0; li < arr.length; li++) {
+          var ld = arr[li];
+          if (!ld) { continue; }
+          if (ld.type === "udl") { combMemLoads[mid].push({ type: "udl", q: (ld.q || 0) * c }); }
+          else if (ld.type === "point") { combMemLoads[mid].push({ type: "point", P: (ld.P || 0) * c, a: ld.a }); }
+          else if (ld.type === "trap") { combMemLoads[mid].push({ type: "trap", c: ld.c, d: ld.d, q1: (ld.q1 || 0) * c, q2: (ld.q2 || 0) * c }); }
         }
       });
-      return Object.assign({}, be, { axial: axial, forces: forces });
+    });
+
+    // 合成杆件单元内力（兼容非等距集中力/梯形站位与等距站位）
+    var elems = (base.elems || []).map(function (be, ei) {
+      var axial = 0;
+      var torsion = 0;
+      var hasTorsion = be.torsion !== undefined;
+      var ulTrue = null;
+      var sameGrid = true;
+      var baseF = be.forces || [];
+      var fLen = baseF.length;
+      for (var ki0 = 0; ki0 < keys.length; ki0++) {
+        var se0 = caseAnas[keys[ki0]].elems && caseAnas[keys[ki0]].elems[ei];
+        if (!se0 || !se0.forces) { continue; }
+        if (se0.forces.length !== fLen) { sameGrid = false; break; }
+        for (var fi0 = 0; fi0 < fLen; fi0++) {
+          if (Math.abs((se0.forces[fi0].t || 0) - (baseF[fi0].t || 0)) > 1e-7) { sameGrid = false; break; }
+        }
+        if (!sameGrid) { break; }
+      }
+      var forces;
+      if (sameGrid) {
+        forces = new Array(fLen);
+        for (var fi = 0; fi < fLen; fi++) {
+          var bf = baseF[fi];
+          var nf = { t: bf.t, S: 0, M: 0 };
+          if (bf.Vy != null) { nf.Vy = 0; }
+          if (bf.Vz != null) { nf.Vz = 0; }
+          if (bf.My != null) { nf.My = 0; }
+          if (bf.Mz != null) { nf.Mz = 0; }
+          if (bf.M2 != null) { nf.M2 = 0; }
+          if (bf.M3 != null) { nf.M3 = 0; }
+          if (bf.V2 != null) { nf.V2 = 0; }
+          if (bf.V3 != null) { nf.V3 = 0; }
+          if (bf.T != null) { nf.T = 0; }
+          forces[fi] = nf;
+        }
+        keys.forEach(function (k) {
+          var c = factors[k];
+          var se = caseAnas[k].elems && caseAnas[k].elems[ei];
+          if (!se) { return; }
+          axial += c * (se.axial || 0);
+          if (hasTorsion) { torsion += c * (se.torsion || 0); }
+          if (se.ulTrue && se.ulTrue.length) {
+            if (!ulTrue) { ulTrue = new Array(se.ulTrue.length).fill(0); }
+            for (var ui = 0; ui < ulTrue.length; ui++) { ulTrue[ui] += c * (se.ulTrue[ui] || 0); }
+          }
+          for (var fi2 = 0; fi2 < fLen; fi2++) {
+            var sf = se.forces && se.forces[fi2];
+            if (!sf) { continue; }
+            var dst = forces[fi2];
+            dst.S += c * (sf.S || 0);
+            dst.M += c * (sf.M || 0);
+            if (dst.Vy != null) { dst.Vy += c * (sf.Vy || 0); }
+            if (dst.Vz != null) { dst.Vz += c * (sf.Vz || 0); }
+            if (dst.My != null) { dst.My += c * (sf.My || 0); }
+            if (dst.Mz != null) { dst.Mz += c * (sf.Mz || 0); }
+            if (dst.M2 != null) { dst.M2 += c * (sf.M2 || 0); }
+            if (dst.M3 != null) { dst.M3 += c * (sf.M3 || 0); }
+            if (dst.V2 != null) { dst.V2 += c * (sf.V2 || 0); }
+            if (dst.V3 != null) { dst.V3 += c * (sf.V3 || 0); }
+            if (dst.T != null) { dst.T += c * (sf.T || 0); }
+          }
+        });
+      } else {
+        var allTs = [];
+        keys.forEach(function (k) {
+          var se = caseAnas[k].elems && caseAnas[k].elems[ei];
+          if (!se || !se.forces) { return; }
+          for (var ti = 0; ti < se.forces.length; ti++) { allTs.push(se.forces[ti].t || 0); }
+        });
+        allTs.sort(function (a, b) { return a - b; });
+        var uniTs = allTs.length ? [allTs[0]] : [0];
+        for (var tj = 1; tj < allTs.length; tj++) {
+          if (allTs[tj] - uniTs[uniTs.length - 1] > 5e-7) { uniTs.push(allTs[tj]); }
+        }
+        var is3DEl = baseF.length && (baseF[0].Mz != null || baseF[0].Vy != null);
+        forces = uniTs.map(function (tv) {
+          return is3DEl
+            ? { t: tv, S: 0, M: 0, Vy: 0, Vz: 0, My: 0, Mz: 0, T: 0, V2: 0, V3: 0, M2: 0, M3: 0 }
+            : { t: tv, S: 0, M: 0 };
+        });
+        keys.forEach(function (k) {
+          var c = factors[k];
+          var se = caseAnas[k].elems && caseAnas[k].elems[ei];
+          if (!se) { return; }
+          axial += c * (se.axial || 0);
+          if (hasTorsion) { torsion += c * (se.torsion || 0); }
+          if (se.ulTrue && se.ulTrue.length) {
+            if (!ulTrue) { ulTrue = new Array(se.ulTrue.length).fill(0); }
+            for (var ui2 = 0; ui2 < ulTrue.length; ui2++) { ulTrue[ui2] += c * (se.ulTrue[ui2] || 0); }
+          }
+          for (var fi3 = 0; fi3 < uniTs.length; fi3++) {
+            var sv = sampleElemForcesAtT(se, uniTs[fi3]);
+            var dst3 = forces[fi3];
+            dst3.S += c * sv.Vy;
+            dst3.M += c * sv.Mz;
+            if (is3DEl) {
+              dst3.Vy += c * sv.Vy; dst3.Vz += c * sv.Vz;
+              dst3.My += c * sv.My; dst3.Mz += c * sv.Mz;
+              dst3.V2 += c * sv.Vy; dst3.V3 += c * sv.Vz;
+              dst3.M2 += c * sv.My; dst3.M3 += c * sv.Mz;
+              dst3.T += c * sv.T;
+            }
+          }
+        });
+      }
+      var outEl = Object.assign({}, be, { axial: axial, forces: forces });
+      if (hasTorsion) { outEl.torsion = torsion; }
+      if (ulTrue) { outEl.ulTrue = ulTrue; }
+      return outEl;
     });
 
     var byMember = {};
@@ -949,12 +1039,25 @@
     var maxM = 0, maxV = 0, maxN = 0, maxVM = 0, maxSX = 0;
     elems.forEach(function (el) {
       if (Math.abs(el.axial || 0) > maxN) { maxN = Math.abs(el.axial || 0); }
-      (el.forces || []).forEach(function (p) {
+      var fs = el.forces || [];
+      for (var fiM = 0; fiM < fs.length; fiM++) {
+        var p = fs[fiM];
         var mAbs = Math.max(Math.abs(p.M || 0), Math.abs(p.My || 0), Math.abs(p.Mz || 0));
         var vAbs = Math.max(Math.abs(p.S || 0), Math.abs(p.Vy || 0), Math.abs(p.Vz || 0));
         if (mAbs > maxM) { maxM = mAbs; }
         if (vAbs > maxV) { maxV = vAbs; }
-      });
+        if (fiM + 1 < fs.length) {
+          var q = fs[fiM + 1];
+          var vA = (p.Vy != null ? p.Vy : p.S) || 0, vB = (q.Vy != null ? q.Vy : q.S) || 0;
+          var dtZ = (q.t || 0) - (p.t || 0);
+          if (vA * vB < 0 && dtZ > 1e-5) {
+            var tz = (p.t || 0) + dtZ * (Math.abs(vA) / (Math.abs(vA) + Math.abs(vB)));
+            var svZ = sampleElemForcesAtT(el, tz);
+            var mPeakZ = Math.max(Math.abs(svZ.M || 0), Math.abs(svZ.Mz || 0), Math.abs(svZ.My || 0));
+            if (mPeakZ > maxM) { maxM = mPeakZ; }
+          }
+        }
+      }
     });
     areaElems.forEach(function (ae) {
       var ss = ae.s || ae;
@@ -985,42 +1088,164 @@
       reactions.errFz = reactions.extFz + reactions.rz;
     }
 
-    return Object.assign({}, base, {
+    var combinedOut = Object.assign({}, base, {
       u: u, elems: elems, byMember: byMember, areaElems: areaElems, areaNodal: areaNodal,
-      reactions: reactions || base.reactions,
+      reactions: reactions || base.reactions, memLoads: combMemLoads,
       res: Object.assign({}, base.res || {}, {
         roof: roof, maxDisp: maxDisp, maxM: maxM, maxV: maxV, maxN: maxN, maxVM: maxVM, maxSX: maxSX
       })
     });
+    var solverRefC = global.FrameSolver || (typeof require === "function" ? (function () { try { return require("./solver.js"); } catch (e) { return null; } })() : null);
+    if (solverRefC && typeof solverRefC.evalElemDisp === "function" && elems.length) {
+      var mdMm = maxDisp;
+      for (var ec = 0; ec < elems.length; ec++) {
+        var elc = elems[ec];
+        for (var sc = 1; sc <= 3; sc++) {
+          var dc = solverRefC.evalElemDisp(combinedOut, elc, elc.Lsub * (sc * 0.25), combMemLoads);
+          var dm = Math.hypot(dc[0], dc[1], dc[2]) * 1000;
+          if (dm > mdMm) { mdMm = dm; }
+        }
+      }
+      combinedOut.res.maxDisp = mdMm;
+    }
+    return combinedOut;
+  }
+
+  /**
+   * 轻量位移线性叠加（仅合并节点位移向量 u 与顶层水平位移 roof，不构造 elems / areaElems / memLoads）
+   * 专供层间位移角、扭转位移比等批量组合遍历使用，避免 30+ 组合重复生成完整分析对象导致 GB 级内存峰值。
+   */
+  function combineDisplacements(caseAnas, factors, templateAna, reuseU) {
+    var keys = Object.keys(factors || {}).filter(function (k) {
+      return Math.abs(factors[k] || 0) > 1e-12 && caseAnas && caseAnas[k] && caseAnas[k].ok && caseAnas[k].u;
+    });
+    var base = templateAna || (keys.length ? caseAnas[keys[0]] : null);
+    if (!base || !base.u) { return null; }
+    var uLen = base.u.length;
+    var u = (reuseU && reuseU.length === uLen) ? reuseU : new Float64Array(uLen);
+    u.fill(0);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var k = keys[ki], c = factors[k], su = caseAnas[k].u;
+      var len = Math.min(uLen, su.length);
+      for (var i = 0; i < len; i++) { u[i] += c * su[i]; }
+    }
+    var st = (base.all && base.all.length && uLen >= base.all.length * 6 - 1e-9) ? 6 : 3;
+    var roof = 0, maxZ = -1e18;
+    var nodes = base.nodes || [];
+    for (var ni = 0; ni < nodes.length; ni++) {
+      var n = nodes[ni];
+      var z = isFinite(n.z) ? n.z : (n.y || 0);
+      if (z > maxZ) { maxZ = z; }
+    }
+    for (var nj = 0; nj < nodes.length; nj++) {
+      var n2 = nodes[nj];
+      var z2 = isFinite(n2.z) ? n2.z : (n2.y || 0);
+      if (Math.abs(z2 - maxZ) < 1e-6) {
+        var gi = base.idx ? base.idx[n2.id] : undefined;
+        if (gi !== undefined) {
+          var uxMm = (u[st * gi] || 0) * 1000;
+          if (Math.abs(uxMm) > Math.abs(roof)) { roof = uxMm; }
+        }
+      }
+    }
+    return {
+      ok: true, all: base.all, idx: base.idx, nodes: base.nodes,
+      u: u, res: { roof: roof }
+    };
   }
 
   /* ---------------- 杆件加密站位全组合采样 ---------------- */
 
-  function sampleMemberFromAna(anaObj, mid, x) {
+  function sampleElemForcesIntoBuf(el, t, buf, off) {
+    var f = (el && el.forces) || null;
+    if (!f || !f.length) {
+      buf[off] = (el && el.axial) || 0;
+      buf[off + 1] = 0; buf[off + 2] = 0; buf[off + 3] = 0; buf[off + 4] = 0; buf[off + 5] = 0;
+      return;
+    }
+    var i0 = 0, i1 = 0, fr = 0;
+    if (f.length > 1) {
+      if (t <= (f[0].t || 0)) { i0 = 0; i1 = 0; fr = 0; }
+      else if (t >= (f[f.length - 1].t || el.Lsub || 0)) { i0 = f.length - 1; i1 = i0; fr = 0; }
+      else {
+        var lo = 0, hi = f.length - 1;
+        while (hi - lo > 1) {
+          var mid = (lo + hi) >> 1;
+          if ((f[mid].t || 0) <= t) { lo = mid; } else { hi = mid; }
+        }
+        i0 = lo; i1 = hi;
+        var dt = (f[i1].t || 0) - (f[i0].t || 0);
+        fr = dt > 1e-12 ? Math.max(0, Math.min(1, (t - (f[i0].t || 0)) / dt)) : 0;
+      }
+    }
+    var p0 = f[i0] || {}, p1 = f[i1] || p0;
+    var Vy0 = (p0.Vy != null) ? p0.Vy : (p0.S || 0);
+    var Vy1 = (p1.Vy != null) ? p1.Vy : (p1.S || 0);
+    var Vy = Vy0 + (Vy1 - Vy0) * fr;
+    var Vz = (p0.Vz != null) ? ((p0.Vz || 0) + ((p1.Vz || 0) - (p0.Vz || 0)) * fr) : 0;
+    var Mz0 = (p0.Mz != null) ? p0.Mz : ((p0.M3 != null) ? p0.M3 : (p0.M || 0));
+    var Mz1 = (p1.Mz != null) ? p1.Mz : ((p1.M3 != null) ? p1.M3 : (p1.M || 0));
+    var Mz = Mz0 + (Mz1 - Mz0) * fr;
+    var My0 = (p0.My != null) ? p0.My : ((p0.M2 != null) ? p0.M2 : 0);
+    var My1 = (p1.My != null) ? p1.My : ((p1.M2 != null) ? p1.M2 : 0);
+    var My = My0 + (My1 - My0) * fr;
+    if (i1 > i0 && fr > 1e-9 && fr < 1 - 1e-9) {
+      var dtH = (p1.t || 0) - (p0.t || 0);
+      if (dtH > 1e-5) {
+        var avgSlope = (Mz1 - Mz0) / dtH;
+        var avgV = 0.5 * (Vy0 + Vy1);
+        if (Math.abs(Vy1 - Vy0) > 1e-7 && Math.abs(avgSlope - avgV) <= 0.15 * Math.max(Math.abs(Vy0), Math.abs(Vy1), Math.abs(avgSlope), 1)) {
+          var u2 = fr * fr, u3 = u2 * fr;
+          Mz = (1 - 3 * u2 + 2 * u3) * Mz0 + dtH * (fr - 2 * u2 + u3) * Vy0 +
+               (3 * u2 - 2 * u3) * Mz1 + dtH * (-u2 + u3) * Vy1;
+        }
+      }
+    }
+    var T = (p0.T != null) ? ((p0.T || 0) + ((p1.T || 0) - (p0.T || 0)) * fr) : 0;
+    buf[off] = el.axial || 0;
+    buf[off + 1] = Vy;
+    buf[off + 2] = Vz;
+    buf[off + 3] = My;
+    buf[off + 4] = Mz;
+    buf[off + 5] = T;
+  }
+
+  function sampleMemberIntoBuf(anaObj, mid, x, buf, off) {
     var els = anaObj && anaObj.byMember ? anaObj.byMember[mid] : null;
-    if (!els || !els.length) { return { N: 0, V: 0, M: 0, Vy: 0, Vz: 0, My: 0, Mz: 0, T: 0 }; }
+    if (!els || !els.length) {
+      buf[off] = 0; buf[off + 1] = 0; buf[off + 2] = 0; buf[off + 3] = 0; buf[off + 4] = 0; buf[off + 5] = 0;
+      return;
+    }
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (x >= el.xa - 1e-7 && x <= el.xa + el.Lsub + 1e-7) {
         var t = Math.max(0, Math.min(el.Lsub, x - el.xa));
-        var f = el.forces || [];
-        var nSeg = Math.max(1, f.length - 1);
-        var tt = (el.Lsub > 1e-12 ? t / el.Lsub : 0) * nSeg;
-        var i0 = Math.floor(tt), i1 = Math.min(nSeg, i0 + 1), fr = tt - i0;
-        var p0 = f[i0] || {}, p1 = f[i1] || p0;
-        function lin(g) { return (p0[g] || 0) + ((p1[g] || 0) - (p0[g] || 0)) * fr; }
-        var Mz = (p0.Mz != null) ? lin("Mz") : ((p0.M3 != null) ? lin("M3") : lin("M"));
-        var My = (p0.My != null) ? lin("My") : ((p0.M2 != null) ? lin("M2") : 0);
-        var Vy = (p0.Vy != null) ? lin("Vy") : lin("S");
-        var Vz = (p0.Vz != null) ? lin("Vz") : 0;
-        var T = (p0.T != null) ? lin("T") : 0;
-        return { N: el.axial || 0, V: Vy, M: Mz, Vy: Vy, Vz: Vz, My: My, Mz: Mz, T: T };
+        sampleElemForcesIntoBuf(el, t, buf, off);
+        return;
       }
     }
-    return { N: 0, V: 0, M: 0, Vy: 0, Vz: 0, My: 0, Mz: 0, T: 0 };
+    buf[off] = 0; buf[off + 1] = 0; buf[off + 2] = 0; buf[off + 3] = 0; buf[off + 4] = 0; buf[off + 5] = 0;
+  }
+
+  var _tmpForceBuf = new Float64Array(6);
+  function sampleElemForcesAtT(el, t) {
+    sampleElemForcesIntoBuf(el, t, _tmpForceBuf, 0);
+    return {
+      N: _tmpForceBuf[0], V: _tmpForceBuf[1], M: _tmpForceBuf[4],
+      Vy: _tmpForceBuf[1], Vz: _tmpForceBuf[2], My: _tmpForceBuf[3], Mz: _tmpForceBuf[4], T: _tmpForceBuf[5]
+    };
+  }
+
+  function sampleMemberFromAna(anaObj, mid, x) {
+    sampleMemberIntoBuf(anaObj, mid, x, _tmpForceBuf, 0);
+    return {
+      N: _tmpForceBuf[0], V: _tmpForceBuf[1], M: _tmpForceBuf[4],
+      Vy: _tmpForceBuf[1], Vz: _tmpForceBuf[2], My: _tmpForceBuf[3], Mz: _tmpForceBuf[4], T: _tmpForceBuf[5]
+    };
   }
 
   // 采样杆件局部横向相对挠度（相对于两端连线，mm；支持 2D/3D 任意空间方向），用于规范挠度校核参考
+  // 采用 FrameSolver.evalElemDisp 解析 Hermite + 跨内荷载固端特解，NSUB=1 亦可精确求得跨中挠度
   function sampleMemberMaxRelDeflMm(anaObj, m, nodesMap) {
     if (!anaObj || !anaObj.idx || !anaObj.u || !m) { return 0; }
     var els = anaObj.byMember && anaObj.byMember[m.id];
@@ -1042,107 +1267,322 @@
     }
     var dA = nodeDisp(anaObj.idx[m.a]), dB = nodeDisp(anaObj.idx[m.b]);
     var maxRel = 0;
+    function checkDisp(xGlobal, dd) {
+      var t = xGlobal / L;
+      var rx = dd[0] - (dA[0] + (dB[0] - dA[0]) * t);
+      var ry = dd[1] - (dA[1] + (dB[1] - dA[1]) * t);
+      var rz = dd[2] - (dA[2] + (dB[2] - dA[2]) * t);
+      var axial = rx * ex + ry * ey + rz * ez;
+      var tx = rx - axial * ex, ty = ry - axial * ey, tz = rz - axial * ez;
+      var rel = Math.hypot(tx, ty, tz) * 1000;
+      if (rel > maxRel) { maxRel = rel; }
+    }
+    var solverRef = global.FrameSolver || (typeof require === "function" ? (function () { try { return require("./solver.js"); } catch (e) { return null; } })() : null);
+    var canAnalytic = !!(solverRef && typeof solverRef.evalElemDisp === "function");
+    var mLoads = (anaObj.memLoads && anaObj.memLoads[m.id]) || null;
     els.forEach(function (el) {
-      [el.a, el.b].forEach(function (gid, idx) {
-        var x = idx === 0 ? el.xa : (el.xa + el.Lsub);
-        var t = x / L;
-        var dd = nodeDisp(gid);
-        var rx = dd[0] - (dA[0] + (dB[0] - dA[0]) * t);
-        var ry = dd[1] - (dA[1] + (dB[1] - dA[1]) * t);
-        var rz = dd[2] - (dA[2] + (dB[2] - dA[2]) * t);
-        var axial = rx * ex + ry * ey + rz * ez;
-        var tx = rx - axial * ex, ty = ry - axial * ey, tz = rz - axial * ez;
-        var rel = Math.hypot(tx, ty, tz) * 1000;
-        if (rel > maxRel) { maxRel = rel; }
-      });
+      if (canAnalytic) {
+        var nS = Math.max(4, Math.min(12, Math.ceil((el.Lsub / Math.max(L, 1e-6)) * 12)));
+        for (var k = 0; k <= nS; k++) {
+          var tLoc = el.Lsub * (k / nS);
+          checkDisp(el.xa + tLoc, solverRef.evalElemDisp(anaObj, el, tLoc));
+        }
+        if (mLoads) {
+          for (var li = 0; li < mLoads.length; li++) {
+            var ld = mLoads[li];
+            if (ld && ld.type === "point") {
+              var tP = (ld.a || 0) - el.xa;
+              if (tP > 1e-6 && tP < el.Lsub - 1e-6) {
+                checkDisp(el.xa + tP, solverRef.evalElemDisp(anaObj, el, tP));
+              }
+            }
+          }
+        }
+      } else {
+        [el.a, el.b].forEach(function (gid, idx) {
+          checkDisp(idx === 0 ? el.xa : (el.xa + el.Lsub), nodeDisp(gid));
+        });
+      }
     });
     return maxRel;
   }
 
   /**
-   * 为单根杆件生成加密采样站位（默认 25 站，确保包含 0, 0.25L, 0.5L, 0.75L, L 及所有集中力点）
-   * 返回：{ xs:[...], stations:[{ x, ratio, zone:"L"|"M"|"R", uls:[{comboId,comboName,seismic,N,V,M,Vy,Vz,My,Mz,T}], slsk:[...], slsq:[...], env:{Mmax,Mmin,Vmax,Nmax,Nmin,...} }] }
+   * 预编译工况与荷载组合系数索引，供全楼批量设计复用，避免为每根杆件重复扫描组合表与分配临时对象。
    */
-  function sampleMemberCombinations(caseAnas, combos, mid, L, extraXs, nSamples) {
+  function prepareComboContext(caseAnas, combos) {
+    var caseKeys = Object.keys(caseAnas || {}).filter(function (k) { return caseAnas[k] && caseAnas[k].ok; });
+    var nCases = caseKeys.length;
+    var caseList = new Array(nCases);
+    for (var i = 0; i < nCases; i++) { caseList[i] = caseAnas[caseKeys[i]]; }
+    var ulsDefs = [], slskDefs = [], slsqDefs = [];
+    var allCombos = combos || [];
+    for (var ci = 0; ci < allCombos.length; ci++) {
+      var cb = allCombos[ci];
+      if (!cb || cb.enabled === false) { continue; }
+      var fac = cb.factors || {};
+      var idxs = [], facs = [];
+      for (var k = 0; k < nCases; k++) {
+        var v = fac[caseKeys[k]];
+        if (v) { idxs.push(k); facs.push(v); }
+      }
+      var def = {
+        id: cb.id, name: cb.name, formula: cb.formula, seismic: !!cb.seismic,
+        cIdxs: idxs, cFacs: facs
+      };
+      if (cb.category === "ULS") { ulsDefs.push(def); }
+      else if (cb.category === "SLS-k") { slskDefs.push(def); }
+      else if (cb.category === "SLS-q") { slsqDefs.push(def); }
+    }
+    var comboIdRefs = new Array(ulsDefs.length);
+    for (var ri = 0; ri < ulsDefs.length; ri++) {
+      comboIdRefs[ri] = { comboId: ulsDefs[ri].id };
+    }
+    return {
+      caseKeys: caseKeys,
+      caseList: caseList,
+      nCases: nCases,
+      caseBuf: new Float64Array(Math.max(1, nCases) * 6),
+      ulsDefs: ulsDefs,
+      slskDefs: slskDefs,
+      slsqDefs: slsqDefs,
+      comboIdRefs: comboIdRefs,
+      ulsVals: new Float64Array(48 * Math.max(1, ulsDefs.length) * 6),
+      slsVals: new Float64Array(48 * 4)
+    };
+  }
+
+  function buildSampleXs(L, extraXs, nSamples) {
     var N = Math.max(12, nSamples || 24);
     var rawXs = [0, 0.25 * L, 0.5 * L, 0.75 * L, L];
     for (var i = 0; i <= N; i++) { rawXs.push(L * i / N); }
-    (extraXs || []).forEach(function (x) {
-      if (isFinite(x) && x >= 0 && x <= L) {
-        rawXs.push(Math.max(0, x - 1e-4));
-        rawXs.push(x);
-        rawXs.push(Math.min(L, x + 1e-4));
+    if (extraXs && extraXs.length) {
+      for (var ei = 0; ei < extraXs.length; ei++) {
+        var ex = extraXs[ei];
+        if (isFinite(ex) && ex >= 0 && ex <= L) {
+          rawXs.push(Math.max(0, ex - 1e-4));
+          rawXs.push(ex);
+          rawXs.push(Math.min(L, ex + 1e-4));
+        }
       }
-    });
+    }
     rawXs.sort(function (a, b) { return a - b; });
     var xs = [];
-    rawXs.forEach(function (x) {
-      if (!xs.length || Math.abs(x - xs[xs.length - 1]) > 1e-5) { xs.push(x); }
-    });
+    for (var ri = 0; ri < rawXs.length; ri++) {
+      var rx = rawXs[ri];
+      if (!xs.length || Math.abs(rx - xs[xs.length - 1]) > 1e-5) { xs.push(rx); }
+    }
+    return xs;
+  }
 
-    var caseKeys = Object.keys(caseAnas || {}).filter(function (k) { return caseAnas[k] && caseAnas[k].ok; });
-    var activeCombos = (combos || []).filter(function (c) { return c.enabled !== false; });
-    var stations = xs.map(function (x) {
+  /**
+   * 零对象分配全组合采样：将单根杆件所有站位 × 全部 ULS 组合内力写入 ctx.ulsVals (Float64Array)
+   * 并将 SLS-k / SLS-q 弯矩包络写入 ctx.slsVals，专供全楼设计循环流式复用来彻底消除百万级 GC 垃圾。
+   */
+  function sampleMemberToBuffers(ctx, mid, L, extraXs, nSamples) {
+    var xs = buildSampleXs(L, extraXs, nSamples);
+    var nXs = xs.length;
+    var caseList = ctx.caseList, nCases = ctx.nCases, buf = ctx.caseBuf;
+    var ulsDefs = ctx.ulsDefs, slskDefs = ctx.slskDefs, slsqDefs = ctx.slsqDefs;
+    var nUls = ulsDefs.length;
+    var needUls = nXs * Math.max(1, nUls) * 6;
+    if (!ctx.ulsVals || ctx.ulsVals.length < needUls) {
+      ctx.ulsVals = new Float64Array(needUls);
+    }
+    var needSls = nXs * 4;
+    if (!ctx.slsVals || ctx.slsVals.length < needSls) {
+      ctx.slsVals = new Float64Array(needSls);
+    }
+    var ulsVals = ctx.ulsVals;
+    var slsVals = ctx.slsVals;
+
+    for (var si = 0; si < nXs; si++) {
+      var x = xs[si];
+      for (var ci = 0; ci < nCases; ci++) {
+        sampleMemberIntoBuf(caseList[ci], mid, x, buf, ci * 6);
+      }
+      var stBase = si * nUls * 6;
+      for (var ui = 0; ui < nUls; ui++) {
+        var ud = ulsDefs[ui];
+        var idxs = ud.cIdxs, facs = ud.cFacs, nF = idxs.length;
+        var Nv = 0, Vy = 0, Vz = 0, My = 0, Mz = 0, Tv = 0;
+        for (var fi = 0; fi < nF; fi++) {
+          var kFac = facs[fi], off = idxs[fi] * 6;
+          Nv += kFac * buf[off];
+          Vy += kFac * buf[off + 1];
+          Vz += kFac * buf[off + 2];
+          My += kFac * buf[off + 3];
+          Mz += kFac * buf[off + 4];
+          Tv += kFac * buf[off + 5];
+        }
+        var uOff = stBase + ui * 6;
+        ulsVals[uOff]     = Nv;
+        ulsVals[uOff + 1] = Vy;
+        ulsVals[uOff + 2] = Vz;
+        ulsVals[uOff + 3] = My;
+        ulsVals[uOff + 4] = Mz;
+        ulsVals[uOff + 5] = Tv;
+      }
+      var MkMax = 0, MkMin = 0, MqMax = 0, MqMin = 0;
+      for (var ki = 0; ki < slskDefs.length; ki++) {
+        var kd = slskDefs[ki];
+        var kIdxs = kd.cIdxs, kFacs = kd.cFacs, kNF = kIdxs.length;
+        var mK = 0;
+        for (var kf = 0; kf < kNF; kf++) { mK += kFacs[kf] * buf[kIdxs[kf] * 6 + 4]; }
+        if (mK > MkMax) { MkMax = mK; }
+        if (mK < MkMin) { MkMin = mK; }
+      }
+      for (var qi = 0; qi < slsqDefs.length; qi++) {
+        var qd = slsqDefs[qi];
+        var qIdxs = qd.cIdxs, qFacs = qd.cFacs, qNF = qIdxs.length;
+        var mQ = 0;
+        for (var qf = 0; qf < qNF; qf++) { mQ += qFacs[qf] * buf[qIdxs[qf] * 6 + 4]; }
+        if (mQ > MqMax) { MqMax = mQ; }
+        if (mQ < MqMin) { MqMin = mQ; }
+      }
+      var sOff = si * 4;
+      slsVals[sOff]     = MkMax;
+      slsVals[sOff + 1] = MkMin;
+      slsVals[sOff + 2] = MqMax;
+      slsVals[sOff + 3] = MqMin;
+    }
+    return { xs: xs, nSt: nXs, nUls: nUls, ulsVals: ulsVals, slsVals: slsVals };
+  }
+
+  /**
+   * 为单根杆件生成加密采样站位（默认 25 站，确保包含 0, 0.25L, 0.5L, 0.75L, L 及所有集中力点）
+   * opts 可选：{ ctx, omitByCase, compactSLS }
+   * 返回：{ xs:[...], stations:[{ x, ratio, zone:"L"|"M"|"R", uls:[...], slsk:[...], slsq:[...], env:{Mmax,Mmin,Vmax,Nmax,Nmin,Tmax,...} }] }
+   */
+  function sampleMemberCombinations(caseAnas, combos, mid, L, extraXs, nSamples, opts) {
+    opts = opts || {};
+    var xs = buildSampleXs(L, extraXs, nSamples);
+
+    var ctx = opts.ctx || prepareComboContext(caseAnas, combos);
+    var caseKeys = ctx.caseKeys, caseList = ctx.caseList, nCases = ctx.nCases, buf = ctx.caseBuf;
+    var ulsDefs = ctx.ulsDefs, slskDefs = ctx.slskDefs, slsqDefs = ctx.slsqDefs;
+    var omitByCase = !!opts.omitByCase;
+    var compactSLS = !!opts.compactSLS;
+
+    var nXs = xs.length;
+    var stations = new Array(nXs);
+    for (var si = 0; si < nXs; si++) {
+      var x = xs[si];
       var ratio = L > 1e-9 ? x / L : 0;
       // 方案 A：左 [0, 0.25L]，中 [0.25L, 0.75L]，右 [0.75L, L]（边界点归入两端和跨中时在分区筛选时精确处理）
       var zone = ratio <= 0.25 + 1e-7 ? "L" : (ratio >= 0.75 - 1e-7 ? "R" : "M");
-      var byCase = {};
-      caseKeys.forEach(function (cid) { byCase[cid] = sampleMemberFromAna(caseAnas[cid], mid, x); });
 
-      function evalCombo(cb) {
-        var Nv = 0, Vy = 0, Vz = 0, My = 0, Mz = 0, T = 0;
-        var fac = cb.factors || {};
-        caseKeys.forEach(function (cid) {
-          var k = fac[cid];
-          if (!k) { return; }
-          var s = byCase[cid];
-          Nv += k * s.N; Vy += k * s.Vy; Vz += k * s.Vz;
-          My += k * s.My; Mz += k * s.Mz; T += k * s.T;
-        });
-        return {
-          comboId: cb.id, comboName: cb.name, formula: cb.formula, seismic: !!cb.seismic,
-          N: Nv, V: Vy, M: Mz, Vy: Vy, Vz: Vz, My: My, Mz: Mz, T: T
-        };
+      for (var ci = 0; ci < nCases; ci++) {
+        sampleMemberIntoBuf(caseList[ci], mid, x, buf, ci * 6);
       }
 
-      var uls = [], slsk = [], slsq = [];
-      activeCombos.forEach(function (cb) {
-        var v = evalCombo(cb);
-        if (cb.category === "ULS") { uls.push(v); }
-        else if (cb.category === "SLS-k") { slsk.push(v); }
-        else if (cb.category === "SLS-q") { slsq.push(v); }
-      });
+      var byCase = null;
+      if (!omitByCase) {
+        byCase = {};
+        for (var bi = 0; bi < nCases; bi++) {
+          var bo = bi * 6;
+          byCase[caseKeys[bi]] = {
+            N: buf[bo], V: buf[bo + 1], M: buf[bo + 4],
+            Vy: buf[bo + 1], Vz: buf[bo + 2], My: buf[bo + 3], Mz: buf[bo + 4], T: buf[bo + 5]
+          };
+        }
+      }
 
-      // ULS 包络
-      var Mmax = -1e18, Mmin = 1e18, Vmax = 0, Vpos = 0, Vneg = 0, Nmax = -1e18, Nmin = 1e18;
+      // ULS 组合与包络
+      var nUls = ulsDefs.length;
+      var uls = new Array(nUls);
+      var Mmax = -1e18, Mmin = 1e18, Vmax = 0, Vpos = 0, Vneg = 0, Nmax = -1e18, Nmin = 1e18, Tmax = 0;
       var MmaxC = null, MminC = null, VmaxC = null;
-      uls.forEach(function (v) {
-        if (v.M > Mmax) { Mmax = v.M; MmaxC = v; }
-        if (v.M < Mmin) { Mmin = v.M; MminC = v; }
-        if (Math.abs(v.V) >= Vmax) { Vmax = Math.abs(v.V); VmaxC = v; }
-        if (v.V > Vpos) { Vpos = v.V; }
-        if (v.V < Vneg) { Vneg = v.V; }
-        if (v.N > Nmax) { Nmax = v.N; }
-        if (v.N < Nmin) { Nmin = v.N; }
-      });
-      if (!uls.length) { Mmax = 0; Mmin = 0; Nmax = 0; Nmin = 0; }
+      for (var ui = 0; ui < nUls; ui++) {
+        var ud = ulsDefs[ui];
+        var idxs = ud.cIdxs, facs = ud.cFacs, nF = idxs.length;
+        var Nv = 0, Vy = 0, Vz = 0, My = 0, Mz = 0, Tv = 0;
+        for (var fi = 0; fi < nF; fi++) {
+          var kFac = facs[fi], off = idxs[fi] * 6;
+          Nv += kFac * buf[off];
+          Vy += kFac * buf[off + 1];
+          Vz += kFac * buf[off + 2];
+          My += kFac * buf[off + 3];
+          Mz += kFac * buf[off + 4];
+          Tv += kFac * buf[off + 5];
+        }
+        var uObj = {
+          comboId: ud.id, comboName: ud.name, formula: ud.formula, seismic: ud.seismic,
+          N: Nv, V: Vy, M: Mz, Vy: Vy, Vz: Vz, My: My, Mz: Mz, T: Tv
+        };
+        uls[ui] = uObj;
+        if (Mz > Mmax) { Mmax = Mz; MmaxC = uObj; }
+        if (Mz < Mmin) { Mmin = Mz; MminC = uObj; }
+        var aV = Math.abs(Vy);
+        if (aV >= Vmax) { Vmax = aV; VmaxC = uObj; }
+        if (Vy > Vpos) { Vpos = Vy; }
+        if (Vy < Vneg) { Vneg = Vy; }
+        if (Nv > Nmax) { Nmax = Nv; }
+        if (Nv < Nmin) { Nmin = Nv; }
+        var aT = Math.abs(Tv);
+        if (aT > Tmax) { Tmax = aT; }
+      }
+      if (!nUls) { Mmax = 0; Mmin = 0; Nmax = 0; Nmin = 0; }
 
-      // SLS-k / SLS-q 包络（用于挠度裂缝）
+      // SLS-k / SLS-q 包络（compactSLS 模式下仅累计标量极值，避免分配无用组合对象）
       var MkMax = 0, MkMin = 0, MqMax = 0, MqMin = 0;
-      slsk.forEach(function (v) { if (v.M > MkMax) { MkMax = v.M; } if (v.M < MkMin) { MkMin = v.M; } });
-      slsq.forEach(function (v) { if (v.M > MqMax) { MqMax = v.M; } if (v.M < MqMin) { MqMin = v.M; } });
+      var slsk = compactSLS ? null : new Array(slskDefs.length);
+      var slsq = compactSLS ? null : new Array(slsqDefs.length);
+      for (var ki = 0; ki < slskDefs.length; ki++) {
+        var kd = slskDefs[ki];
+        var kIdxs = kd.cIdxs, kFacs = kd.cFacs, kNF = kIdxs.length;
+        if (compactSLS) {
+          var mK = 0;
+          for (var kf = 0; kf < kNF; kf++) { mK += kFacs[kf] * buf[kIdxs[kf] * 6 + 4]; }
+          if (mK > MkMax) { MkMax = mK; }
+          if (mK < MkMin) { MkMin = mK; }
+        } else {
+          var Nk = 0, Vyk = 0, Vzk = 0, Myk = 0, Mzk = 0, Tk = 0;
+          for (var kf2 = 0; kf2 < kNF; kf2++) {
+            var kFac2 = kFacs[kf2], offK = kIdxs[kf2] * 6;
+            Nk += kFac2 * buf[offK]; Vyk += kFac2 * buf[offK + 1]; Vzk += kFac2 * buf[offK + 2];
+            Myk += kFac2 * buf[offK + 3]; Mzk += kFac2 * buf[offK + 4]; Tk += kFac2 * buf[offK + 5];
+          }
+          slsk[ki] = { comboId: kd.id, comboName: kd.name, formula: kd.formula, seismic: kd.seismic, N: Nk, V: Vyk, M: Mzk, Vy: Vyk, Vz: Vzk, My: Myk, Mz: Mzk, T: Tk };
+          if (Mzk > MkMax) { MkMax = Mzk; }
+          if (Mzk < MkMin) { MkMin = Mzk; }
+        }
+      }
+      for (var qi = 0; qi < slsqDefs.length; qi++) {
+        var qd = slsqDefs[qi];
+        var qIdxs = qd.cIdxs, qFacs = qd.cFacs, qNF = qIdxs.length;
+        if (compactSLS) {
+          var mQ = 0;
+          for (var qf = 0; qf < qNF; qf++) { mQ += qFacs[qf] * buf[qIdxs[qf] * 6 + 4]; }
+          if (mQ > MqMax) { MqMax = mQ; }
+          if (mQ < MqMin) { MqMin = mQ; }
+        } else {
+          var Nq = 0, Vyq = 0, Vzq = 0, Myq = 0, Mzq = 0, Tq = 0;
+          for (var qf2 = 0; qf2 < qNF; qf2++) {
+            var qFac2 = qFacs[qf2], offQ = qIdxs[qf2] * 6;
+            Nq += qFac2 * buf[offQ]; Vyq += qFac2 * buf[offQ + 1]; Vzq += qFac2 * buf[offQ + 2];
+            Myq += qFac2 * buf[offQ + 3]; Mzq += qFac2 * buf[offQ + 4]; Tq += qFac2 * buf[offQ + 5];
+          }
+          slsq[qi] = { comboId: qd.id, comboName: qd.name, formula: qd.formula, seismic: qd.seismic, N: Nq, V: Vyq, M: Mzq, Vy: Vyq, Vz: Vzq, My: Myq, Mz: Mzq, T: Tq };
+          if (Mzq > MqMax) { MqMax = Mzq; }
+          if (Mzq < MqMin) { MqMin = Mzq; }
+        }
+      }
 
-      return {
-        x: x, ratio: ratio, zone: zone, byCase: byCase,
-        uls: uls, slsk: slsk, slsq: slsq,
+      var stObj = {
+        x: x, ratio: ratio, zone: zone,
+        uls: uls,
         env: {
           Mmax: Mmax, Mmin: Mmin, MmaxCombo: MmaxC, MminCombo: MminC,
           Vmax: Vmax, Vpos: Vpos, Vneg: Vneg, VmaxCombo: VmaxC,
-          Nmax: Nmax, Nmin: Nmin,
+          Nmax: Nmax, Nmin: Nmin, Tmax: Tmax,
           MkMax: MkMax, MkMin: MkMin, MqMax: MqMax, MqMin: MqMin
         }
       };
-    });
+      if (!omitByCase) { stObj.byCase = byCase; }
+      if (!compactSLS) { stObj.slsk = slsk; stObj.slsq = slsq; }
+      stations[si] = stObj;
+    }
 
     return { xs: xs, stations: stations };
   }
@@ -1165,6 +1605,9 @@
     generateCombos: generateCombos,
     solveAllCases: solveAllCases,
     combineAnas: combineAnas,
+    combineDisplacements: combineDisplacements,
+    prepareComboContext: prepareComboContext,
+    sampleMemberToBuffers: sampleMemberToBuffers,
     sampleMemberFromAna: sampleMemberFromAna,
     sampleMemberMaxRelDeflMm: sampleMemberMaxRelDeflMm,
     sampleMemberCombinations: sampleMemberCombinations

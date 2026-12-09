@@ -106,6 +106,12 @@ assert.ok(uCombo, "Expected combined D+L+Wx ULS combo");
 
 // 对比线性叠加与直接单次求解的一致性
 const combAna = lc.combineAnas(solved.caseAnas, uCombo.factors, solved.template);
+const combDispOnly = lc.combineDisplacements(solved.caseAnas, uCombo.factors, solved.template);
+assert.equal(combDispOnly.u.length, combAna.u.length, "combineDisplacements u length must match combineAnas");
+for (let i = 0; i < combAna.u.length; i++) {
+  assert.ok(Math.abs(combDispOnly.u[i] - combAna.u[i]) < 1e-12, `combineDisplacements u[${i}] mismatch`);
+}
+assert.ok(Math.abs(combDispOnly.res.roof - combAna.res.roof) < 1e-12, "combineDisplacements roof mismatch");
 const swD = lc.applySelfWeightToBucket(store.D, model, memMat, memSec);
 const directMem = {}, directNode = {};
 model.members.forEach((m) => {
@@ -209,6 +215,27 @@ assert.equal(rSteel.type, "steel");
 assert.equal(rSteel.zones.length, 3);
 assert.ok(rSteel.zones.every((z) => isFinite(z.ratio)), "Steel zones must compute valid stress ratio");
 
+// 检查紧凑 profile 内存防爆机制：无全组合明细滞留，且梁/柱微调反算保持精确
+for (const rr of [rBeam, rCol, rSteel]) {
+  assert.equal(rr.profile._compact, true, `M${rr.mid} profile should be compacted`);
+  assert.ok(rr.profile.stations.length >= 25, `M${rr.mid} compact profile should preserve full station envelopes`);
+  for (const st of rr.profile.stations) {
+    assert.equal(st.uls, undefined, `M${rr.mid} compact station must not retain raw uls array`);
+    assert.equal(st.slsk, undefined, `M${rr.mid} compact station must not retain raw slsk array`);
+    assert.equal(st.slsq, undefined, `M${rr.mid} compact station must not retain raw slsq array`);
+    assert.equal(st.byCase, undefined, `M${rr.mid} compact station must not retain raw byCase map`);
+  }
+}
+const rColTuned = design.designMember(1, "user", model.members[1].L, memSec[1], "C30", memRebar[1], rCol.ctrl,
+  "GB50010-2020", "GB50017-2017", null, {
+    member: model.members[1], nodesMap, profile: rCol.profile,
+    envId: "1", seismicId: "g3",
+    overrides: { colCage: { cornerDia: 25, sideDia: 25, nx: 4, ny: 4 } }
+  });
+assert.ok(Math.abs(rColTuned.zones[0].Nd - rCol.zones[0].Nd) < 1e-9, "Column redesign from compact profile must preserve exact Nd");
+assert.ok(Math.abs(rColTuned.zones[0].Mx - rCol.zones[0].Mx) < 1e-9, "Column redesign from compact profile must preserve exact Mx");
+assert.ok(rColTuned.worstZone.etaPMM < rCol.worstZone.etaPMM, "Upgraded column cage must lower etaPMM");
+
 // ---------- 5. 计算书 HTML + SVG 渲染质量检查（亮/暗主题 + 详细/简明 + 梁/柱/钢） ----------
 for (const isLight of [false, true]) {
   for (const detailMode of ["detail", "simple"]) {
@@ -223,6 +250,48 @@ for (const isLight of [false, true]) {
   const md = design.mdCalcBook(model.members[mid], memSec[mid], memMat[mid].label, memRebar[mid], dRes.members[mid]);
   assert.ok(md.length > 200 && !/\bNaN\b|\bInfinity\b|\bundefined\b/.test(md), `mdCalcBook M${mid} invalid`);
 });
+
+// 验证零分配 Float64Array 流式采样路径与传统 sampleMemberCombinations + applySeismicAdjustmentsToProfile 完全数值等价
+{
+  const profilesRef = {};
+  model.members.forEach((m) => {
+    if (m.L > 0) profilesRef[m.id] = lc.sampleMemberCombinations(solved.caseAnas, combos, m.id, m.L, m.id === 6 ? [2.1] : [], 24);
+  });
+  const dRef = design.runDesign({
+    model, memMat, memSec, memRebar,
+    loadCaseStore: store, caseAnas: solved.caseAnas, combos,
+    profiles: profilesRef,
+    ana: combAna, codeConc: "GB50010-2020", codeSteel: "GB50017-2017",
+    envId: "1", seismicId: "2", enableSeismicAdj: true, beamNegFactor: 0.85
+  });
+  const dFast = design.runDesign({
+    model, memMat, memSec, memRebar,
+    loadCaseStore: store, caseAnas: solved.caseAnas, combos,
+    ana: combAna, codeConc: "GB50010-2020", codeSteel: "GB50017-2017",
+    envId: "1", seismicId: "2", enableSeismicAdj: true, beamNegFactor: 0.85
+  });
+  model.members.forEach((m) => {
+    const a = dRef.members[m.id], b = dFast.members[m.id];
+    assert.equal(b.kind, a.kind, `M${m.id} kind parity`);
+    assert.equal(b.ok, a.ok, `M${m.id} ok parity`);
+    assert.equal(b.zones.length, a.zones.length, `M${m.id} zones count parity`);
+    for (let zi = 0; zi < a.zones.length; zi++) {
+      if (a.type === "steel") {
+        assert.ok(Math.abs(b.zones[zi].ratio - a.zones[zi].ratio) < 1e-10, `M${m.id} steel z${zi} ratio parity`);
+      } else if (a.kind === "col" || a.kind === "brace") {
+        assert.ok(Math.abs(b.zones[zi].Nd - a.zones[zi].Nd) < 1e-10, `M${m.id} col z${zi} Nd parity`);
+        assert.ok(Math.abs(b.zones[zi].Mx - a.zones[zi].Mx) < 1e-10, `M${m.id} col z${zi} Mx parity`);
+        assert.ok(Math.abs(b.zones[zi].etaPMM - a.zones[zi].etaPMM) < 1e-10, `M${m.id} col z${zi} etaPMM parity`);
+      } else {
+        assert.ok(Math.abs(b.zones[zi].top.Md - a.zones[zi].top.Md) < 1e-10, `M${m.id} beam z${zi} top.Md parity`);
+        assert.ok(Math.abs(b.zones[zi].bot.Md - a.zones[zi].bot.Md) < 1e-10, `M${m.id} beam z${zi} bot.Md parity`);
+        assert.ok(Math.abs(b.zones[zi].shear.Vd - a.zones[zi].shear.Vd) < 1e-10, `M${m.id} beam z${zi} shear.Vd parity`);
+        assert.equal(b.zones[zi].top.bar.text, a.zones[zi].top.bar.text, `M${m.id} beam z${zi} top bar parity`);
+        assert.equal(b.zones[zi].bot.bar.text, a.zones[zi].bot.bar.text, `M${m.id} beam z${zi} bot bar parity`);
+      }
+    }
+  });
+}
 
 console.log("✔ verify_calcbook.mjs ALL PASSED:", {
   activeCases: solved.activeIds,

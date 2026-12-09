@@ -1385,8 +1385,9 @@
                 <label data-i18n="lab.stories">层数<input type="number" id="in-stories" min="1" max="8" step="1" value="2" /></label>
                 <label>跨度 L (m)<input type="number" id="in-W" min="1" max="30" step="0.5" value="6" /></label>
                 <label>层高 h (m)<input type="number" id="in-h" min="1" max="20" step="0.5" value="4" /></label>
-                <label data-i18n="lab.nsub">段数/杆<input type="number" id="in-NSUB" min="1" max="50" step="1" value="5" /></label>
-                <label data-i18n="lab.amesh">面细分<input type="number" id="in-AMESH" min="1" max="50" step="1" value="2" /></label>
+                <label data-i18n="lab.nsub">段数/杆<input type="number" id="in-NSUB" min="1" max="50" step="1" value="1" /></label>
+                <label title="面最大单元尺寸 (m)，双向≤HMAX且近似1:1；0=改用固定面细分">面尺寸(m)<input type="number" id="in-HMAX" min="0" max="20" step="0.1" value="1.0" /></label>
+                <label data-i18n="lab.amesh" title="当面尺寸=0时生效的固定细分 n×n">面细分<input type="number" id="in-AMESH" min="1" max="50" step="1" value="2" /></label>
               </div>
               <div class="grid3 hidden" id="grid3d">
                 <label data-i18n="lab.baysX">X跨数<input type="number" id="in-baysX" min="1" max="6" step="1" value="1" /></label>
@@ -1395,8 +1396,9 @@
                 <label>X跨度<input type="number" id="in-WX" min="1" max="30" step="0.5" value="6" /></label>
                 <label>Y跨度<input type="number" id="in-WY" min="1" max="30" step="0.5" value="6" /></label>
                 <label>层高 h<input type="number" id="in-h3" min="1" max="20" step="0.5" value="4" /></label>
-                <label data-i18n="lab.nsub">段数/杆<input type="number" id="in-NSUB3" min="1" max="50" step="1" value="5" /></label>
-                <label data-i18n="lab.amesh">面细分<input type="number" id="in-AMESH3" min="1" max="50" step="1" value="2" /></label>
+                <label data-i18n="lab.nsub">段数/杆<input type="number" id="in-NSUB3" min="1" max="50" step="1" value="1" /></label>
+                <label title="面最大单元尺寸 (m)，双向≤HMAX且近似1:1；0=改用固定面细分">面尺寸(m)<input type="number" id="in-HMAX3" min="0" max="20" step="0.1" value="1.0" /></label>
+                <label data-i18n="lab.amesh" title="当面尺寸=0时生效的固定细分 n×n">面细分<input type="number" id="in-AMESH3" min="1" max="50" step="1" value="2" /></label>
               </div>
               <div class="btn-strip" style="margin-top:8px">
                 <button id="btn-load-frame" type="button" data-i18n="rib.demoFrame">框架示例</button>
@@ -1729,12 +1731,12 @@
               </div>
               <div class="sec-body">
                 <div class="pp-grid2">
-                  <label data-i18n="lab.nx">nx (u向)<input type="number" id="dv-nx" min="1" max="50" step="1" value="2" /></label>
-                  <label data-i18n="lab.ny">ny (v向)<input type="number" id="dv-ny" min="1" max="50" step="1" value="2" /></label>
-                  <label>最大尺寸(m)<input type="number" id="dv-hmax" value="0" step="0.5" /></label>
+                  <label data-i18n="lab.nx" title="0=自动按最大尺寸计算，>0=手动指定 u 向分格">nx (u向)<input type="number" id="dv-nx" min="0" max="50" step="1" value="0" /></label>
+                  <label data-i18n="lab.ny" title="0=自动按最大尺寸计算，>0=手动指定 v 向分格">ny (v向)<input type="number" id="dv-ny" min="0" max="50" step="1" value="0" /></label>
+                  <label title="局部最大单元尺寸 (m)，双向≤hmax 近似 1:1；0=沿用全局或手动 nx×ny">最大尺寸(m)<input type="number" id="dv-hmax" min="0" max="20" value="0" step="0.1" /></label>
                   <label data-i18n="lab.tri">三角形<select id="dv-tri"><option value="n2" data-i18n="opt.triN2">每边等分 n</option></select></label>
                 </div>
-                <div class="pp-sel" id="dv-ainfo">全局默认：2×2。</div>
+                <div class="pp-sel" id="dv-ainfo">全局默认：hmax = 1.0 m（双向≤1.0 m 近似 1:1）。</div>
               </div>
             </div>
           </div>
@@ -2206,7 +2208,7 @@
 
   /* ================= 参数 / 模型 ================= */
 
-  var D = { bays: 1, stories: 2, W: 6, h: 4, NSUB: 5, AMESH: 2, mag: 1, dscale: 1, loadScale: 1, displayScale: 1, view: "disp", mode: "select",
+  var D = { bays: 1, stories: 2, W: 6, h: 4, NSUB: 1, AMESH: 2, HMAX: 1.0, mag: 1, dscale: 1, loadScale: 1, displayScale: 1, view: "disp", mode: "select",
             nodeTolMm: 2, showSettings: false, dim: "2d", modelMode: "free", menu: "result", modelSub: "unit", resultSub: "force",
             baysX: 1, baysY: 1, WX: 6, WY: 6,
             winAssign: ["plan", "secX", "secY", "persp"], planeZ: 0, secY0: 0, secX0: 0,
@@ -2287,18 +2289,14 @@
     }
     return n;
   }
-  // 面有效细分：选中覆盖优先，否则全局 AMESH；hmax>0 时按边长加密（三向边长，3D 兼容）
+  // 面有效细分：双向满足 ≤ hmax 且长宽比接近 1:1；支持局部 nx×ny / hmax 覆盖与全局 HMAX 默认
   function effAreaDiv(a) {
+    var pts = (a.nodes || []).map(nodeById).filter(Boolean).map(function (n) { return [n.x, n.y || 0, nz(n)]; });
+    if (window.FrameSolver && typeof FrameSolver.computeAreaDivSpec === "function") {
+      return FrameSolver.computeAreaDivSpec(pts, areaDiv[a.id], D.HMAX != null ? D.HMAX : 1.0, D.AMESH);
+    }
     var nx = clampInt(D.AMESH, 1, 50), ny = nx, o = areaDiv[a.id];
     if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
-    if (o && o.hmax > 0) {
-      var pts = a.nodes.map(nodeById).filter(Boolean), Lmax = 0, i;
-      for (i = 0; i < pts.length; i++) {
-        var p = pts[i], q = pts[(i + 1) % pts.length];
-        Lmax = Math.max(Lmax, Math.hypot(q.x - p.x, q.y - p.y, nz(q) - nz(p)));
-      }
-      if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / o.hmax)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
-    }
     return { nx: nx, ny: ny };
   }
   // 四边形 nx×ny 结构化网格：返回 {grid:[[(x,y)]], quads:[[globalIdx x4]]}（局部索引）
@@ -3763,6 +3761,38 @@
         if (bad) { return; }
         paintAreaCell3(shrinkSp3(sp), ae.aid, ae.etype, g, ae.s, null);
       });
+      // 关闭「面网格」时仅隐藏内部细分线，仍绘制每片墙/板的精确外轮廓（含变形边节点）
+      if (D.showAreaMesh === false) {
+        ctx.strokeStyle = view === "model" ? TH().modelAreaEdge : (view === "disp" ? TH().meshDisp : TH().mesh);
+        ctx.lineWidth = view === "model" ? 1.5 : 1.1;
+        (model.areas || []).forEach(function (a) {
+          if (hiddenAid3[a.id]) { return; }
+          var ag = (ana && ana.areaGrid) ? ana.areaGrid[a.id] : null;
+          var outerIds = (ag && ag.outerG && ag.outerG.length >= 3) ? ag.outerG : null;
+          var spO = [];
+          if (outerIds) {
+            for (var oi = 0; oi < outerIds.length; oi++) {
+              var po = anaP3(outerIds[oi], defAmpB);
+              if (po) { spO.push(scr3(po)); }
+            }
+          } else {
+            var cns = a.nodes || [];
+            for (var ci = 0; ci < cns.length; ci++) {
+              var giO = (ana && ana.idx) ? ana.idx[cns[ci]] : undefined;
+              var po2 = giO !== undefined ? anaP3(giO, defAmpB) : null;
+              if (po2) { spO.push(scr3(po2)); }
+            }
+          }
+          if (spO.length >= 3) {
+            ctx.beginPath();
+            for (var si = 0; si < spO.length; si++) {
+              if (si === 0) { ctx.moveTo(spO[si][0], spO[si][1]); } else { ctx.lineTo(spO[si][0], spO[si][1]); }
+            }
+            ctx.closePath();
+            ctx.stroke();
+          }
+        });
+      }
       // 跳过的竖向/斜面单元：内置求解无刚度，但按同样 nx×ny 做显示细分
       // （变形后角点 3D 双线性/重心插值，不污染分析节点），四个窗口都可见
       try {
@@ -3937,7 +3967,26 @@
       return m ? skelCol3(true, m) : TH().modelMem;
     }
     if (elems3) {
-      var NST3 = 12;
+      var hasAnalyticDisp3 = !!(hasAna3 && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function");
+      function dispCompMm3(dv) {
+        if (!dv) { return 0; }
+        var v = D.dispVar === "ux" ? dv[0] : D.dispVar === "uy" ? dv[1] : D.dispVar === "uz" ? dv[2] : Math.hypot(dv[0], dv[1], dv[2]);
+        return v * 1000;
+      }
+      function evalPosOnEl3(el, AU, BU, tLoc, amp) {
+        var xi = el.Lsub > 1e-12 ? clamp(tLoc / el.Lsub, 0, 1) : 0;
+        var px = AU[0] + (BU[0] - AU[0]) * xi;
+        var py = AU[1] + (BU[1] - AU[1]) * xi;
+        var pz = AU[2] + (BU[2] - AU[2]) * xi;
+        if (!amp) { return [px, py, pz]; }
+        if (hasAnalyticDisp3) {
+          var dv = FrameSolver.evalElemDisp(ana, el, tLoc);
+          return [px + dv[0] * amp, py + dv[1] * amp, pz + dv[2] * amp];
+        }
+        var A3t = anaP3(el.a, amp), B3t = anaP3(el.b, amp);
+        if (A3t && B3t) { return [A3t[0] + (B3t[0] - A3t[0]) * xi, A3t[1] + (B3t[1] - A3t[1]) * xi, A3t[2] + (B3t[2] - A3t[2]) * xi]; }
+        return [px, py, pz];
+      }
       elems3.forEach(function (el) {
         var m = el.member || memberById(el.key);
         var A3 = anaP3(el.a, defAmpB), B3 = anaP3(el.b, defAmpB);
@@ -3978,11 +4027,33 @@
           if (m && selMembers[m.id]) { selSegs3.push({ dot: 1, x: (sA[0] + sB[0]) / 2, y: (sA[1] + sB[1]) / 2 }); }
           return;
         }
-        ctx.beginPath(); ctx.moveTo(sA[0], sA[1]); ctx.lineTo(sB[0], sB[1]);
-        ctx.strokeStyle = scol;
+        // 解析 Hermite 弯曲变形曲线 + 逐段位移云图着色（即使 NSUB=1 也精准平滑弯曲与渐变着色）
+        var mLen3 = (m && m.L > 1e-6) ? m.L : (el.Lsub || 1);
+        var wantCurve3 = hasAnalyticDisp3 && (D.view === "disp" || (D.view === "force" && Math.abs(defAmpB) > 1e-12));
+        var nVis3 = wantCurve3 ? clamp(Math.round((el.Lsub / mLen3) * (isMain ? 8 : 4)), 1, isMain ? 8 : 4) : 1;
         ctx.lineWidth = isMain ? 2.4 : 1.2;
-        ctx.stroke();
-        if (m && selMembers[m.id]) { selSegs3.push({ x1: sA[0], y1: sA[1], x2: sB[0], y2: sB[1] }); }
+        if (nVis3 <= 1) {
+          ctx.beginPath(); ctx.moveTo(sA[0], sA[1]); ctx.lineTo(sB[0], sB[1]);
+          ctx.strokeStyle = scol;
+          ctx.stroke();
+          if (m && selMembers[m.id]) { selSegs3.push({ x1: sA[0], y1: sA[1], x2: sB[0], y2: sB[1] }); }
+        } else {
+          var prevS = sA;
+          for (var cs = 1; cs <= nVis3; cs++) {
+            var t1c = el.Lsub * (cs / nVis3);
+            var curS = (cs === nVis3) ? sB : scr3(evalPosOnEl3(el, AU, BU, t1c, defAmpB));
+            var cSegCol = scol;
+            if (D.view === "disp") {
+              var tMid = el.Lsub * ((cs - 0.5) / nVis3);
+              cSegCol = cloudColor(dispCompMm3(FrameSolver.evalElemDisp(ana, el, tMid)));
+            }
+            ctx.beginPath(); ctx.moveTo(prevS[0], prevS[1]); ctx.lineTo(curS[0], curS[1]);
+            ctx.strokeStyle = cSegCol;
+            ctx.stroke();
+            if (m && selMembers[m.id]) { selSegs3.push({ x1: prevS[0], y1: prevS[1], x2: curS[0], y2: curS[1] }); }
+            prevS = curS;
+          }
+        }
         // 细分分割点：仅几何视图在主窗画暗黄色小点（非模型节点的中间点），与白色模型节点区分；
         // 位移/内力/设计视图不再显示（分缝/云图已足够清晰，避免喧宾夺主）
         if (isMain && hasAna3 && D.view === "model") {
@@ -4035,9 +4106,10 @@
           function fM3(ff) { return (ff.M3 != null) ? ff.M3 : ((ff.Mz != null) ? ff.Mz : (ff.M || 0)); }
           function fM2(ff) { return (ff.M2 != null) ? ff.M2 : ((ff.My != null) ? ff.My : 0); }
           var k, f;
-          for (k = 0; k <= NST3; k++) {
-            f = F[Math.round(k * (F.length - 1) / NST3)];
-            var sc = scr3([A3[0] + (B3[0] - A3[0]) * k / NST3, A3[1] + (B3[1] - A3[1]) * k / NST3, A3[2] + (B3[2] - A3[2]) * k / NST3]);
+          for (k = 0; k < F.length; k++) {
+            f = F[k];
+            var tfk = (f.t != null) ? f.t : (el.Lsub * k / Math.max(1, F.length - 1));
+            var sc = scr3(evalPosOnEl3(el, AU, BU, tfk, defAmpB));
             chord.push(sc);
             if (offM) { var vm = fM3(f); offM.push(mBorrowZ ? [sc[0] + mDirX * vm * dscM3, sc[1] + mDirY * vm * dscM3] : [sc[0] - mDirX * vm * dscM3, sc[1] - mDirY * vm * dscM3]); }
             if (offMy) { var vmy = fM2(f); offMy.push([sc[0] + ezx * vmy * dscM3, sc[1] + ezy * vmy * dscM3]); }
@@ -4049,8 +4121,8 @@
           if (offMy) { diaPoly3(chord, offMy, "rgba(255,160,64,0.22)", "#ffa040"); }
           if (offM) { diaPoly3(chord, offM, "rgba(255,120,120,0.24)", "#ff8080"); }
           // 极值跟踪只跟值有关（位置取弦上点），方向退化不影响
-          for (k = 0; k <= NST3; k++) {
-            f = F[Math.round(k * (F.length - 1) / NST3)];
+          for (k = 0; k < F.length; k++) {
+            f = F[k];
             var am = Math.abs(fM3(f));
             if (!peakM3 || am > peakM3.v) { peakM3 = { v: am, x: chord[k][0], y: chord[k][1] }; }
             var amy = Math.abs(fM2(f));
@@ -4085,11 +4157,11 @@
           var midX = (sF[0] + sL[0]) / 2, midY = (sF[1] + sL[1]) / 2;
           var bM = 0, bMs = 0, bV = 0, bVs = 0, bMy = 0, bMys = 0, bx = 0, by = 0, vx = 0, vy = 0, myx = 0, myy = 0;
           els.forEach(function (el) {
+            var AUe = anaP3(el.a, 0), BUe = anaP3(el.b, 0);
+            if (!AUe || !BUe) { return; }
             (el.forces || []).forEach(function (f, fi) {
-              var A3 = anaP3(el.a, defAmpB), B3 = anaP3(el.b, defAmpB);
-              if (!A3 || !B3) { return; }
-              var t = (el.forces.length <= 1) ? 0 : fi / (el.forces.length - 1);
-              var sc = scr3([A3[0] + (B3[0] - A3[0]) * t, A3[1] + (B3[1] - A3[1]) * t, A3[2] + (B3[2] - A3[2]) * t]);
+              var tf = (f.t != null) ? f.t : (el.Lsub * fi / Math.max(1, el.forces.length - 1));
+              var sc = scr3(evalPosOnEl3(el, AUe, BUe, tf, defAmpB));
               var vM3 = (f.M3 != null) ? f.M3 : ((f.Mz != null) ? f.Mz : (f.M || 0));
               var vM2 = (f.M2 != null) ? f.M2 : ((f.My != null) ? f.My : 0);
               if (Math.abs(vM3) > bM) { bM = Math.abs(vM3); bMs = vM3; bx = sc[0]; by = sc[1]; }
@@ -4283,7 +4355,25 @@
               var A = anaP3(el.a, defAmpB), B = anaP3(el.b, defAmpB);
               var AU = anaP3(el.a, 0), BU = anaP3(el.b, 0);
               if (!A || !B || !AU || !BU) { return; }
-              segsX.push({ m: pm, A: A, B: B, AU: AU, BU: BU, ia: el.a, ib: el.b });
+              var nExt = (Math.abs(defAmpB) > 1e-12 && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function")
+                ? clamp(Math.round((el.Lsub / Math.max(pm.L || el.Lsub || 1, 1e-6)) * 4), 1, 4) : 1;
+              if (nExt <= 1) {
+                segsX.push({ m: pm, A: A, B: B, AU: AU, BU: BU, ia: el.a, ib: el.b });
+              } else {
+                var pPrev = A, uPrev = AU;
+                for (var ke = 1; ke <= nExt; ke++) {
+                  var xiE = ke / nExt;
+                  var uCur = [AU[0] + (BU[0] - AU[0]) * xiE, AU[1] + (BU[1] - AU[1]) * xiE, AU[2] + (BU[2] - AU[2]) * xiE];
+                  var pCur;
+                  if (ke === nExt) { pCur = B; }
+                  else {
+                    var dvE = FrameSolver.evalElemDisp(ana, el, el.Lsub * xiE);
+                    pCur = [uCur[0] + dvE[0] * defAmpB, uCur[1] + dvE[1] * defAmpB, uCur[2] + dvE[2] * defAmpB];
+                  }
+                  segsX.push({ m: pm, A: pPrev, B: pCur, AU: uPrev, BU: uCur, ia: ke === 1 ? el.a : -1, ib: ke === nExt ? el.b : -1 });
+                  pPrev = pCur; uPrev = uCur;
+                }
+              }
             });
           }
         } catch (eSX) {}
@@ -4384,7 +4474,7 @@
           var d = 0, xi;
           for (xi = 0; xi < pts.length; xi++) { d += closeOf(pts[xi]); }
           d /= pts.length;
-          faces.push({ pts: pts, d: d, fill: shadeAny(baseCol, f), stroke: "rgba(46,52,72,0.55)" });
+          faces.push({ pts: pts, d: d, fill: shadeAny(baseCol, f), stroke: (D.showAreaMesh !== false) ? "rgba(46,52,72,0.55)" : null });
         }
         function cellBaseX(vals, sObj, etype, aid) {
           try {
@@ -4517,7 +4607,7 @@
             }
             ctx.closePath();
             ctx.fillStyle = f.fill; ctx.fill();
-            ctx.strokeStyle = f.stroke; ctx.lineWidth = isMain ? 0.8 : 0.6; ctx.stroke();
+            if (f.stroke) { ctx.strokeStyle = f.stroke; ctx.lineWidth = isMain ? 0.8 : 0.6; ctx.stroke(); }
           } catch (eD) {}
         });
       } catch (eX) {}
@@ -5751,16 +5841,13 @@
     if (corners.length < 3) { return []; }
     var dv, nx, ny;
     if (divOpt) {
-      nx = clampInt(divOpt.nx || D.AMESH, 1, 50); ny = clampInt(divOpt.ny || D.AMESH, 1, 50);
-      if (divOpt.hmax > 0) {
-        var Lmax = 0, i;
-        for (i = 0; i < corners.length; i++) {
-          var p = corners[i], q = corners[(i + 1) % corners.length];
-          Lmax = Math.max(Lmax, Math.hypot(q.x - p.x, q.y - p.y, nz(q) - nz(p)));
-        }
-        if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / divOpt.hmax)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
+      var pts3P = corners.map(function (n) { return [n.x, n.y || 0, nz(n)]; });
+      if (window.FrameSolver && typeof FrameSolver.computeAreaDivSpec === "function") {
+        dv = FrameSolver.computeAreaDivSpec(pts3P, divOpt, D.HMAX != null ? D.HMAX : 1.0, D.AMESH);
+      } else {
+        nx = clampInt(divOpt.nx || D.AMESH, 1, 50); ny = clampInt(divOpt.ny || D.AMESH, 1, 50);
+        dv = { nx: nx, ny: ny };
       }
-      dv = { nx: nx, ny: ny };
     } else {
       dv = effAreaDiv(a);
     }
@@ -6021,7 +6108,7 @@
       rigidZoneFactor: 0.5
     };
     return {
-      model: model, NSUB: D.NSUB, AMESH: D.AMESH,
+      model: model, NSUB: D.NSUB, AMESH: D.AMESH, HMAX: D.HMAX != null ? D.HMAX : 1.0,
       memStiff: memStiff, memReleases: memReleases, memEcc: memEcc,
       stiffMods: stiffMods, pDelta: !!D.pDelta, soilM: Number(D.soilM) || 0,
       memMat: memMat, memSec: memSec, memLoads: memLoads,
@@ -6097,9 +6184,14 @@
     if (vc.indexOf("SPEC:") === 0 && typeof rsRes !== "undefined" && rsRes && rsRes.ok && rsRes.directions) {
       var dk = vc.slice(5);
       if (rsRes.directions[dk] && rsRes.directions[dk].ana) { out = rsRes.directions[dk].ana; }
-    } else if (vc.indexOf("MODE:") === 0 && typeof rsRes !== "undefined" && rsRes && rsRes.ok && rsRes.modeAnas) {
+    } else if (vc.indexOf("MODE:") === 0 && typeof rsRes !== "undefined" && rsRes && rsRes.ok) {
       var mIdx = parseInt(vc.slice(5), 10) - 1;
-      if (mIdx >= 0 && rsRes.modeAnas[mIdx]) { out = rsRes.modeAnas[mIdx]; }
+      if (mIdx >= 0) {
+        if (rsRes.modeAnas && rsRes.modeAnas[mIdx]) { out = rsRes.modeAnas[mIdx]; }
+        else if (window.FrameResponseSpectrum && typeof FrameResponseSpectrum.getModeAna === "function") {
+          out = FrameResponseSpectrum.getModeAna(rsRes, mIdx);
+        }
+      }
     } else if (vc.indexOf("CASE:") === 0) {
       var cid = vc.slice(5);
       if (caseAnas[cid] && caseAnas[cid].ok) { out = caseAnas[cid]; }
@@ -6258,10 +6350,17 @@
     x = clamp(x, 0, m.L);
     var els = ana && ana.byMember ? ana.byMember[m.id] : null;
     if (els && gSX) {
+      var ampM = (D.view === "model" || D.view === "design") ? 0 : effMag();
       for (var i = 0; i < els.length; i++) {
         var el = els[i];
         if (x >= el.xa - 1e-9 && x <= el.xa + el.Lsub + 1e-9) {
-          var t = clamp((x - el.xa) / el.Lsub, 0, 1);
+          var tLoc = clamp(x - el.xa, 0, el.Lsub);
+          var t = el.Lsub > 1e-12 ? clamp(tLoc / el.Lsub, 0, 1) : 0;
+          if (ampM && (D.dim || "2d") !== "3d" && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function" && ana.all && ana.all[el.a] && ana.all[el.b]) {
+            var pA = ana.all[el.a], pB = ana.all[el.b];
+            var dv = FrameSolver.evalElemDisp(ana, el, tLoc);
+            return [toX(pA[0] + (pB[0] - pA[0]) * t + dv[0] * ampM), toZ(pA[1] + (pB[1] - pA[1]) * t + dv[2] * ampM)];
+          }
           return [gSX[el.a] + (gSX[el.b] - gSX[el.a]) * t, gSY[el.a] + (gSY[el.b] - gSY[el.a]) * t];
         }
       }
@@ -6346,6 +6445,21 @@
           pts.forEach(function (p, k) { if (k) { ctx.lineTo(p[0], p[1]); } else { ctx.moveTo(p[0], p[1]); } });
           ctx.closePath(); ctx.stroke();
         });
+      } else {
+        // 关闭「面网格」时仅隐藏内部细分线，保留每片墙/板的精确外轮廓
+        ctx.strokeStyle = view === "model" ? TH().modelAreaEdge : (view === "disp" ? TH().meshDisp : TH().mesh);
+        ctx.lineWidth = view === "model" ? 1.5 : 1.1;
+        (model.areas || []).forEach(function (a) {
+          var ag = (ana && ana.areaGrid) ? ana.areaGrid[a.id] : null;
+          var poly = (ag && ag.outerG && ag.outerG.length >= 3)
+            ? ag.outerG.map(function (gi) { return [sx[gi], sy[gi]]; })
+            : areaDeformedPoly(a);
+          if (poly && poly.length >= 3) {
+            ctx.beginPath();
+            poly.forEach(function (p, k) { if (k) { ctx.lineTo(p[0], p[1]); } else { ctx.moveTo(p[0], p[1]); } });
+            ctx.closePath(); ctx.stroke();
+          }
+        });
       }
     }
     (model.areas || []).forEach(function (a) {
@@ -6413,6 +6527,18 @@
           return v * 1000;
         });
         var vv = DCV, vvx = Math.max.apply(null, vv.concat([1e-9])), vvn = Math.min.apply(null, vv.concat([-1e-9]));
+        // 纳入单杆跨中解析位移极值，确保 NSUB=1 时位移云图色标量程精确涵盖跨中挠度
+        if (D.view === "disp" && ana.elems && ana.elems.length && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function") {
+          for (var ieR = 0; ieR < ana.elems.length; ieR++) {
+            var elR = ana.elems[ieR];
+            for (var sR = 1; sR <= 3; sR++) {
+              var dvR = FrameSolver.evalElemDisp(ana, elR, elR.Lsub * (sR * 0.25));
+              var vR = (D.dispVar === "ux" ? dvR[0] : D.dispVar === "uy" ? dvR[1] : D.dispVar === "uz" ? dvR[2] : Math.hypot(dvR[0], dvR[1], dvR[2])) * 1000;
+              if (vR > vvx) { vvx = vR; }
+              if (vR < vvn) { vvn = vR; }
+            }
+          }
+        }
         if (D.view === "force" && D.showAreaCloud && ana.areaElems && ana.areaElems.length) {
           var rng3 = cloudRange();
           CB.kind = "stress"; CB.rng = rng3;
@@ -6599,9 +6725,24 @@
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (x >= el.xa - 1e-9 && x <= el.xa + el.Lsub + 1e-9) {
-        var t = clamp(x - el.xa, 0, el.Lsub), f = el.forces;
-        var tt = t / el.Lsub * 12, i0 = Math.floor(tt), i1 = Math.min(12, i0 + 1), fr = tt - i0;
-        function lin(g) { return f[i0][g] + ((f[i1][g] || 0) - (f[i0][g] || 0)) * fr; }
+        var t = clamp(x - el.xa, 0, el.Lsub), f = el.forces || [];
+        if (!f.length) { return { N: el.axial || 0, V: 0, M: 0, Vy: 0, Vz: 0, My: 0, Mz: 0, T: 0 }; }
+        var i0 = 0, i1 = 0, fr = 0;
+        if (f.length > 1) {
+          if (t <= (f[0].t || 0)) { i0 = 0; i1 = 0; fr = 0; }
+          else if (t >= (f[f.length - 1].t || el.Lsub || 0)) { i0 = f.length - 1; i1 = i0; fr = 0; }
+          else {
+            var lo = 0, hi = f.length - 1;
+            while (hi - lo > 1) {
+              var md = (lo + hi) >> 1;
+              if ((f[md].t || 0) <= t) { lo = md; } else { hi = md; }
+            }
+            i0 = lo; i1 = hi;
+            var dt = (f[i1].t || 0) - (f[i0].t || 0);
+            fr = dt > 1e-12 ? clamp((t - (f[i0].t || 0)) / dt, 0, 1) : 0;
+          }
+        }
+        function lin(g) { return (f[i0][g] || 0) + ((f[i1][g] || 0) - (f[i0][g] || 0)) * fr; }
         var Mz = (f[i0].Mz != null) ? lin("Mz") : ((f[i0].M3 != null) ? lin("M3") : lin("M"));
         var My = (f[i0].My != null) ? lin("My") : ((f[i0].M2 != null) ? lin("M2") : lin("M"));
         var M2v = (f[i0].M2 != null) ? lin("M2") : My;
@@ -7390,14 +7531,20 @@
     var t = clamp(((px - h.x1) * dx + (py - h.y1) * dy) / L2, 0, 1);
     return t * (m.L || 0);
   }
-  // 杆件某截面处的位移分量值（mm），线性插值
+  // 杆件某截面处的位移分量值（mm），优先采用单杆解析 Hermite + 荷载特解（NSUB=1 依然精确）
   function memDispAt(mid, x) {
     var els = ana && ana.byMember ? ana.byMember[mid] : null;
     if (!els || !els.length) { return null; }
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (x >= el.xa - 1e-9 && x <= el.xa + el.Lsub + 1e-9) {
-        var t = clamp((x - el.xa) / el.Lsub, 0, 1);
+        var tLoc = clamp(x - el.xa, 0, el.Lsub);
+        if (window.FrameSolver && typeof FrameSolver.evalElemDisp === "function") {
+          var dv = FrameSolver.evalElemDisp(ana, el, tLoc);
+          var v = D.dispVar === "ux" ? dv[0] : D.dispVar === "uy" ? dv[1] : D.dispVar === "uz" ? dv[2] : Math.hypot(dv[0], dv[1], dv[2]);
+          return v * 1000;
+        }
+        var t = el.Lsub > 1e-12 ? clamp(tLoc / el.Lsub, 0, 1) : 0;
         var ma = DCV[el.a], mb = DCV[el.b];
         return ma + (mb - ma) * t;
       }
@@ -7578,7 +7725,7 @@
       var bk = (window.FrameCompute && FrameCompute.getBackend) ? FrameCompute.getBackend() : "sync";
       var bkLabel = bk === "worker" ? "后台 Web Worker 多线程" : (bk === "async-fallback" ? "异步分片防卡死模式" : "同步模式");
       var est = (window.FrameCompute && FrameCompute.estimateDof && model)
-        ? FrameCompute.estimateDof(model, D.dim, D.NSUB, D.AMESH) : null;
+        ? FrameCompute.estimateDof(model, D.dim, D.NSUB, D.AMESH, D.HMAX) : null;
       var dofTxt = est ? (" · 核心 " + est.coreDof + " / 展开 " + est.rawDof + " DOF") : "";
       var tmTxt = lastComputeMeta.text ? (" · 上次" + lastComputeMeta.text) : "";
       info.textContent = "后台引擎：" + bkLabel + dofTxt + tmTxt;
@@ -7652,7 +7799,7 @@
     // 智能大模型防卡顿：在「建模 / 荷载」阶段编辑大模型（或设为手动模式）时，仅做 60fps 几何刷新并标记待计算
     if (opts.deferIfLarge !== false && !opts.sync && window.FrameCompute &&
         (D.menu === "model" || D.menu === "load") &&
-        !FrameCompute.shouldAutoSolve(model, D.dim || "2d", D.autoComputeMode || "smart", D.NSUB, D.AMESH)) {
+        !FrameCompute.shouldAutoSolve(model, D.dim || "2d", D.autoComputeMode || "smart", D.NSUB, D.AMESH, D.HMAX)) {
       dirtyFlags.static = true; dirtyFlags.spectrum = true; dirtyFlags.design = true;
       caseAnas = {};
       if (!designKeep) { designRes = null; if (typeof updateDesignSummary === "function") { updateDesignSummary(); } }
@@ -8339,13 +8486,18 @@
       $("mt-key").value = (mat.label && MATERIALS[mat.label]) ? mat.label : "CUSTOM";
       $("mt-E").value = sO(mat.E); $("mt-nu").value = mat.nu;
       var adv = areaDiv[+aid] || {};
-      $("dv-nx").value = adv.nx != null ? adv.nx : D.AMESH;
-      $("dv-ny").value = adv.ny != null ? adv.ny : D.AMESH;
+      $("dv-nx").value = adv.nx != null ? adv.nx : 0;
+      $("dv-ny").value = adv.ny != null ? adv.ny : 0;
       $("dv-hmax").value = adv.hmax ? roundN(lenO(adv.hmax), 4) : 0;
       var eff = effAreaDiv(a);
+      var solvedG = (ana && ana.areaGrid && ana.areaGrid[+aid]) ? ana.areaGrid[+aid] : null;
+      var nxShow = solvedG ? solvedG.nx : eff.nx, nyShow = solvedG ? solvedG.ny : eff.ny;
+      var modeTxt = (adv.hmax > 0) ? ("局部 hmax=" + fmtLen(adv.hmax) + D.lenUnit)
+        : ((adv.nx > 0 || adv.ny > 0) ? ("手动 " + (adv.nx || D.AMESH) + "×" + (adv.ny || D.AMESH))
+        : (D.HMAX > 0 ? ("全局 hmax=" + fmtLen(D.HMAX) + D.lenUnit) : ("全局 " + D.AMESH + "×" + D.AMESH)));
       $("dv-ainfo").textContent = "类型 " + (a.etype === "shell" ? "壳" : "平面") + "～" + (sec.kind) + "，t=" + fmtLen(sec.t) +
-        " " + D.lenUnit + "，E=" + fmtSci(mat.E) + " kPa；网格 " + eff.nx + "×" + eff.ny +
-        (a.nodes.length >= 4 ? "（四边形）" : "（三角形，每边 " + eff.nx + " 等分）") + "。⚙物理分割按本框参数执行，可重复加密。";
+        " " + D.lenUnit + "，E=" + fmtSci(mat.E) + " kPa；实际网格 " + nxShow + "×" + nyShow + "（" + modeTxt + "）" +
+        (a.nodes.length >= 4 ? "。" : "（三角形）。") + "⚙物理分割按本框参数执行，可重复加密。";
     }
     // 钢筋回填（杆件优先，否则面）
     (function fillRebar() {
@@ -8814,17 +8966,21 @@
     Object.keys(selMembers).forEach(function (k) { delete memDiv[+k]; });
     $("dv-lmax").value = 0; rebuild();
   });
-  // 单元细分：面（nx × ny / 最大尺寸）
+  // 单元细分：面（支持单面 nx×ny 手动覆盖，或单面 hmax 覆盖；nx=ny=hmax=0 时清除覆盖回退全局默认）
   $("dv-aapply").addEventListener("click", function () {
-    var nx = clampInt(parseFloat($("dv-nx").value) || D.AMESH, 1, 50);
-    var ny = clampInt(parseFloat($("dv-ny").value) || D.AMESH, 1, 50);
+    var rawNx = parseFloat($("dv-nx").value), rawNy = parseFloat($("dv-ny").value);
+    var nx = (isFinite(rawNx) && rawNx > 0) ? clampInt(rawNx, 1, 50) : 0;
+    var ny = (isFinite(rawNy) && rawNy > 0) ? clampInt(rawNy, 1, 50) : 0;
     var hmax = lenI(parseFloat($("dv-hmax").value) || 0);
-    Object.keys(selAreas).forEach(function (k) { areaDiv[+k] = { nx: nx, ny: ny, hmax: hmax > 0 ? hmax : 0 }; });
+    Object.keys(selAreas).forEach(function (k) {
+      if (nx === 0 && ny === 0 && !(hmax > 0)) { delete areaDiv[+k]; }
+      else { areaDiv[+k] = { nx: nx, ny: ny, hmax: hmax > 0 ? hmax : 0 }; }
+    });
     rebuild();
   });
   $("dv-aclear").addEventListener("click", function () {
     Object.keys(selAreas).forEach(function (k) { delete areaDiv[+k]; });
-    $("dv-hmax").value = 0; rebuild();
+    $("dv-nx").value = 0; $("dv-ny").value = 0; $("dv-hmax").value = 0; rebuild();
   });
 
   // 物理分割：真正新增模型节点并拆分单元（按本页细分参数执行，可重复执行逐级加密）
@@ -8842,15 +8998,17 @@
     rebuild();
   });
   $("dv-amesh").addEventListener("click", function () {
-    var nx = clampInt(parseFloat($("dv-nx").value) || D.AMESH, 1, 50);
-    var ny = clampInt(parseFloat($("dv-ny").value) || D.AMESH, 1, 50);
+    var rawNx = parseFloat($("dv-nx").value), rawNy = parseFloat($("dv-ny").value);
+    var nx = (isFinite(rawNx) && rawNx > 0) ? clampInt(rawNx, 1, 50) : 0;
+    var ny = (isFinite(rawNy) && rawNy > 0) ? clampInt(rawNy, 1, 50) : 0;
     var hmax = lenI(parseFloat($("dv-hmax").value) || 0);
+    var optA = (nx === 0 && ny === 0 && !(hmax > 0)) ? null : { nx: nx, ny: ny, hmax: hmax > 0 ? hmax : 0 };
     var ids = Object.keys(selAreas).map(Number);
     if (!ids.length) { return; }
     var newSelA = {};
     ids.forEach(function (id) {
       var a = areaById(id); if (!a) { return; }
-      physicalMeshArea(a, { nx: nx, ny: ny, hmax: hmax > 0 ? hmax : 0 }).forEach(function (nid) { newSelA[nid] = true; });
+      physicalMeshArea(a, optA).forEach(function (nid) { newSelA[nid] = true; });
     });
     selAreas = newSelA; selNodes = {}; selMembers = {};
     rebuild();
@@ -9229,7 +9387,7 @@
       method: cfg.spectrumMethod || "CQC",
       seismicLevel: cfg.seismicLevel || "frequent",
       numModes: cfg.eigenCount || 15,
-      NSUB: D.NSUB, AMESH: D.AMESH
+      NSUB: D.NSUB, AMESH: D.AMESH, HMAX: D.HMAX != null ? D.HMAX : 1.0
     };
   }
 
@@ -9535,16 +9693,36 @@
     var sf = null;
     try { sf = [sampleMember(mid, 0), sampleMember(mid, m.L / 2), sampleMember(mid, m.L)]; } catch (e) {}
     var ctrl = (prev && prev.ctrl) || { N: 0, V: 0, M: 0 };
+    var manualKind = memDesignKind[mid] || "auto";
+    var effSeismic = ov.seismicId || D.designSeismic || "none";
     var prof = prev ? prev.profile : null;
+    var nextCls = window.FrameDesign.classifyMember(m, nodesMap, manualKind);
+    var prevSeismic = (prev && prev.seismic && prev.seismic.id) || "none";
+    var needResample = !!(prof && prof._compact && ((prev && nextCls.kind !== prev.kind) || effSeismic !== prevSeismic));
+    if (needResample && window.FrameLoadCases && caseAnas && Object.keys(caseAnas).length && loadCombos && loadCombos.length && m.L > 0) {
+      var extraXs = [];
+      if (loadCaseStore) {
+        Object.keys(loadCaseStore).forEach(function (cid) {
+          var ml = loadCaseStore[cid] && loadCaseStore[cid].memLoads && loadCaseStore[cid].memLoads[mid];
+          if (Array.isArray(ml)) {
+            ml.forEach(function (ld) {
+              if (ld.type === "point" && isFinite(ld.a)) { extraXs.push(ld.a); }
+              if (ld.type === "trap") { if (isFinite(ld.c)) { extraXs.push(ld.c); } if (isFinite(ld.d)) { extraXs.push(ld.d); } }
+            });
+          }
+        });
+      }
+      prof = window.FrameLoadCases.sampleMemberCombinations(caseAnas, loadCombos, mid, m.L, extraXs, 24, { omitByCase: true, compactSLS: true });
+    }
     var elDeflK = (prev && prev.deflDetail) ? prev.deflDetail.elasticDeflK : 0;
 
     var rNew = window.FrameDesign.designMember(mid, m.type || "user", m.L || 4, sec, mat, rb, ctrl,
       D.designConc, D.designSteel, sf, {
         member: m, nodesMap: nodesMap,
-        manualKind: memDesignKind[mid] || "auto",
+        manualKind: manualKind,
         profile: prof, elasticDeflK_mm: elDeflK,
         envId: ov.envId || D.designEnv || "1",
-        seismicId: ov.seismicId || D.designSeismic || "none",
+        seismicId: effSeismic,
         l0Factor: ov.l0Factor || 1.0,
         overrides: ov
       });
@@ -10291,7 +10469,8 @@
       var v = parseFloat(el.value); if (!isFinite(v)) { return; }
       if (isLen) { v = lenI(v); }
       D[key] = isInt ? clampInt(v, min, max) : clamp(v, min, max);
-      generateModel(); rebuild();
+      if (key !== "NSUB" && key !== "AMESH" && key !== "HMAX") { generateModel(); }
+      rebuild();
     });
     el.addEventListener("blur", function () { el.value = isLen ? lenO(D[key]) : D[key]; });
   }
@@ -10300,6 +10479,7 @@
   numInput("in-W", "W", 1, 30, false, true);
   numInput("in-h", "h", 1, 20, false, true);
   numInput("in-NSUB", "NSUB", 1, 50, true);
+  numInput("in-HMAX", "HMAX", 0, 20, false, true);
   numInput("in-AMESH", "AMESH", 1, 50, true);
   // 3D 网格输入（一排 3 个）：X向跨数 / Y向跨数 / 层数，X向跨度 / Y向跨度 / 层高
   (function () {
@@ -10312,7 +10492,8 @@
         D[key] = isInt ? clampInt(v, min, max) : clamp(v, min, max);
         if (key === "stories") { var s3 = $("in-stories3"); if (s3) { s3.value = D.stories; } }
         if (key === "h") { var h3 = $("in-h3"); if (h3) { h3.value = lenO(D.h); } }
-        generateModel(); rebuild(); syncDimUI();
+        if (key !== "NSUB" && key !== "AMESH" && key !== "HMAX") { generateModel(); }
+        rebuild(); syncDimUI();
       });
       el.addEventListener("blur", function () { el.value = isLen ? lenO(D[key]) : D[key]; });
     }
@@ -10323,7 +10504,13 @@
     bind3("in-WY", "WY", 1, 30, false, true);
     bind3("in-h3", "h", 1, 20, false, true);
     bind3("in-NSUB3", "NSUB", 1, 50, true);
+    bind3("in-HMAX3", "HMAX", 0, 20, false, true);
     bind3("in-AMESH3", "AMESH", 1, 50, true);
+    var hm2 = $("in-HMAX"), hm3 = $("in-HMAX3");
+    if (hm2 && hm3) {
+      hm2.addEventListener("input", function () { hm3.value = hm2.value; });
+      hm3.addEventListener("input", function () { hm2.value = hm3.value; });
+    }
     // 层数/层高双向同步（2D 与 3D 共用 stories/h）
     var s2 = $("in-stories"), h2 = $("in-h");
     if (s2) { s2.addEventListener("input", function () { var s3 = $("in-stories3"); if (s3) { s3.value = s2.value; } }); }
@@ -10747,7 +10934,7 @@
         ? _t("stat.solverOs")
         : _t("stat.solverBuiltin", { dim: (D.dim || "2d").toUpperCase() });
       if (anaSource !== "xara" && window.FrameCompute && FrameCompute.estimateDof && model) {
-        var estD = FrameCompute.estimateDof(model, D.dim || "2d", D.NSUB, D.AMESH);
+        var estD = FrameCompute.estimateDof(model, D.dim || "2d", D.NSUB, D.AMESH, D.HMAX);
         if (estD && estD.rawDof > 15000) {
           solverTxt += " · 超大模型(" + estD.rawDof + " DOF)，可切换 OpenSees 原生求解";
         }
@@ -11176,6 +11363,7 @@
     $("in-bays").value = D.bays; $("in-stories").value = D.stories;
     $("in-W").value = lenO(D.W); $("in-h").value = lenO(D.h);
     $("in-NSUB").value = D.NSUB; $("in-AMESH").value = D.AMESH;
+    if ($("in-HMAX")) { $("in-HMAX").value = roundN(lenO(D.HMAX != null ? D.HMAX : 1.0), 4); }
     $("mag").value = D.mag; $("v-mag").textContent = D.mag;
     if ($("mag2")) { syncMagUI(); syncDscaleUI(); }
     $("dscale").value = D.dscale; $("v-dscale").textContent = (+D.dscale).toFixed(1);
@@ -11202,7 +11390,7 @@
     syncDirtyUI();
     if ($("in-baysX")) { $("in-baysX").value = D.baysX; $("in-baysY").value = D.baysY; }
     if ($("in-WX")) { $("in-WX").value = lenO(D.WX); $("in-WY").value = lenO(D.WY); }
-    if ($("in-stories3")) { $("in-stories3").value = D.stories; $("in-h3").value = lenO(D.h); $("in-NSUB3").value = D.NSUB; $("in-AMESH3").value = D.AMESH; }
+    if ($("in-stories3")) { $("in-stories3").value = D.stories; $("in-h3").value = lenO(D.h); $("in-NSUB3").value = D.NSUB; $("in-AMESH3").value = D.AMESH; if ($("in-HMAX3")) { $("in-HMAX3").value = roundN(lenO(D.HMAX != null ? D.HMAX : 1.0), 4); } }
     try { updateNodeTolInfo(); } catch (e) {}
     setLight(D.light, true);
     var btns = $("viewseg").getElementsByTagName("button");
@@ -11367,7 +11555,7 @@
     return {
       app: "FrameLab", ver: 2,
       D: {
-        bays: D.bays, stories: D.stories, W: D.W, h: D.h, NSUB: D.NSUB, AMESH: D.AMESH,
+        bays: D.bays, stories: D.stories, W: D.W, h: D.h, NSUB: D.NSUB, AMESH: D.AMESH, HMAX: D.HMAX,
         mag: D.mag, dscale: D.dscale, loadScale: D.loadScale, displayScale: D.displayScale || 1, view: D.view,
         nodeTolMm: D.nodeTolMm, dim: D.dim || "2d", modelMode: D.modelMode || "free",
         baysX: D.baysX, baysY: D.baysY, WX: D.WX, WY: D.WY,
@@ -11543,7 +11731,7 @@
   // 新建空白计算文件（默认单跨两层模型）
   function newDocument() {
     captureActive();
-    D.bays = 1; D.stories = 2; D.W = 6; D.h = 4; D.NSUB = 5; D.AMESH = 2; D.mag = 1; D.dscale = 1; D.loadScale = 1; D.displayScale = 1; D.view = "disp";
+    D.bays = 1; D.stories = 2; D.W = 6; D.h = 4; D.NSUB = 1; D.AMESH = 2; D.HMAX = 1.0; D.mag = 1; D.dscale = 1; D.loadScale = 1; D.displayScale = 1; D.view = "disp";
     if (window.FrameOverallReport) { D.overallCfg = FrameOverallReport.defaultConfig(); }
     D.showAxial = false; D.showMoment = true; D.showShear = false; D.showLoadVals = false; D.showForceVals = false; D.showExtreme = false;
     D.showShellBeam = false; D.showShellCol = false; D.showShellBeamF = false; D.showShellColF = false;

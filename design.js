@@ -745,7 +745,72 @@
 
   /* ---------------- 6. 三区段加密采样包络提取（方案 A：[0,0.25L] / [0.25L,0.75L] / [0.75L,L]） ---------------- */
 
+  function compactComboRef(c) {
+    if (!c) { return null; }
+    return { comboId: c.comboId || "U" };
+  }
+
+  /**
+   * 压缩杆件包络 profile：移除每站位冗余的 byCase / uls / slsk / slsq 全组合数组及重复长字符串，
+   * 仅保留计算书包络图、站点明细表所需的紧凑包络 env（以及三区段控制力缓存 _beamZones / _colZones）。
+   * 单根杆件驻留内存从 ~500 KB 降至 ~3 KB（降低两个数量级），彻底消除大规模模型 OOM 风险。
+   */
+  function compactProfile(profile, kind, extractedZones) {
+    if (!profile || !Array.isArray(profile.stations)) { return profile; }
+    var isCol = (kind === "col" || kind === "brace");
+    if (profile._compact) {
+      if (isCol && Array.isArray(extractedZones) && extractedZones.length === 3 && !profile._colZones) {
+        return { _compact: true, xs: profile.xs, stations: profile.stations, _colZones: extractedZones };
+      }
+      if (!isCol && Array.isArray(extractedZones) && extractedZones.length === 3 && !profile._beamZones) {
+        return { _compact: true, xs: profile.xs, stations: profile.stations, _beamZones: extractedZones };
+      }
+      return profile;
+    }
+    var src = profile.stations;
+    var n = src.length;
+    var stations = new Array(n);
+    for (var i = 0; i < n; i++) {
+      var st = src[i];
+      var e = st.env || {};
+      var tMax = e.Tmax;
+      if (tMax == null) {
+        tMax = 0;
+        var uArr = st.uls;
+        if (uArr && uArr.length) {
+          for (var ui = 0; ui < uArr.length; ui++) {
+            var aT = Math.abs((uArr[ui] && uArr[ui].T) || 0);
+            if (aT > tMax) { tMax = aT; }
+          }
+        }
+      }
+      stations[i] = {
+        x: st.x, ratio: st.ratio, zone: st.zone,
+        env: {
+          Mmax: e.Mmax || 0, Mmin: e.Mmin || 0,
+          MmaxCombo: compactComboRef(e.MmaxCombo),
+          MminCombo: compactComboRef(e.MminCombo),
+          Vmax: e.Vmax || 0, Vpos: e.Vpos || 0, Vneg: e.Vneg || 0,
+          VmaxCombo: compactComboRef(e.VmaxCombo),
+          Nmax: e.Nmax || 0, Nmin: e.Nmin || 0,
+          Tmax: tMax,
+          MkMax: e.MkMax || 0, MkMin: e.MkMin || 0,
+          MqMax: e.MqMax || 0, MqMin: e.MqMin || 0
+        }
+      };
+    }
+    var out = { _compact: true, xs: profile.xs, stations: stations };
+    if (Array.isArray(extractedZones) && extractedZones.length === 3) {
+      if (isCol) { out._colZones = extractedZones; }
+      else { out._beamZones = extractedZones; }
+    }
+    return out;
+  }
+
   function extractBeamZones(profile, L_m, fallbackS3) {
+    if (profile && Array.isArray(profile._beamZones) && profile._beamZones.length === 3) {
+      return profile._beamZones;
+    }
     var defs = [
       { key: "L", name: "左支座截面", rangeText: "[0, 0.25L]",    r0: 0,    r1: 0.25 },
       { key: "M", name: "跨中截面",   rangeText: "[0.25L, 0.75L]", r0: 0.25, r1: 0.75 },
@@ -764,25 +829,25 @@
           xRange: [df.r0 * L_m, df.r1 * L_m], sampleCount: 1,
           top:   { Md: topMd, x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析", Mk: topMd / 1.35, Mq: topMd / 1.45, N: s.N || 0 },
           bot:   { Md: botMd, x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析", Mk: botMd / 1.35, Mq: botMd / 1.45, N: s.N || 0 },
-          shear: { Vd: Math.abs(s.V || 0), Vsign: s.V || 0, x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析", N: s.N || 0 },
-          samples: [{ x: xsDef[idx], Mmax: botMd, Mmin: -topMd, Vmax: Math.abs(s.V || 0), N: s.N || 0 }]
+          shear: { Vd: Math.abs(s.V || 0), Vsign: s.V || 0, x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析", N: s.N || 0 }
         };
       });
     }
 
-    return defs.map(function (df) {
-      var sts = profile.stations.filter(function (st) {
-        return st.ratio >= df.r0 - 1e-6 && st.ratio <= df.r1 + 1e-6;
-      });
-      if (!sts.length) { sts = [profile.stations[0]]; }
-
+    var allSt = profile.stations;
+    var nAll = allSt.length;
+    var outZones = new Array(3);
+    for (var di = 0; di < 3; di++) {
+      var df = defs[di];
       var bestTop = { Md: 0, x: df.r0 * L_m, comboId: "—", comboName: "无负弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 };
       var bestBot = { Md: 0, x: (df.r0 + df.r1) * 0.5 * L_m, comboId: "—", comboName: "无正弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 };
       var bestV   = { Vd: 0, Vsign: 0, x: df.r0 * L_m, comboId: "—", comboName: "零剪力", formula: "—", N: 0 };
-
-      sts.forEach(function (st) {
+      var cnt = 0;
+      for (var si = 0; si < nAll; si++) {
+        var st = allSt[si];
+        if (st.ratio < df.r0 - 1e-6 || st.ratio > df.r1 + 1e-6) { continue; }
+        cnt++;
         var e = st.env;
-        // 上部受拉：M < 0
         if (e.Mmin < -bestTop.Md) {
           var cMin = e.MminCombo || {};
           bestTop = {
@@ -791,7 +856,6 @@
             Mk: Math.max(0, -e.MkMin), Mq: Math.max(0, -e.MqMin), N: cMin.N || 0
           };
         }
-        // 下部受拉：M > 0
         if (e.Mmax > bestBot.Md) {
           var cMax = e.MmaxCombo || {};
           bestBot = {
@@ -800,7 +864,6 @@
             Mk: Math.max(0, e.MkMax), Mq: Math.max(0, e.MqMax), N: cMax.N || 0
           };
         }
-        // 剪力
         if (e.Vmax > bestV.Vd) {
           var cV = e.VmaxCombo || {};
           bestV = {
@@ -809,28 +872,37 @@
             N: cV.N || 0
           };
         }
-      });
-
-      var samples = sts.map(function (st) {
-        return {
-          x: st.x, ratio: st.ratio,
-          Mmax: st.env.Mmax, Mmin: st.env.Mmin,
-          Vmax: st.env.Vmax, Nmin: st.env.Nmin, Nmax: st.env.Nmax,
-          topCombo: st.env.MminCombo ? st.env.MminCombo.comboId : "—",
-          botCombo: st.env.MmaxCombo ? st.env.MmaxCombo.comboId : "—",
-          vCombo: st.env.VmaxCombo ? st.env.VmaxCombo.comboId : "—"
-        };
-      });
-
-      return {
+      }
+      if (cnt === 0) {
+        var st0 = allSt[0];
+        var e0 = st0.env;
+        cnt = 1;
+        if (e0.Mmin < -bestTop.Md) {
+          var cMin0 = e0.MminCombo || {};
+          bestTop = { Md: -e0.Mmin, x: st0.x, comboId: cMin0.comboId || "U", comboName: cMin0.comboName || "基本组合", formula: cMin0.formula || "", Mk: Math.max(0, -e0.MkMin), Mq: Math.max(0, -e0.MqMin), N: cMin0.N || 0 };
+        }
+        if (e0.Mmax > bestBot.Md) {
+          var cMax0 = e0.MmaxCombo || {};
+          bestBot = { Md: e0.Mmax, x: st0.x, comboId: cMax0.comboId || "U", comboName: cMax0.comboName || "基本组合", formula: cMax0.formula || "", Mk: Math.max(0, e0.MkMax), Mq: Math.max(0, e0.MqMax), N: cMax0.N || 0 };
+        }
+        if (e0.Vmax > bestV.Vd) {
+          var cV0 = e0.VmaxCombo || {};
+          bestV = { Vd: e0.Vmax, Vsign: cV0.V || 0, x: st0.x, comboId: cV0.comboId || "U", comboName: cV0.comboName || "基本组合", formula: cV0.formula || "", N: cV0.N || 0 };
+        }
+      }
+      outZones[di] = {
         key: df.key, name: df.name, rangeText: df.rangeText,
-        xRange: [df.r0 * L_m, df.r1 * L_m], sampleCount: sts.length,
-        top: bestTop, bot: bestBot, shear: bestV, samples: samples
+        xRange: [df.r0 * L_m, df.r1 * L_m], sampleCount: cnt,
+        top: bestTop, bot: bestBot, shear: bestV
       };
-    });
+    }
+    return outZones;
   }
 
   function extractColZones(profile, L_m, b_mm, h_mm, fallbackS3) {
+    if (profile && Array.isArray(profile._colZones) && profile._colZones.length === 3) {
+      return profile._colZones;
+    }
     var defs = [
       { key: "L", name: "柱底截面", rangeText: "[0, 0.25L]",    r0: 0,    r1: 0.25 },
       { key: "M", name: "柱中截面", rangeText: "[0.25L, 0.75L]", r0: 0.25, r1: 0.75 },
@@ -851,27 +923,35 @@
           xRange: [df.r0 * L_m, df.r1 * L_m], sampleCount: 1,
           ctrl: { Nd: Nd, Mx: Mx, My: My, x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析" },
           axialMax: { Nd: Math.max(0, Nd), Mx: Mx, My: My, x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析" },
-          shear: { Vx: Vx, Vy: Vy, V: Math.hypot(Vx, Vy), x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析" },
-          candidates: [{ Nd: Nd, Mx: Mx, My: My, comboId: "U1" }]
+          shear: { Vx: Vx, Vy: Vy, V: Math.hypot(Vx, Vy), x: xsDef[idx], comboId: "U1", comboName: "当前内力", formula: "当前分析" }
         };
       });
     }
 
     var hm = Math.max(h_mm / 1000, 0.2), bm = Math.max(b_mm / 1000, 0.2);
-    return defs.map(function (df) {
-      var sts = profile.stations.filter(function (st) {
-        return st.ratio >= df.r0 - 1e-6 && st.ratio <= df.r1 + 1e-6;
-      });
-      if (!sts.length) { sts = [profile.stations[0]]; }
-
+    var allSt = profile.stations;
+    var nAll = allSt.length;
+    var outZones = new Array(3);
+    for (var di = 0; di < 3; di++) {
+      var df = defs[di];
       var bestCtrl = null, bestScore = -1;
       var bestAx = null, maxComp = -1e18;
       var bestV = null, maxV = -1;
-      var candMap = {};
+      var cnt = 0;
 
-      sts.forEach(function (st) {
-        (st.uls || []).forEach(function (v) {
-          var Nd = -v.N; // 压为正
+      function considerStation(st) {
+        var uArr = st.uls;
+        if (!uArr && st.env) {
+          // 兜底：若收到由梁压缩后的紧凑 profile（无 st.uls），回退到包络代表组合
+          uArr = [];
+          if (st.env.MmaxCombo) { uArr.push(st.env.MmaxCombo); }
+          if (st.env.MminCombo) { uArr.push(st.env.MminCombo); }
+          if (st.env.VmaxCombo) { uArr.push(st.env.VmaxCombo); }
+        }
+        if (!uArr || !uArr.length) { return; }
+        for (var ui = 0; ui < uArr.length; ui++) {
+          var v = uArr[ui];
+          var Nd = -(v.N || 0); // 压为正
           var Mx = Math.abs(v.Mz != null ? v.Mz : (v.M || 0));
           var My = Math.abs(v.My || 0);
           var Vx = Math.abs(v.Vy != null ? v.Vy : (v.V || 0));
@@ -891,24 +971,31 @@
             maxV = Vtot;
             bestV = { Vx: Vx, Vy: Vy, V: Vtot, x: st.x, comboId: v.comboId, comboName: v.comboName, formula: v.formula };
           }
-          // 每个组合保留本区段最不利的一条代表记录
-          if (!candMap[v.comboId] || score > candMap[v.comboId]._score) {
-            candMap[v.comboId] = { Nd: Nd, Mx: Mx, My: My, Vx: Vx, Vy: Vy, x: st.x, comboId: v.comboId, comboName: v.comboName, formula: v.formula, _score: score };
-          }
-        });
-      });
+        }
+      }
+
+      for (var si = 0; si < nAll; si++) {
+        var st = allSt[si];
+        if (st.ratio < df.r0 - 1e-6 || st.ratio > df.r1 + 1e-6) { continue; }
+        cnt++;
+        considerStation(st);
+      }
+      if (cnt === 0) {
+        cnt = 1;
+        considerStation(allSt[0]);
+      }
 
       if (!bestCtrl) { bestCtrl = { Nd: 0, Mx: 0, My: 0, x: df.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" }; }
       if (!bestAx) { bestAx = bestCtrl; }
       if (!bestV) { bestV = { Vx: 0, Vy: 0, V: 0, x: df.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" }; }
 
-      return {
+      outZones[di] = {
         key: df.key, name: df.name, rangeText: df.rangeText,
-        xRange: [df.r0 * L_m, df.r1 * L_m], sampleCount: sts.length,
-        ctrl: bestCtrl, axialMax: bestAx, shear: bestV,
-        candidates: Object.keys(candMap).map(function (k) { return candMap[k]; })
+        xRange: [df.r0 * L_m, df.r1 * L_m], sampleCount: cnt,
+        ctrl: bestCtrl, axialMax: bestAx, shear: bestV
       };
-    });
+    }
+    return outZones;
   }
 
   /* ---------------- 7. 单根杆件总设计入口 ---------------- */
@@ -993,7 +1080,7 @@
         mid: mid, type: "steel", mat: matLabel, kind: kind, cls: cls, L: L,
         sec: sec, codeConc: codeConc, codeSteel: codeSteel,
         ctrl: { N: worst.N, V: worst.V, M: worst.M },
-        zones: zonesS, profile: profile,
+        zones: zonesS, profile: compactProfile(profile, "steel", steelZonesIn),
         secs: zonesS.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, sigma: z.sigma, ratio: z.ratio }; }),
         ratios3: ratios3, yjkEta: yjkEta(ratios3),
         stress: worst.sigma, allow: fdes, ratio: worst.ratio,
@@ -1075,7 +1162,7 @@
         mid: mid, type: "conc", mat: matLabel, kind: kind, cls: cls, L: L,
         sec: sec, geom: geom, cc: cc, rb: rb, env: env, seismic: seismic,
         codeConc: codeConc, codeSteel: codeSteel, l0Factor: l0Factor,
-        profile: profile, zones: zonesC, worstZone: worstZoneC,
+        profile: compactProfile(profile, kind, colZonesIn), zones: zonesC, worstZone: worstZoneC,
         cage: cage, colBars: colBarsCompat,
         ctrl: { N: -worstZoneC.Nd, V: worstZoneC.shear.Vx, M: worstZoneC.Mx },
         secs: zonesC.map(function (z) {
@@ -1145,7 +1232,7 @@
       mid: mid, type: "conc", mat: matLabel, kind: kind, cls: cls, L: L,
       sec: sec, geom: geom, cc: cc, rb: rb, env: env, seismic: seismic,
       codeConc: codeConc, codeSteel: codeSteel,
-      profile: profile, zones: zonesB, deflDetail: deflRes,
+      profile: compactProfile(profile, "beam", beamZonesIn), zones: zonesB, deflDetail: deflRes,
       ctrl: { N: maxMZone.forces.top.N || maxMZone.forces.bot.N || 0, V: maxVVal, M: maxMVal },
       secs: zonesB.map(function (z) {
         return {
@@ -1289,7 +1376,7 @@
     return Math.max(1, Math.round(zHi / 3.6));
   }
 
-  function applySeismicAdjustmentsToProfile(prof, kind, m, nodesMap, seisCtx, seismicId, model) {
+  function computeSeismicAdjMeta(kind, m, nodesMap, seisCtx, seismicId, model) {
     var grade = SEISMIC_AMP_TBL[seismicId] ? seismicId : "none";
     var tb = SEISMIC_AMP_TBL[grade];
     var A = nodesMap[m.a], B = nodesMap[m.b];
@@ -1317,20 +1404,257 @@
     var totalVAmp = etaVUse * cornerAmp * weakAmp * v02Amp;
     var beamNegFactor = (kind === "beam" && seisCtx.enableSeismicAdj) ? seisCtx.beamNegFactor : 1.0;
 
-    var adjMeta = {
+    return {
       enabled: enabled, grade: grade, storyNo: stNo,
       isCorner: isCorner, isBottomCol: isBottomCol, isWeakStory: isWeakStory,
       beamNegFactor: beamNegFactor, etaC: etaCUse, etaV: etaVUse,
       cornerAmp: cornerAmp, weakAmp: weakAmp, v02Amp: v02Amp,
       totalMAmp: Math.round(totalMAmp * 1000) / 1000,
-      totalVAmp: Math.round(totalVAmp * 1000) / 1000
+      totalVAmp: Math.round(totalVAmp * 1000) / 1000,
+      _rawMAmp: totalMAmp, _rawVAmp: totalVAmp
     };
+  }
+
+  /**
+   * 零组合对象分配流式管线：直接在 Float64Array (ulsVals/slsVals) 上执行 GB 50011/50010 抗震内力调整，
+   * 并一次遍历提取紧凑 stations 包络与三区段控制内力（_beamZones / _colZones），消除全楼设计百万级临时对象。
+   */
+  function buildCompactProfileFromBuffers(bufRes, comboCtx, kind, L_m, b_mm, h_mm, adjMeta) {
+    var xs = bufRes.xs, nSt = bufRes.nSt, nUls = bufRes.nUls;
+    var ulsVals = bufRes.ulsVals, slsVals = bufRes.slsVals;
+    var ulsDefs = comboCtx.ulsDefs, idRefs = comboCtx.comboIdRefs;
+    var isCol = (kind === "col" || kind === "brace");
+    var invL = L_m > 1e-9 ? (1 / L_m) : 0;
+
+    // 1) 梁端竖向荷载负弯矩调幅（GB 50010 §5.4）+ 跨中正弯矩静力平衡补偿（原地 Float64Array）
+    if (adjMeta.enabled && kind === "beam" && adjMeta.beamNegFactor < 0.999 && nSt >= 3 && nUls > 0) {
+      var bnf = adjMeta.beamNegFactor;
+      var lastBase = (nSt - 1) * nUls * 6;
+      for (var ci = 0; ci < nUls; ci++) {
+        if (ulsDefs[ci].seismic) { continue; }
+        var mL = ulsVals[ci * 6 + 4];
+        var mR = ulsVals[lastBase + ci * 6 + 4];
+        var dML = (mL < 0) ? Math.abs(mL) * (1 - bnf) : 0;
+        var dMR = (mR < 0) ? Math.abs(mR) * (1 - bnf) : 0;
+        if (dML <= 1e-9 && dMR <= 1e-9) { continue; }
+        for (var si1 = 0; si1 < nSt; si1++) {
+          var rt1 = xs[si1] * invL;
+          var off1 = (si1 * nUls + ci) * 6 + 4;
+          if (rt1 <= 0.25 + 1e-7 || rt1 >= 0.75 - 1e-7) {
+            if (ulsVals[off1] < 0) { ulsVals[off1] *= bnf; }
+          } else {
+            ulsVals[off1] += (1 - rt1) * dML + rt1 * dMR;
+          }
+        }
+      }
+    }
+
+    // 2) 抗震组合内力放大（强柱弱梁 / 强剪弱弯 / 角柱 / 薄弱层 / 0.2V0）
+    if (adjMeta.enabled && adjMeta.grade !== "none" && nUls > 0) {
+      var mAmp = adjMeta._rawMAmp != null ? adjMeta._rawMAmp : adjMeta.totalMAmp;
+      var vAmp = adjMeta._rawVAmp != null ? adjMeta._rawVAmp : adjMeta.totalVAmp;
+      var doM = mAmp > 1.0 + 1e-6;
+      var doV = vAmp > 1.0 + 1e-6;
+      if (doM || doV) {
+        for (var ui2 = 0; ui2 < nUls; ui2++) {
+          if (!ulsDefs[ui2].seismic) { continue; }
+          for (var si2 = 0; si2 < nSt; si2++) {
+            var off2 = (si2 * nUls + ui2) * 6;
+            if (doM) { ulsVals[off2 + 3] *= mAmp; ulsVals[off2 + 4] *= mAmp; }
+            if (doV) { ulsVals[off2 + 1] *= vAmp; ulsVals[off2 + 2] *= vAmp; }
+          }
+        }
+      }
+    }
+
+    // 3) 生成紧凑 stations 包络并同步提取三区段控制力
+    var stations = new Array(nSt);
+    var zDefs = isCol ? [
+      { key: "L", name: "柱底截面", rangeText: "[0, 0.25L]",    r0: 0,    r1: 0.25 },
+      { key: "M", name: "柱中截面", rangeText: "[0.25L, 0.75L]", r0: 0.25, r1: 0.75 },
+      { key: "R", name: "柱顶截面", rangeText: "[0.75L, L]",    r0: 0.75, r1: 1.0  }
+    ] : [
+      { key: "L", name: "左支座截面", rangeText: "[0, 0.25L]",    r0: 0,    r1: 0.25 },
+      { key: "M", name: "跨中截面",   rangeText: "[0.25L, 0.75L]", r0: 0.25, r1: 0.75 },
+      { key: "R", name: "右支座截面", rangeText: "[0.75L, L]",    r0: 0.75, r1: 1.0  }
+    ];
+
+    var zCnt = [0, 0, 0];
+    var bTop, bBot, bSh;
+    var cCtrl, cScore, cAx, cMaxComp, cV, cMaxV;
+    var hm = Math.max(h_mm / 1000, 0.2), bm = Math.max(b_mm / 1000, 0.2);
+
+    if (isCol) {
+      cCtrl = [null, null, null]; cScore = [-1, -1, -1];
+      cAx = [null, null, null]; cMaxComp = [-1e18, -1e18, -1e18];
+      cV = [null, null, null]; cMaxV = [-1, -1, -1];
+    } else {
+      bTop = [
+        { Md: 0, x: 0, comboId: "—", comboName: "无负弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 },
+        { Md: 0, x: 0.25 * L_m, comboId: "—", comboName: "无负弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 },
+        { Md: 0, x: 0.75 * L_m, comboId: "—", comboName: "无负弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 }
+      ];
+      bBot = [
+        { Md: 0, x: 0.125 * L_m, comboId: "—", comboName: "无正弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 },
+        { Md: 0, x: 0.5 * L_m,   comboId: "—", comboName: "无正弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 },
+        { Md: 0, x: 0.875 * L_m, comboId: "—", comboName: "无正弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 }
+      ];
+      bSh = [
+        { Vd: 0, Vsign: 0, x: 0, comboId: "—", comboName: "零剪力", formula: "—", N: 0 },
+        { Vd: 0, Vsign: 0, x: 0.25 * L_m, comboId: "—", comboName: "零剪力", formula: "—", N: 0 },
+        { Vd: 0, Vsign: 0, x: 0.75 * L_m, comboId: "—", comboName: "零剪力", formula: "—", N: 0 }
+      ];
+    }
+
+    for (var si = 0; si < nSt; si++) {
+      var x = xs[si];
+      var ratio = x * invL;
+      var zone = ratio <= 0.25 + 1e-7 ? "L" : (ratio >= 0.75 - 1e-7 ? "R" : "M");
+      var inL = ratio <= 0.25 + 1e-6;
+      var inM = ratio >= 0.25 - 1e-6 && ratio <= 0.75 + 1e-6;
+      var inR = ratio >= 0.75 - 1e-6;
+      if (inL) { zCnt[0]++; }
+      if (inM) { zCnt[1]++; }
+      if (inR) { zCnt[2]++; }
+
+      var stBase = si * nUls * 6;
+      var Mmax = -1e18, Mmin = 1e18, Vmax = 0, Vpos = 0, Vneg = 0, Nmax = -1e18, Nmin = 1e18, Tmax = 0;
+      var iMmax = -1, iMmin = -1, iVmax = -1;
+      for (var ui = 0; ui < nUls; ui++) {
+        var o = stBase + ui * 6;
+        var Nv = ulsVals[o], Vy = ulsVals[o + 1], Vz = ulsVals[o + 2];
+        var My = ulsVals[o + 3], Mz = ulsVals[o + 4], Tv = ulsVals[o + 5];
+        if (Mz > Mmax) { Mmax = Mz; iMmax = ui; }
+        if (Mz < Mmin) { Mmin = Mz; iMmin = ui; }
+        var aV = Math.abs(Vy);
+        if (aV >= Vmax) { Vmax = aV; iVmax = ui; }
+        if (Vy > Vpos) { Vpos = Vy; }
+        if (Vy < Vneg) { Vneg = Vy; }
+        if (Nv > Nmax) { Nmax = Nv; }
+        if (Nv < Nmin) { Nmin = Nv; }
+        var aT = Math.abs(Tv);
+        if (aT > Tmax) { Tmax = aT; }
+
+        if (isCol) {
+          var Nd = -Nv;
+          var MxA = Math.abs(Mz), MyA = Math.abs(My);
+          var VxA = aV, VyA = Math.abs(Vz);
+          var Vtot = Math.hypot(VxA, VyA);
+          var score = MxA / hm + MyA / bm + (Nd < 0 ? Math.abs(Nd) * 1.2 : Nd * 0.12);
+          for (var ziC = 0; ziC < 3; ziC++) {
+            if ((ziC === 0 && !inL) || (ziC === 1 && !inM) || (ziC === 2 && !inR)) { continue; }
+            if (score > cScore[ziC]) {
+              cScore[ziC] = score;
+              var udC = ulsDefs[ui];
+              cCtrl[ziC] = { Nd: Nd, Mx: MxA, My: MyA, x: x, comboId: udC.id, comboName: udC.name, formula: udC.formula };
+            }
+            if (Nd > cMaxComp[ziC]) {
+              cMaxComp[ziC] = Nd;
+              var udA = ulsDefs[ui];
+              cAx[ziC] = { Nd: Nd, Mx: MxA, My: MyA, x: x, comboId: udA.id, comboName: udA.name, formula: udA.formula };
+            }
+            if (Vtot > cMaxV[ziC]) {
+              cMaxV[ziC] = Vtot;
+              var udV = ulsDefs[ui];
+              cV[ziC] = { Vx: VxA, Vy: VyA, V: Vtot, x: x, comboId: udV.id, comboName: udV.name, formula: udV.formula };
+            }
+          }
+        }
+      }
+      if (!nUls) { Mmax = 0; Mmin = 0; Nmax = 0; Nmin = 0; }
+      var sOff = si * 4;
+      var MkMax = slsVals[sOff], MkMin = slsVals[sOff + 1], MqMax = slsVals[sOff + 2], MqMin = slsVals[sOff + 3];
+
+      stations[si] = {
+        x: x, ratio: ratio, zone: zone,
+        env: {
+          Mmax: Mmax, Mmin: Mmin,
+          MmaxCombo: iMmax >= 0 ? idRefs[iMmax] : null,
+          MminCombo: iMmin >= 0 ? idRefs[iMmin] : null,
+          Vmax: Vmax, Vpos: Vpos, Vneg: Vneg,
+          VmaxCombo: iVmax >= 0 ? idRefs[iVmax] : null,
+          Nmax: Nmax, Nmin: Nmin, Tmax: Tmax,
+          MkMax: MkMax, MkMin: MkMin, MqMax: MqMax, MqMin: MqMin
+        }
+      };
+
+      if (!isCol) {
+        for (var ziB = 0; ziB < 3; ziB++) {
+          if ((ziB === 0 && !inL) || (ziB === 1 && !inM) || (ziB === 2 && !inR)) { continue; }
+          if (Mmin < -bTop[ziB].Md) {
+            var dMin = iMmin >= 0 ? ulsDefs[iMmin] : null;
+            bTop[ziB] = {
+              Md: -Mmin, x: x,
+              comboId: dMin ? dMin.id : "U", comboName: dMin ? dMin.name : "基本组合", formula: dMin ? dMin.formula : "",
+              Mk: Math.max(0, -MkMin), Mq: Math.max(0, -MqMin),
+              N: iMmin >= 0 ? ulsVals[stBase + iMmin * 6] : 0
+            };
+          }
+          if (Mmax > bBot[ziB].Md) {
+            var dMax = iMmax >= 0 ? ulsDefs[iMmax] : null;
+            bBot[ziB] = {
+              Md: Mmax, x: x,
+              comboId: dMax ? dMax.id : "U", comboName: dMax ? dMax.name : "基本组合", formula: dMax ? dMax.formula : "",
+              Mk: Math.max(0, MkMax), Mq: Math.max(0, MqMax),
+              N: iMmax >= 0 ? ulsVals[stBase + iMmax * 6] : 0
+            };
+          }
+          if (Vmax > bSh[ziB].Vd) {
+            var dV = iVmax >= 0 ? ulsDefs[iVmax] : null;
+            bSh[ziB] = {
+              Vd: Vmax, Vsign: iVmax >= 0 ? ulsVals[stBase + iVmax * 6 + 1] : 0, x: x,
+              comboId: dV ? dV.id : "U", comboName: dV ? dV.name : "基本组合", formula: dV ? dV.formula : "",
+              N: iVmax >= 0 ? ulsVals[stBase + iVmax * 6] : 0
+            };
+          }
+        }
+      }
+    }
+
+    var out = { _compact: true, xs: xs, stations: stations };
+    if (isCol) {
+      var colZones = new Array(3);
+      for (var zc = 0; zc < 3; zc++) {
+        var dfC = zDefs[zc];
+        var ctrlZ = cCtrl[zc] || { Nd: 0, Mx: 0, My: 0, x: dfC.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" };
+        colZones[zc] = {
+          key: dfC.key, name: dfC.name, rangeText: dfC.rangeText,
+          xRange: [dfC.r0 * L_m, dfC.r1 * L_m], sampleCount: Math.max(1, zCnt[zc]),
+          ctrl: ctrlZ,
+          axialMax: cAx[zc] || ctrlZ,
+          shear: cV[zc] || { Vx: 0, Vy: 0, V: 0, x: dfC.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" }
+        };
+      }
+      out._colZones = colZones;
+    } else {
+      var beamZones = new Array(3);
+      for (var zb = 0; zb < 3; zb++) {
+        var dfB = zDefs[zb];
+        beamZones[zb] = {
+          key: dfB.key, name: dfB.name, rangeText: dfB.rangeText,
+          xRange: [dfB.r0 * L_m, dfB.r1 * L_m], sampleCount: Math.max(1, zCnt[zb]),
+          top: bTop[zb], bot: bBot[zb], shear: bSh[zb]
+        };
+      }
+      out._beamZones = beamZones;
+    }
+    return out;
+  }
+
+  function applySeismicAdjustmentsToProfile(prof, kind, m, nodesMap, seisCtx, seismicId, model, opts) {
+    var adjMeta = computeSeismicAdjMeta(kind, m, nodesMap, seisCtx, seismicId, model);
+    var grade = adjMeta.grade;
+    var enabled = adjMeta.enabled;
+    var totalMAmp = adjMeta._rawMAmp != null ? adjMeta._rawMAmp : adjMeta.totalMAmp;
+    var totalVAmp = adjMeta._rawVAmp != null ? adjMeta._rawVAmp : adjMeta.totalVAmp;
+    var beamNegFactor = adjMeta.beamNegFactor;
+    delete adjMeta._rawMAmp; delete adjMeta._rawVAmp;
     if (!prof || !Array.isArray(prof.stations) || !enabled) {
       return { profile: prof, seismicAdj: adjMeta };
     }
 
-    // 深拷贝并执行 GB 50011 / GB 50010 内力调整
-    var out = { xs: prof.xs.slice(), stations: prof.stations.map(function (st) {
+    // inPlace=true（全楼设计临时采样）直接原地修改避免深拷贝 25×N 组合对象；外部调用保持不可变深拷贝
+    var out = (opts && opts.inPlace) ? prof : { xs: prof.xs.slice(), stations: prof.stations.map(function (st) {
       return {
         x: st.x, ratio: st.ratio, zone: st.zone, byCase: st.byCase,
         slsk: st.slsk, slsq: st.slsq,
@@ -1339,66 +1663,77 @@
       };
     }) };
 
+    var sts = out.stations;
+    var nSt = sts.length;
+
     // 1) 梁端竖向荷载负弯矩调幅（GB 50010 §5.4）+ 跨中正弯矩静力平衡补偿
-    if (kind === "beam" && beamNegFactor < 0.999 && out.stations.length >= 3) {
-      var stL = out.stations[0], stR = out.stations[out.stations.length - 1];
-      var nC = stL.uls.length;
+    if (kind === "beam" && beamNegFactor < 0.999 && nSt >= 3) {
+      var stL = sts[0], stR = sts[nSt - 1];
+      var ulsL = stL.uls || [], ulsR = stR.uls || [];
+      var nC = ulsL.length;
       for (var ci = 0; ci < nC; ci++) {
-        var uL = stL.uls[ci], uR = stR.uls[ci];
+        var uL = ulsL[ci], uR = ulsR[ci];
         if (!uL || uL.seismic) { continue; }
         var dML = (uL.M < 0) ? Math.abs(uL.M) * (1 - beamNegFactor) : 0;
         var dMR = (uR && uR.M < 0) ? Math.abs(uR.M) * (1 - beamNegFactor) : 0;
         if (dML <= 1e-9 && dMR <= 1e-9) { continue; }
-        out.stations.forEach(function (st) {
-          var u = st.uls[ci];
-          if (!u) { return; }
-          if ((st.zone === "L" || st.zone === "R") && u.M < 0) {
-            u.M *= beamNegFactor;
-            u.Mz = u.M;
-          } else if (st.zone === "M") {
-            // 跨中正弯矩按线性插值补偿端弯矩减少量，严格保持总弯矩平衡
-            var comp = (1 - st.ratio) * dML + st.ratio * dMR;
-            u.M += comp;
-            u.Mz = u.M;
+        for (var si1 = 0; si1 < nSt; si1++) {
+          var st1 = sts[si1];
+          var u1 = st1.uls && st1.uls[ci];
+          if (!u1) { continue; }
+          if ((st1.zone === "L" || st1.zone === "R") && u1.M < 0) {
+            u1.M *= beamNegFactor;
+            u1.Mz = u1.M;
+          } else if (st1.zone === "M") {
+            var comp = (1 - st1.ratio) * dML + st1.ratio * dMR;
+            u1.M += comp;
+            u1.Mz = u1.M;
           }
-        });
+        }
       }
     }
 
     // 2) 抗震组合内力放大（强柱弱梁 / 强剪弱弯 / 角柱 / 薄弱层 / 0.2V0）
     if (grade !== "none") {
-      out.stations.forEach(function (st) {
-        st.uls.forEach(function (u) {
-          if (!u.seismic) { return; }
-          if (totalMAmp > 1.0 + 1e-6) {
-            u.M *= totalMAmp; u.Mz *= totalMAmp; u.My *= totalMAmp;
+      var doM = totalMAmp > 1.0 + 1e-6;
+      var doV = totalVAmp > 1.0 + 1e-6;
+      if (doM || doV) {
+        for (var si2 = 0; si2 < nSt; si2++) {
+          var uArr2 = sts[si2].uls || [];
+          for (var ui2 = 0; ui2 < uArr2.length; ui2++) {
+            var u2 = uArr2[ui2];
+            if (!u2.seismic) { continue; }
+            if (doM) { u2.M *= totalMAmp; u2.Mz *= totalMAmp; u2.My *= totalMAmp; }
+            if (doV) { u2.V *= totalVAmp; u2.Vy *= totalVAmp; u2.Vz *= totalVAmp; }
           }
-          if (totalVAmp > 1.0 + 1e-6) {
-            u.V *= totalVAmp; u.Vy *= totalVAmp; u.Vz *= totalVAmp;
-          }
-        });
-      });
+        }
+      }
     }
 
     // 3) 重算各站位 ULS 包络极值
-    out.stations.forEach(function (st) {
-      var Mmax = -1e18, Mmin = 1e18, Vmax = 0, Vpos = 0, Vneg = 0, Nmax = -1e18, Nmin = 1e18;
+    for (var si3 = 0; si3 < nSt; si3++) {
+      var st3 = sts[si3];
+      var uArr3 = st3.uls || [];
+      if (!uArr3.length) { continue; }
+      var Mmax = -1e18, Mmin = 1e18, Vmax = 0, Vpos = 0, Vneg = 0, Nmax = -1e18, Nmin = 1e18, Tmax = 0;
       var MmaxC = null, MminC = null, VmaxC = null;
-      st.uls.forEach(function (v) {
+      for (var ui3 = 0; ui3 < uArr3.length; ui3++) {
+        var v = uArr3[ui3];
         if (v.M > Mmax) { Mmax = v.M; MmaxC = v; }
         if (v.M < Mmin) { Mmin = v.M; MminC = v; }
-        if (Math.abs(v.V) >= Vmax) { Vmax = Math.abs(v.V); VmaxC = v; }
+        var aV = Math.abs(v.V);
+        if (aV >= Vmax) { Vmax = aV; VmaxC = v; }
         if (v.V > Vpos) { Vpos = v.V; }
         if (v.V < Vneg) { Vneg = v.V; }
         if (v.N > Nmax) { Nmax = v.N; }
         if (v.N < Nmin) { Nmin = v.N; }
-      });
-      if (st.uls.length) {
-        st.env.Mmax = Mmax; st.env.Mmin = Mmin; st.env.MmaxCombo = MmaxC; st.env.MminCombo = MminC;
-        st.env.Vmax = Vmax; st.env.Vpos = Vpos; st.env.Vneg = Vneg; st.env.VmaxCombo = VmaxC;
-        st.env.Nmax = Nmax; st.env.Nmin = Nmin;
+        var aT = Math.abs(v.T || 0);
+        if (aT > Tmax) { Tmax = aT; }
       }
-    });
+      st3.env.Mmax = Mmax; st3.env.Mmin = Mmin; st3.env.MmaxCombo = MmaxC; st3.env.MminCombo = MminC;
+      st3.env.Vmax = Vmax; st3.env.Vpos = Vpos; st3.env.Vneg = Vneg; st3.env.VmaxCombo = VmaxC;
+      st3.env.Nmax = Nmax; st3.env.Nmin = Nmin; st3.env.Tmax = Tmax;
+    }
     return { profile: out, seismicAdj: adjMeta };
   }
 
@@ -1576,6 +1911,12 @@
     var nodesMap = {};
     (model && model.nodes || []).forEach(function (n) { nodesMap[n.id] = n; });
     var areaElems = (ana && ana.areaElems) || [];
+    var elemsByAid = {};
+    for (var ei = 0; ei < areaElems.length; ei++) {
+      var ae = areaElems[ei];
+      if (!ae || !ae.s) { continue; }
+      (elemsByAid[ae.aid] = elemsByAid[ae.aid] || []).push(ae);
+    }
     (model && model.areas || []).forEach(function (a) {
       var pts = (a.nodes || []).map(function (id) { return nodesMap[id]; }).filter(Boolean);
       if (pts.length < 3) { return; }
@@ -1584,12 +1925,13 @@
       var sec = (args.areaSec || {})[a.id] || { t: dz < 0.05 ? 0.12 : 0.25 };
       var mat = (args.areaMat || {})[a.id] || { label: "C30" };
       var rb = (args.areaRebar || {})[a.id] || { grade: "HRB400" };
+      var subElems = elemsByAid[a.id] || [];
       var res;
       if (dz < 0.05) {
-        res = designSlab(a, areaElems, sec, mat, rb, { seismicId: args.seismicId || "none", nodesMap: nodesMap });
+        res = designSlab(a, subElems, sec, mat, rb, { seismicId: args.seismicId || "none", nodesMap: nodesMap });
         slabs++;
       } else {
-        res = designWall(a, areaElems, sec, mat, rb, { seismicId: args.seismicId || "none", nodesMap: nodesMap });
+        res = designWall(a, subElems, sec, mat, rb, { seismicId: args.seismicId || "none", nodesMap: nodesMap });
         walls++;
       }
       out[a.id] = res;
@@ -1794,6 +2136,40 @@
       if (firstK) { slskAna = lcMod.combineAnas(args.caseAnas, firstK.factors, ana); }
     }
 
+    // 预编译多工况组合索引与杆件集中/梯形荷载特殊站位表（避免在全楼杆件循环中反复扫描）
+    var comboCtx = (lcMod && lcMod.prepareComboContext && args.caseAnas && args.combos)
+      ? lcMod.prepareComboContext(args.caseAnas, args.combos) : null;
+    var extraXsByMem = {};
+    if (args.loadCaseStore) {
+      var lcsKeys = Object.keys(args.loadCaseStore);
+      for (var lci = 0; lci < lcsKeys.length; lci++) {
+        var mlMap = args.loadCaseStore[lcsKeys[lci]] && args.loadCaseStore[lcsKeys[lci]].memLoads;
+        if (!mlMap) { continue; }
+        var mlKeys = Object.keys(mlMap);
+        for (var mli = 0; mli < mlKeys.length; mli++) {
+          var ml = mlMap[mlKeys[mli]];
+          if (!Array.isArray(ml) || !ml.length) { continue; }
+          var dstXs = null;
+          for (var ldi = 0; ldi < ml.length; ldi++) {
+            var ld = ml[ldi];
+            if (ld.type === "point" && isFinite(ld.a)) {
+              dstXs = dstXs || (extraXsByMem[mlKeys[mli]] = extraXsByMem[mlKeys[mli]] || []);
+              dstXs.push(ld.a);
+            } else if (ld.type === "trap") {
+              if (isFinite(ld.c)) {
+                dstXs = dstXs || (extraXsByMem[mlKeys[mli]] = extraXsByMem[mlKeys[mli]] || []);
+                dstXs.push(ld.c);
+              }
+              if (isFinite(ld.d)) {
+                dstXs = dstXs || (extraXsByMem[mlKeys[mli]] = extraXsByMem[mlKeys[mli]] || []);
+                dstXs.push(ld.d);
+              }
+            }
+          }
+        }
+      }
+    }
+
     var allMems = model.members || [];
     var totalMems = allMems.length;
     var onProgress = (typeof args.onProgress === "function") ? args.onProgress : null;
@@ -1808,32 +2184,37 @@
       var rb = (args.memRebar || {})[m.id] || { grade: "HRB400" };
       var f = ctrls[m.id] || { N: 0, V: 0, M: 0 };
       var sf = args.secForces ? args.secForces[m.id] : null;
-      var prof = args.profiles ? args.profiles[m.id] : null;
-      if (!prof && lcMod && args.caseAnas && args.combos && m.L > 0) {
-        // 收集该杆件在所有工况下的集中荷载作用点，确保采样不漏极值
-        var extraXs = [];
-        if (args.loadCaseStore) {
-          Object.keys(args.loadCaseStore).forEach(function (cid) {
-            var ml = args.loadCaseStore[cid] && args.loadCaseStore[cid].memLoads && args.loadCaseStore[cid].memLoads[m.id];
-            if (Array.isArray(ml)) {
-              ml.forEach(function (ld) {
-                if (ld.type === "point" && isFinite(ld.a)) { extraXs.push(ld.a); }
-                if (ld.type === "trap") { if (isFinite(ld.c)) { extraXs.push(ld.c); } if (isFinite(ld.d)) { extraXs.push(ld.d); } }
-              });
-            }
-          });
-        }
-        prof = lcMod.sampleMemberCombinations(args.caseAnas, args.combos, m.id, m.L, extraXs, 24);
-      }
-      var elDeflK = args.elasticDefls ? args.elasticDefls[m.id] : 0;
-      if (!elDeflK && lcMod && slskAna) {
-        elDeflK = lcMod.sampleMemberMaxRelDeflMm(slskAna, m, nodesMap);
-      }
+      var suppliedProf = args.profiles ? args.profiles[m.id] : null;
       var manualKind = (args.memDesignKind || {})[m.id] || "auto";
       var overrides = (args.memDesignOverrides || {})[m.id] || {};
       var effSeismic = overrides.seismicId || args.seismicId || "none";
       var clsPre = classifyMember(m, nodesMap, manualKind);
-      var adjRes = applySeismicAdjustmentsToProfile(prof, clsPre.kind, m, nodesMap, seisCtx, effSeismic, model);
+      var elDeflK = args.elasticDefls ? args.elasticDefls[m.id] : 0;
+      if (!elDeflK && clsPre.kind === "beam" && lcMod && slskAna) {
+        elDeflK = lcMod.sampleMemberMaxRelDeflMm(slskAna, m, nodesMap);
+      }
+      var prof = suppliedProf;
+      var adjRes;
+      if (!prof && comboCtx && lcMod && lcMod.sampleMemberToBuffers && m.L > 0) {
+        // 零组合对象分配流式路径：Float64Array 采样 + 原地抗震调整 + 紧凑包络与三区段提取
+        var whP = rectWH(sec) || { b: 0.3, h: 0.5 };
+        var bP = (whP.circle ? (sec.d || 0.4) * 0.8 : (whP.b || 0.3)) * 1000;
+        var hP = (whP.circle ? (sec.d || 0.4) : (whP.h || 0.5)) * 1000;
+        var adjMetaFast = computeSeismicAdjMeta(clsPre.kind, m, nodesMap, seisCtx, effSeismic, model);
+        var bufRes = lcMod.sampleMemberToBuffers(comboCtx, m.id, m.L, extraXsByMem[m.id] || null, 24);
+        var compactProf = buildCompactProfileFromBuffers(bufRes, comboCtx, clsPre.kind, m.L, bP, hP, adjMetaFast);
+        delete adjMetaFast._rawMAmp; delete adjMetaFast._rawVAmp;
+        adjRes = { profile: compactProf, seismicAdj: adjMetaFast };
+      } else {
+        if (!prof && lcMod && args.caseAnas && args.combos && m.L > 0) {
+          prof = lcMod.sampleMemberCombinations(args.caseAnas, args.combos, m.id, m.L, extraXsByMem[m.id] || null, 24, {
+            ctx: comboCtx, omitByCase: true, compactSLS: true
+          });
+        }
+        adjRes = applySeismicAdjustmentsToProfile(prof, clsPre.kind, m, nodesMap, seisCtx, effSeismic, model, {
+          inPlace: !suppliedProf
+        });
+      }
       var r = designMember(m.id, m.type || "user", m.L || 4, sec, mat, rb, f, codeConc, codeSteel, sf, {
         member: m, nodesMap: nodesMap, manualKind: manualKind,
         profile: adjRes.profile, elasticDeflK_mm: elDeflK,
@@ -1843,20 +2224,30 @@
         overrides: overrides
       });
       r.seismicAdj = adjRes.seismicAdj;
-      // 1) 混凝土梁弯剪扭联合配筋（GB 50010 §6.4）
+      // 1) 混凝土梁弯剪扭联合配筋（GB 50010 §6.4）— 直接读取紧凑包络 Tmax/Vmax（兼容旧式未压缩 profile）
       if (r.type === "conc" && r.kind === "beam") {
         var maxT = Math.abs((f && f.T) || 0), maxVforT = Math.abs((f && f.V) || 0);
-        if (adjRes.profile && adjRes.profile.stations) {
-          adjRes.profile.stations.forEach(function (st) {
-            (st.uls || []).forEach(function (u) {
-              if (Math.abs(u.T || 0) > maxT) { maxT = Math.abs(u.T || 0); }
-              if (Math.abs(u.V || 0) > maxVforT) { maxVforT = Math.abs(u.V || 0); }
-            });
-          });
+        var pSts = (r.profile && r.profile.stations) || (adjRes.profile && adjRes.profile.stations) || null;
+        if (pSts) {
+          for (var ti = 0; ti < pSts.length; ti++) {
+            var stT = pSts[ti];
+            if (stT.env && stT.env.Tmax != null) {
+              if (stT.env.Tmax > maxT) { maxT = stT.env.Tmax; }
+              if ((stT.env.Vmax || 0) > maxVforT) { maxVforT = stT.env.Vmax || 0; }
+            } else if (stT.uls) {
+              for (var tui = 0; tui < stT.uls.length; tui++) {
+                var uT = stT.uls[tui];
+                if (Math.abs(uT.T || 0) > maxT) { maxT = Math.abs(uT.T || 0); }
+                if (Math.abs(uT.V || 0) > maxVforT) { maxVforT = Math.abs(uT.V || 0); }
+              }
+            }
+          }
         }
         r.torsion = designBeamTorsion(sec, mat, rb.grade, maxT, maxVforT, effSeismic);
         if (r.torsion && !r.torsion.ok) { r.ok = false; }
       }
+      // 及时断开本构件临时完整 profile 引用，允许 V8 新生代立即回收
+      prof = null; adjRes.profile = null;
       // 2) 剪力墙洞顶连梁专项设计（GB 50011 §6.4.7）
       if (r.type === "conc" && (m.isCouplingBeam || m.kind === "coupling" || manualKind === "coupling")) {
         enhanceCouplingBeamDesign(r, m, sec, mat, rb.grade, effSeismic);
@@ -1940,18 +2331,27 @@
       }
     });
 
-    // 层间位移角：若有多工况，取全部标准组合的最大层间位移角
+    // 释放构件设计循环的临时引用，允许 GC 及时回收
+    slskAna = null;
+    comboCtx = null;
+
+    // 层间位移角：若有多工况，取全部标准组合与抗震组合的最大层间位移角（仅轻量叠加节点位移向量，避免重复构建全量 combineAnas）
     var sd = storyDrift(ana, model);
     var topDisp = ana && ana.res ? ana.res.roof : 0;
     if (lcMod && args.caseAnas && args.combos) {
       var maxDriftR = sd.maxRatio;
-      args.combos.filter(function (c) { return c.enabled !== false && (c.category === "SLS-k" || c.seismic); }).forEach(function (cb) {
-        var cAna = lcMod.combineAnas(args.caseAnas, cb.factors, ana);
-        if (!cAna) { return; }
+      var combineDispFn = lcMod.combineDisplacements || lcMod.combineAnas;
+      var driftUBuf = (ana && ana.u) ? new Float64Array(ana.u.length) : null;
+      for (var cbi = 0; cbi < args.combos.length; cbi++) {
+        var cb = args.combos[cbi];
+        if (!cb || cb.enabled === false || (cb.category !== "SLS-k" && !cb.seismic)) { continue; }
+        var cAna = combineDispFn(args.caseAnas, cb.factors, ana, driftUBuf);
+        if (!cAna) { continue; }
         var sd2 = storyDrift(cAna, model);
         if (sd2.maxRatio > maxDriftR) { maxDriftR = sd2.maxRatio; sd = sd2; }
         if (cAna.res && Math.abs(cAna.res.roof) > Math.abs(topDisp)) { topDisp = cAna.res.roof; }
-      });
+      }
+      driftUBuf = null;
     }
 
     var areaRes = designAllAreas(model, ana, args);

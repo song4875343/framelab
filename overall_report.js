@@ -988,6 +988,20 @@
     });
 
     // 5.4 逐工况位移、控制节点号与扭转位移比/层间位移比计算
+    // 预索引各层跨层竖向构件，避免在每工况×每楼层中 O(nStories*nMembers) 重复扫描
+    var storyInterMems = new Array(nStories + 1);
+    for (var smi = 1; smi <= nStories; smi++) { storyInterMems[smi] = []; }
+    for (var mi = 0; mi < members.length; mi++) {
+      var mm = members[mi];
+      var nAm = nodesMap[mm.a], nBm = nodesMap[mm.b];
+      if (!nAm || !nBm) { continue; }
+      var lAm = nearestLevelIdx(nodeZ(nAm, hasZ)), lBm = nearestLevelIdx(nodeZ(nBm, hasZ));
+      if (lAm >= 1 && lAm <= nStories && lBm === lAm - 1) {
+        storyInterMems[lAm].push({ a: mm.a, b: mm.b, topId: mm.a });
+      } else if (lBm >= 1 && lBm <= nStories && lAm === lBm - 1) {
+        storyInterMems[lBm].push({ a: mm.a, b: mm.b, topId: mm.b });
+      }
+    }
     function evalDispForAna(oneAna, name, axis, caseKey) {
       if (!oneAna || !oneAna.u || !oneAna.idx || !levels.length) { return null; }
       var st = (oneAna.all && oneAna.all.length && oneAna.u.length >= oneAna.all.length * 6 - 1e-9) ? 6 : 3;
@@ -1015,22 +1029,19 @@
         var avgDrift = Math.abs(lvlStats[i].signedAvg - lvlStats[i - 1].signedAvg);
         var maxDrift = avgDrift;
         var driftNid = lvlStats[i].maxNodeId;
-        if (levels[i].nodeIds.length >= 1) {
-          members.forEach(function (m) {
-            var nA = nodesMap[m.a], nB = nodesMap[m.b];
-            if (!nA || !nB) { return; }
-            var lA = nearestLevelIdx(nodeZ(nA, hasZ)), lB = nearestLevelIdx(nodeZ(nB, hasZ));
-            if ((lA === i && lB === i - 1) || (lB === i && lA === i - 1)) {
-              var gA = oneAna.idx[m.a], gB = oneAna.idx[m.b];
-              if (gA !== undefined && gB !== undefined) {
-                var du = Math.abs((oneAna.u[st * gA + comp] || 0) - (oneAna.u[st * gB + comp] || 0));
-                if (du > maxDrift + 1e-12) {
-                  maxDrift = du;
-                  driftNid = (lA === i) ? m.a : m.b;
-                }
+        var interList = storyInterMems[i];
+        if (levels[i].nodeIds.length >= 1 && interList && interList.length) {
+          for (var im = 0; im < interList.length; im++) {
+            var it = interList[im];
+            var gA = oneAna.idx[it.a], gB = oneAna.idx[it.b];
+            if (gA !== undefined && gB !== undefined) {
+              var du = Math.abs((oneAna.u[st * gA + comp] || 0) - (oneAna.u[st * gB + comp] || 0));
+              if (du > maxDrift + 1e-12) {
+                maxDrift = du;
+                driftNid = it.topId;
               }
             }
-          });
+          }
         }
         var driftRatio = (is3D && avgDrift > 1e-9) ? (maxDrift / avgDrift) : lvlStats[i].dispRatio;
         var th = maxDrift / dh;
@@ -1072,38 +1083,57 @@
         }
       }
     });
-    var comboDispEvals = [];
-    if (lcMod && combos && combos.length && Object.keys(caseAnas).length) {
-      combos.filter(function (c) { return c.enabled !== false && (c.category === "SLS-k" || c.seismic); }).forEach(function (cb) {
-        var cAna = lcMod.combineAnas(caseAnas, cb.factors, ana);
-        if (cAna) {
-          var isY = !!(cb.factors && (Math.abs(cb.factors.Wy || 0) > 0 || Math.abs(cb.factors.Ey || 0) > 0) &&
-                       Math.abs(cb.factors.Wx || 0) === 0 && Math.abs(cb.factors.Ex || 0) === 0);
-          var cName = cb.name || cb.id;
-          dispCandidates.push({ ana: cAna, name: cName, label: "组合 " + cName, axis: isY ? "y" : "x", isCombo: true });
-        }
-      });
-    }
-    if (!dispCandidates.length && ana) {
-      dispCandidates.push({ ana: ana, name: "当前工况", label: "当前分析工况 (X向)", axis: "x", isPrimaryCase: true });
-      if (is3D) { dispCandidates.push({ ana: ana, name: "当前工况(Y)", label: "当前分析工况 (Y向)", axis: "y", isPrimaryCase: true }); }
-    }
 
     var evalCache = [];
+    var comboDispEvals = [];
     var bestComboEv = null;
     dispCandidates.forEach(function (cand) {
       var ev = evalDispForAna(cand.ana, cand.name, cand.axis, cand.name);
       if (!ev) { return; }
       ev.label = cand.label || cand.name;
       ev.isPrimaryCase = !!cand.isPrimaryCase;
-      ev.isCombo = !!cand.isCombo;
+      ev.isCombo = false;
       evalCache.push(ev);
       if (cand.isPrimaryCase) { dispByCase.push(ev); }
-      if (cand.isCombo) {
-        comboDispEvals.push(ev);
-        if (!bestComboEv || ev.maxTheta > bestComboEv.maxTheta) { bestComboEv = ev; }
-      }
     });
+
+    // 组合工况逐个轻量叠加节点位移并即时求值，仅驻留统计摘要，杜绝同时滞留 30+ 份完整 combineAnas 爆内存
+    if (lcMod && combos && combos.length && Object.keys(caseAnas).length) {
+      var combineDispFn = lcMod.combineDisplacements || lcMod.combineAnas;
+      var comboUBuf = (ana && ana.u) ? new Float64Array(ana.u.length) : null;
+      for (var cbi = 0; cbi < combos.length; cbi++) {
+        var cb = combos[cbi];
+        if (!cb || cb.enabled === false || (cb.category !== "SLS-k" && !cb.seismic)) { continue; }
+        var cAna = combineDispFn(caseAnas, cb.factors, ana, comboUBuf);
+        if (!cAna) { continue; }
+        var isY = !!(cb.factors && (Math.abs(cb.factors.Wy || 0) > 0 || Math.abs(cb.factors.Ey || 0) > 0) &&
+                     Math.abs(cb.factors.Wx || 0) === 0 && Math.abs(cb.factors.Ex || 0) === 0);
+        var cName = cb.name || cb.id;
+        var evC = evalDispForAna(cAna, cName, isY ? "y" : "x", cName);
+        if (!evC) { continue; }
+        evC.label = "组合 " + cName;
+        evC.isPrimaryCase = false;
+        evC.isCombo = true;
+        evalCache.push(evC);
+        comboDispEvals.push(evC);
+        if (!bestComboEv || evC.maxTheta > bestComboEv.maxTheta) { bestComboEv = evC; }
+      }
+      comboUBuf = null;
+    }
+
+    if (!evalCache.length && ana) {
+      var fallbackCands = [{ ana: ana, name: "当前工况", label: "当前分析工况 (X向)", axis: "x", isPrimaryCase: true }];
+      if (is3D) { fallbackCands.push({ ana: ana, name: "当前工况(Y)", label: "当前分析工况 (Y向)", axis: "y", isPrimaryCase: true }); }
+      fallbackCands.forEach(function (cand) {
+        var ev = evalDispForAna(cand.ana, cand.name, cand.axis, cand.name);
+        if (!ev) { return; }
+        ev.label = cand.label || cand.name;
+        ev.isPrimaryCase = true;
+        ev.isCombo = false;
+        evalCache.push(ev);
+        dispByCase.push(ev);
+      });
+    }
     if (bestComboEv && bestComboEv.maxTheta > 1e-9) {
       bestComboEv.label = "最不利控制组合：" + bestComboEv.name;
       dispByCase.push(bestComboEv);

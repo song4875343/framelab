@@ -65,7 +65,7 @@
   function effNSUB(state) {
     if (state && state.NSUB != null) { return state.NSUB; }
     var D = (state && state.D) || {};
-    return D.NSUB != null ? D.NSUB : 5;
+    return D.NSUB != null ? D.NSUB : 1;
   }
   function effFrameDiv(state, mid, L) {
     var n = clampInt(effNSUB(state), 1, 50);
@@ -337,18 +337,35 @@
   }
 
   /* ---------------- 导出：FrameLab state -> 中间表示 meta ---------------- */
-  function effAreaDiv(a, nodeById, D, areaDiv) {
-    var nx = clampInt(D.AMESH != null ? D.AMESH : 2, 1, 50), ny = nx, o = (areaDiv || {})[a.id];
-    if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
-    if (o && o.hmax > 0) {
-      var pts = a.nodes.map(nodeById).filter(Boolean), Lmax = 0, i;
-      for (i = 0; i < pts.length; i++) {
-        var p = pts[i], q = pts[(i + 1) % pts.length];
-        Lmax = Math.max(Lmax, Math.hypot(q.x - p.x, nvX(q) - nvX(p)));
-      }
-      if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / o.hmax)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
+  function _getSolverMeshMod() {
+    if (global.FrameSolver && typeof global.FrameSolver.buildConformingMeshPlan === "function") {
+      return global.FrameSolver;
     }
-    return { nx: nx, ny: ny };
+    if (typeof require === "function") {
+      try {
+        var s = require("./solver.js");
+        if (s && typeof s.buildConformingMeshPlan === "function") { return s; }
+      } catch (e) {}
+    }
+    return null;
+  }
+  function _resolveHmaxX(D) {
+    if (D && D.HMAX != null) { return Number(D.HMAX); }
+    if (D && D.AMESH != null) { return 0; }
+    return 1.0;
+  }
+  function effAreaDiv(a, nodeById, D, areaDiv) {
+    var sm = _getSolverMeshMod();
+    var gH = _resolveHmaxX(D);
+    var am = clampInt(D && D.AMESH != null ? D.AMESH : 2, 1, 50);
+    var o = (areaDiv || {})[a.id];
+    var pts = (a.nodes || []).map(nodeById).filter(Boolean).map(function (n) { return [n.x, 0, nvX(n)]; });
+    if (sm && sm.computeAreaDivSpec) {
+      return sm.computeAreaDivSpec(pts, o, gH, am);
+    }
+    var nx = am, ny = am;
+    if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
+    return { nx: nx, ny: ny, hmaxUsed: 0 };
   }
 
   function exportMeta(state, opts) {
@@ -370,6 +387,20 @@
     (model.nodes || []).forEach(function (n) { idx[n.id] = ensureNode(n.x, nvX(n)); });
     var xnode = all.map(function (_, i) { return i + 1; }); // 分析节点序号 -> xara 节点号
 
+    // 与内置求解器同源的共节点剖分规划（双向 hmax 近似 1:1 + 面-面/杆-面共边协调 + 边上节点插线）
+    var sm2 = _getSolverMeshMod();
+    var gH2 = _resolveHmaxX(D), am2 = clampInt(D.AMESH != null ? D.AMESH : 2, 1, 50);
+    var meshPlan2 = (sm2 && sm2.buildConformingMeshPlan) ? sm2.buildConformingMeshPlan(
+      model, nodeById,
+      function (n) { return [n.x, 0, nvX(n)]; },
+      function (a, P3) { return sm2.computeAreaDivSpec(P3, (state.areaDiv || {})[a.id], gH2, am2); },
+      function (m) {
+        var nA = nodeById(m.a), nB = nodeById(m.b);
+        var L = (nA && nB) ? Math.hypot(nB.x - nA.x, nvX(nB) - nvX(nA)) : (m.L || 0);
+        return effFrameDiv(state, m.id, L);
+      }
+    ) : null;
+
     // 材料去重
     var matMap = {}, materials = [];
     function matTagOf(E, nu) {
@@ -379,8 +410,7 @@
     }
 
     // 框架杆件刚度（零长杆件跳过，与内置求解器一致）；
-    // 杆段切分（与内置求解器同规则）：NSUB/memDiv 等分 + 落在杆上的分析节点投影切分，
-    // 否则杆中节点在 xara 侧会被判孤立而多加全约束（曾导致刚度偏大类错误）
+    // 杆段切分（与内置求解器同规则）：NSUB/memDiv 等分 + 共边规划 + 落在杆上的分析节点投影切分
     var DEF = { col: { EA: 4.5e6, EI: 93750 }, beam: { EA: 4.5e6, EI: 150000 }, user: { EA: 4.5e6, EI: 150000 } };
     var mMods2 = computeMemberModifiersX(model, state, opts);
     var members = [];
@@ -398,8 +428,14 @@
       var mod = mMods2[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
       var rel = memberReleaseOf(state, m);
       var rA = Math.min(mod.rigidA || 0, 0.25 * L), rB = Math.min(mod.rigidB || 0, 0.25 * L);
-      var nDiv = effFrameDiv(state, m.id, L), ts = [], ss;
-      for (ss = 0; ss <= nDiv; ss++) { ts.push(ss / nDiv); }
+      var ts = [], ss;
+      var plTs2 = meshPlan2 && meshPlan2.memPlan[m.id];
+      if (plTs2 && plTs2.length >= 2) {
+        for (ss = 0; ss < plTs2.length; ss++) { ts.push(plTs2[ss]); }
+      } else {
+        var nDiv = effFrameDiv(state, m.id, L);
+        for (ss = 0; ss <= nDiv; ss++) { ts.push(ss / nDiv); }
+      }
       if (rA > 1e-4) { ts.push(rA / L); }
       if (rB > 1e-4) { ts.push(1 - rB / L); }
       var gi;
@@ -439,11 +475,17 @@
       var t = Math.max(1e-6, sec.t || 0.2);
       var ptype = (sec.kind === "strain" || sec.kind === "shell-thick") ? "PlaneStrain" : "PlaneStress";
       var mtag = matTagOf(mat.E, mat.nu == null ? 0.2 : mat.nu);
-      var dv = effAreaDiv(a, nodeById, D, state.areaDiv), nx = dv.nx, ny = dv.ny;
+      var dv = (meshPlan2 && meshPlan2.areaPlan[a.id]) || effAreaDiv(a, nodeById, D, state.areaDiv);
+      var nx = dv.nx, ny = dv.ny;
       if (corners.length >= 4) {
         var P = [corners[0], corners[1], corners[2], corners[3]].map(function (n) { return [n.x, nvX(n)]; });
-        areaGrid[a.id] = { nx: nx, ny: ny, P: P, t: t };
-        var sub = quadSubCells(P, nx, ny), gid = [], r, c;
+        var us = dv.us, vs = dv.vs;
+        if (!us || us.length < 2) { us = []; for (var u2i = 0; u2i <= nx; u2i++) { us.push(u2i / nx); } }
+        if (!vs || vs.length < 2) { vs = []; for (var v2i = 0; v2i <= ny; v2i++) { vs.push(v2i / ny); } }
+        nx = us.length - 1; ny = vs.length - 1;
+        areaGrid[a.id] = { nx: nx, ny: ny, us: us, vs: vs, P: P, t: t };
+        var sub = (sm2 && sm2.quadSubCellsUV) ? sm2.quadSubCellsUV(P, us, vs) : quadSubCells(P, nx, ny);
+        var gid = [], r, c;
         for (r = 0; r <= ny; r++) {
           gid[r] = [];
           for (c = 0; c <= nx; c++) {
@@ -967,19 +1009,27 @@
       if (!secMap[k]) { secMap[k] = sections.length + 1; sections.push({ tag: secMap[k], E: e2, nu: n2, t: t }); }
       return secMap[k];
     }
+    var sm3 = _getSolverMeshMod();
+    var gH3 = _resolveHmaxX(D), am3 = clampInt(D.AMESH != null ? D.AMESH : 2, 1, 50);
     function effAreaDivT(a) {
-      var nx = clampInt(D.AMESH != null ? D.AMESH : 2, 1, 50), ny = nx, o = (state.areaDiv || {})[a.id];
-      if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
-      if (o && o.hmax > 0) {
-        var pts = a.nodes.map(nodeById).filter(Boolean), Lmax = 0, i;
-        for (i = 0; i < pts.length; i++) {
-          var p = pts[i], q = pts[(i + 1) % pts.length];
-          Lmax = Math.max(Lmax, Math.hypot(q.x - p.x, nyX(q) - nyX(p), nzX(q) - nzX(p)));
-        }
-        if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / o.hmax)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
+      var pts = (a.nodes || []).map(nodeById).filter(Boolean).map(function (n) { return [n.x, nyX(n), nzX(n)]; });
+      if (sm3 && sm3.computeAreaDivSpec) {
+        return sm3.computeAreaDivSpec(pts, (state.areaDiv || {})[a.id], gH3, am3);
       }
-      return { nx: nx, ny: ny };
+      var nx = am3, ny = am3, o = (state.areaDiv || {})[a.id];
+      if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
+      return { nx: nx, ny: ny, hmaxUsed: 0 };
     }
+    var meshPlan3 = (sm3 && sm3.buildConformingMeshPlan) ? sm3.buildConformingMeshPlan(
+      model, nodeById,
+      function (n) { return [n.x, nyX(n), nzX(n)]; },
+      function (a, P3) { return sm3.computeAreaDivSpec(P3, (state.areaDiv || {})[a.id], gH3, am3); },
+      function (m) {
+        var nA = nodeById(m.a), nB = nodeById(m.b);
+        var L = (nA && nB) ? Math.hypot(nB.x - nA.x, nyX(nB) - nyX(nA), nzX(nB) - nzX(nA)) : (m.L || 0);
+        return effFrameDiv(state, m.id, L);
+      }
+    ) : null;
     var quads = [], areaGrid = {};
     (model.areas || []).forEach(function (a) {
       var corners = a.nodes.map(nodeById).filter(Boolean);
@@ -988,11 +1038,16 @@
       var sec = (state.areaSec || {})[a.id] || {};
       var t = Math.max(1e-6, sec.t || 0.2);
       var stag = secTagOf(mat.E, mat.nu == null ? 0.2 : mat.nu, t, sec.kind);
-      var dv = effAreaDivT(a), nx = dv.nx, ny = dv.ny;
+      var dv = (meshPlan3 && meshPlan3.areaPlan[a.id]) || effAreaDivT(a), nx = dv.nx, ny = dv.ny;
       if (corners.length >= 4) {
         var P = [corners[0], corners[1], corners[2], corners[3]].map(function (n) { return [n.x, nyX(n), nzX(n)]; });
-        areaGrid[a.id] = { nx: nx, ny: ny, P: P, t: t };
-        var sub = quadSubCells3D(P, nx, ny), gid = [], r, c;
+        var us = dv.us, vs = dv.vs;
+        if (!us || us.length < 2) { us = []; for (var u3i = 0; u3i <= nx; u3i++) { us.push(u3i / nx); } }
+        if (!vs || vs.length < 2) { vs = []; for (var v3i = 0; v3i <= ny; v3i++) { vs.push(v3i / ny); } }
+        nx = us.length - 1; ny = vs.length - 1;
+        areaGrid[a.id] = { nx: nx, ny: ny, us: us, vs: vs, P: P, t: t };
+        var sub = (sm3 && sm3.quadSubCellsUV) ? sm3.quadSubCellsUV(P, us, vs) : quadSubCells3D(P, nx, ny);
+        var gid = [], r, c;
         for (r = 0; r <= ny; r++) {
           gid[r] = [];
           for (c = 0; c <= nx; c++) {
@@ -1061,8 +1116,14 @@
       var rel = memberReleaseOf(state, m);
       var ecc = memberEccOf(state, m);
       var rA = Math.min(mod.rigidA || 0, 0.25 * L), rB = Math.min(mod.rigidB || 0, 0.25 * L);
-      var nDiv = effFrameDiv(state, m.id, L), ts = [], sDiv;
-      for (sDiv = 0; sDiv <= nDiv; sDiv++) { ts.push(sDiv / nDiv); }
+      var ts = [], sDiv;
+      var plTs3 = meshPlan3 && meshPlan3.memPlan[m.id];
+      if (plTs3 && plTs3.length >= 2) {
+        for (sDiv = 0; sDiv < plTs3.length; sDiv++) { ts.push(plTs3[sDiv]); }
+      } else {
+        var nDiv = effFrameDiv(state, m.id, L);
+        for (sDiv = 0; sDiv <= nDiv; sDiv++) { ts.push(sDiv / nDiv); }
+      }
       if (rA > 1e-4) { ts.push(rA / L); }
       if (rB > 1e-4) { ts.push(1 - rB / L); }
       var gi;
@@ -1563,6 +1624,40 @@
     return { script: L.join("\n") + "\n", meta: meta, kind: meta.kind, ndf: 6 };
   }
 
+  function buildSegStationsX(sg, memLoads, baseN) {
+    var N = baseN || 12, Ls = sg.Lsub || 0, xa = sg.xa || 0;
+    var loads = (memLoads && memLoads[sg.mid]) || null;
+    var hasExtra = false, extra = [];
+    if (loads && loads.length && Ls > 1e-9) {
+      for (var i = 0; i < loads.length; i++) {
+        var ld = loads[i];
+        if (!ld) { continue; }
+        if (ld.type === "point") {
+          var tP = (ld.a || 0) - xa;
+          if (tP > 1e-6 && tP < Ls - 1e-6) {
+            extra.push(Math.max(0, tP - 1e-6), tP, Math.min(Ls, tP + 1e-6));
+            hasExtra = true;
+          }
+        } else if (ld.type === "trap") {
+          var tC = (ld.c || 0) - xa, tD = (ld.d || 0) - xa;
+          if (tC > 1e-6 && tC < Ls - 1e-6) { extra.push(tC); hasExtra = true; }
+          if (tD > 1e-6 && tD < Ls - 1e-6) { extra.push(tD); hasExtra = true; }
+        }
+      }
+    }
+    var ts = [];
+    for (var k = 0; k <= N; k++) { ts.push(Ls * k / N); }
+    if (!hasExtra) { return ts; }
+    for (var j = 0; j < extra.length; j++) { ts.push(extra[j]); }
+    ts.sort(function (a, b) { return a - b; });
+    var out = [ts[0]];
+    for (var m = 1; m < ts.length; m++) {
+      if (ts[m] - out[out.length - 1] > 5e-7) { out.push(ts[m]); }
+    }
+    out[0] = 0; out[out.length - 1] = Ls;
+    return out;
+  }
+
   function importResultsTrue3D(res, meta, state) {
     if (!res || !res.ok) { throw new Error("xara 求解失败：" + ((res && res.error) || "未知错误")); }
     var model = (state && state.model) || { nodes: [], members: [], areas: [] };
@@ -1593,9 +1688,9 @@
       maxN = Math.max(maxN, Math.abs(el.axial)); maxT = Math.max(maxT, Math.abs(T1));
       var pseg = segLoadVector(sg, memLoads[sg.mid] || []);
       var Vy1a = Vy1 - (pseg[1] || 0), Mz1a = Mz1 - (pseg[2] || 0);
-      var NN = 12;
-      for (var k = 0; k <= NN; k++) {
-        var t = sg.Lsub * k / NN;
+      var stTsT3 = buildSegStationsX(sg, memLoads, 12);
+      for (var k = 0; k < stTsT3.length; k++) {
+        var t = stTsT3[k];
         var R2 = segResultants(sg.mid, sg.L, sg.xa, sg.xa + t, memLoads);
         var Vy = Vy1a + R2.A;
         var J = (sg.xa + t) * R2.A - R2.Bb;
@@ -2051,9 +2146,9 @@
       // 分布荷载固端力 p，故站内力须补扣：S=(V1-p1)+A，M=-((M1-p2)-(V1-p1)*t-J)
       var pseg = segLoadVector(sg, memLoads[sg.mid] || []);
       var V1a = V1 - (pseg[1] || 0), M1a = M1 - (pseg[2] || 0);
-      var NN = 12;
-      for (var k = 0; k <= NN; k++) {
-        var t = sg.Lsub * k / NN;
+      var stTsM3 = buildSegStationsX(sg, memLoads, 12);
+      for (var k = 0; k < stTsM3.length; k++) {
+        var t = stTsM3[k];
         var R2 = segResultants(sg.mid, sg.L, sg.xa, sg.xa + t, memLoads);
         var S = V1a + R2.A;
         var J = (sg.xa + t) * R2.A - R2.Bb;
@@ -2180,9 +2275,9 @@
         };
         maxN = Math.max(maxN, Math.abs(el.axial));
         var R0 = loadAB(loads, Lfull, sg.xa);
-        var NN = 12;
-        for (var k = 0; k <= NN; k++) {
-          var t = sg.Lsub * k / NN;
+        var stTs2 = buildSegStationsX(sg, (state && state.memLoads) || {}, 12);
+        for (var k = 0; k < stTs2.length; k++) {
+          var t = stTs2[k];
           var R1 = loadAB(loads, Lfull, sg.xa + t);
           var dA = R1.A - R0.A, dBb = R1.Bb - R0.Bb;
           // 端点集中力已折为节点力，不再重复计入；

@@ -14,7 +14,7 @@
  *               areas:[{id,nodes:[ids],etype:"plane"|"shell"}], cuts:[...] }
  *   兼容旧数据：n.y（无 z 时）视为竖向；bc.uy→uz、bc.rz→ry；
  *   y（有 z 时）为面外坐标（2D 求解忽略，3D 判定用）。
- *   NSUB      杆件全局默认细分数（默认 5）
+ *   NSUB      杆件全局默认细分数（默认 1，解析计算跨内挠度与内力；可调 1~50 供非线性/细长柱二阶细化）
  *   AMESH     面全局默认细分 nx=ny（默认 2）
  *   memStiff  {mid:{EA,EI,GA}}        杆件刚度手动覆盖（优先）
  *   memMat    {mid:{label,E,nu}}      杆件材料（E 单位 kN/m^2）
@@ -673,7 +673,218 @@
         klOut[ka][kb] = s;
       }
     }
-    return { kl: klOut, pl: plOut };
+    return { kl: klOut, pl: plOut, Ridx: Ridx, Kidx: Kidx, X: X, y: y };
+  }
+
+  /* 恢复杆端铰接释放后的真实单元局部端位移（供解析挠度曲线计算） */
+  function recoverReleasedLocalDisp(ulNode, klRaw, plRaw, relDofs) {
+    if (!relDofs || !relDofs.length || !klRaw) { return ulNode; }
+    var cond = condenseLocalSystem(klRaw, plRaw || null, relDofs);
+    if (!cond.Ridx || !cond.Ridx.length || !cond.X) { return ulNode; }
+    var out = ulNode.slice();
+    var nR = cond.Ridx.length, nK = cond.Kidx.length;
+    for (var i = 0; i < nR; i++) {
+      var val = cond.y ? (cond.y[i] || 0) : 0;
+      for (var j = 0; j < nK; j++) {
+        val -= cond.X[i][j] * (ulNode[cond.Kidx[j]] || 0);
+      }
+      out[cond.Ridx[i]] = val;
+    }
+    return out;
+  }
+
+  /* 固端梁精确格林函数（弯曲 + Timoshenko 剪切）：3点高斯积分对线分布/梯形/集中力达机器精度 */
+  var GP3_G = [-0.7745966692414834, 0, 0.7745966692414834];
+  var GW3_G = [0.5555555555555556, 0.8888888888888888, 0.5555555555555556];
+
+  function clampedGreenDisp(x, s, L, EI, GA) {
+    var v = 0;
+    if (EI > 1e-12) {
+      var L3 = L * L * L;
+      if (x <= s) {
+        var b = L - s;
+        v += (x * x * b * b * (3 * s * L - (2 * s + L) * x)) / (6 * EI * L3);
+      } else {
+        var bx = L - x;
+        v += (s * s * bx * bx * (3 * x * L - (2 * x + L) * s)) / (6 * EI * L3);
+      }
+    }
+    if (GA > 1e-12) {
+      v += (x <= s ? (x * (L - s)) : (s * (L - x))) / (GA * L);
+    }
+    return v;
+  }
+
+  function clampedParticularDisp(x, L, EI, GA, loads, xa) {
+    if (!loads || !loads.length || !(L > 1e-12) || x <= 1e-12 || x >= L - 1e-12) { return 0; }
+    var sum = 0, i, k;
+    for (i = 0; i < loads.length; i++) {
+      var ld = loads[i];
+      if (!ld) { continue; }
+      if (ld.type === "point") {
+        var sP = (ld.a || 0) - xa;
+        if (sP > 1e-9 && sP < L - 1e-9 && ld.P) {
+          sum += ld.P * clampedGreenDisp(x, sP, L, EI, GA);
+        }
+      } else if (ld.type === "udl") {
+        var q = ld.q || 0;
+        if (!q) { continue; }
+        if (EI > 1e-12) {
+          var xm = L - x;
+          sum += (q * x * x * xm * xm) / (24 * EI);
+        }
+        if (GA > 1e-12) {
+          sum += (q * x * (L - x)) / (2 * GA);
+        }
+      } else if (ld.type === "trap") {
+        var c0 = Math.max(ld.c || 0, xa), d0 = Math.min(ld.d || 0, xa + L);
+        if (d0 <= c0 + 1e-12) { continue; }
+        var s0 = c0 - xa, s1 = d0 - xa;
+        var span = (ld.d - ld.c) || 1;
+        var q1 = ld.q1 || 0, q2 = ld.q2 || 0;
+        var segs = [];
+        if (x <= s0) { segs.push([s0, s1]); }
+        else if (x >= s1) { segs.push([s0, s1]); }
+        else { segs.push([s0, x], [x, s1]); }
+        for (var si = 0; si < segs.length; si++) {
+          var aS = segs[si][0], bS = segs[si][1];
+          if (bS <= aS + 1e-12) { continue; }
+          var mid = 0.5 * (aS + bS), half = 0.5 * (bS - aS);
+          for (k = 0; k < 3; k++) {
+            var s = mid + half * GP3_G[k];
+            var qVal = q1 + (q2 - q1) * ((xa + s) - ld.c) / span;
+            if (qVal) { sum += qVal * clampedGreenDisp(x, s, L, EI, GA) * half * GW3_G[k]; }
+          }
+        }
+      }
+    }
+    return sum;
+  }
+
+  /* 构造单杆内力采样站位（保留 N=12 均布基线，并自动注入集中力左右极限与梯形端点防削平尖峰） */
+  function buildElemStations(el, memLoadsMap, baseN) {
+    var N = baseN || 12, Ls = el.Lsub || 0, xa = el.xa || 0;
+    var loads = (memLoadsMap && memLoadsMap[el.key]) || null;
+    var hasExtra = false;
+    var extra = [];
+    if (loads && loads.length && Ls > 1e-9) {
+      for (var i = 0; i < loads.length; i++) {
+        var ld = loads[i];
+        if (!ld) { continue; }
+        if (ld.type === "point") {
+          var tP = (ld.a || 0) - xa;
+          if (tP > 1e-6 && tP < Ls - 1e-6) {
+            extra.push(Math.max(0, tP - 1e-6), tP, Math.min(Ls, tP + 1e-6));
+            hasExtra = true;
+          }
+        } else if (ld.type === "trap") {
+          var tC = (ld.c || 0) - xa, tD = (ld.d || 0) - xa;
+          if (tC > 1e-6 && tC < Ls - 1e-6) { extra.push(tC); hasExtra = true; }
+          if (tD > 1e-6 && tD < Ls - 1e-6) { extra.push(tD); hasExtra = true; }
+        }
+      }
+    }
+    var ts = [];
+    for (var k = 0; k <= N; k++) { ts.push(Ls * k / N); }
+    if (!hasExtra) { return ts; }
+    for (var j = 0; j < extra.length; j++) { ts.push(extra[j]); }
+    ts.sort(function (a, b) { return a - b; });
+    var out = [ts[0]];
+    for (var m = 1; m < ts.length; m++) {
+      if (ts[m] - out[out.length - 1] > 5e-7) { out.push(ts[m]); }
+    }
+    out[0] = 0;
+    out[out.length - 1] = Ls;
+    return out;
+  }
+
+  /* 精确解析求值单杆内任意局部位置 t (0..Lsub) 的整体位移 [dx, dy, dz]（2D 与 3D 统一） */
+  function evalElemDisp(ana, el, t, overrideLoads) {
+    if (!ana || !ana.u || !el) { return [0, 0, 0]; }
+    var u = ana.u;
+    var is3D = !!ana.is3D || (ana.all && ana.all.length && u.length >= ana.all.length * 6 - 1e-9);
+    var L = el.Lsub || 0;
+    if (!(L > 1e-12)) {
+      if (is3D) { return [u[6 * el.a] || 0, u[6 * el.a + 1] || 0, u[6 * el.a + 2] || 0]; }
+      return [u[3 * el.a] || 0, 0, u[3 * el.a + 1] || 0];
+    }
+    var x = Math.max(0, Math.min(L, t));
+    var xi = x / L, xi2 = xi * xi, xi3 = xi2 * xi;
+    var mLoadsMap = overrideLoads !== undefined ? overrideLoads : ana.memLoads;
+    var loads = (mLoadsMap && mLoadsMap[el.key]) || null;
+
+    if (!is3D) {
+      var c, s, ul;
+      if (el.T) {
+        c = el.T[0][0]; s = el.T[0][1];
+      } else {
+        var pA2 = ana.all[el.a], pB2 = ana.all[el.b];
+        var l2 = (pA2 && pB2) ? Math.hypot(pB2[0] - pA2[0], pB2[1] - pA2[1]) : L;
+        c = (pA2 && pB2 && l2 > 1e-12) ? ((pB2[0] - pA2[0]) / l2) : 1;
+        s = (pA2 && pB2 && l2 > 1e-12) ? ((pB2[1] - pA2[1]) / l2) : 0;
+      }
+      if (el.ulTrue && el.ulTrue.length >= 6) {
+        ul = el.ulTrue;
+      } else {
+        var ue2 = [u[3 * el.a] || 0, u[3 * el.a + 1] || 0, u[3 * el.a + 2] || 0,
+                   u[3 * el.b] || 0, u[3 * el.b + 1] || 0, u[3 * el.b + 2] || 0];
+        if (el.T) {
+          ul = matVec(el.T, ue2);
+        } else {
+          ul = [c * ue2[0] + s * ue2[1], -s * ue2[0] + c * ue2[1], ue2[2],
+                c * ue2[3] + s * ue2[4], -s * ue2[3] + c * ue2[4], ue2[5]];
+        }
+      }
+      var EI2 = el.eiUse || 0, GA2 = el.gaUse || 0;
+      var phi = (GA2 > 1e-12 && EI2 > 1e-12) ? (12 * EI2 / (GA2 * L * L)) : 0;
+      var d1 = 1 + phi;
+      var N1 = (1 - 3 * xi2 + 2 * xi3 + (1 - xi) * phi) / d1;
+      var N2 = L * (xi - 2 * xi2 + xi3 + 0.5 * (xi - xi2) * phi) / d1;
+      var N3 = (3 * xi2 - 2 * xi3 + xi * phi) / d1;
+      var N4 = L * (-xi2 + xi3 - 0.5 * (xi - xi2) * phi) / d1;
+      var ux2 = (1 - xi) * ul[0] + xi * ul[3];
+      var vy2 = N1 * ul[1] + N2 * ul[2] + N3 * ul[4] + N4 * ul[5];
+      if (loads && loads.length && EI2 > 1e-12) {
+        vy2 += clampedParticularDisp(x, L, EI2, GA2, loads, el.xa || 0);
+      }
+      return [ux2 * c - vy2 * s, 0, ux2 * s + vy2 * c];
+    }
+
+    // 3D Euler-Bernoulli 双向 Hermite + 跨内荷载固端解析特解
+    var ax = el.ax3;
+    if (!ax) {
+      var pA3 = (ana.all3 && ana.all3[el.a]) || (ana.all && ana.all[el.a] ? [ana.all[el.a][0], 0, ana.all[el.a][1]] : [0, 0, 0]);
+      var pB3 = (ana.all3 && ana.all3[el.b]) || (ana.all && ana.all[el.b] ? [ana.all[el.b][0], 0, ana.all[el.b][1]] : [L, 0, 0]);
+      ax = beamAxes3D(pA3[0], pA3[1], pA3[2], pB3[0], pB3[1], pB3[2]);
+    }
+    var ul3;
+    if (el.ulTrue && el.ulTrue.length >= 12) {
+      ul3 = el.ulTrue;
+    } else {
+      var ue3 = [
+        u[6 * el.a] || 0, u[6 * el.a + 1] || 0, u[6 * el.a + 2] || 0,
+        u[6 * el.a + 3] || 0, u[6 * el.a + 4] || 0, u[6 * el.a + 5] || 0,
+        u[6 * el.b] || 0, u[6 * el.b + 1] || 0, u[6 * el.b + 2] || 0,
+        u[6 * el.b + 3] || 0, u[6 * el.b + 4] || 0, u[6 * el.b + 5] || 0
+      ];
+      ul3 = el.R ? matVec(el.R, ue3) : matVec(rot12(ax), ue3);
+    }
+    var H1 = 1 - 3 * xi2 + 2 * xi3;
+    var H2 = L * (xi - 2 * xi2 + xi3);
+    var H3 = 3 * xi2 - 2 * xi3;
+    var H4 = L * (-xi2 + xi3);
+    var ux3 = (1 - xi) * ul3[0] + xi * ul3[6];
+    var vy3 = H1 * ul3[1] + H2 * ul3[5] + H3 * ul3[7] + H4 * ul3[11];
+    var wz3 = H1 * ul3[2] - H2 * ul3[4] + H3 * ul3[8] - H4 * ul3[10];
+    var EIz = el.eizUse || 0;
+    if (loads && loads.length && EIz > 1e-12) {
+      vy3 += clampedParticularDisp(x, L, EIz, 0, loads, el.xa || 0);
+    }
+    return [
+      ux3 * ax.x[0] + vy3 * ax.y[0] + wz3 * ax.z[0],
+      ux3 * ax.x[1] + vy3 * ax.y[1] + wz3 * ax.z[1],
+      ux3 * ax.x[2] + vy3 * ax.y[2] + wz3 * ax.z[2]
+    ];
   }
 
   /* 刚性偏心变换矩阵（2D 6x6 与 3D 12x12；端偏心 e = (ex,ey,ez) 满足 u' = u + theta × e） */
@@ -1002,17 +1213,27 @@
     add(8, 2, -a2); add(8, 4, b2); add(8, 8, a2); add(8, 10, b2);
     add(10, 2, -b2); add(10, 4, d2); add(10, 8, b2); add(10, 10, c2);
     return k;
-  }  /* ---------------- 网格剖分 ---------------- */
-  function quadSubCells(corners, nx, ny) {
+  }
+  /* ---------------- 网格剖分（支持双向 hmax 近似 1:1、面-面/杆-面共边协调与边上节点插线） ---------------- */
+  function quadSubCellsUV(corners, us, vs) {
     var P = corners, cells = [], r, c;
+    var nx = us.length - 1, ny = vs.length - 1;
+    var is3 = P[0].length >= 3;
     var grid = [];
     for (r = 0; r <= ny; r++) {
       grid[r] = [];
+      var t = vs[r];
       for (c = 0; c <= nx; c++) {
-        var s = c / nx, t = r / ny;
-        var x = (1 - s) * (1 - t) * P[0][0] + s * (1 - t) * P[1][0] + s * t * P[2][0] + (1 - s) * t * P[3][0];
-        var y = (1 - s) * (1 - t) * P[0][1] + s * (1 - t) * P[1][1] + s * t * P[2][1] + (1 - s) * t * P[3][1];
-        grid[r][c] = [x, y];
+        var s = us[c];
+        var w0 = (1 - s) * (1 - t), w1 = s * (1 - t), w2 = s * t, w3 = (1 - s) * t;
+        var x = w0 * P[0][0] + w1 * P[1][0] + w2 * P[2][0] + w3 * P[3][0];
+        var y = w0 * P[0][1] + w1 * P[1][1] + w2 * P[2][1] + w3 * P[3][1];
+        if (is3) {
+          var z = w0 * P[0][2] + w1 * P[1][2] + w2 * P[2][2] + w3 * P[3][2];
+          grid[r][c] = [x, y, z];
+        } else {
+          grid[r][c] = [x, y];
+        }
       }
     }
     for (r = 0; r < ny; r++) {
@@ -1020,7 +1241,425 @@
         cells.push([r * (nx + 1) + c, r * (nx + 1) + c + 1, (r + 1) * (nx + 1) + c + 1, (r + 1) * (nx + 1) + c]);
       }
     }
-    return { grid: grid, cells: cells };
+    return { grid: grid, cells: cells, nx: nx, ny: ny };
+  }
+  function quadSubCells(corners, nx, ny) {
+    var us = [], vs = [], i;
+    for (i = 0; i <= nx; i++) { us.push(i / nx); }
+    for (i = 0; i <= ny; i++) { vs.push(i / ny); }
+    return quadSubCellsUV(corners, us, vs);
+  }
+
+  function _dist3Arr(a, b) {
+    return Math.hypot((b[0] || 0) - (a[0] || 0), (b[1] || 0) - (a[1] || 0), (b[2] || 0) - (a[2] || 0));
+  }
+
+  /**
+   * 双向 hmax 近似 1:1 面细分计算：
+   *   优先级：1) 单面 areaDiv[aid]（若 hmax>0 按双向≤hmax 近似 1:1 并与手动 nx/ny 取大；若 hmax=0 且给了 nx/ny 则按手动 nx×ny）
+   *          2) 全局 HMAX > 0（默认 1.0 m，双向≤HMAX 且长宽比尽量接近 1:1）
+   *          3) 回退全局 AMESH（固定 AMESH×AMESH，兼容旧模型/旧测试）
+   */
+  function computeAreaDivSpec(corners3D, overrideDiv, globalHmax, globalAmesh) {
+    var am = clampInt(globalAmesh != null ? globalAmesh : 2, 1, 50);
+    var gH = (globalHmax != null && isFinite(Number(globalHmax))) ? Math.max(0, Number(globalHmax)) : 0;
+    var o = overrideDiv || null;
+
+    function dirFromHmax(Lu, Lv, hmax, minNx, minNy) {
+      var nx0 = Math.max(minNx || 1, Lu > 1e-9 ? Math.ceil(Lu / hmax - 1e-9) : 1);
+      var ny0 = Math.max(minNy || 1, Lv > 1e-9 ? Math.ceil(Lv / hmax - 1e-9) : 1);
+      nx0 = clampInt(nx0, 1, 50);
+      ny0 = clampInt(ny0, 1, 50);
+      if (Lu > 1e-6 && Lv > 1e-6) {
+        var dx = Lu / nx0, dy = Lv / ny0;
+        if (dx > dy * 1.5) {
+          var nxAsp = Math.ceil(Lu / (dy * 1.45) - 1e-9);
+          nx0 = clampInt(Math.max(nx0, Math.min(nx0 * 3, nxAsp)), 1, 50);
+        } else if (dy > dx * 1.5) {
+          var nyAsp = Math.ceil(Lv / (dx * 1.45) - 1e-9);
+          ny0 = clampInt(Math.max(ny0, Math.min(ny0 * 3, nyAsp)), 1, 50);
+        }
+      }
+      return { nx: nx0, ny: ny0, hmaxUsed: hmax };
+    }
+
+    if (corners3D && corners3D.length >= 4) {
+      var Lu = Math.max(_dist3Arr(corners3D[0], corners3D[1]), _dist3Arr(corners3D[3], corners3D[2]));
+      var Lv = Math.max(_dist3Arr(corners3D[1], corners3D[2]), _dist3Arr(corners3D[0], corners3D[3]));
+      if (o) {
+        if (o.hmax > 0) {
+          var minNx = (o.nx != null && o.nx > 0) ? clampInt(o.nx, 1, 50) : 1;
+          var minNy = (o.ny != null && o.ny > 0) ? clampInt(o.ny, 1, 50) : 1;
+          return dirFromHmax(Lu, Lv, Number(o.hmax), minNx, minNy);
+        }
+        if ((o.nx != null && o.nx > 0) || (o.ny != null && o.ny > 0)) {
+          return {
+            nx: clampInt(o.nx > 0 ? o.nx : am, 1, 50),
+            ny: clampInt(o.ny > 0 ? o.ny : am, 1, 50),
+            hmaxUsed: 0
+          };
+        }
+      }
+      if (gH > 0) {
+        return dirFromHmax(Lu, Lv, gH, 1, 1);
+      }
+      return { nx: am, ny: am, hmaxUsed: 0 };
+    }
+
+    // 三角形面单元
+    var Lmax = 0;
+    if (corners3D && corners3D.length >= 3) {
+      Lmax = Math.max(
+        _dist3Arr(corners3D[0], corners3D[1]),
+        _dist3Arr(corners3D[1], corners3D[2]),
+        _dist3Arr(corners3D[2], corners3D[0])
+      );
+    }
+    var nTri = am;
+    if (o && o.hmax > 0) {
+      var minNT = (o.nx > 0 || o.ny > 0) ? clampInt(Math.max(o.nx || 1, o.ny || 1), 1, 50) : 1;
+      nTri = clampInt(Math.max(minNT, Lmax > 1e-9 ? Math.ceil(Lmax / Number(o.hmax) - 1e-9) : 1), 1, 50);
+      return { nx: nTri, ny: nTri, hmaxUsed: Number(o.hmax) };
+    }
+    if (o && (o.nx > 0 || o.ny > 0)) {
+      nTri = clampInt(o.nx > 0 ? o.nx : o.ny, 1, 50);
+      return { nx: nTri, ny: nTri, hmaxUsed: 0 };
+    }
+    if (gH > 0) {
+      nTri = clampInt(Lmax > 1e-9 ? Math.ceil(Lmax / gH - 1e-9) : 1, 1, 50);
+      return { nx: nTri, ny: nTri, hmaxUsed: gH };
+    }
+    return { nx: am, ny: am, hmaxUsed: 0 };
+  }
+
+  /**
+   * 全局共节点剖分规划器（2D / 3D / Xara 通用）：
+   *   1) 收集落在各四边形面四条边上的所有模型中间节点（如错位墙角点、墙中落梁节点），在对应 u/v 轴插入硬断点；
+   *   2) 各断点子段按 hmax（或目标 nx/ny）均匀细分，同时保持双向 ≤ hmax 且长宽比近似 1:1；
+   *   3) 面-面共边（含完整共边与 T 型部分重叠共边）+ 杆-面共边迭代传播边界网格点，保证所有共边严格共节点、无悬空节点。
+   */
+  function buildConformingMeshPlan(model, nodeById, coord3Fn, areaDivSpecFn, memDivFn) {
+    var areas = (model && model.areas) || [];
+    var members = (model && model.members) || [];
+    var nodes = (model && model.nodes) || [];
+
+    function bboxOf(pts) {
+      var mnX = Infinity, mxX = -Infinity, mnY = Infinity, mxY = -Infinity, mnZ = Infinity, mxZ = -Infinity;
+      for (var i = 0; i < pts.length; i++) {
+        var p = pts[i];
+        if (p[0] < mnX) { mnX = p[0]; } if (p[0] > mxX) { mxX = p[0]; }
+        if (p[1] < mnY) { mnY = p[1]; } if (p[1] > mxY) { mxY = p[1]; }
+        if (p[2] < mnZ) { mnZ = p[2]; } if (p[2] > mxZ) { mxZ = p[2]; }
+      }
+      return [mnX - 1e-3, mxX + 1e-3, mnY - 1e-3, mxY + 1e-3, mnZ - 1e-3, mxZ + 1e-3];
+    }
+    function boxHit(a, b) {
+      return a[0] <= b[1] && a[1] >= b[0] && a[2] <= b[3] && a[3] >= b[2] && a[4] <= b[5] && a[5] >= b[4];
+    }
+    function ptInBox(p, b) {
+      return p[0] >= b[0] && p[0] <= b[1] && p[1] >= b[2] && p[1] <= b[3] && p[2] >= b[4] && p[2] <= b[5];
+    }
+    function projOnSeg(P, A, B) {
+      var dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2];
+      var L2 = dx * dx + dy * dy + dz * dz;
+      if (L2 < 1e-12) { return null; }
+      var t = ((P[0] - A[0]) * dx + (P[1] - A[1]) * dy + (P[2] - A[2]) * dz) / L2;
+      if (t < -1e-4 || t > 1 + 1e-4) { return null; }
+      var qx = A[0] + dx * t - P[0], qy = A[1] + dy * t - P[1], qz = A[2] + dz * t - P[2];
+      if (qx * qx + qy * qy + qz * qz > 1e-8) { return null; }
+      return Math.max(0, Math.min(1, t));
+    }
+    function edgesOverlap(e1, e2) {
+      if (!boxHit(e1.box, e2.box)) { return false; }
+      if (e1.L < 1e-9 || e2.L < 1e-9) { return false; }
+      var dot = Math.abs(e1.ux * e2.ux + e1.uy * e2.uy + e1.uz * e2.uz);
+      if (dot < 1 - 1e-5) { return false; }
+      // 检查 e2.A 到 e1 所在直线的垂直距离
+      var rx = e2.A[0] - e1.A[0], ry = e2.A[1] - e1.A[1], rz = e2.A[2] - e1.A[2];
+      var pr = rx * e1.ux + ry * e1.uy + rz * e1.uz;
+      var px = rx - pr * e1.ux, py = ry - pr * e1.uy, pz = rz - pr * e1.uz;
+      if (px * px + py * py + pz * pz > 1e-8) { return false; }
+      var tA = pr / e1.L;
+      var r2x = e2.B[0] - e1.A[0], r2y = e2.B[1] - e1.A[1], r2z = e2.B[2] - e1.A[2];
+      var tB = (r2x * e1.ux + r2y * e1.uy + r2z * e1.uz) / e1.L;
+      var lo = Math.max(0, Math.min(tA, tB)), hi = Math.min(1, Math.max(tA, tB));
+      return (hi - lo) > 1e-4;
+    }
+    function makeEdge(A, B, axis, flip) {
+      var dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2];
+      var L = Math.hypot(dx, dy, dz);
+      return {
+        A: A, B: B, L: L,
+        ux: L > 1e-12 ? dx / L : 0, uy: L > 1e-12 ? dy / L : 0, uz: L > 1e-12 ? dz / L : 0,
+        axis: axis, flip: flip,
+        box: bboxOf([A, B])
+      };
+    }
+    function insertParam(arr, val) {
+      if (val <= 1e-4 || val >= 1 - 1e-4) { return false; }
+      if (arr.length >= 51) { return false; }
+      var lo = 0, hi = arr.length - 1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (Math.abs(arr[mid] - val) <= 1e-4) { return false; }
+        if (arr[mid] < val) { lo = mid + 1; } else { hi = mid - 1; }
+      }
+      arr.splice(lo, 0, val);
+      return true;
+    }
+    function buildAxisParams(breaks, Laxis, nTarget, hmaxUsed) {
+      if (breaks.length <= 2) {
+        var out0 = new Array(nTarget + 1);
+        for (var i0 = 0; i0 <= nTarget; i0++) { out0[i0] = i0 / nTarget; }
+        return out0;
+      }
+      var nInt = breaks.length - 1;
+      var cnts = new Array(nInt), tot = 0, k;
+      for (k = 0; k < nInt; k++) {
+        var frac = breaks[k + 1] - breaks[k];
+        var dL = frac * Laxis;
+        var c = (hmaxUsed > 0 && dL > 1e-9)
+          ? Math.max(1, Math.ceil(dL / hmaxUsed - 1e-9))
+          : Math.max(1, Math.round(frac * nTarget));
+        cnts[k] = c;
+        tot += c;
+      }
+      while (tot < nTarget && tot < 50) {
+        var bestK = 0, bestCell = -1;
+        for (k = 0; k < nInt; k++) {
+          var cellLen = (breaks[k + 1] - breaks[k]) * Laxis / cnts[k];
+          if (cellLen > bestCell) { bestCell = cellLen; bestK = k; }
+        }
+        cnts[bestK]++;
+        tot++;
+      }
+      var out = [0];
+      for (k = 0; k < nInt; k++) {
+        var b0 = breaks[k], b1 = breaks[k + 1], ck = cnts[k];
+        for (var j = 1; j <= ck; j++) {
+          var p = (k === nInt - 1 && j === ck) ? 1 : (b0 + (b1 - b0) * (j / ck));
+          if (out.length < 51 || p === 1) { out.push(p); }
+        }
+      }
+      if (out[out.length - 1] !== 1) { out[out.length - 1] = 1; }
+      return out;
+    }
+
+    // 预构建节点 3D 坐标表
+    var nodeCoords = new Array(nodes.length);
+    for (var ni = 0; ni < nodes.length; ni++) {
+      nodeCoords[ni] = { id: nodes[ni].id, p: coord3Fn(nodes[ni]) };
+    }
+
+    // 1) 构建各面与各杆的初始几何与参数网格
+    var quadRecs = [], quadById = {}, triRecs = {}, memRecs = [], memById = {};
+    for (var ai = 0; ai < areas.length; ai++) {
+      var a = areas[ai];
+      var cNodes = (a.nodes || []).map(nodeById).filter(Boolean);
+      if (cNodes.length < 3) { continue; }
+      var P3 = cNodes.map(coord3Fn);
+      var spec = areaDivSpecFn(a, P3);
+      if (cNodes.length >= 4) {
+        var Lu = Math.max(_dist3Arr(P3[0], P3[1]), _dist3Arr(P3[3], P3[2]));
+        var Lv = Math.max(_dist3Arr(P3[1], P3[2]), _dist3Arr(P3[0], P3[3]));
+        var edges = [
+          makeEdge(P3[0], P3[1], "u", false),
+          makeEdge(P3[1], P3[2], "v", false),
+          makeEdge(P3[2], P3[3], "u", true),
+          makeEdge(P3[3], P3[0], "v", true)
+        ];
+        var boxA = bboxOf(P3);
+        var ownSet = {};
+        for (var oi = 0; oi < 4; oi++) { ownSet[a.nodes[oi]] = true; }
+        var uBrk = [0, 1], vBrk = [0, 1];
+        for (var nj = 0; nj < nodeCoords.length; nj++) {
+          var nc = nodeCoords[nj];
+          if (ownSet[nc.id] || !ptInBox(nc.p, boxA)) { continue; }
+          for (var ei = 0; ei < 4; ei++) {
+            var ed = edges[ei];
+            if (!ptInBox(nc.p, ed.box)) { continue; }
+            var tProj = projOnSeg(nc.p, ed.A, ed.B);
+            if (tProj !== null && tProj > 1e-4 && tProj < 1 - 1e-4) {
+              var param = ed.flip ? (1 - tProj) : tProj;
+              if (ed.axis === "u") { insertParam(uBrk, param); }
+              else { insertParam(vBrk, param); }
+            }
+          }
+        }
+        var rec = {
+          id: a.id, a: a, P3: P3, edges: edges, box: boxA,
+          us: buildAxisParams(uBrk, Lu, spec.nx, spec.hmaxUsed),
+          vs: buildAxisParams(vBrk, Lv, spec.ny, spec.hmaxUsed)
+        };
+        quadRecs.push(rec);
+        quadById[a.id] = rec;
+      } else {
+        triRecs[a.id] = { id: a.id, n: spec.nx, edges: [
+          makeEdge(P3[0], P3[1], "t", false),
+          makeEdge(P3[1], P3[2], "t", false),
+          makeEdge(P3[2], P3[0], "t", false)
+        ], box: bboxOf(P3) };
+      }
+    }
+
+    for (var mi = 0; mi < members.length; mi++) {
+      var m = members[mi];
+      var nA = nodeById(m.a), nB = nodeById(m.b);
+      if (!nA || !nB) { continue; }
+      var pA = coord3Fn(nA), pB = coord3Fn(nB);
+      var edgeM = makeEdge(pA, pB, "m", false);
+      if (edgeM.L < 1e-9) { continue; }
+      var nM = clampInt(memDivFn(m), 1, 50);
+      var tsM = new Array(nM + 1);
+      for (var sm = 0; sm <= nM; sm++) { tsM[sm] = sm / nM; }
+      var mRec = { id: m.id, edge: edgeM, ts: tsM };
+      memRecs.push(mRec);
+      memById[m.id] = mRec;
+    }
+
+    // 2) 建立共线重叠边邻接表（含外边共边 + 3D T型正交墙交于另一面内部网格线，先 AABB 快速过滤）
+    var aaPairs = [];
+    function tryAddInteriorTLine(qHost, qEdgeOwner, ed) {
+      // 检查 ed 是否横跨 qHost 的两条对边（例如 3D T型正交剪力墙的竖向交线）
+      var t0a = projOnSeg(ed.A, qHost.edges[0].A, qHost.edges[0].B);
+      var t2b = projOnSeg(ed.B, qHost.edges[2].A, qHost.edges[2].B);
+      var t0b = projOnSeg(ed.B, qHost.edges[0].A, qHost.edges[0].B);
+      var t2a = projOnSeg(ed.A, qHost.edges[2].A, qHost.edges[2].B);
+      if (t0a !== null && t2b !== null && t0a > 1e-4 && t0a < 1 - 1e-4 && Math.abs(t0a - (1 - t2b)) < 1e-3) {
+        insertParam(qHost.us, t0a);
+        aaPairs.push({ q1: qHost, e1: makeEdge(ed.A, ed.B, "v", false), q2: qEdgeOwner, e2: ed });
+        return;
+      }
+      if (t0b !== null && t2a !== null && t0b > 1e-4 && t0b < 1 - 1e-4 && Math.abs(t0b - (1 - t2a)) < 1e-3) {
+        insertParam(qHost.us, t0b);
+        aaPairs.push({ q1: qHost, e1: makeEdge(ed.B, ed.A, "v", false), q2: qEdgeOwner, e2: ed });
+        return;
+      }
+      var t3a = projOnSeg(ed.A, qHost.edges[3].A, qHost.edges[3].B);
+      var t1b = projOnSeg(ed.B, qHost.edges[1].A, qHost.edges[1].B);
+      var t3b = projOnSeg(ed.B, qHost.edges[3].A, qHost.edges[3].B);
+      var t1a = projOnSeg(ed.A, qHost.edges[1].A, qHost.edges[1].B);
+      if (t3a !== null && t1b !== null && t1b > 1e-4 && t1b < 1 - 1e-4 && Math.abs((1 - t3a) - t1b) < 1e-3) {
+        insertParam(qHost.vs, t1b);
+        aaPairs.push({ q1: qHost, e1: makeEdge(ed.A, ed.B, "u", false), q2: qEdgeOwner, e2: ed });
+        return;
+      }
+      if (t3b !== null && t1a !== null && t1a > 1e-4 && t1a < 1 - 1e-4 && Math.abs((1 - t3b) - t1a) < 1e-3) {
+        insertParam(qHost.vs, t1a);
+        aaPairs.push({ q1: qHost, e1: makeEdge(ed.B, ed.A, "u", false), q2: qEdgeOwner, e2: ed });
+      }
+    }
+    for (var i1 = 0; i1 < quadRecs.length; i1++) {
+      var q1 = quadRecs[i1];
+      for (var i2 = i1 + 1; i2 < quadRecs.length; i2++) {
+        var q2 = quadRecs[i2];
+        if (!boxHit(q1.box, q2.box)) { continue; }
+        var matchedOuter = false;
+        for (var e1 = 0; e1 < 4; e1++) {
+          for (var e2 = 0; e2 < 4; e2++) {
+            if (edgesOverlap(q1.edges[e1], q2.edges[e2])) {
+              aaPairs.push({ q1: q1, e1: q1.edges[e1], q2: q2, e2: q2.edges[e2] });
+              matchedOuter = true;
+            }
+          }
+        }
+        if (!matchedOuter) {
+          for (var e2t = 0; e2t < 4; e2t++) {
+            if (boxHit(q1.box, q2.edges[e2t].box)) { tryAddInteriorTLine(q1, q2, q2.edges[e2t]); }
+          }
+          for (var e1t = 0; e1t < 4; e1t++) {
+            if (boxHit(q2.box, q1.edges[e1t].box)) { tryAddInteriorTLine(q2, q1, q1.edges[e1t]); }
+          }
+        }
+      }
+    }
+
+    var amPairs = [];
+    for (var qi = 0; qi < quadRecs.length; qi++) {
+      var qr = quadRecs[qi];
+      for (var mj = 0; mj < memRecs.length; mj++) {
+        var mr = memRecs[mj];
+        if (!boxHit(qr.box, mr.edge.box)) { continue; }
+        for (var eq = 0; eq < 4; eq++) {
+          if (edgesOverlap(qr.edges[eq], mr.edge)) {
+            amPairs.push({ q: qr, e: qr.edges[eq], m: mr });
+          }
+        }
+      }
+    }
+
+    function syncEdgeParams(srcArr, srcEdge, dstArr, dstEdge) {
+      var changed = false;
+      for (var k = 0; k < srcArr.length; k++) {
+        var s = srcEdge.flip ? (1 - srcArr[k]) : srcArr[k];
+        var pt = [
+          srcEdge.A[0] + (srcEdge.B[0] - srcEdge.A[0]) * s,
+          srcEdge.A[1] + (srcEdge.B[1] - srcEdge.A[1]) * s,
+          srcEdge.A[2] + (srcEdge.B[2] - srcEdge.A[2]) * s
+        ];
+        var tDst = projOnSeg(pt, dstEdge.A, dstEdge.B);
+        if (tDst !== null && tDst > 1e-4 && tDst < 1 - 1e-4) {
+          var pDst = dstEdge.flip ? (1 - tDst) : tDst;
+          if (insertParam(dstArr, pDst)) { changed = true; }
+        }
+      }
+      return changed;
+    }
+
+    // 3) 迭代传播边界网格点，直到全楼所有面-面与杆-面共边完全协调（通常 1~2 轮收敛）
+    for (var pass = 0; pass < 6; pass++) {
+      var anyChg = false;
+      for (var pi = 0; pi < aaPairs.length; pi++) {
+        var ap = aaPairs[pi];
+        var arr1 = ap.e1.axis === "u" ? ap.q1.us : ap.q1.vs;
+        var arr2 = ap.e2.axis === "u" ? ap.q2.us : ap.q2.vs;
+        if (syncEdgeParams(arr1, ap.e1, arr2, ap.e2)) { anyChg = true; }
+        if (syncEdgeParams(arr2, ap.e2, arr1, ap.e1)) { anyChg = true; }
+      }
+      for (var pj = 0; pj < amPairs.length; pj++) {
+        var mp = amPairs[pj];
+        var arrQ = mp.e.axis === "u" ? mp.q.us : mp.q.vs;
+        if (syncEdgeParams(mp.m.ts, mp.m.edge, arrQ, mp.e)) { anyChg = true; }
+        if (syncEdgeParams(arrQ, mp.e, mp.m.ts, mp.m.edge)) { anyChg = true; }
+      }
+      if (!anyChg) { break; }
+    }
+
+    // 三角形面与共边杆件协调（取最大等分数）
+    var triKeys = Object.keys(triRecs);
+    for (var ti = 0; ti < triKeys.length; ti++) {
+      var tr = triRecs[triKeys[ti]];
+      for (var mtk = 0; mtk < memRecs.length; mtk++) {
+        var mt = memRecs[mtk];
+        if (!boxHit(tr.box, mt.edge.box)) { continue; }
+        for (var te = 0; te < 3; te++) {
+          var ted = tr.edges[te];
+          if ((_dist3Arr(ted.A, mt.edge.A) < 1e-5 && _dist3Arr(ted.B, mt.edge.B) < 1e-5) ||
+              (_dist3Arr(ted.A, mt.edge.B) < 1e-5 && _dist3Arr(ted.B, mt.edge.A) < 1e-5)) {
+            var nT = Math.max(tr.n, mt.ts.length - 1);
+            tr.n = nT;
+            if (mt.ts.length - 1 < nT) {
+              for (var st2 = 1; st2 < nT; st2++) { insertParam(mt.ts, st2 / nT); }
+            }
+          }
+        }
+      }
+    }
+
+    var areaPlan = {};
+    for (var qa = 0; qa < quadRecs.length; qa++) {
+      var qf = quadRecs[qa];
+      areaPlan[qf.id] = { us: qf.us, vs: qf.vs, nx: qf.us.length - 1, ny: qf.vs.length - 1 };
+    }
+    for (var tk = 0; tk < triKeys.length; tk++) {
+      var tf = triRecs[triKeys[tk]];
+      areaPlan[tf.id] = { nx: tf.n, ny: tf.n };
+    }
+    var memPlan = {};
+    for (var mk = 0; mk < memRecs.length; mk++) {
+      memPlan[memRecs[mk].id] = memRecs[mk].ts;
+    }
+    return { areaPlan: areaPlan, memPlan: memPlan };
   }
   function triSubCells(corners, n) {
     n = Math.max(1, Math.min(50, n));
@@ -1353,8 +1992,11 @@
     ctx = ctx || {};
     var model = ctx.model || { nodes: [], members: [], areas: [], cuts: [] };
     var C = {
-      NSUB: ctx.NSUB != null ? ctx.NSUB : 5,
-      AMESH: ctx.AMESH != null ? ctx.AMESH : 2,
+      NSUB: ctx.NSUB != null ? ctx.NSUB : ((ctx.D && ctx.D.NSUB != null) ? ctx.D.NSUB : 1),
+      AMESH: ctx.AMESH != null ? ctx.AMESH : ((ctx.D && ctx.D.AMESH != null) ? ctx.D.AMESH : 2),
+      HMAX: ctx.HMAX != null ? Number(ctx.HMAX)
+        : ((ctx.D && ctx.D.HMAX != null) ? Number(ctx.D.HMAX)
+        : ((ctx.AMESH != null || (ctx.D && ctx.D.AMESH != null)) ? 0 : 1.0)),
       memStiff: ctx.memStiff || {}, memMat: ctx.memMat || {}, memSec: ctx.memSec || {},
       memReleases: ctx.memReleases || {}, memEcc: ctx.memEcc || {},
       stiffMods: ctx.stiffMods || null, memMods: ctx.memMods || {},
@@ -1400,17 +2042,8 @@
     function nzS(n) { return yo(n); }
     function d3(a, b) { return Math.hypot(a.x - b.x, nv(a) - nv(b), yo(a) - yo(b)); }
     function effAreaDiv(a) {
-      var nx = clampInt(C.AMESH, 1, 50), ny = nx, o = C.areaDiv[a.id];
-      if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
-      if (o && o.hmax > 0) {
-        var pts = a.nodes.map(nodeById).filter(Boolean), Lmax = 0, i;
-        for (i = 0; i < pts.length; i++) {
-          var p = pts[i], q = pts[(i + 1) % pts.length];
-          Lmax = Math.max(Lmax, d3(p, q));
-        }
-        if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / o.hmax)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
-      }
-      return { nx: nx, ny: ny };
+      var pts = (a.nodes || []).map(nodeById).filter(Boolean).map(function (n) { return [n.x, yo(n), nv(n)]; });
+      return computeAreaDivSpec(pts, C.areaDiv[a.id], C.HMAX, C.AMESH);
     }
     function stiffOf(m) {
       if (C.memStiff[m.id]) { return C.memStiff[m.id]; }
@@ -1490,29 +2123,13 @@
       if (Lm > 1e-9) { m.ux = (Bp[0] - A[0]) / Lm; m.uz = (Bp[1] - A[1]) / Lm; m.uy = m.uz; m.x1 = A[0]; m.z1 = A[1]; m.y1 = A[1]; }
     });
 
-    var areaDivUse = {}, memTarget = {};
-    (model.areas || []).forEach(function (a) { var d = effAreaDiv(a); areaDivUse[a.id] = { nx: d.nx, ny: d.ny }; });
-    (model.members || []).forEach(function (m) { memTarget[m.id] = effFrameDiv(m); });
-    function edgeSameMember(p, q, m) {
-      var mp = nodeById(m.a), mq = nodeById(m.b);
-      if (!mp || !mq) { return false; }
-      return (d3(mp, p) < 1e-6 && d3(mq, q) < 1e-6) ||
-             (d3(mp, q) < 1e-6 && d3(mq, p) < 1e-6);
-    }
-    (model.areas || []).forEach(function (a) {
-      var ids = a.nodes, cn = ids.length;
-      for (var e = 0; e < cn; e++) {
-        var p = nodeById(ids[e]), q = nodeById(ids[(e + 1) % cn]);
-        if (!p || !q) { continue; }
-        var isU = cn < 4 || e === 0 || e === 2;
-        (model.members || []).forEach(function (m) {
-          if (!edgeSameMember(p, q, m)) { return; }
-          var n = Math.max(isU ? areaDivUse[a.id].nx : areaDivUse[a.id].ny, memTarget[m.id] || effFrameDiv(m));
-          if (isU) { areaDivUse[a.id].nx = n; } else { areaDivUse[a.id].ny = n; }
-          memTarget[m.id] = n;
-        });
-      }
-    });
+    var meshPlan2 = buildConformingMeshPlan(
+      model, nodeById,
+      function (n) { return [n.x, yo(n), nv(n)]; },
+      function (a, P3) { return computeAreaDivSpec(P3, C.areaDiv[a.id], C.HMAX, C.AMESH); },
+      effFrameDiv
+    );
+    var areaDivUse = meshPlan2.areaPlan, memPlan2 = meshPlan2.memPlan;
 
     (model.areas || []).forEach(function (a) {
       var corners = a.nodes.map(nodeById).filter(Boolean);
@@ -1524,8 +2141,11 @@
       if (corners.length >= 4) {
         var P = [corners[0], corners[1], corners[2], corners[3]].map(function (n) { return [n.x, nv(n)]; });
         var za = yo(corners[0]);
-        areaGrid[a.id] = { nx: nx, ny: ny, P: P, t: t };
-        var sub = quadSubCells(P, nx, ny), gid = [], r, c;
+        var us = dv.us, vs = dv.vs;
+        if (!us || us.length < 2) { us = []; for (var ui = 0; ui <= nx; ui++) { us.push(ui / nx); } }
+        if (!vs || vs.length < 2) { vs = []; for (var vi = 0; vi <= ny; vi++) { vs.push(vi / ny); } }
+        nx = us.length - 1; ny = vs.length - 1;
+        var sub = quadSubCellsUV(P, us, vs), gid = [], r, c;
         for (r = 0; r <= ny; r++) {
           gid[r] = [];
           for (c = 0; c <= nx; c++) {
@@ -1534,6 +2154,12 @@
             else { gid[r][c] = ensureNode(sub.grid[r][c][0], sub.grid[r][c][1], za); }
           }
         }
+        var outerG = [];
+        for (c = 0; c <= nx; c++) { outerG.push(gid[0][c]); }
+        for (r = 1; r <= ny; r++) { outerG.push(gid[r][nx]); }
+        for (c = nx - 1; c >= 0; c--) { outerG.push(gid[ny][c]); }
+        for (r = ny - 1; r >= 1; r--) { outerG.push(gid[r][0]); }
+        areaGrid[a.id] = { nx: nx, ny: ny, us: us, vs: vs, outerG: outerG, P: P, t: t };
         sub.cells.forEach(function (cell) {
           var g = [gid[Math.floor(cell[0] / (nx + 1))][cell[0] % (nx + 1)], gid[Math.floor(cell[1] / (nx + 1))][cell[1] % (nx + 1)], gid[Math.floor(cell[2] / (nx + 1))][cell[2] % (nx + 1)], gid[Math.floor(cell[3] / (nx + 1))][cell[3] % (nx + 1)]];
           var coords = g.map(function (gi) { return all[gi]; });
@@ -1569,11 +2195,16 @@
       if (Lm < 1e-9) { return; }   // 面外（Y向）杆件不参与 2D 内置求解（走 OpenSees 3D 路径），m.L 保留 3D 真长
       var na0 = nodeById(m.a), zm = na0 ? nzS(na0) : 0;
       m.L = Lm; m.ux = (Bp[0] - A[0]) / Lm; m.uz = (Bp[1] - A[1]) / Lm; m.uy = m.uz; m.x1 = A[0]; m.z1 = A[1]; m.y1 = A[1];
-      var n = clampInt(memTarget[m.id] || effFrameDiv(m), 1, 60);
       var mod = mMods2[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
       var rA = Math.min(mod.rigidA || 0, 0.25 * Lm), rB = Math.min(mod.rigidB || 0, 0.25 * Lm);
       var ts = [], s;
-      for (s = 0; s <= n; s++) { ts.push(s / n); }
+      var plannedTs2 = memPlan2[m.id];
+      if (plannedTs2 && plannedTs2.length >= 2) {
+        for (s = 0; s < plannedTs2.length; s++) { ts.push(plannedTs2[s]); }
+      } else {
+        var n = clampInt(effFrameDiv(m), 1, 60);
+        for (s = 0; s <= n; s++) { ts.push(s / n); }
+      }
       if (rA > 1e-4) { ts.push(rA / Lm); }
       if (rB > 1e-4) { ts.push(1 - rB / Lm); }
       var minX2 = Math.min(A[0], Bp[0]) - 1e-5, maxX2 = Math.max(A[0], Bp[0]) + 1e-5;
@@ -1641,6 +2272,7 @@
       var Tt = transpose(Tuse);
       var kgUse = matMul(matMul(Tt, klUse), Tuse);
       el.kl = klUse; el.klRaw = klRaw; el.relDofs = relDofs; el.T = Tuse; el.Tt = Tt;
+      el.eiUse = eiUse; el.gaUse = gaUse;
       var map = [3 * el.a, 3 * el.a + 1, 3 * el.a + 2, 3 * el.b, 3 * el.b + 1, 3 * el.b + 2];
       K.addBlock(map, kgUse);
     });
@@ -1694,9 +2326,11 @@
       });
       var caseElems = elems.map(function (el0) {
         var el = Object.assign({}, el0);
-        var pUse = elemLoadVector(el, mLoads);
+        var pRaw = elemLoadVector(el, mLoads);
+        var pUse = pRaw;
         if (el.relDofs && el.relDofs.length) {
-          pUse = condenseLocalSystem(el.klRaw, pUse, el.relDofs).pl;
+          el.pRaw = pRaw;
+          pUse = condenseLocalSystem(el.klRaw, pRaw, el.relDofs).pl;
         }
         el.p = pUse;
         var pg = matVec(el.Tt, pUse);
@@ -1771,19 +2405,34 @@
       var maxM = 0, maxV = 0, maxN = 0, byMember = {};
       caseElems.forEach(function (el) {
         var ue = [u[3 * el.a], u[3 * el.a + 1], u[3 * el.a + 2], u[3 * el.b], u[3 * el.b + 1], u[3 * el.b + 2]];
-        var f = matVec(el.kl, matVec(el.T, ue));
+        var ulNode = matVec(el.T, ue);
+        if (el.relDofs && el.relDofs.length) {
+          el.ulTrue = recoverReleasedLocalDisp(ulNode, el.klRaw, el.pRaw || el.p, el.relDofs);
+        }
+        var f = matVec(el.kl, ulNode);
         var fe = [f[0] - el.p[0], f[1] - el.p[1], f[2] - el.p[2], f[3] - el.p[3], f[4] - el.p[4], f[5] - el.p[5]];
         el.axial = -fe[0];
         maxN = Math.max(maxN, Math.abs(el.axial));
-        var N = 12, pts = [];
-        for (var k = 0; k <= N; k++) {
-          var t = el.Lsub * k / N;
+        var stTs = buildElemStations(el, mLoads, 12);
+        var pts = [];
+        for (var k = 0; k < stTs.length; k++) {
+          var t = stTs[k];
           var R2 = loadResultants(el.member, el.xa, el.xa + t, mLoads);
           var J = (el.xa + t) * R2.A - R2.Bb;
           var S = fe[1] + R2.A;
           var Mo = -(fe[2] - fe[1] * t - J);
           pts.push({ t: t, S: S, M: Mo });
           maxM = Math.max(maxM, Math.abs(Mo)); maxV = Math.max(maxV, Math.abs(S));
+        }
+        // 精确捕捉跨内零剪力弯矩极值点（不改变常规站数，仅检查跨中极值）
+        for (var kz = 0; kz + 1 < pts.length; kz++) {
+          var sA = pts[kz].S, sB = pts[kz + 1].S;
+          if (sA * sB < 0 && (pts[kz + 1].t - pts[kz].t) > 1e-5) {
+            var tz = pts[kz].t + (pts[kz + 1].t - pts[kz].t) * (Math.abs(sA) / (Math.abs(sA) + Math.abs(sB)));
+            var Rz = loadResultants(el.member, el.xa, el.xa + tz, mLoads);
+            var MzPeak = -(fe[2] - fe[1] * tz - ((el.xa + tz) * Rz.A - Rz.Bb));
+            maxM = Math.max(maxM, Math.abs(MzPeak));
+          }
         }
         el.forces = pts;
         if (!byMember[el.key]) { byMember[el.key] = []; }
@@ -1824,6 +2473,16 @@
 
       var maxDisp = 0;
       for (var i2 = 0; i2 < all.length; i2++) { maxDisp = Math.max(maxDisp, Math.hypot(u[3 * i2], u[3 * i2 + 1])); }
+      if (ok && caseElems.length) {
+        var tmpAna2 = { is3D: false, all: all, u: u, memLoads: mLoads };
+        for (var e2 = 0; e2 < caseElems.length; e2++) {
+          var ce2 = caseElems[e2];
+          for (var s2 = 1; s2 <= 3; s2++) {
+            var d2 = evalElemDisp(tmpAna2, ce2, ce2.Lsub * (s2 * 0.25), mLoads);
+            maxDisp = Math.max(maxDisp, Math.hypot(d2[0], d2[2]));
+          }
+        }
+      }
       var ys = nodes.map(function (n) { return nv(n); });
       var ymax = ys.length ? Math.max.apply(null, ys) : 0;
       var roof = 0, nr = 0;
@@ -1857,7 +2516,7 @@
       return {
         nodes: nodes, all: all, elems: caseElems, u: u, ok: ok, idx: idx, byMember: byMember,
         areaElems: caseAreas, areaNodal: caseAreaNodal, areaGrid: areaGrid, shellCuts: shellCuts,
-        cutResults: cutResults, reactions: reactions, pDelta: pDeltaInfo,
+        cutResults: cutResults, reactions: reactions, pDelta: pDeltaInfo, memLoads: mLoads,
         res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
       };
     }
@@ -1902,17 +2561,8 @@
       return n;
     }
     function effAreaDiv(a) {
-      var nx = clampInt(C.AMESH, 1, 50), ny = nx, o = C.areaDiv[a.id];
-      if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
-      if (o && o.hmax > 0) {
-        var pts = a.nodes.map(nodeById).filter(Boolean), Lmax = 0, i;
-        for (i = 0; i < pts.length; i++) {
-          var p = pts[i], q = pts[(i + 1) % pts.length];
-          Lmax = Math.max(Lmax, d3(p, q));
-        }
-        if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / o.hmax)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
-      }
-      return { nx: nx, ny: ny };
+      var pts = (a.nodes || []).map(nodeById).filter(Boolean).map(function (n) { return [n.x, n.y, nzS(n)]; });
+      return computeAreaDivSpec(pts, C.areaDiv[a.id], C.HMAX, C.AMESH);
     }
     function areaMatOf(aid) {
       return C.areaMat[aid] || { label: "C30", E: (C.MATERIALS.C30 || BUILTIN_MATERIALS.C30).E, nu: (C.MATERIALS.C30 || BUILTIN_MATERIALS.C30).nu };
@@ -1964,30 +2614,14 @@
       var Lm = Math.hypot(B.x - A.x, B.y - A.y);
       if (Lm > 1e-9) { m.ux = (B.x - A.x) / Lm; m.uy = (B.y - A.y) / Lm; m.x1 = A.x; m.y1 = A.y; }
     });
-    /* 杆—面共边细分协调（对照 2D solve：共边杆件与面单元取最大细分，保证节点共享、计算一致） */
-    var areaDivUse3 = {}, memTarget3 = {};
-    (model.areas || []).forEach(function (a) { var d = effAreaDiv(a); areaDivUse3[a.id] = { nx: d.nx, ny: d.ny }; });
-    (model.members || []).forEach(function (m) { memTarget3[m.id] = effFrameDiv(m); });
-    function edgeSameMember3(p, q, m) {
-      var mp = nodeById(m.a), mq = nodeById(m.b);
-      if (!mp || !mq) { return false; }
-      return (d3(mp, p) < 1e-6 && d3(mq, q) < 1e-6) ||
-             (d3(mp, q) < 1e-6 && d3(mq, p) < 1e-6);
-    }
-    (model.areas || []).forEach(function (a) {
-      var ids = a.nodes, cn = ids.length;
-      for (var e = 0; e < cn; e++) {
-        var p = nodeById(ids[e]), q = nodeById(ids[(e + 1) % cn]);
-        if (!p || !q) { continue; }
-        var isU = cn < 4 || e === 0 || e === 2;
-        (model.members || []).forEach(function (m) {
-          if (!edgeSameMember3(p, q, m)) { return; }
-          var n = Math.max(isU ? areaDivUse3[a.id].nx : areaDivUse3[a.id].ny, memTarget3[m.id] || effFrameDiv(m));
-          if (isU) { areaDivUse3[a.id].nx = n; } else { areaDivUse3[a.id].ny = n; }
-          memTarget3[m.id] = n;
-        });
-      }
-    });
+    /* 全楼共节点剖分规划（面-面 + 杆-面共边迭代协调 + 边上中间节点自动插线，彻底消除悬空节点） */
+    var meshPlan3 = buildConformingMeshPlan(
+      model, nodeById,
+      function (n) { return [n.x, n.y, nzS(n)]; },
+      function (a, P3) { return computeAreaDivSpec(P3, C.areaDiv[a.id], C.HMAX, C.AMESH); },
+      effFrameDiv
+    );
+    var areaDivUse3 = meshPlan3.areaPlan, memPlan3 = meshPlan3.memPlan;
     var mMods3 = computeMemberModifiers(model, C);
     (model.members || []).forEach(function (m) {
       var A = nodeById(m.a), B = nodeById(m.b);
@@ -1995,10 +2629,16 @@
       var L3 = d3(A, B);
       if (!(L3 > 1e-9)) { return; }
       var ex = (B.x - A.x) / L3, ey = (B.y - A.y) / L3, ez = (nzS(B) - nzS(A)) / L3;
-      var n = clampInt(memTarget3[m.id] || effFrameDiv(m), 1, 60), ts = [], s;
+      var ts = [], s;
       var mod = mMods3[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
       var rA = Math.min(mod.rigidA || 0, 0.25 * L3), rB = Math.min(mod.rigidB || 0, 0.25 * L3);
-      for (s = 0; s <= n; s++) { ts.push(s / n); }
+      var plannedTs3 = memPlan3[m.id];
+      if (plannedTs3 && plannedTs3.length >= 2) {
+        for (s = 0; s < plannedTs3.length; s++) { ts.push(plannedTs3[s]); }
+      } else {
+        var n = clampInt(effFrameDiv(m), 1, 60);
+        for (s = 0; s <= n; s++) { ts.push(s / n); }
+      }
       if (rA > 1e-4) { ts.push(rA / L3); }
       if (rB > 1e-4) { ts.push(1 - rB / L3); }
       var minX3b = Math.min(A.x, B.x) - 1e-5, maxX3b = Math.max(A.x, B.x) + 1e-5;
@@ -2088,16 +2728,20 @@
       if (corners.length >= 4) {
         var P3d = [0, 1, 2, 3].map(function (ci) { return [corners[ci].x, corners[ci].y, nzS(corners[ci])]; });
         var P = plane ? P3d.map(function (p) { return locOf3(plane, p[0], p[1], p[2]); }) : P3d.map(function (p) { return projToShell2D(frA, p); });
-        areaGrid[a.id] = { nx: nx, ny: ny, P: P, t: t, plane: plane || "3d" };
+        var us = dv.us, vs = dv.vs;
+        if (!us || us.length < 2) { us = []; for (var ui3 = 0; ui3 <= nx; ui3++) { us.push(ui3 / nx); } }
+        if (!vs || vs.length < 2) { vs = []; for (var vi3 = 0; vi3 <= ny; vi3++) { vs.push(vi3 / ny); } }
+        nx = us.length - 1; ny = vs.length - 1;
         var gid = [], r, c;
         for (r = 0; r <= ny; r++) {
           gid[r] = [];
+          var tt = vs[r];
           for (c = 0; c <= nx; c++) {
             var onC = (r === 0 && c === 0) ? 0 : (r === 0 && c === nx) ? 1 : (r === ny && c === nx) ? 2 : (r === ny && c === 0) ? 3 : -1;
             if (onC >= 0) {
               gid[r][c] = idx[a.nodes[onC]];
             } else {
-              var s = c / nx, tt = r / ny;
+              var s = us[c];
               var wx = (1 - s) * (1 - tt) * P3d[0][0] + s * (1 - tt) * P3d[1][0] + s * tt * P3d[2][0] + (1 - s) * tt * P3d[3][0];
               var wy = (1 - s) * (1 - tt) * P3d[0][1] + s * (1 - tt) * P3d[1][1] + s * tt * P3d[2][1] + (1 - s) * tt * P3d[3][1];
               var wz = (1 - s) * (1 - tt) * P3d[0][2] + s * (1 - tt) * P3d[1][2] + s * tt * P3d[2][2] + (1 - s) * tt * P3d[3][2];
@@ -2105,6 +2749,12 @@
             }
           }
         }
+        var outerG3 = [];
+        for (c = 0; c <= nx; c++) { outerG3.push(gid[0][c]); }
+        for (r = 1; r <= ny; r++) { outerG3.push(gid[r][nx]); }
+        for (c = nx - 1; c >= 0; c--) { outerG3.push(gid[ny][c]); }
+        for (r = ny - 1; r >= 1; r--) { outerG3.push(gid[r][0]); }
+        areaGrid[a.id] = { nx: nx, ny: ny, us: us, vs: vs, outerG: outerG3, P: P, t: t, plane: plane || "3d" };
         for (r = 0; r < ny; r++) {
           for (c = 0; c < nx; c++) {
             var g = [gid[r][c], gid[r][c + 1], gid[r + 1][c + 1], gid[r + 1][c]];
@@ -2227,10 +2877,12 @@
       var ax3 = beamAxes3D(p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]);
       var Lsub = Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]) || el.Lsub;
       var rzMul = el.isRigidZone ? 100 : 1;
+      var eizUse = st.EIz * (el.eiFactor || 1) * rzMul;
+      var eiyUse = st.EIy * (el.member.isCouplingBeam ? (el.eiFactor || 1) : 1) * rzMul;
       var klRaw = beamKe3D(
         st.EA * rzMul,
-        st.EIz * (el.eiFactor || 1) * rzMul,
-        st.EIy * (el.member.isCouplingBeam ? (el.eiFactor || 1) : 1) * rzMul,
+        eizUse,
+        eiyUse,
         st.GJ * (el.gjFactor || 1) * rzMul,
         Lsub
       );
@@ -2271,6 +2923,7 @@
       var Rt = transpose(R);
       var kg = matMul(matMul(Rt, kl), R);
       el.R = R; el.Rt = Rt; el.kl = kl; el.klRaw = klRaw; el.relDofs = relDofs;
+      el.ax3 = ax3; el.eizUse = eizUse; el.eiyUse = eiyUse;
       var map = [6 * el.a, 6 * el.a + 1, 6 * el.a + 2, 6 * el.a + 3, 6 * el.a + 4, 6 * el.a + 5,
                  6 * el.b, 6 * el.b + 1, 6 * el.b + 2, 6 * el.b + 3, 6 * el.b + 4, 6 * el.b + 5];
       K.addBlock(map, kg);
@@ -2428,9 +3081,11 @@
       });
       var caseElems = elems.map(function (el0) {
         var el = Object.assign({}, el0);
-        var pLocal = elemLoadLocal(el, mLoads);
+        var pLocalRaw = elemLoadLocal(el, mLoads);
+        var pLocal = pLocalRaw;
         if (el.relDofs && el.relDofs.length) {
-          pLocal = condenseLocalSystem(el.klRaw, pLocal, el.relDofs).pl;
+          el.pLocalRaw = pLocalRaw;
+          pLocal = condenseLocalSystem(el.klRaw, pLocalRaw, el.relDofs).pl;
         }
         el.pLocal = pLocal;
         el.p = matVec(el.Rt, pLocal);
@@ -2550,14 +3205,18 @@
         var ue = [u[6 * el.a], u[6 * el.a + 1], u[6 * el.a + 2], u[6 * el.a + 3], u[6 * el.a + 4], u[6 * el.a + 5],
                   u[6 * el.b], u[6 * el.b + 1], u[6 * el.b + 2], u[6 * el.b + 3], u[6 * el.b + 4], u[6 * el.b + 5]];
         var ul = matVec(el.R, ue);
+        if (el.relDofs && el.relDofs.length) {
+          el.ulTrue = recoverReleasedLocalDisp(ul, el.klRaw, el.pLocalRaw || el.pLocal, el.relDofs);
+        }
         var fl = matVec(el.kl, ul);
         for (var i = 0; i < 12; i++) { fl[i] -= el.pLocal[i]; }
         var N1 = -fl[0], Vy1 = fl[1], Vz1 = fl[2], T1 = fl[3], My1 = fl[4], Mz1 = fl[5];
         el.axial = N1; el.torsion = T1;
         maxN = Math.max(maxN, Math.abs(N1)); maxT = Math.max(maxT, Math.abs(T1));
-        var N = 12, pts = [];
-        for (var k = 0; k <= N; k++) {
-          var t = el.Lsub * k / N;
+        var stTs3 = buildElemStations(el, mLoads, 12);
+        var pts = [];
+        for (var k = 0; k < stTs3.length; k++) {
+          var t = stTs3[k];
           var R2 = loadRes(el.member, el.xa, el.xa + t, mLoads);
           var J = (el.xa + t) * R2.A - R2.Bb;
           var Vy = Vy1 + R2.A;
@@ -2566,6 +3225,16 @@
           var My = -(My1 + Vz1 * t);
           pts.push({ t: t, S: Vy, M: Mz, Vy: Vy, Vz: Vz, My: My, Mz: Mz, T: T1, V2: Vy, V3: Vz, M2: My, M3: Mz });
           maxM = Math.max(maxM, Math.abs(Mz), Math.abs(My)); maxV = Math.max(maxV, Math.abs(Vy), Math.abs(Vz));
+        }
+        // 精确捕捉跨内零剪力弯矩极值点
+        for (var kz3 = 0; kz3 + 1 < pts.length; kz3++) {
+          var vA3 = pts[kz3].Vy, vB3 = pts[kz3 + 1].Vy;
+          if (vA3 * vB3 < 0 && (pts[kz3 + 1].t - pts[kz3].t) > 1e-5) {
+            var tz3 = pts[kz3].t + (pts[kz3 + 1].t - pts[kz3].t) * (Math.abs(vA3) / (Math.abs(vA3) + Math.abs(vB3)));
+            var Rz3 = loadRes(el.member, el.xa, el.xa + tz3, mLoads);
+            var MzPeak3 = -(Mz1 - Vy1 * tz3 - ((el.xa + tz3) * Rz3.A - Rz3.Bb));
+            maxM = Math.max(maxM, Math.abs(MzPeak3));
+          }
         }
         el.forces = pts;
         if (!byMember[el.key]) { byMember[el.key] = []; }
@@ -2649,6 +3318,16 @@
 
       var maxDisp = 0;
       for (var i2 = 0; i2 < all.length; i2++) { maxDisp = Math.max(maxDisp, Math.hypot(u[6 * i2], u[6 * i2 + 1], u[6 * i2 + 2])); }
+      if (ok && caseElems.length) {
+        var tmpAna3 = { is3D: true, all3: all, u: u, memLoads: mLoads };
+        for (var e3 = 0; e3 < caseElems.length; e3++) {
+          var ce3 = caseElems[e3];
+          for (var s3 = 1; s3 <= 3; s3++) {
+            var d3v = evalElemDisp(tmpAna3, ce3, ce3.Lsub * (s3 * 0.25), mLoads);
+            maxDisp = Math.max(maxDisp, Math.hypot(d3v[0], d3v[1], d3v[2]));
+          }
+        }
+      }
       var hasZ = nodes.some(function (n) { return Math.abs(nzS(n)) > 1e-9; });
       var hl = nodes.map(function (n) { return hasZ ? nzS(n) : n.y; });
       var hmax = hl.length ? Math.max.apply(null, hl) : 0;
@@ -2692,7 +3371,7 @@
         nodes: nodes, all: all.map(function (p) { return [p[0], p[2]]; }), all3: all, elems: caseElems, u: u, ok: ok, idx: idx, byMember: byMember,
         areaElems: caseAreas, areaNodal: caseAreaNodal, areaGrid: areaGrid, shellCuts: shellCuts,
         cutResults: cutResults, reactions: reactions3, dof: 6, is3D: true, skippedArea3D: skippedArea3D,
-        pDelta: pDeltaInfo3, soilSpringsApplied: soilSpringsApplied,
+        pDelta: pDeltaInfo3, soilSpringsApplied: soilSpringsApplied, memLoads: mLoads,
         warn3D: skippedArea3D ? ("3D 内置求解跳过 " + skippedArea3D + " 个真斜面单元（仅共面 XY/XZ/YZ 者以膜刚度参与；精确解请用 OpenSees 真 3D 路径）") : null,
         res: { roof: roof * 1000, maxDisp: maxDisp * 1000, maxM: maxM, maxV: maxV, maxN: maxN, maxT: maxT, maxVM: maxVM, maxSX: maxSX, nNode: nodes.length, nMember: (model.members || []).length, nArea: (model.areas || []).length }
       };
@@ -2741,7 +3420,11 @@
       var N = 12, pts = [], k, t;
       if (!is3D) {
         var ue = [u[3 * el.a], u[3 * el.a + 1], u[3 * el.a + 2], u[3 * el.b], u[3 * el.b + 1], u[3 * el.b + 2]];
-        var fe = matVec(el.kl, matVec(el.T, ue));
+        var ul2r = matVec(el.T, ue);
+        if (el.relDofs && el.relDofs.length) {
+          el.ulTrue = recoverReleasedLocalDisp(ul2r, el.klRaw, null, el.relDofs);
+        }
+        var fe = matVec(el.kl, ul2r);
         el.axial = -fe[0];
         maxN = Math.max(maxN, Math.abs(el.axial));
         for (k = 0; k <= N; k++) {
@@ -2753,7 +3436,11 @@
       } else {
         var ue3 = [u[6 * el.a], u[6 * el.a + 1], u[6 * el.a + 2], u[6 * el.a + 3], u[6 * el.a + 4], u[6 * el.a + 5],
                    u[6 * el.b], u[6 * el.b + 1], u[6 * el.b + 2], u[6 * el.b + 3], u[6 * el.b + 4], u[6 * el.b + 5]];
-        var fl = matVec(el.kl, matVec(el.R, ue3));
+        var ul3r = matVec(el.R, ue3);
+        if (el.relDofs && el.relDofs.length) {
+          el.ulTrue = recoverReleasedLocalDisp(ul3r, el.klRaw, null, el.relDofs);
+        }
+        var fl = matVec(el.kl, ul3r);
         var N1 = -fl[0], Vy1 = fl[1], Vz1 = fl[2], T1 = fl[3], My1 = fl[4], Mz1 = fl[5];
         el.axial = N1; el.torsion = T1;
         maxN = Math.max(maxN, Math.abs(N1)); maxT = Math.max(maxT, Math.abs(T1));
@@ -2851,6 +3538,95 @@
     };
   }
 
+  /* 零对象分配紧凑型振型内力恢复（供 response_spectrum.js 高性能低内存 CQC/SRSS 组合）
+   * memF  : Float64Array(nElems * 8)  -> [axial, torsion, Vy, Vz, My_start, My_end, Mz_start, Mz_end]
+   * areaS : Float64Array(nAreas * 8)  -> [sx, sz, txz, mx, my, mxy, vx, vy]
+   */
+  function recoverFast(sys, uIn) {
+    if (!sys || !uIn) { return null; }
+    var is3D = !!sys.is3D, st = sys.stride || (is3D ? 6 : 3);
+    var sElems = sys.elems || [], sAreas = sys.areaElems || [];
+    var nE = sElems.length, nA = sAreas.length;
+    var memF = new Float64Array(nE * 8);
+    var areaS = new Float64Array(nA * 8);
+    var ue2 = new Float64Array(6), ue3 = new Float64Array(12);
+    for (var ei = 0; ei < nE; ei++) {
+      var el = sElems[ei], off = ei * 8;
+      if (!is3D) {
+        var ia = 3 * el.a, ib = 3 * el.b;
+        ue2[0] = uIn[ia] || 0; ue2[1] = uIn[ia + 1] || 0; ue2[2] = uIn[ia + 2] || 0;
+        ue2[3] = uIn[ib] || 0; ue2[4] = uIn[ib + 1] || 0; ue2[5] = uIn[ib + 2] || 0;
+        var fe = matVec(el.kl, matVec(el.T, ue2));
+        memF[off]     = -fe[0];
+        memF[off + 1] = 0;
+        memF[off + 2] = fe[1];
+        memF[off + 3] = 0;
+        memF[off + 4] = 0;
+        memF[off + 5] = 0;
+        memF[off + 6] = -fe[2];
+        memF[off + 7] = -(fe[2] - fe[1] * el.Lsub);
+      } else {
+        var ia3 = 6 * el.a, ib3 = 6 * el.b;
+        for (var d = 0; d < 6; d++) { ue3[d] = uIn[ia3 + d] || 0; ue3[6 + d] = uIn[ib3 + d] || 0; }
+        var fl = matVec(el.kl, matVec(el.R, ue3));
+        memF[off]     = -fl[0];
+        memF[off + 1] = fl[3];
+        memF[off + 2] = fl[1];
+        memF[off + 3] = fl[2];
+        memF[off + 4] = -fl[4];
+        memF[off + 5] = -(fl[4] + fl[2] * el.Lsub);
+        memF[off + 6] = -fl[5];
+        memF[off + 7] = -(fl[5] - fl[1] * el.Lsub);
+      }
+    }
+    for (var ai = 0; ai < nA; ai++) {
+      var ae = sAreas[ai], aoff = ai * 8, nn = ae.g.length;
+      var ue = new Float64Array(2 * nn);
+      var mx = 0, my = 0, mxy = 0, vx = 0, vy = 0;
+      if (is3D && ae.shell6 && ae.T && ae.Bb0 && ae.Db) {
+        var ug = new Float64Array(6 * nn);
+        for (var a4s = 0; a4s < nn; a4s++) {
+          var g0s = 6 * ae.g[a4s];
+          for (var c0 = 0; c0 < 6; c0++) { ug[6 * a4s + c0] = uIn[g0s + c0] || 0; }
+        }
+        var uls = matVec(ae.T, ug);
+        var ubs = new Float64Array(3 * nn);
+        for (var a4m = 0; a4m < nn; a4m++) {
+          ue[2 * a4m] = uls[6 * a4m]; ue[2 * a4m + 1] = uls[6 * a4m + 1];
+          ubs[3 * a4m] = uls[6 * a4m + 2]; ubs[3 * a4m + 1] = uls[6 * a4m + 3]; ubs[3 * a4m + 2] = uls[6 * a4m + 4];
+        }
+        var mb = matVec(ae.Db, matVec(ae.Bb0, ubs));
+        mx = mb[0]; my = mb[1]; mxy = mb[2];
+        if (ae.Bs0 && ae.Ds) {
+          var vb = matVec(ae.Ds, matVec(ae.Bs0, ubs));
+          vx = vb[0]; vy = vb[1];
+        }
+      } else {
+        var df = is3D ? (ae.dofs || [0, 1]) : [0, 1];
+        for (var a4 = 0; a4 < nn; a4++) {
+          ue[2 * a4] = uIn[st * ae.g[a4] + df[0]] || 0;
+          ue[2 * a4 + 1] = uIn[st * ae.g[a4] + df[1]] || 0;
+        }
+      }
+      var e0 = 0, e1 = 0, e2 = 0;
+      var B0 = ae.B[0], B1 = ae.B[1], B2 = ae.B[2];
+      for (var c3 = 0; c3 < 2 * nn; c3++) {
+        var uv = ue[c3];
+        e0 += B0[c3] * uv; e1 += B1[c3] * uv; e2 += B2[c3] * uv;
+      }
+      var D0 = ae.Dmat[0], D1 = ae.Dmat[1], D2 = ae.Dmat[2];
+      areaS[aoff]     = D0[0] * e0 + D0[1] * e1 + D0[2] * e2;
+      areaS[aoff + 1] = D1[0] * e0 + D1[1] * e1 + D1[2] * e2;
+      areaS[aoff + 2] = D2[0] * e0 + D2[1] * e1 + D2[2] * e2;
+      areaS[aoff + 3] = mx;
+      areaS[aoff + 4] = my;
+      areaS[aoff + 5] = mxy;
+      areaS[aoff + 6] = vx;
+      areaS[aoff + 7] = vy;
+    }
+    return { memF: memF, areaS: areaS };
+  }
+
   function info() {
     return {
       name: "FrameLab built-in solver", version: VERSION,
@@ -2865,7 +3641,13 @@
 
   var api = {
     version: VERSION, solve: solve, prepare: prepare, solvePrepared: solvePrepared,
-    assemble: assemble, recover: recover, info: info,
+    assemble: assemble, recover: recover, recoverFast: recoverFast,
+    evalElemDisp: evalElemDisp, buildElemStations: buildElemStations,
+    clampedParticularDisp: clampedParticularDisp,
+    quadSubCellsUV: quadSubCellsUV,
+    computeAreaDivSpec: computeAreaDivSpec,
+    buildConformingMeshPlan: buildConformingMeshPlan,
+    info: info,
     utils: {
       sectionProps: sectionProps, sectionProps3D: sectionProps3D, planeD: planeD,
       solveLin: solveLin, SparseSym: SparseSym, factorizeSparseSym: factorizeSparseSym

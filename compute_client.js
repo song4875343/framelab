@@ -288,16 +288,36 @@
   }
 
   // O(1) 估算核心结构自由度（经链凝聚后，主要取决于几何节点与壳细分节点）
-  function estimateDof(model, dim, NSUB, AMESH) {
+  function estimateDof(model, dim, NSUB, AMESH, HMAX) {
     if (!model) { return 0; }
     var is3D = (dim === "3d") || (model.nodes || []).some(function (n) { return Math.abs(n.y || 0) > 1e-9; });
     var st = is3D ? 6 : 3;
     var nNodes = (model.nodes || []).length;
     var nAreas = (model.areas || []).length;
     var am = Math.max(1, Number(AMESH) || 2);
-    var areaExtra = nAreas * Math.max(0, (am + 1) * (am + 1) - 4);
+    var gH = (HMAX != null && isFinite(Number(HMAX))) ? Number(HMAX) : 0;
+    var areaExtra = 0;
+    if (gH > 0 && nAreas > 0) {
+      var nMap = {};
+      (model.nodes || []).forEach(function (n) { nMap[n.id] = n; });
+      (model.areas || []).forEach(function (a) {
+        var pts = (a.nodes || []).map(function (id) { return nMap[id]; }).filter(Boolean);
+        if (pts.length >= 4) {
+          var d3 = function (p, q) { return Math.hypot(q.x - p.x, (q.y || 0) - (p.y || 0), (isFinite(q.z) ? q.z : 0) - (isFinite(p.z) ? p.z : 0)); };
+          var lu = Math.max(d3(pts[0], pts[1]), d3(pts[3], pts[2]));
+          var lv = Math.max(d3(pts[1], pts[2]), d3(pts[0], pts[3]));
+          var nx = Math.min(50, Math.max(1, Math.ceil(lu / gH)));
+          var ny = Math.min(50, Math.max(1, Math.ceil(lv / gH)));
+          areaExtra += Math.max(0, (nx + 1) * (ny + 1) - 4);
+        } else {
+          areaExtra += Math.max(0, (am + 1) * (am + 1) - 4);
+        }
+      });
+    } else {
+      areaExtra = nAreas * Math.max(0, (am + 1) * (am + 1) - 4);
+    }
     var coreDof = (nNodes + areaExtra) * st;
-    var nSub = Math.max(1, Number(NSUB) || 5);
+    var nSub = Math.max(1, Number(NSUB) || 1);
     var rawDof = (nNodes + (model.members || []).length * Math.max(0, nSub - 1) + areaExtra) * st;
     return { coreDof: coreDof, rawDof: rawDof, is3D: is3D };
   }
@@ -306,11 +326,11 @@
   //   "auto"   —— 始终编辑后自动重算
   //   "manual" —— 编辑时不自动重算，仅标脏待点「计算」
   //   "smart"  —— 核心自由度 <= 900 且总自由度 <= 4500 时自动重算，中大模型切为标脏按需算（保证 60fps 建模）
-  function shouldAutoSolve(model, dim, autoMode, NSUB, AMESH) {
+  function shouldAutoSolve(model, dim, autoMode, NSUB, AMESH, HMAX) {
     var mode = autoMode || "smart";
     if (mode === "auto") { return true; }
     if (mode === "manual") { return false; }
-    var est = estimateDof(model, dim, NSUB, AMESH);
+    var est = estimateDof(model, dim, NSUB, AMESH, HMAX);
     return est.coreDof <= 900 && est.rawDof <= 4500;
   }
 

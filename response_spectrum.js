@@ -137,6 +137,35 @@
     return Math.sqrt(Math.max(0, sum));
   }
 
+  // 线性分布弯矩（无跨内分布荷载）二次型精确 CQC/SRSS 系数 [A, B, C]：
+  // M(ξ)^2 = (1-ξ)^2 * A + 2ξ(1-ξ) * B + ξ^2 * C（比逐站 13 次 O(M²) 循环快 17× 且机器精度等价）
+  function combineLinearPair(v0, v1, method, rhoMat, out3) {
+    var m = v0.length, A = 0, B = 0, C = 0;
+    if (method === "SRSS") {
+      for (var i = 0; i < m; i++) {
+        var a = v0[i], b = v1[i];
+        A += a * a; B += a * b; C += b * b;
+      }
+    } else {
+      for (var i2 = 0; i2 < m; i2++) {
+        var ai = v0[i2], bi = v1[i2];
+        if (!ai && !bi) { continue; }
+        A += ai * ai; B += ai * bi; C += bi * bi;
+        var row = rhoMat[i2];
+        for (var j = i2 + 1; j < m; j++) {
+          var r = row[j];
+          if (!r) { continue; }
+          var aj = v0[j], bj = v1[j];
+          if (!aj && !bj) { continue; }
+          A += 2 * r * ai * aj;
+          B += r * (ai * bj + bi * aj);
+          C += 2 * r * bi * bj;
+        }
+      }
+    }
+    out3[0] = A; out3[1] = B; out3[2] = C;
+  }
+
   /* ==================== 2. 数值线性代数：多右端项求解 + 对称循环 Jacobi 特征值 ==================== */
 
   // 求解 A * X = B，其中 A 为 n×n，B 为 n×k；含微小主元保护防止机构自由度奇异
@@ -479,13 +508,27 @@
 
   /* ==================== 4. 模态特征值求解（移频子空间迭代 + 稀疏 Skyline LDL^T） ==================== */
 
-  function solveModes(sys, massInfo, storyInfo, sp, maxModes, onProgress) {
+  function solveModes(sys, massInfo, storyInfo, sp, maxModes, onProgress, includeVertical) {
     var ndof = sys.ndof, is3D = !!sys.is3D, all3 = sys.all3;
     var master = [], slave = [];
     for (var d = 0; d < ndof; d++) {
       if (sys.fixed[d]) { continue; }
+      // 3D 未启用竖向地震时滤除 uz 质量自由度，避免局部竖向振型挤占前序抗震模态并提速子空间迭代
+      if (is3D && !includeVertical && (d % 6 === 2)) {
+        slave.push(d);
+        continue;
+      }
       if (massInfo.Mdiag[d] > 1e-12) { master.push(d); }
       else { slave.push(d); }
+    }
+    // 兜底：若水平自由度全被约束（如纯竖向简支梁），自动回退包含全部质量自由度
+    if (master.length === 0) {
+      slave = [];
+      for (var dFb = 0; dFb < ndof; dFb++) {
+        if (sys.fixed[dFb]) { continue; }
+        if (massInfo.Mdiag[dFb] > 1e-12) { master.push(dFb); }
+        else { slave.push(dFb); }
+      }
     }
     var nm = master.length, ns = slave.length;
     if (nm === 0) {
@@ -1003,7 +1046,114 @@
     });
   }
 
-  function computeDirectionResponse(sys, unitModeAnas, massInfo, storyInfo, modes, rhoMat, sp, dirDef, method, applyMinShearAdj) {
+  function buildModeAnaFromFast(baseAna, md, fastData) {
+    if (!baseAna || !md) { return null; }
+    var is3D = !!baseAna.is3D;
+    var phi = md.phi || [];
+    var maxAbs = 0;
+    for (var d = 0; d < phi.length; d++) { if (Math.abs(phi[d]) > maxAbs) { maxAbs = Math.abs(phi[d]); } }
+    var factor = maxAbs > 1e-12 ? (0.05 / maxAbs) : 1.0; // 归一化最大振型位移为 50mm
+    var u = new Array(phi.length);
+    for (var d2 = 0; d2 < phi.length; d2++) { u[d2] = phi[d2] * factor; }
+
+    var memF = fastData && fastData.memF;
+    var areaS = fastData && fastData.areaS;
+    var maxM = 0, maxV = 0, maxN = 0, maxT = 0, byMember = {};
+    var elems = (baseAna.elems || []).map(function (el, ei) {
+      var off = ei * 8;
+      var ax = memF ? memF[off] * factor : 0;
+      var tor = memF ? memF[off + 1] * factor : 0;
+      var vy = memF ? memF[off + 2] * factor : 0;
+      var vz = memF ? memF[off + 3] * factor : 0;
+      var my0 = memF ? memF[off + 4] * factor : 0, my1 = memF ? memF[off + 5] * factor : 0;
+      var mz0 = memF ? memF[off + 6] * factor : 0, mz1 = memF ? memF[off + 7] * factor : 0;
+      maxN = Math.max(maxN, Math.abs(ax));
+      if (is3D) { maxT = Math.max(maxT, Math.abs(tor)); }
+      maxV = Math.max(maxV, Math.abs(vy), is3D ? Math.abs(vz) : 0);
+      var N = 12, forces = new Array(N + 1);
+      for (var k = 0; k <= N; k++) {
+        var xi = k / N, t = el.Lsub * xi;
+        var mz = mz0 + (mz1 - mz0) * xi;
+        if (is3D) {
+          var my = my0 + (my1 - my0) * xi;
+          maxM = Math.max(maxM, Math.abs(mz), Math.abs(my));
+          forces[k] = { t: t, S: vy, M: mz, Vy: vy, Vz: vz, My: my, Mz: mz, T: tor, V2: vy, V3: vz, M2: my, M3: mz };
+        } else {
+          maxM = Math.max(maxM, Math.abs(mz));
+          forces[k] = { t: t, S: vy, M: mz };
+        }
+      }
+      var outEl = Object.assign({}, el, { axial: ax, torsion: is3D ? tor : undefined, forces: forces });
+      if (!byMember[outEl.key]) { byMember[outEl.key] = []; }
+      byMember[outEl.key].push(outEl);
+      return outEl;
+    });
+
+    var maxVM = 0, maxSX = 0, areaNodal = [];
+    function nodalAccM(i) {
+      if (!areaNodal[i]) { areaNodal[i] = { sx: 0, sy: 0, sz: 0, txy: 0, txz: 0, vm: 0, s1: 0, nx: 0, ny: 0, nz: 0, nxy: 0, nxz: 0, n: 0 }; }
+      return areaNodal[i];
+    }
+    var areaElems = (baseAna.areaElems || []).map(function (ae, ai) {
+      var aoff = ai * 8;
+      var sx = areaS ? areaS[aoff] * factor : 0;
+      var sz = areaS ? areaS[aoff + 1] * factor : 0;
+      var txz = areaS ? areaS[aoff + 2] * factor : 0;
+      var mx = areaS ? areaS[aoff + 3] * factor : 0;
+      var my = areaS ? areaS[aoff + 4] * factor : 0;
+      var mxy = areaS ? areaS[aoff + 5] * factor : 0;
+      var vx = areaS ? areaS[aoff + 6] * factor : 0;
+      var vy = areaS ? areaS[aoff + 7] * factor : 0;
+      var vm = Math.sqrt(Math.max(0, sx * sx - sx * sz + sz * sz + 3 * txz * txz));
+      var avg = 0.5 * (sx + sz), rad2 = Math.hypot(0.5 * (sx - sz), txz);
+      var sObj = {
+        sx: sx, sy: sz, sz: sz, txy: txz, txz: txz, s1: avg + rad2, s2: avg - rad2, vm: vm,
+        nx: sx * ae.t, ny: sz * ae.t, nz: sz * ae.t, nxy: txz * ae.t, nxz: txz * ae.t,
+        mx: mx, my: my, mxy: mxy, vx: vx, vy: vy
+      };
+      maxVM = Math.max(maxVM, vm); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sz));
+      for (var k = 0; k < ae.g.length; k++) {
+        var acc = nodalAccM(ae.g[k]);
+        acc.sx += sx; acc.sy += sz; acc.sz += sz; acc.txy += txz; acc.txz += txz;
+        acc.vm += vm; acc.s1 += sObj.s1; acc.nx += sObj.nx; acc.ny += sObj.ny; acc.nz += sObj.nz; acc.nxy += sObj.nxy; acc.nxz += sObj.nxz; acc.n++;
+      }
+      return Object.assign({}, ae, { s: sObj });
+    });
+
+    var maxDisp = 0, st = baseAna.dof || (is3D ? 6 : 3);
+    var nPts = (is3D && baseAna.all3) ? baseAna.all3.length : (baseAna.all ? baseAna.all.length : 0);
+    for (var i2 = 0; i2 < nPts; i2++) {
+      maxDisp = Math.max(maxDisp, is3D ? Math.hypot(u[6 * i2] || 0, u[6 * i2 + 1] || 0, u[6 * i2 + 2] || 0) : Math.hypot(u[3 * i2] || 0, u[3 * i2 + 1] || 0));
+    }
+    var r0 = baseAna.res || {};
+    return Object.assign({}, baseAna, {
+      u: u, elems: elems, byMember: byMember, areaElems: areaElems, areaNodal: areaNodal,
+      isModeShape: true, isSpectrum: false, modeIndex: md.mode, modePeriod: md.T,
+      res: Object.assign({}, r0, {
+        roof: maxDisp * 1000, maxDisp: maxDisp * 1000,
+        maxM: maxM, maxV: maxV, maxN: maxN, maxT: maxT, maxVM: maxVM, maxSX: maxSX
+      })
+    });
+  }
+
+  // 按需懒加载第 modeIdx (0-based) 阶振型可视化 ana（零预拷贝，毫秒级构建并缓存）
+  function getModeAna(rsRes, modeIdx) {
+    if (!rsRes || !rsRes.ok || !Array.isArray(rsRes.modes)) { return null; }
+    var idx = Math.floor(Number(modeIdx));
+    if (idx < 0 || idx >= rsRes.modes.length) { return null; }
+    if (!Array.isArray(rsRes.modeAnas)) { rsRes.modeAnas = new Array(rsRes.modes.length).fill(null); }
+    if (rsRes.modeAnas[idx]) { return rsRes.modeAnas[idx]; }
+    var dirs = rsRes.directions || {};
+    var firstDirKey = dirs.Ex ? "Ex" : Object.keys(dirs)[0];
+    var baseAna = firstDirKey && dirs[firstDirKey] ? dirs[firstDirKey].ana : null;
+    if (!baseAna) { return null; }
+    var fastData = (rsRes._unitModeFast && rsRes._unitModeFast[idx]) || null;
+    var built = buildModeAnaFromFast(baseAna, rsRes.modes[idx], fastData);
+    rsRes.modeAnas[idx] = built;
+    return built;
+  }
+
+  function computeDirectionResponse(sys, unitModePack, massInfo, storyInfo, modes, rhoMat, sp, dirDef, method, applyMinShearAdj) {
     var ndof = sys.ndof, is3D = !!sys.is3D, st = sys.stride, all3 = sys.all3;
     var rad = (dirDef.angleDeg || 0) * Math.PI / 180;
     var cosA = Math.cos(rad), sinA = Math.sin(rad);
@@ -1199,11 +1349,17 @@
       var sIdx = Math.max(1, Math.min(nStories, storyInfo.nearestLevel(zMid)));
       return storyAdjFactors[sIdx] || globalAdj;
     }
-    var domUnitAna = unitModeAnas[domIdx];
+    var isFastPack = !!(unitModePack && unitModePack.isFast);
+    var unitModeFast = isFastPack ? unitModePack.fast : null;
+    var unitModeAnas = isFastPack ? null : unitModePack;
+    var domUnitAna = unitModeAnas ? unitModeAnas[domIdx] : null;
+    var domFast = unitModeFast ? unitModeFast[domIdx] : null;
     var domScale = modeScales[domIdx] || 1;
     var domU = modeUs[domIdx];
     var uComb = new Array(ndof).fill(0);
     var valBuf = new Float64Array(nModes);
+    var valBuf2 = new Float64Array(nModes);
+    var quad3 = new Float64Array(3);
     for (var d = 0; d < ndof; d++) {
       for (var m0 = 0; m0 < nModes; m0++) { valBuf[m0] = modeUs[m0][d] || 0; }
       var magU = combineScalar(valBuf, method, rhoMat);
@@ -1212,107 +1368,237 @@
     }
 
     var maxM = 0, maxV = 0, maxN = 0, maxT = 0, byMember = {};
-    var elemsComb = (domUnitAna ? domUnitAna.elems : []).map(function (de, ei) {
-      var zMidEl = (all3[de.a] && all3[de.b]) ? ((all3[de.a][2] + all3[de.b][2]) * 0.5) : 0;
-      var elAdj = storyAdjForZ(zMidEl);
-      for (var m1 = 0; m1 < nModes; m1++) {
-        var ue1 = unitModeAnas[m1] && unitModeAnas[m1].elems[ei];
-        valBuf[m1] = (ue1 ? (ue1.axial || 0) : 0) * modeScales[m1];
-      }
-      var axMag = combineScalar(valBuf, method, rhoMat) * elAdj;
-      var axial = (((de.axial || 0) * domScale) < 0 ? -1 : 1) * axMag;
-      maxN = Math.max(maxN, Math.abs(axial));
-      var torsion = 0;
-      if (is3D) {
-        for (var m2 = 0; m2 < nModes; m2++) {
-          var ue2 = unitModeAnas[m2] && unitModeAnas[m2].elems[ei];
-          valBuf[m2] = (ue2 ? (ue2.torsion || 0) : 0) * modeScales[m2];
-        }
-        torsion = (((de.torsion || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
-        maxT = Math.max(maxT, Math.abs(torsion));
-      }
-      // 振型子单元无分布荷载，剪力 S / Vy / Vz 沿子段恒定，仅组合 1 次而非 13 次；3D 下 S===Vy、M===Mz 避免重复组合
-      var df0 = (de.forces && de.forces[0]) || {};
-      var constS = 0, constVy = 0, constVz = 0;
-      if (is3D) {
-        for (var mv1 = 0; mv1 < nModes; mv1++) {
-          var fv1 = unitModeAnas[mv1] && unitModeAnas[mv1].elems[ei] && unitModeAnas[mv1].elems[ei].forces && unitModeAnas[mv1].elems[ei].forces[0];
-          valBuf[mv1] = ((fv1 && fv1.Vy) || 0) * modeScales[mv1];
-        }
-        constVy = (((df0.Vy || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
-        constS = constVy;
-        for (var mv2 = 0; mv2 < nModes; mv2++) {
-          var fv2 = unitModeAnas[mv2] && unitModeAnas[mv2].elems[ei] && unitModeAnas[mv2].elems[ei].forces && unitModeAnas[mv2].elems[ei].forces[0];
-          valBuf[mv2] = ((fv2 && fv2.Vz) || 0) * modeScales[mv2];
-        }
-        constVz = (((df0.Vz || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
-        maxV = Math.max(maxV, Math.abs(constVy), Math.abs(constVz));
-      } else {
-        for (var mv0 = 0; mv0 < nModes; mv0++) {
-          var fv0 = unitModeAnas[mv0] && unitModeAnas[mv0].elems[ei] && unitModeAnas[mv0].elems[ei].forces && unitModeAnas[mv0].elems[ei].forces[0];
-          valBuf[mv0] = ((fv0 && fv0.S) || 0) * modeScales[mv0];
-        }
-        constS = (((df0.S || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
-        maxV = Math.max(maxV, Math.abs(constS));
-      }
-      var forces = (de.forces || []).map(function (df, fi) {
-        function combField(key) {
-          for (var m3 = 0; m3 < nModes; m3++) {
-            var f3 = unitModeAnas[m3] && unitModeAnas[m3].elems[ei] && unitModeAnas[m3].elems[ei].forces && unitModeAnas[m3].elems[ei].forces[fi];
-            valBuf[m3] = ((f3 && f3[key]) || 0) * modeScales[m3];
-          }
-          var mag = combineScalar(valBuf, method, rhoMat) * elAdj;
-          return (((df[key] || 0) * domScale) < 0 ? -1 : 1) * mag;
-        }
+    var elemsComb;
+    if (isFastPack) {
+      var sysElems = sys.elems || [];
+      var domMemF = domFast ? domFast.memF : null;
+      var NST = 12;
+      elemsComb = new Array(sysElems.length);
+      for (var ei = 0; ei < sysElems.length; ei++) {
+        var de = sysElems[ei], off = ei * 8;
+        var zMidEl = (all3[de.a] && all3[de.b]) ? ((all3[de.a][2] + all3[de.b][2]) * 0.5) : 0;
+        var elAdj = storyAdjForZ(zMidEl);
+        for (var m1 = 0; m1 < nModes; m1++) { valBuf[m1] = unitModeFast[m1].memF[off] * modeScales[m1]; }
+        var axial = (((domMemF ? domMemF[off] : 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+        maxN = Math.max(maxN, Math.abs(axial));
+
+        var torsion = 0, constVy = 0, constVz = 0;
         if (is3D) {
-          var myVal = combField("My"), mzVal = combField("Mz");
-          maxM = Math.max(maxM, Math.abs(myVal), Math.abs(mzVal));
-          return { t: df.t, S: constVy, M: mzVal, Vy: constVy, Vz: constVz, My: myVal, Mz: mzVal, T: torsion, V2: constVy, V3: constVz, M2: myVal, M3: mzVal };
+          for (var m2 = 0; m2 < nModes; m2++) { valBuf[m2] = unitModeFast[m2].memF[off + 1] * modeScales[m2]; }
+          torsion = (((domMemF ? domMemF[off + 1] : 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+          maxT = Math.max(maxT, Math.abs(torsion));
         }
-        var mVal = combField("M");
-        maxM = Math.max(maxM, Math.abs(mVal));
-        return { t: df.t, S: constS, M: mVal };
+        for (var mv1 = 0; mv1 < nModes; mv1++) { valBuf[mv1] = unitModeFast[mv1].memF[off + 2] * modeScales[mv1]; }
+        constVy = (((domMemF ? domMemF[off + 2] : 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+        if (is3D) {
+          for (var mv2 = 0; mv2 < nModes; mv2++) { valBuf[mv2] = unitModeFast[mv2].memF[off + 3] * modeScales[mv2]; }
+          constVz = (((domMemF ? domMemF[off + 3] : 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+          maxV = Math.max(maxV, Math.abs(constVy), Math.abs(constVz));
+        } else {
+          maxV = Math.max(maxV, Math.abs(constVy));
+        }
+
+        // 线性分布弯矩 Mz / My 一次二次型求值即可精确展开全部站位（提速 17×，机器精度等价）
+        for (var mmz = 0; mmz < nModes; mmz++) {
+          var mfz = unitModeFast[mmz].memF, scz = modeScales[mmz];
+          valBuf[mmz] = mfz[off + 6] * scz;
+          valBuf2[mmz] = mfz[off + 7] * scz;
+        }
+        combineLinearPair(valBuf, valBuf2, method, rhoMat, quad3);
+        var az = quad3[0], bz = quad3[1], cz = quad3[2];
+        var domMz0 = (domMemF ? domMemF[off + 6] : 0) * domScale;
+        var domMz1 = (domMemF ? domMemF[off + 7] : 0) * domScale;
+
+        var ay = 0, by = 0, cy = 0, domMy0 = 0, domMy1 = 0;
+        if (is3D) {
+          for (var mmy = 0; mmy < nModes; mmy++) {
+            var mfy = unitModeFast[mmy].memF, scy = modeScales[mmy];
+            valBuf[mmy] = mfy[off + 4] * scy;
+            valBuf2[mmy] = mfy[off + 5] * scy;
+          }
+          combineLinearPair(valBuf, valBuf2, method, rhoMat, quad3);
+          ay = quad3[0]; by = quad3[1]; cy = quad3[2];
+          domMy0 = (domMemF ? domMemF[off + 4] : 0) * domScale;
+          domMy1 = (domMemF ? domMemF[off + 5] : 0) * domScale;
+        }
+
+        var forces = new Array(NST + 1);
+        for (var fk = 0; fk <= NST; fk++) {
+          var xi = fk / NST, om = 1 - xi, tf = de.Lsub * xi;
+          var mzMag = Math.sqrt(Math.max(0, om * om * az + 2 * om * xi * bz + xi * xi * cz)) * elAdj;
+          var mzVal = ((om * domMz0 + xi * domMz1) < 0 ? -1 : 1) * mzMag;
+          if (is3D) {
+            var myMag = Math.sqrt(Math.max(0, om * om * ay + 2 * om * xi * by + xi * xi * cy)) * elAdj;
+            var myVal = ((om * domMy0 + xi * domMy1) < 0 ? -1 : 1) * myMag;
+            maxM = Math.max(maxM, Math.abs(myVal), Math.abs(mzVal));
+            forces[fk] = { t: tf, S: constVy, M: mzVal, Vy: constVy, Vz: constVz, My: myVal, Mz: mzVal, T: torsion, V2: constVy, V3: constVz, M2: myVal, M3: mzVal };
+          } else {
+            maxM = Math.max(maxM, Math.abs(mzVal));
+            forces[fk] = { t: tf, S: constVy, M: mzVal };
+          }
+        }
+        var outEl = {
+          key: de.key, member: de.member, a: de.a, b: de.b, xa: de.xa, Lsub: de.Lsub,
+          isFirst: de.isFirst, isLast: de.isLast, isRigidZone: de.isRigidZone,
+          ax3: de.ax3, T: de.T, R: de.R, eiUse: de.eiUse, gaUse: de.gaUse, eizUse: de.eizUse, eiyUse: de.eiyUse,
+          axial: axial, torsion: is3D ? torsion : undefined, forces: forces
+        };
+        if (!byMember[outEl.key]) { byMember[outEl.key] = []; }
+        byMember[outEl.key].push(outEl);
+        elemsComb[ei] = outEl;
+      }
+    } else {
+      elemsComb = (domUnitAna ? domUnitAna.elems : []).map(function (de, ei) {
+        var zMidEl = (all3[de.a] && all3[de.b]) ? ((all3[de.a][2] + all3[de.b][2]) * 0.5) : 0;
+        var elAdj = storyAdjForZ(zMidEl);
+        for (var m1 = 0; m1 < nModes; m1++) {
+          var ue1 = unitModeAnas[m1] && unitModeAnas[m1].elems[ei];
+          valBuf[m1] = (ue1 ? (ue1.axial || 0) : 0) * modeScales[m1];
+        }
+        var axMag = combineScalar(valBuf, method, rhoMat) * elAdj;
+        var axial = (((de.axial || 0) * domScale) < 0 ? -1 : 1) * axMag;
+        maxN = Math.max(maxN, Math.abs(axial));
+        var torsion = 0;
+        if (is3D) {
+          for (var m2 = 0; m2 < nModes; m2++) {
+            var ue2 = unitModeAnas[m2] && unitModeAnas[m2].elems[ei];
+            valBuf[m2] = (ue2 ? (ue2.torsion || 0) : 0) * modeScales[m2];
+          }
+          torsion = (((de.torsion || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+          maxT = Math.max(maxT, Math.abs(torsion));
+        }
+        var df0 = (de.forces && de.forces[0]) || {};
+        var constS = 0, constVy = 0, constVz = 0;
+        if (is3D) {
+          for (var mv1 = 0; mv1 < nModes; mv1++) {
+            var fv1 = unitModeAnas[mv1] && unitModeAnas[mv1].elems[ei] && unitModeAnas[mv1].elems[ei].forces && unitModeAnas[mv1].elems[ei].forces[0];
+            valBuf[mv1] = ((fv1 && fv1.Vy) || 0) * modeScales[mv1];
+          }
+          constVy = (((df0.Vy || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+          constS = constVy;
+          for (var mv2 = 0; mv2 < nModes; mv2++) {
+            var fv2 = unitModeAnas[mv2] && unitModeAnas[mv2].elems[ei] && unitModeAnas[mv2].elems[ei].forces && unitModeAnas[mv2].elems[ei].forces[0];
+            valBuf[mv2] = ((fv2 && fv2.Vz) || 0) * modeScales[mv2];
+          }
+          constVz = (((df0.Vz || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+          maxV = Math.max(maxV, Math.abs(constVy), Math.abs(constVz));
+        } else {
+          for (var mv0 = 0; mv0 < nModes; mv0++) {
+            var fv0 = unitModeAnas[mv0] && unitModeAnas[mv0].elems[ei] && unitModeAnas[mv0].elems[ei].forces && unitModeAnas[mv0].elems[ei].forces[0];
+            valBuf[mv0] = ((fv0 && fv0.S) || 0) * modeScales[mv0];
+          }
+          constS = (((df0.S || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+          maxV = Math.max(maxV, Math.abs(constS));
+        }
+        var forces = (de.forces || []).map(function (df, fi) {
+          function combField(key) {
+            for (var m3 = 0; m3 < nModes; m3++) {
+              var f3 = unitModeAnas[m3] && unitModeAnas[m3].elems[ei] && unitModeAnas[m3].elems[ei].forces && unitModeAnas[m3].elems[ei].forces[fi];
+              valBuf[m3] = ((f3 && f3[key]) || 0) * modeScales[m3];
+            }
+            var mag = combineScalar(valBuf, method, rhoMat) * elAdj;
+            return (((df[key] || 0) * domScale) < 0 ? -1 : 1) * mag;
+          }
+          if (is3D) {
+            var myVal = combField("My"), mzVal = combField("Mz");
+            maxM = Math.max(maxM, Math.abs(myVal), Math.abs(mzVal));
+            return { t: df.t, S: constVy, M: mzVal, Vy: constVy, Vz: constVz, My: myVal, Mz: mzVal, T: torsion, V2: constVy, V3: constVz, M2: myVal, M3: mzVal };
+          }
+          var mVal = combField("M");
+          maxM = Math.max(maxM, Math.abs(mVal));
+          return { t: df.t, S: constS, M: mVal };
+        });
+        var outEl = Object.assign({}, de, { axial: axial, torsion: is3D ? torsion : undefined, forces: forces });
+        if (!byMember[outEl.key]) { byMember[outEl.key] = []; }
+        byMember[outEl.key].push(outEl);
+        return outEl;
       });
-      var outEl = Object.assign({}, de, { axial: axial, torsion: is3D ? torsion : undefined, forces: forces });
-      if (!byMember[outEl.key]) { byMember[outEl.key] = []; }
-      byMember[outEl.key].push(outEl);
-      return outEl;
-    });
+    }
 
     var maxVM = 0, maxSX = 0, areaNodal = [];
     function nodalAcc(i) {
       if (!areaNodal[i]) { areaNodal[i] = { sx: 0, sy: 0, sz: 0, txy: 0, txz: 0, vm: 0, s1: 0, nx: 0, ny: 0, nz: 0, nxy: 0, nxz: 0, n: 0 }; }
       return areaNodal[i];
     }
-    var areaElemsComb = (domUnitAna ? domUnitAna.areaElems : []).map(function (da, ai) {
-      var zArea = isFinite(da.cz) ? da.cz : 0;
-      var aAdj = storyAdjForZ(zArea);
-      function combS(key) {
-        for (var m4 = 0; m4 < nModes; m4++) {
-          var as4 = unitModeAnas[m4] && unitModeAnas[m4].areaElems[ai] && unitModeAnas[m4].areaElems[ai].s;
-          valBuf[m4] = ((as4 && as4[key]) || 0) * modeScales[m4];
+    var areaElemsComb;
+    if (isFastPack) {
+      var sysAreas = sys.areaElems || [];
+      var domAreaS = domFast ? domFast.areaS : null;
+      areaElemsComb = new Array(sysAreas.length);
+      for (var ai = 0; ai < sysAreas.length; ai++) {
+        var da = sysAreas[ai], aoff = ai * 8, nn = da.g.length;
+        var cx = 0, cy = 0, cz = 0;
+        if (!is3D) {
+          for (var g1 = 0; g1 < nn; g1++) { cx += sys.all[da.g[g1]][0]; cy += sys.all[da.g[g1]][1]; }
+          cx /= nn; cy /= nn; cz = cy;
+        } else {
+          var pl3 = da.plane || "xy";
+          for (var g2 = 0; g2 < nn; g2++) {
+            var p3 = all3[da.g[g2]];
+            cx += (pl3 === "yz" ? p3[1] : p3[0]);
+            cy += (pl3 === "xy" ? p3[1] : p3[2]);
+            cz += p3[2];
+          }
+          cx /= nn; cy /= nn; cz /= nn;
         }
-        var mag = combineScalar(valBuf, method, rhoMat) * aAdj;
-        return ((((da.s && da.s[key]) || 0) * domScale) < 0 ? -1 : 1) * mag;
+        var aAdj = storyAdjForZ(cz);
+        function combFastS(slot) {
+          for (var m4 = 0; m4 < nModes; m4++) { valBuf[m4] = unitModeFast[m4].areaS[aoff + slot] * modeScales[m4]; }
+          var mag = combineScalar(valBuf, method, rhoMat) * aAdj;
+          return ((((domAreaS ? domAreaS[aoff + slot] : 0) * domScale) < 0) ? -1 : 1) * mag;
+        }
+        var sx = combFastS(0), sz = combFastS(1), txz = combFastS(2);
+        var mx = da.shell6 ? combFastS(3) : 0, my = da.shell6 ? combFastS(4) : 0, mxy = da.shell6 ? combFastS(5) : 0;
+        var vx = da.shell6 ? combFastS(6) : 0, vy = da.shell6 ? combFastS(7) : 0;
+        var vm = Math.sqrt(Math.max(0, sx * sx - sx * sz + sz * sz + 3 * txz * txz));
+        var avg = 0.5 * (sx + sz), rad2 = Math.hypot(0.5 * (sx - sz), txz);
+        var sObj = {
+          sx: sx, sy: sz, sz: sz, txy: txz, txz: txz, s1: avg + rad2, s2: avg - rad2, vm: vm,
+          nx: sx * da.t, ny: sz * da.t, nz: sz * da.t, nxy: txz * da.t, nxz: txz * da.t,
+          mx: mx, my: my, mxy: mxy, vx: vx, vy: vy
+        };
+        maxVM = Math.max(maxVM, vm); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sz));
+        for (var k = 0; k < nn; k++) {
+          var acc = nodalAcc(da.g[k]);
+          acc.sx += sx; acc.sy += sz; acc.sz += sz; acc.txy += txz; acc.txz += txz;
+          acc.vm += vm; acc.s1 += sObj.s1; acc.nx += sObj.nx; acc.ny += sObj.ny; acc.nz += sObj.nz; acc.nxy += sObj.nxy; acc.nxz += sObj.nxz; acc.n++;
+        }
+        areaElemsComb[ai] = {
+          aid: da.aid, etype: da.etype, kind: da.kind, shell6: da.shell6, g: da.g, t: da.t,
+          plane: da.plane, area: da.area, cx: cx, cy: cy, cz: cz, s: sObj
+        };
       }
-      var sx = combS("sx"), sz = combS("sz"), txz = combS("txz");
-      var mx = da.shell6 ? combS("mx") : 0, my = da.shell6 ? combS("my") : 0, mxy = da.shell6 ? combS("mxy") : 0;
-      var vx = da.shell6 ? combS("vx") : 0, vy = da.shell6 ? combS("vy") : 0;
-      var vm = Math.sqrt(Math.max(0, sx * sx - sx * sz + sz * sz + 3 * txz * txz));
-      var avg = 0.5 * (sx + sz), rad2 = Math.hypot(0.5 * (sx - sz), txz);
-      var sObj = {
-        sx: sx, sy: sz, sz: sz, txy: txz, txz: txz, s1: avg + rad2, s2: avg - rad2, vm: vm,
-        nx: sx * da.t, ny: sz * da.t, nz: sz * da.t, nxy: txz * da.t, nxz: txz * da.t,
-        mx: mx, my: my, mxy: mxy, vx: vx, vy: vy
-      };
-      maxVM = Math.max(maxVM, vm); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sz));
-      for (var k = 0; k < da.g.length; k++) {
-        var acc = nodalAcc(da.g[k]);
-        acc.sx += sx; acc.sy += sz; acc.sz += sz; acc.txy += txz; acc.txz += txz;
-        acc.vm += vm; acc.s1 += sObj.s1; acc.nx += sObj.nx; acc.ny += sObj.ny; acc.nz += sObj.nz; acc.nxy += sObj.nxy; acc.nxz += sObj.nxz; acc.n++;
-      }
-      return Object.assign({}, da, { s: sObj });
-    });
+    } else {
+      areaElemsComb = (domUnitAna ? domUnitAna.areaElems : []).map(function (da, ai) {
+        var zArea = isFinite(da.cz) ? da.cz : 0;
+        var aAdj = storyAdjForZ(zArea);
+        function combS(key) {
+          for (var m4 = 0; m4 < nModes; m4++) {
+            var as4 = unitModeAnas[m4] && unitModeAnas[m4].areaElems[ai] && unitModeAnas[m4].areaElems[ai].s;
+            valBuf[m4] = ((as4 && as4[key]) || 0) * modeScales[m4];
+          }
+          var mag = combineScalar(valBuf, method, rhoMat) * aAdj;
+          return ((((da.s && da.s[key]) || 0) * domScale) < 0 ? -1 : 1) * mag;
+        }
+        var sx = combS("sx"), sz = combS("sz"), txz = combS("txz");
+        var mx = da.shell6 ? combS("mx") : 0, my = da.shell6 ? combS("my") : 0, mxy = da.shell6 ? combS("mxy") : 0;
+        var vx = da.shell6 ? combS("vx") : 0, vy = da.shell6 ? combS("vy") : 0;
+        var vm = Math.sqrt(Math.max(0, sx * sx - sx * sz + sz * sz + 3 * txz * txz));
+        var avg = 0.5 * (sx + sz), rad2 = Math.hypot(0.5 * (sx - sz), txz);
+        var sObj = {
+          sx: sx, sy: sz, sz: sz, txy: txz, txz: txz, s1: avg + rad2, s2: avg - rad2, vm: vm,
+          nx: sx * da.t, ny: sz * da.t, nz: sz * da.t, nxy: txz * da.t, nxz: txz * da.t,
+          mx: mx, my: my, mxy: mxy, vx: vx, vy: vy
+        };
+        maxVM = Math.max(maxVM, vm); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sz));
+        for (var k = 0; k < da.g.length; k++) {
+          var acc = nodalAcc(da.g[k]);
+          acc.sx += sx; acc.sy += sz; acc.sz += sz; acc.txy += txz; acc.txz += txz;
+          acc.vm += vm; acc.s1 += sObj.s1; acc.nx += sObj.nx; acc.ny += sObj.ny; acc.nz += sObj.nz; acc.nxy += sObj.nxy; acc.nxz += sObj.nxz; acc.n++;
+        }
+        return Object.assign({}, da, { s: sObj });
+      });
+    }
 
     var maxDisp = 0;
     for (var i2 = 0; i2 < all3.length; i2++) {
@@ -1426,39 +1712,43 @@
     if (onProgress) { onProgress(5, "装配全局稀疏刚度阵与质量阵..."); }
 
     // 1. 装配精确全局刚度矩阵（2D / 3D 自动与 solver.js 一致，稀疏 Skyline LDL^T）
-    var sys = solverMod.assemble(args.solverCtx || {
+    var baseAssembleCtx = args.solverCtx || {
       model: args.model, memMat: args.memMat, memSec: args.memSec, memStiff: args.memStiff,
       memReleases: args.memReleases, memEcc: args.memEcc,
       stiffMods: args.stiffMods, memMods: args.memMods, soilM: args.soilM,
       areaMat: args.areaMat, areaSec: args.areaSec, memDiv: args.memDiv, areaDiv: args.areaDiv,
-      NSUB: args.NSUB || 5, AMESH: args.AMESH || 2
-    });
+      NSUB: args.NSUB != null ? args.NSUB : 1,
+      AMESH: args.AMESH != null ? args.AMESH : 2,
+      HMAX: args.HMAX != null ? Number(args.HMAX) : (args.AMESH != null ? 0 : 1.0)
+    };
+    var sys = solverMod.assemble(baseAssembleCtx);
     if (!sys || (!sys.Ksp && !sys.K)) { return { ok: false, error: "刚度矩阵装配失败" }; }
 
-    // 2. 装配质量与楼层信息
+    // 2. 装配质量与楼层信息（若为两端全约束单跨简支梁且 NSUB=1 无内部自由质量节点，自动按 NSUB=4 重装）
     var massInfo = assembleMass(sys, args, cfg);
+    if (massInfo.totalActiveMassX <= 1e-12 && massInfo.totalActiveMassY <= 1e-12 && massInfo.totalActiveMassZ <= 1e-12 &&
+        baseAssembleCtx.model && (baseAssembleCtx.model.members || []).length > 0 && (baseAssembleCtx.NSUB || 1) < 4) {
+      sys = solverMod.assemble(Object.assign({}, baseAssembleCtx, { NSUB: 4 }));
+      if (sys && (sys.Ksp || sys.K)) { massInfo = assembleMass(sys, args, cfg); }
+    }
     var storyInfo = buildStories(sys, massInfo);
 
     // 3. 模态特征值求解（移频子空间迭代）
+    var includeVertical = !!(cfg.vertSeismic || args.includeVertical);
     if (onProgress) { onProgress(15, "子空间迭代求解前 " + nModesReq + " 阶模态..."); }
-    var eigRes = solveModes(sys, massInfo, storyInfo, sp, nModesReq, onProgress);
+    var eigRes = solveModes(sys, massInfo, storyInfo, sp, nModesReq, onProgress, includeVertical);
     if (!eigRes.ok) { return { ok: false, error: eigRes.error || "特征值求解失败" }; }
     var modes = eigRes.modes;
     var rhoMat = buildCorrelationMatrix(modes, sp.zeta);
 
-    // 4. 仅对每阶振型做 1 次单位内力恢复，后续各方向与振型可视化全部零重复线性复用！
+    // 4. 紧凑 Float64Array 单位振型内力恢复（零 JS 对象膨胀，振型可视化按需懒构建）
     if (onProgress) { onProgress(55, "预计算 " + modes.length + " 阶单位振型内力..."); }
-    var unitModeAnas = modes.map(function (md) {
-      return solverMod.recover(sys, md.phi);
-    });
-    var modeAnas = modes.map(function (md, mi) {
-      var maxAbs = 0;
-      for (var d = 0; d < md.phi.length; d++) { if (Math.abs(md.phi[d]) > maxAbs) { maxAbs = Math.abs(md.phi[d]); } }
-      var visScale = maxAbs > 1e-12 ? (0.05 / maxAbs) : 1.0; // 归一化最大振型位移为 50mm 便于清晰显示
-      var a = scaleRecoveredAna(unitModeAnas[mi], visScale);
-      if (a) { a.isModeShape = true; a.modeIndex = md.mode; a.modePeriod = md.T; }
-      return a;
-    });
+    var useFast = (typeof solverMod.recoverFast === "function");
+    var unitModeFast = useFast ? modes.map(function (md) { return solverMod.recoverFast(sys, md.phi); }) : null;
+    var unitModePack = useFast
+      ? { isFast: true, fast: unitModeFast }
+      : modes.map(function (md) { return solverMod.recover(sys, md.phi); });
+    var modeAnas = new Array(modes.length).fill(null);
 
     // 5. 确定待计算的地震作用方向（全面对齐 YJK 总信息参数）
     var baseAngle = isFinite(cfg.horizAngle) ? Number(cfg.horizAngle) : 0;
@@ -1475,7 +1765,7 @@
         dirDefs.push({ key: "Ey-", label: "Ey- (偶然偏心-5%)", angleDeg: baseAngle + 90, eccSign: -1 });
       }
     }
-    if (cfg.vertSeismic || args.includeVertical) {
+    if (includeVertical) {
       dirDefs.push({ key: "Ez", label: "Ez (竖向地震 0.65α)", angleDeg: 0, eccSign: 0, isVertical: true });
     }
 
@@ -1485,7 +1775,7 @@
         onProgress(62 + Math.round(((di + 1) / Math.max(1, dirDefs.length)) * 32),
           "组合地震方向 " + dd.key + " (" + method + ")...");
       }
-      directions[dd.key] = computeDirectionResponse(sys, unitModeAnas, massInfo, storyInfo, modes, rhoMat, sp, dd, method, applyMinShearAdj);
+      directions[dd.key] = computeDirectionResponse(sys, unitModePack, massInfo, storyInfo, modes, rhoMat, sp, dd, method, applyMinShearAdj);
     });
     if (sys.is3D && cfg.biSeismic && directions.Ex && directions.Ey) {
       directions.BiXY = combineBidirectional(directions.Ex, directions.Ey, "BiXY", "双向地震 Ex+0.85Ey");
@@ -1535,7 +1825,7 @@
       method: method, spectrum: sp,
       massInfo: { totalWeight: massInfo.totalWeight, selfWt: massInfo.selfWt, deadExtWt: massInfo.deadExtWt, liveWt: massInfo.liveWt, totalActiveMassX: massInfo.totalActiveMassX, totalActiveMassY: massInfo.totalActiveMassY },
       dofInfo: { ndof: sys.ndof, master: eigRes.masterCount, slave: eigRes.slaveCount },
-      modes: modes, modeAnas: modeAnas, rhoMat: rhoMat,
+      modes: modes, modeAnas: modeAnas, _unitModeFast: unitModeFast, rhoMat: rhoMat,
       summary: {
         nModes: modes.length, T1: T1, T1Mode: T1Mode, Tt: Tt, TtMode: TtMode, periodRatio: periodRatio,
         cumMassX: cumX, cumMassY: cumY, cumMassRz: cumRz,
@@ -1853,6 +2143,7 @@
     cqcRho: cqcRho,
     buildCorrelationMatrix: buildCorrelationMatrix,
     combineScalar: combineScalar,
+    getModeAna: getModeAna,
     run: run,
     renderReportHtml: renderReportHtml,
     toYjkPlainText: toYjkPlainText,
