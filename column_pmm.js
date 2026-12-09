@@ -124,8 +124,13 @@
 
   /* ==================== 2. GB 50010 纤维截面核心求解器 ==================== */
 
-  function makeFiberSection(b, h, cc, rb, cage, gridN) {
-    var N = gridN || 22;
+  // 缓存混凝土纤维坐标网格（同尺寸截面反复选筋时零重复分配）
+  var _fiberGridCache = Object.create(null);
+  var _fiberGridCacheCount = 0;
+  function getCachedFiberGrid(b, h, N) {
+    var key = Math.round(b * 10) + "|" + Math.round(h * 10) + "|" + N;
+    var hit = _fiberGridCache[key];
+    if (hit) { return hit; }
     var dx = b / N, dy = h / N, dA = dx * dy;
     var fibers = new Float64Array(N * N * 2);
     var ptr = 0;
@@ -137,15 +142,25 @@
         fibers[ptr++] = y;
       }
     }
+    var entry = { fibers: fibers, dA: dA, nFib: N * N };
+    if (_fiberGridCacheCount >= 64) { _fiberGridCache = Object.create(null); _fiberGridCacheCount = 0; }
+    _fiberGridCache[key] = entry;
+    _fiberGridCacheCount++;
+    return entry;
+  }
+
+  function makeFiberSection(b, h, cc, rb, cage, gridN) {
+    var N = gridN || 22;
+    var fg = getCachedFiberGrid(b, h, N);
     var fcu = cc.fcu || 35;
     var eps0 = Math.max(0.002, 0.002 + 0.5 * (fcu - 50) * 1e-5);
     var epsCu = Math.min(0.0033, 0.0033 - (fcu - 50) * 1e-5);
     var nExp = Math.min(2.0, 2.0 - (fcu - 50) / 60);
     return {
       b: b, h: h, A: b * h, fc: cc.fc, fcu: fcu,
-      eps0: eps0, epsCu: epsCu, nExp: nExp,
+      eps0: eps0, epsCu: epsCu, nExp: nExp, isQuad: Math.abs(nExp - 2.0) < 1e-12,
       fy: rb.fy, fyp: rb.fyp, Es: rb.Es,
-      dA: dA, nFib: N * N, fibers: fibers,
+      dA: fg.dA, nFib: fg.nFib, fibers: fg.fibers,
       bars: cage.bars, asTotal: cage.asTotal
     };
   }
@@ -154,7 +169,7 @@
     if (eps <= 0) { return 0; }
     if (eps >= sec.eps0) { return sec.fc; }
     var r = 1 - eps / sec.eps0;
-    return sec.fc * (1 - Math.pow(r, sec.nExp));
+    return sec.fc * (1 - (sec.isQuad ? (r * r) : Math.pow(r, sec.nExp)));
   }
 
   // 在给定中性轴法向角 theta（0=纯Mx受弯，PI/2=纯My受弯）与单调参数 u∈[0,1] 下积分 (N, Mx, My)
@@ -302,42 +317,59 @@
 
     var Mres = Math.hypot(Mxd, Myd);
     var alphaLoad = Mres > 1e-6 ? Math.atan2(Myd, Mxd) : 0; // 荷载弯矩方位角（0=纯Mx，PI/2=纯My）
+    var skipContour = !!(opts.skipContour || (opts.fastOnly && !opts.needContour));
+    var etaOnly = !!opts.etaOnly;
 
-    // 1) 在给定轴力 Nd 下求解第一象限 Mx-My 轮廓并对称展开为 360° 封闭包络面
     var nQ1 = 12; // 每象限 12 段 => 全周 48 段
-    var q1 = [];
+    var q1 = null;
     var nTargetContour = clamp(Nd, NtMax + 1, NuRaw - 1);
     var axialOutOfRange = (Nd > NuMax + 1e-3) || (Nd < NtMax - 1e-3);
 
-    for (var k = 0; k <= nQ1; k++) {
-      var th = (Math.PI / 2) * (k / nQ1);
-      var stK = solveAtAxial(sec, th, nTargetContour);
-      q1.push({ theta: th, Mx: Math.max(0, stK.Mx), My: Math.max(0, stK.My), state: stK });
+    var st0 = null, st90 = null, MuxAtNd = 0, MuyAtNd = 0;
+    if (!skipContour) {
+      // 1) 在给定轴力 Nd 下求解第一象限 Mx-My 轮廓并对称展开为 360° 封闭包络面
+      q1 = [];
+      for (var k = 0; k <= nQ1; k++) {
+        var th = (Math.PI / 2) * (k / nQ1);
+        var stK = solveAtAxial(sec, th, nTargetContour);
+        q1.push({ theta: th, Mx: Math.max(0, stK.Mx), My: Math.max(0, stK.My), state: stK });
+      }
+      st0 = q1[0].state;
+      st90 = q1[nQ1].state;
+      MuxAtNd = q1[0].Mx;
+      MuyAtNd = q1[nQ1].My;
+    } else {
+      // 极速路径：跳过 13 点象限轮廓，仅求所需主轴极限承载力
+      if (!etaOnly || Mxd > 1e-6 || Mres <= 1e-6) {
+        st0 = solveAtAxial(sec, 0, nTargetContour);
+        MuxAtNd = Math.max(0, st0.Mx);
+      }
+      if (!etaOnly || Myd > 1e-6) {
+        st90 = solveAtAxial(sec, Math.PI / 2, nTargetContour);
+        MuyAtNd = Math.max(0, st90.My);
+      }
     }
-    var MuxAtNd = q1[0].Mx;
-    var MuyAtNd = q1[nQ1].My;
 
     // 2) 精确反演荷载方位角 alphaLoad 对应的中性轴角 thetaLoad（使 atan2(My, Mx) == alphaLoad）
     var thetaLoad = alphaLoad;
     var capAtLoad = null;
-    if (Mres <= 1e-6) {
+    if (Mres <= 1e-6 || Myd <= 1e-6) {
       thetaLoad = 0;
-      capAtLoad = q1[0].state;
-    } else if (Myd <= 1e-6) {
-      thetaLoad = 0;
-      capAtLoad = q1[0].state;
+      capAtLoad = st0 || solveAtAxial(sec, 0, nTargetContour);
     } else if (Mxd <= 1e-6) {
       thetaLoad = Math.PI / 2;
-      capAtLoad = q1[nQ1].state;
+      capAtLoad = st90 || solveAtAxial(sec, Math.PI / 2, nTargetContour);
     } else {
       var tLo = 0, tHi = Math.PI / 2;
-      for (var itA = 0; itA < 20; itA++) {
+      var maxAngIt = etaOnly ? 14 : 20;
+      var angTol = etaOnly ? 3e-3 : 1e-3;
+      for (var itA = 0; itA < maxAngIt; itA++) {
         var tMid = 0.5 * (tLo + tHi);
         var stA = solveAtAxial(sec, tMid, nTargetContour);
         var aMid = Math.atan2(Math.max(0, stA.My), Math.max(0, stA.Mx));
         capAtLoad = stA;
         thetaLoad = tMid;
-        if (Math.abs(aMid - alphaLoad) < 1e-3) { break; }
+        if (Math.abs(aMid - alphaLoad) < angTol) { break; }
         if (aMid < alphaLoad) { tLo = tMid; }
         else { tHi = tMid; }
       }
@@ -354,12 +386,15 @@
     if (Mres <= 1e-6) { etaPMM = etaAxial; }
     var pmmOk = !axialOutOfRange && (etaPMM <= 1.0 + 1e-4);
 
-    // 3) 展开完整 360° Mx-My 封闭轮廓点（若 Nd > NuMax 仍画参考轮廓但标记轴力超限）
-    var contour = [];
-    for (var c1 = 0; c1 <= nQ1; c1++) { contour.push({ Mx:  q1[c1].Mx, My:  q1[c1].My }); }
-    for (var c2 = nQ1 - 1; c2 >= 0; c2--) { contour.push({ Mx: -q1[c2].Mx, My:  q1[c2].My }); }
-    for (var c3 = 1; c3 <= nQ1; c3++) { contour.push({ Mx: -q1[c3].Mx, My: -q1[c3].My }); }
-    for (var c4 = nQ1 - 1; c4 >= 0; c4--) { contour.push({ Mx:  q1[c4].Mx, My: -q1[c4].My }); }
+    // 3) 展开完整 360° Mx-My 封闭轮廓点（仅非 skipContour 时生成，展示图表时按需懒计算）
+    var contour = null;
+    if (q1) {
+      contour = [];
+      for (var c1 = 0; c1 <= nQ1; c1++) { contour.push({ Mx:  q1[c1].Mx, My:  q1[c1].My }); }
+      for (var c2 = nQ1 - 1; c2 >= 0; c2--) { contour.push({ Mx: -q1[c2].Mx, My:  q1[c2].My }); }
+      for (var c3 = 1; c3 <= nQ1; c3++) { contour.push({ Mx: -q1[c3].Mx, My: -q1[c3].My }); }
+      for (var c4 = nQ1 - 1; c4 >= 0; c4--) { contour.push({ Mx:  q1[c4].Mx, My: -q1[c4].My }); }
+    }
 
     // 4) Bresler 规范近似折算对比（GB 50010 §6.2.18 / 承载力相关指数 α ≈ 1.15~1.5）
     var alphaBres = clamp(1.0 + 0.5 * clamp(Nd / Math.max(NuMax, 1), 0, 1), 1.15, 1.50);
@@ -404,8 +439,28 @@
     return nf * p;
   }
 
+  // 懒加载补全 360° 轮廓与 3 条 N-M 曲线（全楼批量设计跳过曲线，仅在打开某柱计算书/图表时即时补全）
+  function ensureCurves(res) {
+    if (!res || !res.pmm) { return res && res.pmm; }
+    var p = res.pmm;
+    if (p.nmX && p.nmY && p.nmAlpha && p.contour) { return p; }
+    if (!res.geom || !res.cc || !res.rb || !res.rebar || !res.rebar.cage) { return p; }
+    var full = analyzeColumnPMM({
+      b: res.geom.b, h: res.geom.h, cc: res.cc, rb: res.rb, cage: res.rebar.cage,
+      Nd: p.Nd, Mxd: p.Mxd, Myd: p.Myd, phiStab: p.phiStab != null ? p.phiStab : 1.0,
+      fastOnly: false, skipContour: false, gridN: 22
+    });
+    p.contour = full.contour;
+    p.nmX = full.nmX;
+    p.nmY = full.nmY;
+    p.nmAlpha = full.nmAlpha;
+    if (full.loadState) { p.loadState = full.loadState; }
+    return p;
+  }
+
   // 图 A：压力-弯矩 N-M 承载力包络图（展示 N-Mx, N-My, N-Mα，轴压比限值线，界限点与荷载点）
   function drawColPMCurveSVG(res, pal, opts) {
+    ensureCurves(res);
     var pmm = res.pmm, ax = res.axial;
     var compact = opts && opts.compact;
     var W = compact ? 320 : 350, H = compact ? 205 : 230;
@@ -523,6 +578,7 @@
 
   // 图 B：N = Nd 等轴力水平切片上的 Mx-My 360° 双向弯矩包络面
   function drawColMxMyContourSVG(res, pal, opts) {
+    ensureCurves(res);
     var pmm = res.pmm;
     var compact = opts && opts.compact;
     var W = compact ? 320 : 350, H = compact ? 205 : 230;
@@ -682,6 +738,7 @@
     solveAtAxial: solveAtAxial,
     buildNMCurve: buildNMCurve,
     analyzeColumnPMM: analyzeColumnPMM,
+    ensureCurves: ensureCurves,
     drawColPMCurveSVG: drawColPMCurveSVG,
     drawColMxMyContourSVG: drawColMxMyContourSVG,
     drawColBiaxialSectionSVG: drawColBiaxialSectionSVG

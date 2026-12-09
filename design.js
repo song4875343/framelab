@@ -576,7 +576,7 @@
 
   /* ---------------- 5. 柱三区段规范设计引擎（接入 FrameColumnPMM 纤维截面） ---------------- */
 
-  function calcColumnZone(zInput, geom, L_m, cc, rb, cage, stir, codeConc, seismicInfo, l0Factor) {
+  function calcColumnZone(zInput, geom, L_m, cc, rb, cage, stir, codeConc, seismicInfo, l0Factor, pmmMode) {
     var b = geom.b, h = geom.h;
     var pmmEng = getPMMEngine();
     var l0 = (l0Factor || 1.0) * L_m * 1000; // mm
@@ -615,12 +615,18 @@
     var MxAmp = Math.max(Mx * etaNsX, Math.abs(Nd) * eaX / 1000);
     var MyAmp = My > 1e-6 ? Math.max(My * etaNsY, Math.abs(Nd) * eaY / 1000) : 0;
 
-    // 调用 FrameColumnPMM 纤维截面精确计算
+    // 调用 FrameColumnPMM 纤维截面精确计算（全楼设计跳过轮廓/曲线构建，打开计算书时按需懒计算）
     var pmm = null, etaPMM = 0, eccType = "large", pmmOk = true;
     if (pmmEng) {
+      var isTrial = (pmmMode === "trial");
+      var isFull = (pmmMode === "full");
       pmm = pmmEng.analyzeColumnPMM({
         b: b, h: h, cc: cc, rb: rb, cage: cage,
-        Nd: Nd, Mxd: MxAmp, Myd: MyAmp, phiStab: phi
+        Nd: Nd, Mxd: MxAmp, Myd: MyAmp, phiStab: phi,
+        fastOnly: !isFull,
+        skipContour: !isFull,
+        etaOnly: isTrial,
+        gridN: isTrial ? 12 : 20
       });
       etaPMM = pmm.etaPMM;
       pmmOk = !!pmm.ok;
@@ -697,14 +703,37 @@
       }
     }
     cands.sort(function (a, b2) { return a.asTotal - b2.asTotal; });
-    for (var ci = 0; ci < cands.length; ci++) {
-      var cg = cands[ci];
-      var allOk = true;
+    function cageAllOk(cg, mode) {
       for (var zi = 0; zi < zonesInput.length; zi++) {
-        var zr = calcColumnZone(zonesInput[zi], geom, L_m, cc, rb, cg, stirTmp, codeConc, seismicInfo, l0Factor);
-        if (!zr.pmmOk) { allOk = false; break; }
+        var zr = calcColumnZone(zonesInput[zi], geom, L_m, cc, rb, cg, stirTmp, codeConc, seismicInfo, l0Factor, mode);
+        if (!zr.pmmOk) { return false; }
       }
-      if (allOk) { best = cg; break; }
+      return true;
+    }
+    if (cands.length) {
+      // 1) 绝大多数常规柱首次最小配筋即通过，优先 O(1) 检查首项
+      if (cageAllOk(cands[0], "trial") && cageAllOk(cands[0], "final")) {
+        best = cands[0];
+      } else {
+        // 2) 二分查找首个通过的候选配筋（将 O(K) 降至 O(log K)），并回看前 3 个相邻纵横比组合确保最优
+        var lo = 1, hi = cands.length - 1, foundIdx = -1;
+        while (lo <= hi) {
+          var mid = (lo + hi) >> 1;
+          if (cageAllOk(cands[mid], "trial")) { foundIdx = mid; hi = mid - 1; }
+          else { lo = mid + 1; }
+        }
+        if (foundIdx >= 0) {
+          var backMin = Math.max(1, foundIdx - 3);
+          for (var bi = backMin; bi < foundIdx; bi++) {
+            if (cageAllOk(cands[bi], "trial")) { foundIdx = bi; break; }
+          }
+          // 用精细网格 (gridN=20) 复核临界方案；若恰处边界则向后微步推进
+          while (foundIdx < cands.length && !cageAllOk(cands[foundIdx], "final")) {
+            foundIdx++;
+          }
+          if (foundIdx < cands.length) { best = cands[foundIdx]; }
+        }
+      }
     }
     if (!best) {
       best = cands.length ? cands[cands.length - 1] : pmmEng.buildColRebarCage({
@@ -1737,7 +1766,7 @@
       if (!secOk) { failed++; }
       joints.push({
         nid: nid, is4Side: is4Side, etaJ: etaJ, etaJb: etaJb,
-        Vj: Vj, VjLim: VjLim, etaSec: etaSec, secOk: secOk,
+        Vj: Vj, VjLim: VjLim, etaSec: etaSec, secOk: secOk, ok: secOk,
         asvj_s: asvj_s, hoopText: hoopText
       });
     });
@@ -1765,7 +1794,14 @@
       if (firstK) { slskAna = lcMod.combineAnas(args.caseAnas, firstK.factors, ana); }
     }
 
-    (model.members || []).forEach(function (m) {
+    var allMems = model.members || [];
+    var totalMems = allMems.length;
+    var onProgress = (typeof args.onProgress === "function") ? args.onProgress : null;
+    allMems.forEach(function (m, mIdx) {
+      if (onProgress && (mIdx === 0 || (mIdx + 1) % 16 === 0 || mIdx + 1 === totalMems)) {
+        onProgress(10 + Math.round(((mIdx + 1) / Math.max(1, totalMems)) * 75),
+          "规范设计构件 " + (mIdx + 1) + "/" + totalMems + "...");
+      }
       if (m.isWallEmbed) { return; }
       var sec = (args.memSec || {})[m.id] || { type: "rect", b: 0.3, h: 0.5 };
       var mat = ((args.memMat || {})[m.id] || {}).label || "C30";

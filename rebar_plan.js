@@ -343,7 +343,7 @@
         nid: j.nid, x: nd.x, y: jy,
         is4Side: !!j.is4Side, etaJ: j.etaJ, etaJb: j.etaJb,
         Vj: j.Vj, VjLim: j.VjLim, etaSec: j.etaSec,
-        hoopText: j.hoopText || "", ok: !!j.ok,
+        hoopText: j.hoopText || "", ok: (j.ok !== undefined ? !!j.ok : (j.secOk !== undefined ? !!j.secOk : true)),
         ctrlStory: storyName
       });
     });
@@ -628,11 +628,10 @@
         (pi.stirrupText || "") + " Uc=" + fx(pi.muN, 2)
       ];
     }
-    // rebar (cm²)
-    return [
-      "Uc=" + fx(pi.muN, 2) + " As=" + fx(pi.asTotCm2, 1) + suf,
-      "角" + fx(pi.asCornerCm2, 1) + " 边" + fx(pi.asSideCm2, 1) + " " + (pi.gText || "")
-    ];
+    // rebar (cm²)：保持紧凑双行，避免遮挡相邻梁端支座上铁标注
+    var line1 = "Uc=" + fx(pi.muN, 2) + " As=" + fx(pi.asTotCm2, 1) + suf;
+    var line2 = pi.gText ? pi.gText : ("角" + fx(pi.asCornerCm2, 1) + "/边" + fx(pi.asSideCm2, 1));
+    return [line1, line2];
   }
 
   function formatWallTexts(w, mode) {
@@ -923,7 +922,7 @@
 
         if (lod >= 1 || !c.ok || isSel) {
           var q = c.quadrant || QUADRANTS[0];
-          var lead = Math.max(10, Math.max(bw, bh) * 0.5 + 6);
+          var lead = Math.max(22, Math.max(bw, bh) * 0.5 + 14);
           var tx = cx + q.dx * lead, ty = cy + q.dy * lead;
           // 细引出线
           ctx.strokeStyle = !c.ok ? "rgba(239,68,68,0.7)" : (light ? "rgba(71,85,105,0.45)" : "rgba(148,163,184,0.45)");
@@ -965,21 +964,21 @@
       });
     }
 
-    // 7) 左上角图题与右上角超筋状态徽章
+    // 7) 左上角图题（避开 #wtag0 视口标牌，置 y=32）与右上角超筋状态徽章
     if (opts.showTitle !== false && opts.cw && opts.ch) {
       ctx.save();
       var modeNames = { rebar: "计算配筋简图 (cm²)", real: "实配钢筋简图", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
       var titleStr = (scene.storyName || "") + " · " + (modeNames[mode] || "配筋简图");
-      ctx.font = "600 12px Segoe UI, Microsoft YaHei";
+      ctx.font = "600 11.5px Segoe UI, Microsoft YaHei";
       var tw = ctx.measureText(titleStr).width;
-      ctx.fillStyle = light ? "rgba(255,255,255,0.88)" : "rgba(20,24,33,0.86)";
+      ctx.fillStyle = light ? "rgba(255,255,255,0.90)" : "rgba(20,24,33,0.88)";
       ctx.strokeStyle = light ? "rgba(148,163,184,0.45)" : "rgba(71,85,105,0.5)";
       ctx.lineWidth = 1;
-      ctx.fillRect(12, 10, tw + 20, 26);
-      ctx.strokeRect(12, 10, tw + 20, 26);
+      ctx.fillRect(10, 32, tw + 18, 24);
+      ctx.strokeRect(10, 32, tw + 18, 24);
       ctx.fillStyle = light ? "#0f172a" : "#f1f5f9";
       ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      ctx.fillText(titleStr, 22, 23);
+      ctx.fillText(titleStr, 19, 44);
 
       var st = scene.stats || {};
       var badge = st.unsafeCount > 0
@@ -987,14 +986,14 @@
         : ("✔ 本层全部通过（梁" + st.beams + " 柱" + st.columns + " 墙" + st.walls + " 板" + st.slabs + "）");
       ctx.font = "600 11px Segoe UI, Microsoft YaHei";
       var bw2 = ctx.measureText(badge).width;
-      var bx2 = opts.cw - bw2 - 28;
-      if (bx2 > tw + 40) {
+      var bx2 = opts.cw - bw2 - 24;
+      if (bx2 > 180) {
         ctx.fillStyle = st.unsafeCount > 0 ? "rgba(239,68,68,0.14)" : "rgba(22,163,74,0.12)";
         ctx.strokeStyle = st.unsafeCount > 0 ? "#ef4444" : "#16a34a";
-        ctx.fillRect(bx2, 10, bw2 + 16, 26);
-        ctx.strokeRect(bx2, 10, bw2 + 16, 26);
+        ctx.fillRect(bx2, 8, bw2 + 16, 24);
+        ctx.strokeRect(bx2, 8, bw2 + 16, 24);
         ctx.fillStyle = st.unsafeCount > 0 ? "#dc2626" : (light ? "#15803d" : "#4ade80");
-        ctx.fillText(badge, bx2 + 8, 23);
+        ctx.fillText(badge, bx2 + 8, 20);
       }
       ctx.restore();
     }
@@ -1162,7 +1161,7 @@
       var bh = Math.max(9, Math.min(26, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
       S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + (!c.ok ? '#dc2626' : '#0f172a') + '"/>');
       var q = c.quadrant || QUADRANTS[0];
-      var lead = Math.max(10, Math.max(bw, bh) * 0.5 + 6);
+      var lead = Math.max(22, Math.max(bw, bh) * 0.5 + 14);
       var tx = cx + q.dx * lead, ty = cy + q.dy * lead;
       S.push('<line x1="' + fx(cx + q.dx * bw * 0.45, 1) + '" y1="' + fx(cy + q.dy * bh * 0.45, 1) + '" x2="' + fx(tx, 1) + '" y2="' + fx(ty, 1) + '" stroke="#94a3b8" stroke-width="0.9"/>');
       var anchor = q.align === "right" ? "end" : "start";

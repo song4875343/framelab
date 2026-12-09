@@ -477,10 +477,10 @@
     };
   }
 
-  /* ==================== 4. 模态特征值求解（Guyan 静力凝聚 + 循环 Jacobi） ==================== */
+  /* ==================== 4. 模态特征值求解（移频子空间迭代 + 稀疏 Skyline LDL^T） ==================== */
 
-  function solveModes(sys, massInfo, storyInfo, sp, maxModes) {
-    var K = sys.K, ndof = sys.ndof, is3D = !!sys.is3D, st = sys.stride, all3 = sys.all3;
+  function solveModes(sys, massInfo, storyInfo, sp, maxModes, onProgress) {
+    var ndof = sys.ndof, is3D = !!sys.is3D, all3 = sys.all3;
     var master = [], slave = [];
     for (var d = 0; d < ndof; d++) {
       if (sys.fixed[d]) { continue; }
@@ -492,47 +492,17 @@
       return { ok: false, error: "无自由质量自由度（请检查支座约束与模型几何）", modes: [] };
     }
 
-    // Guyan 静力凝聚：K_red = K_mm - K_ms * K_ss^-1 * K_sm（对集中质量模型完全精确！）
-    var Kmm = zeros(nm, nm);
-    for (var i = 0; i < nm; i++) {
-      var di = master[i];
-      for (var j = 0; j < nm; j++) { Kmm[i][j] = K[di][master[j]]; }
+    // 优先使用 solver.js 已分解的稀疏 Skyline LDL^T（零稠密 Kss，百万级提速）
+    var fac = sys.factor || null;
+    if (!fac && sys.Ksp && global.FrameSolver && global.FrameSolver.utils && global.FrameSolver.utils.factorizeSparseSym) {
+      fac = global.FrameSolver.utils.factorizeSparseSym(sys.Ksp, sys.free, sys.stride || (is3D ? 6 : 3), ndof);
     }
-    var Tsm = null; // ns × nm: phi_s = -Tsm * phi_m
-    var Kred = Kmm;
-    if (ns > 0) {
-      var Kss = zeros(ns, ns), Ksm = zeros(ns, nm);
-      for (var is = 0; is < ns; is++) {
-        var ds = slave[is];
-        for (var js = 0; js < ns; js++) { Kss[is][js] = K[ds][slave[js]]; }
-        for (var jm = 0; jm < nm; jm++) { Ksm[is][jm] = K[ds][master[jm]]; }
-      }
-      Tsm = solveMultiRHS(Kss, Ksm); // Kss^-1 * Ksm
-      Kred = zeros(nm, nm);
-      for (var r = 0; r < nm; r++) {
-        for (var c = r; c < nm; c++) {
-          var s = Kmm[r][c];
-          for (var ks = 0; ks < ns; ks++) { s -= Ksm[ks][r] * Tsm[ks][c]; }
-          Kred[r][c] = s; Kred[c][r] = s;
-        }
-      }
+    if (!fac) {
+      return { ok: false, error: "缺少稀疏刚度分解器（请确认 solver.js 版本）", modes: [] };
     }
-
-    // 标准化对称特征值问题：A = M^-1/2 * K_red * M^-1/2
-    var invSqrtM = new Array(nm);
-    for (var im = 0; im < nm; im++) { invSqrtM[im] = 1 / Math.sqrt(massInfo.Mdiag[master[im]]); }
-    var Astd = zeros(nm, nm);
-    for (var a = 0; a < nm; a++) {
-      for (var b = a; b < nm; b++) {
-        var v = Kred[a][b] * invSqrtM[a] * invSqrtM[b];
-        Astd[a][b] = v; Astd[b][a] = v;
-      }
-    }
-
-    var eig = jacobiEigenSymmetric(Astd);
 
     // 构建刚体影响向量 r_x, r_y, r_z, r_theta（绕楼层质心）
-    var rx = new Array(ndof).fill(0), ry = new Array(ndof).fill(0), rz = new Array(ndof).fill(0), rth = new Array(ndof).fill(0);
+    var rx = new Float64Array(ndof), ry = new Float64Array(ndof), rz = new Float64Array(ndof), rth = new Float64Array(ndof);
     var totalITheta = 0;
     for (var gi = 0; gi < all3.length; gi++) {
       var w = massInfo.nodeW[gi] || 0;
@@ -557,27 +527,325 @@
     }
 
     var nWant = Math.min(nm, Math.max(1, Number(maxModes) || 15));
+    var nf = fac.nf;
+    var dof2f = fac.dof2f;
+    var masterFreeIdx = new Int32Array(nm);
+    var mVals = new Float64Array(nm);
+    for (var im = 0; im < nm; im++) {
+      masterFreeIdx[im] = dof2f[master[im]];
+      mVals[im] = massInfo.Mdiag[master[im]];
+    }
+
+    // M-内积正交化工具（仅在 nm 质量自由度上操作）
+    function mOrthonormalize(vecs) {
+      var out = [];
+      for (var k = 0; k < vecs.length; k++) {
+        var v = new Float64Array(vecs[k]);
+        for (var pass = 0; pass < 2; pass++) {
+          for (var j = 0; j < out.length; j++) {
+            var u = out[j], dot = 0;
+            for (var i = 0; i < nm; i++) { dot += mVals[i] * u[i] * v[i]; }
+            for (var i2 = 0; i2 < nm; i2++) { v[i2] -= dot * u[i2]; }
+          }
+        }
+        var nrm2 = 0;
+        for (var i3 = 0; i3 < nm; i3++) { nrm2 += mVals[i3] * v[i3] * v[i3]; }
+        if (nrm2 > 1e-24) {
+          var invN = 1 / Math.sqrt(nrm2);
+          for (var i4 = 0; i4 < nm; i4++) { v[i4] *= invN; }
+          out.push(v);
+        }
+      }
+      return out;
+    }
+
+    // 确定性伪随机数（确保多对称模态不漏检且结果完全可复现）
+    var rngState = 1357924681;
+    function nextRand() {
+      rngState = (rngState * 1664525 + 1013904223) >>> 0;
+      return (rngState / 4294967296) * 2 - 1;
+    }
+
+    var exactSmall = (nm <= 48);
+    var qTarget = exactSmall ? nm : Math.min(nm, Math.max(nWant + 8, Math.min(nWant * 2, nWant + 16)));
+    var Vm = []; // 长度为 q，每个元素为 Float64Array(nm)
+    var finalLams = [];
+    var finalPhis = []; // 每个元素为完整 ndof Array
+    var freeMap = fac.free;
+
+    if (exactSmall) {
+      // 小规模精确快径：直接构造柔度对称阵 D = M^{1/2} K^{-1} M^{1/2}（特征值 μ = 1/ω²，不平方条件数，竖向高频振型亦达机器精度）
+      var rhsBuf0 = new Float64Array(nf);
+      var Xcols = new Array(nm);
+      var Dmat = zeros(nm, nm);
+      var sqrtM = new Float64Array(nm);
+      for (var i0 = 0; i0 < nm; i0++) { sqrtM[i0] = Math.sqrt(mVals[i0]); }
+      for (var k0 = 0; k0 < nm; k0++) {
+        rhsBuf0.fill(0);
+        rhsBuf0[masterFreeIdx[k0]] = sqrtM[k0];
+        Xcols[k0] = fac.solveFree(rhsBuf0);
+      }
+      for (var a0 = 0; a0 < nm; a0++) {
+        var xa0 = Xcols[a0];
+        for (var b0 = a0; b0 < nm; b0++) {
+          var vab = 0.5 * (sqrtM[a0] * Xcols[b0][masterFreeIdx[a0]] + sqrtM[b0] * xa0[masterFreeIdx[b0]]);
+          Dmat[a0][b0] = vab; Dmat[b0][a0] = vab;
+        }
+      }
+      var eigD = jacobiEigenSymmetric(Dmat); // 升序 μ，故最大 μ（最小 ω²）在末尾
+      for (var idxD = nm - 1; idxD >= 0 && finalLams.length < nWant; idxD--) {
+        var mu = eigD.values[idxD];
+        if (!isFinite(mu) || mu <= 1e-18) { continue; }
+        var lam0 = 1 / mu;
+        // 完整自由度振型：φ = ω² K^{-1} M^{1/2} u = (1/μ) * Σ_k u_k Xcols[k]（精确回代全部从属与内部细分自由度）
+        var phiFull0 = new Array(ndof).fill(0);
+        for (var k1 = 0; k1 < nm; k1++) {
+          var uk = eigD.vectors[k1][idxD];
+          if (Math.abs(uk) < 1e-30) { continue; }
+          var xk1 = Xcols[k1];
+          var coeff = lam0 * uk;
+          for (var fi0 = 0; fi0 < nf; fi0++) {
+            phiFull0[freeMap[fi0]] += coeff * xk1[fi0];
+          }
+        }
+        var gm0 = 0;
+        for (var im0 = 0; im0 < nm; im0++) {
+          var pv0 = phiFull0[master[im0]];
+          gm0 += mVals[im0] * pv0 * pv0;
+        }
+        if (gm0 <= 1e-18) { continue; }
+        var inv0 = 1 / Math.sqrt(gm0);
+        for (var d0 = 0; d0 < ndof; d0++) { phiFull0[d0] *= inv0; }
+        finalLams.push(lam0);
+        finalPhis.push(phiFull0);
+      }
+      if (onProgress) { onProgress(48, "模态特征值求解完成（精确柔度分解）"); }
+    } else {
+      var rawInit = [];
+      // 1) 优先注入刚体平动/扭转影响向量（主抗震振型 3~6 步极速收敛）
+      var seedVecs = is3D ? [rx, ry, rth, rz] : [rx, rz];
+      seedVecs.forEach(function (sv) {
+        var vm = new Float64Array(nm), hasNz = false;
+        for (var i = 0; i < nm; i++) {
+          var val = sv[master[i]];
+          vm[i] = val;
+          if (Math.abs(val) > 1e-12) { hasNz = true; }
+        }
+        if (hasNz) { rawInit.push(vm); }
+      });
+      // 2) Bathe 准则：按 M_ii / K_ii 降序挑选柔度最大的局部质量自由度
+      var diagRatios = [];
+      var kDiag = sys.Ksp ? sys.Ksp.diag : null;
+      for (var iR = 0; iR < nm; iR++) {
+        var kd = kDiag ? Math.abs(kDiag[master[iR]]) : 1.0;
+        diagRatios.push({ idx: iR, ratio: mVals[iR] / Math.max(kd, 1e-12) });
+      }
+      diagRatios.sort(function (a, b) { return b.ratio - a.ratio; });
+      for (var rIdx = 0; rIdx < diagRatios.length && rawInit.length < qTarget - 2; rIdx++) {
+        var vr = new Float64Array(nm);
+        vr[diagRatios[rIdx].idx] = 1.0;
+        rawInit.push(vr);
+      }
+      // 3) 补齐确定性随机扰动基
+      while (rawInit.length < qTarget + 4) {
+        var vRnd = new Float64Array(nm);
+        for (var iN = 0; iN < nm; iN++) { vRnd[iN] = nextRand(); }
+        rawInit.push(vRnd);
+      }
+      Vm = mOrthonormalize(rawInit).slice(0, qTarget);
+    }
+
+    var q = Vm.length;
+    var maxIter = exactSmall ? 0 : 28;
+    var prevLams = null;
+
+    var rhsBuf = new Float64Array(nf);
+    for (var iter = 0; iter < maxIter; iter++) {
+      q = Vm.length;
+      if (q === 0) { break; }
+      var XbarFree = new Array(q); // 每列为 Float64Array(nf)
+      var Ym = new Array(q);       // 每列为 M_m * Vm[k] (Float64Array(nm))
+
+      // 1) 反迭代求解：K * Xbar = M * V（复用稀疏 Skyline LDL^T，每列做 M-单位化避免 Mbar 条件数平方劣化）
+      for (var k = 0; k < q; k++) {
+        rhsBuf.fill(0);
+        var vk = Vm[k];
+        var yk = new Float64Array(nm);
+        for (var i = 0; i < nm; i++) {
+          var mv = mVals[i] * vk[i];
+          yk[i] = mv;
+          rhsBuf[masterFreeIdx[i]] = mv;
+        }
+        var xkSol = fac.solveFree(rhsBuf);
+        var xNrm2 = 0;
+        for (var in1 = 0; in1 < nm; in1++) {
+          var xv = xkSol[masterFreeIdx[in1]];
+          xNrm2 += mVals[in1] * xv * xv;
+        }
+        if (xNrm2 > 1e-30) {
+          var invXN = 1 / Math.sqrt(xNrm2);
+          for (var fi1 = 0; fi1 < nf; fi1++) { xkSol[fi1] *= invXN; }
+          for (var im1 = 0; im1 < nm; im1++) { yk[im1] *= invXN; }
+        }
+        Ym[k] = yk;
+        XbarFree[k] = xkSol;
+      }
+
+      // 2) Rayleigh-Ritz 投影至 q×q 极小广义特征值问题：Kbar * Q = Mbar * Q * Lambda
+      //    因 K * Xbar = Y，故 Kbar = Xbar^T * K * Xbar = Xbar_m^T * Ym（零 K 乘法！）
+      var Kbar = zeros(q, q);
+      var Mbar = zeros(q, q);
+      for (var a = 0; a < q; a++) {
+        var xa = XbarFree[a], ya = Ym[a];
+        for (var b = a; b < q; b++) {
+          var xb = XbarFree[b], yb = Ym[b];
+          var sk = 0, sm = 0;
+          for (var i = 0; i < nm; i++) {
+            var fi = masterFreeIdx[i];
+            var xai = xa[fi], xbi = xb[fi];
+            sk += xai * yb[i] + xbi * ya[i];
+            sm += mVals[i] * xai * xbi;
+          }
+          sk *= 0.5;
+          Kbar[a][b] = sk; Kbar[b][a] = sk;
+          Mbar[a][b] = sm; Mbar[b][a] = sm;
+        }
+      }
+
+      // 3) 稳健广义对称特征值求解（先对 Mbar 做特征分解并滤除刚性楼板/线性相关零空间）
+      var eigM = jacobiEigenSymmetric(Mbar);
+      var maxDm = 0;
+      for (var km = 0; km < q; km++) { if (eigM.values[km] > maxDm) { maxDm = eigM.values[km]; } }
+      var keepIdx = [];
+      for (var km2 = 0; km2 < q; km2++) {
+        if (eigM.values[km2] > maxDm * 1e-12) { keepIdx.push(km2); }
+      }
+      var rDim = keepIdx.length;
+      if (rDim === 0) { break; }
+
+      // S = W_keep * diag(dM^-1/2) (q × rDim)
+      var S = zeros(q, rDim);
+      for (var cS = 0; cS < rDim; cS++) {
+        var srcM = keepIdx[cS];
+        var invS = 1 / Math.sqrt(eigM.values[srcM]);
+        for (var rS = 0; rS < q; rS++) { S[rS][cS] = eigM.vectors[rS][srcM] * invS; }
+      }
+      // B = S^T * Kbar * S (rDim × rDim 对称)
+      var KS = zeros(q, rDim);
+      for (var r1 = 0; r1 < q; r1++) {
+        for (var c1 = 0; c1 < rDim; c1++) {
+          var s1 = 0;
+          for (var t1 = 0; t1 < q; t1++) { s1 += Kbar[r1][t1] * S[t1][c1]; }
+          KS[r1][c1] = s1;
+        }
+      }
+      var Bmat = zeros(rDim, rDim);
+      for (var r2 = 0; r2 < rDim; r2++) {
+        for (var c2 = r2; c2 < rDim; c2++) {
+          var s2 = 0;
+          for (var t2 = 0; t2 < q; t2++) { s2 += S[t2][r2] * KS[t2][c2]; }
+          Bmat[r2][c2] = s2; Bmat[c2][r2] = s2;
+        }
+      }
+      var eigB = jacobiEigenSymmetric(Bmat); // 升序排列
+
+      // Q = S * U (q × rDim)
+      var Q = zeros(q, rDim);
+      for (var rq = 0; rq < q; rq++) {
+        for (var cq = 0; cq < rDim; cq++) {
+          var sq = 0;
+          for (var tq = 0; tq < rDim; tq++) { sq += S[rq][tq] * eigB.vectors[tq][cq]; }
+          Q[rq][cq] = sq;
+        }
+      }
+
+      // 更新质量自由度子空间 VmNew = Xbar_m * Q
+      var VmNew = new Array(rDim);
+      for (var cNew = 0; cNew < rDim; cNew++) {
+        var vn = new Float64Array(nm);
+        for (var k2 = 0; k2 < q; k2++) {
+          var qk = Q[k2][cNew];
+          if (Math.abs(qk) < 1e-30) { continue; }
+          var xk = XbarFree[k2];
+          for (var i = 0; i < nm; i++) { vn[i] += qk * xk[masterFreeIdx[i]]; }
+        }
+        VmNew[cNew] = vn;
+      }
+
+      // 检查前 nWant 个正特征值收敛性
+      var curPos = [];
+      for (var ci = 0; ci < rDim && curPos.length < nWant; ci++) {
+        if (isFinite(eigB.values[ci]) && eigB.values[ci] > 1e-10) { curPos.push(eigB.values[ci]); }
+      }
+      var converged = exactSmall;
+      if (!converged && iter >= 2 && prevLams && curPos.length > 0 && prevLams.length === curPos.length) {
+        var maxRel = 0;
+        for (var cj = 0; cj < curPos.length; cj++) {
+          var rel = Math.abs(curPos[cj] - prevLams[cj]) / Math.max(Math.abs(curPos[cj]), 1e-12);
+          if (rel > maxRel) { maxRel = rel; }
+        }
+        if (maxRel < 1e-7) { converged = true; }
+      }
+      prevLams = curPos;
+
+      if (onProgress && !exactSmall) {
+        onProgress(15 + Math.min(35, Math.round(((iter + 1) / maxIter) * 35)),
+          "子空间迭代求解模态（第 " + (iter + 1) + " 步）");
+      }
+
+      if (converged || iter === maxIter - 1) {
+        // 直接由最后一步完整的 XbarFree * Q 恢复全 ndof 质量归一化振型（含全部转动与内部细分自由度！）
+        finalLams = [];
+        finalPhis = [];
+        var freeMap = fac.free;
+        for (var mCol = 0; mCol < rDim && finalLams.length < nWant; mCol++) {
+          var lamC = eigB.values[mCol];
+          if (!isFinite(lamC) || lamC <= 1e-10) { continue; }
+          var phiFull = new Array(ndof).fill(0);
+          for (var k3 = 0; k3 < q; k3++) {
+            var qk3 = Q[k3][mCol];
+            if (Math.abs(qk3) < 1e-30) { continue; }
+            var xk3 = XbarFree[k3];
+            for (var fi2 = 0; fi2 < nf; fi2++) {
+              phiFull[freeMap[fi2]] += qk3 * xk3[fi2];
+            }
+          }
+          // 精确保证质量归一化 phi^T * M * phi = 1
+          var gmChk = 0;
+          for (var iM = 0; iM < nm; iM++) {
+            var pv = phiFull[master[iM]];
+            gmChk += mVals[iM] * pv * pv;
+          }
+          if (gmChk <= 1e-18) { continue; }
+          var invGm = 1 / Math.sqrt(gmChk);
+          for (var dFull = 0; dFull < ndof; dFull++) { phiFull[dFull] *= invGm; }
+          finalLams.push(lamC);
+          finalPhis.push(phiFull);
+        }
+        break;
+      }
+
+      // 若因刚性楼板使有效维数 rDim < qTarget，补充随机基保持子空间饱满
+      if (rDim < qTarget) {
+        while (VmNew.length < qTarget) {
+          var vPad = new Float64Array(nm);
+          for (var ip = 0; ip < nm; ip++) { vPad[ip] = nextRand(); }
+          VmNew.push(vPad);
+        }
+        Vm = mOrthonormalize(VmNew).slice(0, qTarget);
+      } else {
+        Vm = VmNew;
+      }
+    }
+
     var modes = [];
-    for (var mIdx = 0; mIdx < nm && modes.length < nWant; mIdx++) {
-      var lam = eig.values[mIdx];
-      if (!isFinite(lam) || lam <= 1e-10) { continue; } // 跳过刚体零频模态
+    for (var mIdx = 0; mIdx < finalLams.length; mIdx++) {
+      var lam = finalLams[mIdx];
+      var phi = finalPhis[mIdx];
       var omegaRaw = Math.sqrt(lam);
       var Traw = 2 * Math.PI / omegaRaw;
       var Tred = Traw * (sp.periodFactor || 1.0);
       var freq = 1 / Math.max(1e-9, Tred);
-
-      // 恢复完整振型向量 phi（质量归一化 phi^T * M * phi = 1）
-      var phiM = new Array(nm);
-      for (var pm = 0; pm < nm; pm++) { phiM[pm] = eig.vectors[pm][mIdx] * invSqrtM[pm]; }
-      var phi = new Array(ndof).fill(0);
-      for (var pm2 = 0; pm2 < nm; pm2++) { phi[master[pm2]] = phiM[pm2]; }
-      if (ns > 0 && Tsm) {
-        for (var ps = 0; ps < ns; ps++) {
-          var sVal = 0, rowT = Tsm[ps];
-          for (var pm3 = 0; pm3 < nm; pm3++) { sVal -= rowT[pm3] * phiM[pm3]; }
-          phi[slave[ps]] = sVal;
-        }
-      }
 
       // 统一振型主分量符号（便于观感一致）
       var maxAbsPhi = 0, signRef = 1;
@@ -672,9 +940,70 @@
     return { ok: modes.length > 0, modes: modes, masterCount: nm, slaveCount: ns };
   }
 
-  /* ==================== 5. 单方向反应谱响应计算（同时支持 CQC 与 SRSS） ==================== */
+  /* ==================== 5. 单方向反应谱响应计算（同时支持 CQC 与 SRSS，复用单位振型内力零重复 recover） ==================== */
 
-  function computeDirectionResponse(sys, solverMod, massInfo, storyInfo, modes, rhoMat, sp, dirDef, method, applyMinShearAdj) {
+  function scaleRecoveredAna(baseAna, factor) {
+    if (!baseAna) { return null; }
+    var is3D = !!baseAna.is3D;
+    var u = baseAna.u.map(function (v) { return v * factor; });
+    var absF = Math.abs(factor);
+    var byMember = {};
+    var elems = (baseAna.elems || []).map(function (el) {
+      var forces = (el.forces || []).map(function (f) {
+        var nf = { t: f.t, S: (f.S || 0) * factor, M: (f.M || 0) * factor };
+        if (is3D) {
+          nf.Vy = (f.Vy || 0) * factor; nf.Vz = (f.Vz || 0) * factor;
+          nf.My = (f.My || 0) * factor; nf.Mz = (f.Mz || 0) * factor;
+          nf.T = (f.T || 0) * factor;
+          nf.V2 = nf.Vy; nf.V3 = nf.Vz; nf.M2 = nf.My; nf.M3 = nf.Mz;
+        }
+        return nf;
+      });
+      var outEl = Object.assign({}, el, {
+        axial: (el.axial || 0) * factor,
+        torsion: is3D ? ((el.torsion || 0) * factor) : undefined,
+        forces: forces
+      });
+      if (!byMember[outEl.key]) { byMember[outEl.key] = []; }
+      byMember[outEl.key].push(outEl);
+      return outEl;
+    });
+    var areaElems = (baseAna.areaElems || []).map(function (ae) {
+      var s0 = ae.s;
+      if (!s0) { return Object.assign({}, ae); }
+      var s = {
+        sx: s0.sx * factor, sy: s0.sy * factor, sz: s0.sz * factor,
+        txy: s0.txy * factor, txz: s0.txz * factor,
+        s1: s0.s1 * factor, s2: s0.s2 * factor, vm: s0.vm * absF,
+        nx: s0.nx * factor, ny: s0.ny * factor, nz: s0.nz * factor,
+        nxy: s0.nxy * factor, nxz: s0.nxz * factor,
+        mx: (s0.mx || 0) * factor, my: (s0.my || 0) * factor, mxy: (s0.mxy || 0) * factor,
+        vx: (s0.vx || 0) * factor, vy: (s0.vy || 0) * factor
+      };
+      return Object.assign({}, ae, { s: s });
+    });
+    var areaNodal = (baseAna.areaNodal || []).map(function (an) {
+      if (!an) { return an; }
+      return {
+        sx: an.sx * factor, sy: an.sy * factor, sz: an.sz * factor,
+        txy: an.txy * factor, txz: an.txz * factor, vm: an.vm * absF, s1: an.s1 * factor,
+        nx: an.nx * factor, ny: an.ny * factor, nz: an.nz * factor,
+        nxy: an.nxy * factor, nxz: an.nxz * factor, n: an.n
+      };
+    });
+    var r0 = baseAna.res || {};
+    return Object.assign({}, baseAna, {
+      u: u, elems: elems, byMember: byMember, areaElems: areaElems, areaNodal: areaNodal,
+      res: Object.assign({}, r0, {
+        roof: (r0.roof || 0) * factor, maxDisp: (r0.maxDisp || 0) * absF,
+        maxM: (r0.maxM || 0) * absF, maxV: (r0.maxV || 0) * absF,
+        maxN: (r0.maxN || 0) * absF, maxT: (r0.maxT || 0) * absF,
+        maxVM: (r0.maxVM || 0) * absF, maxSX: (r0.maxSX || 0) * absF
+      })
+    });
+  }
+
+  function computeDirectionResponse(sys, unitModeAnas, massInfo, storyInfo, modes, rhoMat, sp, dirDef, method, applyMinShearAdj) {
     var ndof = sys.ndof, is3D = !!sys.is3D, st = sys.stride, all3 = sys.all3;
     var rad = (dirDef.angleDeg || 0) * Math.PI / 180;
     var cosA = Math.cos(rad), sinA = Math.sin(rad);
@@ -688,9 +1017,24 @@
     var Lperp = Math.abs(cosA) * storyInfo.By + Math.abs(sinA) * storyInfo.Bx;
     var ea = (is3D && eccSign !== 0 && Lperp > 1e-6) ? (eccSign * 0.05 * Lperp) : 0;
 
-    // 各阶振型广义参与系数与单阶峰值位移向量 u_j、单阶单元恢复 ana_j
-    var modeAnas = [];
-    var modeUs = [];
+    // 预计算惯性半径 rGy2（若存在偶然偏心，仅算一次，不在模态循环内重复遍历节点）
+    var rGy2 = 1.0;
+    if (ea !== 0) {
+      var I_r = 0, M_tot = Math.max(1e-9, massInfo.totalActiveMassX + massInfo.totalActiveMassY) * 0.5;
+      for (var gi0 = 0; gi0 < all3.length; gi0++) {
+        var m0 = (massInfo.nodeW[gi0] || 0) / G_ACC;
+        if (m0 <= 0) { continue; }
+        var lv0 = levels.length ? storyInfo.nearestLevel(all3[gi0][2]) : 0;
+        var dx0 = all3[gi0][0] - (levels.length ? storyInfo.levelXm[lv0] : storyInfo.centerX);
+        var dy0 = all3[gi0][1] - (levels.length ? storyInfo.levelYm[lv0] : storyInfo.centerY);
+        I_r += m0 * (dx0 * dx0 + dy0 * dy0);
+      }
+      rGy2 = I_r > 1e-9 ? (I_r / M_tot) : Math.max(1, Lperp * Lperp / 12);
+    }
+
+    // 各阶振型标量比例因子 scale_j（直接缩放 unitModeAnas，消除 7× 重复 recover！）
+    var modeScales = new Float64Array(nModes);
+    var modeUs = new Array(nModes);
     var modeContribs = [];
     var modeStoryShear = []; // [m][story 1..nStories]
     var modeStoryMo = [];    // [m][story 1..nStories]
@@ -706,31 +1050,14 @@
       } else {
         gam = cosA * md.gammaX + sinA * md.gammaY;
         if (ea !== 0) {
-          // 质心偏移 ea 产生附加扭转激励 γ_ecc = γ_dir + ea * γ_theta / r_eff
-          // 物理量纲严格检查：phi_i^T M r_theta 的量纲为 m·t，r_dir 量纲为 1，故附加激励向量为 r_add = r_theta * (ea / R_g^2)?
-          // 更直接准确：原质心刚体加速度 a_g 作用在偏心质量上产生扭矩 T_i = m_i a_g ea，
-          // 对应等效水平力系绕质心施加：在扭转角加速度上等价于把影响向量改为 r = r_dir + (ea / I_norm) * r_theta，
-          // 等价地：每个节点质量按偏心距产生广义力 Q_j = phi_j^T * M * r_dir * a_g + (sum_k F_jk * ea) * (theta_j)
-          // 采用标准抗规等效偏心法：ea 乘以该阶等效水平力对应扭转角位移（量纲 1）：
-          var I_r = 0, M_tot = Math.max(1e-9, massInfo.totalActiveMassX + massInfo.totalActiveMassY) * 0.5;
-          for (var gi0 = 0; gi0 < all3.length; gi0++) {
-            var m0 = (massInfo.nodeW[gi0] || 0) / G_ACC;
-            if (m0 <= 0) { continue; }
-            var lv0 = levels.length ? storyInfo.nearestLevel(all3[gi0][2]) : 0;
-            var dx0 = all3[gi0][0] - (levels.length ? storyInfo.levelXm[lv0] : storyInfo.centerX);
-            var dy0 = all3[gi0][1] - (levels.length ? storyInfo.levelYm[lv0] : storyInfo.centerY);
-            I_r += m0 * (dx0 * dx0 + dy0 * dy0);
-          }
-          var rGy2 = I_r > 1e-9 ? (I_r / M_tot) : Math.max(1, Lperp * Lperp / 12);
           gam += (ea / Math.max(1e-6, rGy2)) * md.gammaTh;
         }
       }
       var scale = gam * alphaUse * G_ACC / (md.omegaRaw * md.omegaRaw); // m
-      var uJ = new Array(ndof);
+      modeScales[mi] = scale;
+      var uJ = new Float64Array(ndof);
       for (var d = 0; d < ndof; d++) { uJ[d] = scale * md.phi[d]; }
-      modeUs.push(uJ);
-      var anaJ = solverMod.recover(sys, uJ);
-      modeAnas.push(anaJ);
+      modeUs[mi] = uJ;
 
       // 计算本阶振型各层地震力 F_k^(j) = α_j * γ_j * φ_ji * G_i（沿主激励方向投影），并积分层剪力与层倾覆力矩
       var fSt = new Array(nStories + 1).fill(0);
@@ -872,51 +1199,79 @@
       var sIdx = Math.max(1, Math.min(nStories, storyInfo.nearestLevel(zMid)));
       return storyAdjFactors[sIdx] || globalAdj;
     }
-    var domAna = modeAnas[domIdx];
+    var domUnitAna = unitModeAnas[domIdx];
+    var domScale = modeScales[domIdx] || 1;
     var domU = modeUs[domIdx];
     var uComb = new Array(ndof).fill(0);
+    var valBuf = new Float64Array(nModes);
     for (var d = 0; d < ndof; d++) {
-      var valsU = modeUs.map(function (uJ) { return uJ[d] || 0; });
-      var magU = combineScalar(valsU, method, rhoMat);
+      for (var m0 = 0; m0 < nModes; m0++) { valBuf[m0] = modeUs[m0][d] || 0; }
+      var magU = combineScalar(valBuf, method, rhoMat);
       var sgnU = (domU && domU[d] < 0) ? -1 : 1;
       uComb[d] = sgnU * magU;
     }
 
     var maxM = 0, maxV = 0, maxN = 0, maxT = 0, byMember = {};
-    var elemsComb = (domAna ? domAna.elems : []).map(function (de, ei) {
+    var elemsComb = (domUnitAna ? domUnitAna.elems : []).map(function (de, ei) {
       var zMidEl = (all3[de.a] && all3[de.b]) ? ((all3[de.a][2] + all3[de.b][2]) * 0.5) : 0;
       var elAdj = storyAdjForZ(zMidEl);
-      var axVals = modeAnas.map(function (a) { return (a.elems[ei] && a.elems[ei].axial) || 0; });
-      var axMag = combineScalar(axVals, method, rhoMat) * elAdj;
-      var axial = ((de.axial || 0) < 0 ? -1 : 1) * axMag;
+      for (var m1 = 0; m1 < nModes; m1++) {
+        var ue1 = unitModeAnas[m1] && unitModeAnas[m1].elems[ei];
+        valBuf[m1] = (ue1 ? (ue1.axial || 0) : 0) * modeScales[m1];
+      }
+      var axMag = combineScalar(valBuf, method, rhoMat) * elAdj;
+      var axial = (((de.axial || 0) * domScale) < 0 ? -1 : 1) * axMag;
       maxN = Math.max(maxN, Math.abs(axial));
       var torsion = 0;
       if (is3D) {
-        var tVals = modeAnas.map(function (a) { return (a.elems[ei] && a.elems[ei].torsion) || 0; });
-        torsion = ((de.torsion || 0) < 0 ? -1 : 1) * combineScalar(tVals, method, rhoMat) * elAdj;
+        for (var m2 = 0; m2 < nModes; m2++) {
+          var ue2 = unitModeAnas[m2] && unitModeAnas[m2].elems[ei];
+          valBuf[m2] = (ue2 ? (ue2.torsion || 0) : 0) * modeScales[m2];
+        }
+        torsion = (((de.torsion || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
         maxT = Math.max(maxT, Math.abs(torsion));
+      }
+      // 振型子单元无分布荷载，剪力 S / Vy / Vz 沿子段恒定，仅组合 1 次而非 13 次；3D 下 S===Vy、M===Mz 避免重复组合
+      var df0 = (de.forces && de.forces[0]) || {};
+      var constS = 0, constVy = 0, constVz = 0;
+      if (is3D) {
+        for (var mv1 = 0; mv1 < nModes; mv1++) {
+          var fv1 = unitModeAnas[mv1] && unitModeAnas[mv1].elems[ei] && unitModeAnas[mv1].elems[ei].forces && unitModeAnas[mv1].elems[ei].forces[0];
+          valBuf[mv1] = ((fv1 && fv1.Vy) || 0) * modeScales[mv1];
+        }
+        constVy = (((df0.Vy || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+        constS = constVy;
+        for (var mv2 = 0; mv2 < nModes; mv2++) {
+          var fv2 = unitModeAnas[mv2] && unitModeAnas[mv2].elems[ei] && unitModeAnas[mv2].elems[ei].forces && unitModeAnas[mv2].elems[ei].forces[0];
+          valBuf[mv2] = ((fv2 && fv2.Vz) || 0) * modeScales[mv2];
+        }
+        constVz = (((df0.Vz || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+        maxV = Math.max(maxV, Math.abs(constVy), Math.abs(constVz));
+      } else {
+        for (var mv0 = 0; mv0 < nModes; mv0++) {
+          var fv0 = unitModeAnas[mv0] && unitModeAnas[mv0].elems[ei] && unitModeAnas[mv0].elems[ei].forces && unitModeAnas[mv0].elems[ei].forces[0];
+          valBuf[mv0] = ((fv0 && fv0.S) || 0) * modeScales[mv0];
+        }
+        constS = (((df0.S || 0) * domScale) < 0 ? -1 : 1) * combineScalar(valBuf, method, rhoMat) * elAdj;
+        maxV = Math.max(maxV, Math.abs(constS));
       }
       var forces = (de.forces || []).map(function (df, fi) {
         function combField(key) {
-          var arr = modeAnas.map(function (a) {
-            var f = a.elems[ei] && a.elems[ei].forces && a.elems[ei].forces[fi];
-            return (f && f[key]) || 0;
-          });
-          var mag = combineScalar(arr, method, rhoMat) * elAdj;
-          return ((df[key] || 0) < 0 ? -1 : 1) * mag;
+          for (var m3 = 0; m3 < nModes; m3++) {
+            var f3 = unitModeAnas[m3] && unitModeAnas[m3].elems[ei] && unitModeAnas[m3].elems[ei].forces && unitModeAnas[m3].elems[ei].forces[fi];
+            valBuf[m3] = ((f3 && f3[key]) || 0) * modeScales[m3];
+          }
+          var mag = combineScalar(valBuf, method, rhoMat) * elAdj;
+          return (((df[key] || 0) * domScale) < 0 ? -1 : 1) * mag;
         }
-        var nf = { t: df.t, S: combField("S"), M: combField("M") };
         if (is3D) {
-          nf.Vy = combField("Vy"); nf.Vz = combField("Vz");
-          nf.My = combField("My"); nf.Mz = combField("Mz");
-          nf.T = torsion; nf.V2 = nf.Vy; nf.V3 = nf.Vz; nf.M2 = nf.My; nf.M3 = nf.Mz;
-          maxM = Math.max(maxM, Math.abs(nf.My), Math.abs(nf.Mz));
-          maxV = Math.max(maxV, Math.abs(nf.Vy), Math.abs(nf.Vz));
-        } else {
-          maxM = Math.max(maxM, Math.abs(nf.M));
-          maxV = Math.max(maxV, Math.abs(nf.S));
+          var myVal = combField("My"), mzVal = combField("Mz");
+          maxM = Math.max(maxM, Math.abs(myVal), Math.abs(mzVal));
+          return { t: df.t, S: constVy, M: mzVal, Vy: constVy, Vz: constVz, My: myVal, Mz: mzVal, T: torsion, V2: constVy, V3: constVz, M2: myVal, M3: mzVal };
         }
-        return nf;
+        var mVal = combField("M");
+        maxM = Math.max(maxM, Math.abs(mVal));
+        return { t: df.t, S: constS, M: mVal };
       });
       var outEl = Object.assign({}, de, { axial: axial, torsion: is3D ? torsion : undefined, forces: forces });
       if (!byMember[outEl.key]) { byMember[outEl.key] = []; }
@@ -929,18 +1284,27 @@
       if (!areaNodal[i]) { areaNodal[i] = { sx: 0, sy: 0, sz: 0, txy: 0, txz: 0, vm: 0, s1: 0, nx: 0, ny: 0, nz: 0, nxy: 0, nxz: 0, n: 0 }; }
       return areaNodal[i];
     }
-    var areaElemsComb = (domAna ? domAna.areaElems : []).map(function (da, ai) {
+    var areaElemsComb = (domUnitAna ? domUnitAna.areaElems : []).map(function (da, ai) {
       var zArea = isFinite(da.cz) ? da.cz : 0;
       var aAdj = storyAdjForZ(zArea);
       function combS(key) {
-        var arr = modeAnas.map(function (a) { return (a.areaElems[ai] && a.areaElems[ai].s && a.areaElems[ai].s[key]) || 0; });
-        var mag = combineScalar(arr, method, rhoMat) * aAdj;
-        return (((da.s && da.s[key]) || 0) < 0 ? -1 : 1) * mag;
+        for (var m4 = 0; m4 < nModes; m4++) {
+          var as4 = unitModeAnas[m4] && unitModeAnas[m4].areaElems[ai] && unitModeAnas[m4].areaElems[ai].s;
+          valBuf[m4] = ((as4 && as4[key]) || 0) * modeScales[m4];
+        }
+        var mag = combineScalar(valBuf, method, rhoMat) * aAdj;
+        return ((((da.s && da.s[key]) || 0) * domScale) < 0 ? -1 : 1) * mag;
       }
       var sx = combS("sx"), sz = combS("sz"), txz = combS("txz");
+      var mx = da.shell6 ? combS("mx") : 0, my = da.shell6 ? combS("my") : 0, mxy = da.shell6 ? combS("mxy") : 0;
+      var vx = da.shell6 ? combS("vx") : 0, vy = da.shell6 ? combS("vy") : 0;
       var vm = Math.sqrt(Math.max(0, sx * sx - sx * sz + sz * sz + 3 * txz * txz));
       var avg = 0.5 * (sx + sz), rad2 = Math.hypot(0.5 * (sx - sz), txz);
-      var sObj = { sx: sx, sy: sz, sz: sz, txy: txz, txz: txz, s1: avg + rad2, s2: avg - rad2, vm: vm, nx: sx * da.t, ny: sz * da.t, nz: sz * da.t, nxy: txz * da.t, nxz: txz * da.t };
+      var sObj = {
+        sx: sx, sy: sz, sz: sz, txy: txz, txz: txz, s1: avg + rad2, s2: avg - rad2, vm: vm,
+        nx: sx * da.t, ny: sz * da.t, nz: sz * da.t, nxy: txz * da.t, nxz: txz * da.t,
+        mx: mx, my: my, mxy: mxy, vx: vx, vy: vy
+      };
       maxVM = Math.max(maxVM, vm); maxSX = Math.max(maxSX, Math.abs(sx), Math.abs(sz));
       for (var k = 0; k < da.g.length; k++) {
         var acc = nodalAcc(da.g[k]);
@@ -1058,7 +1422,10 @@
     });
     var nModesReq = Math.max(1, Math.min(60, Number(args.numModes || cfg.eigenCount || 15)));
 
-    // 1. 装配精确全局刚度矩阵（2D / 3D 自动与 solver.js 一致）
+    var onProgress = typeof args.onProgress === "function" ? args.onProgress : null;
+    if (onProgress) { onProgress(5, "装配全局稀疏刚度阵与质量阵..."); }
+
+    // 1. 装配精确全局刚度矩阵（2D / 3D 自动与 solver.js 一致，稀疏 Skyline LDL^T）
     var sys = solverMod.assemble(args.solverCtx || {
       model: args.model, memMat: args.memMat, memSec: args.memSec, memStiff: args.memStiff,
       memReleases: args.memReleases, memEcc: args.memEcc,
@@ -1066,25 +1433,29 @@
       areaMat: args.areaMat, areaSec: args.areaSec, memDiv: args.memDiv, areaDiv: args.areaDiv,
       NSUB: args.NSUB || 5, AMESH: args.AMESH || 2
     });
-    if (!sys || !sys.K) { return { ok: false, error: "刚度矩阵装配失败" }; }
+    if (!sys || (!sys.Ksp && !sys.K)) { return { ok: false, error: "刚度矩阵装配失败" }; }
 
     // 2. 装配质量与楼层信息
     var massInfo = assembleMass(sys, args, cfg);
     var storyInfo = buildStories(sys, massInfo);
 
-    // 3. 模态特征值求解
-    var eigRes = solveModes(sys, massInfo, storyInfo, sp, nModesReq);
+    // 3. 模态特征值求解（移频子空间迭代）
+    if (onProgress) { onProgress(15, "子空间迭代求解前 " + nModesReq + " 阶模态..."); }
+    var eigRes = solveModes(sys, massInfo, storyInfo, sp, nModesReq, onProgress);
     if (!eigRes.ok) { return { ok: false, error: eigRes.error || "特征值求解失败" }; }
     var modes = eigRes.modes;
     var rhoMat = buildCorrelationMatrix(modes, sp.zeta);
 
-    // 4. 构造每阶振型的归一化可视化 ana 对象（供主画布直接预览振型形态与振型动画）
-    var modeAnas = modes.map(function (md) {
+    // 4. 仅对每阶振型做 1 次单位内力恢复，后续各方向与振型可视化全部零重复线性复用！
+    if (onProgress) { onProgress(55, "预计算 " + modes.length + " 阶单位振型内力..."); }
+    var unitModeAnas = modes.map(function (md) {
+      return solverMod.recover(sys, md.phi);
+    });
+    var modeAnas = modes.map(function (md, mi) {
       var maxAbs = 0;
       for (var d = 0; d < md.phi.length; d++) { if (Math.abs(md.phi[d]) > maxAbs) { maxAbs = Math.abs(md.phi[d]); } }
       var visScale = maxAbs > 1e-12 ? (0.05 / maxAbs) : 1.0; // 归一化最大振型位移为 50mm 便于清晰显示
-      var uVis = md.phi.map(function (v) { return v * visScale; });
-      var a = solverMod.recover(sys, uVis);
+      var a = scaleRecoveredAna(unitModeAnas[mi], visScale);
       if (a) { a.isModeShape = true; a.modeIndex = md.mode; a.modePeriod = md.T; }
       return a;
     });
@@ -1109,8 +1480,12 @@
     }
 
     var directions = {};
-    dirDefs.forEach(function (dd) {
-      directions[dd.key] = computeDirectionResponse(sys, solverMod, massInfo, storyInfo, modes, rhoMat, sp, dd, method, applyMinShearAdj);
+    dirDefs.forEach(function (dd, di) {
+      if (onProgress) {
+        onProgress(62 + Math.round(((di + 1) / Math.max(1, dirDefs.length)) * 32),
+          "组合地震方向 " + dd.key + " (" + method + ")...");
+      }
+      directions[dd.key] = computeDirectionResponse(sys, unitModeAnas, massInfo, storyInfo, modes, rhoMat, sp, dd, method, applyMinShearAdj);
     });
     if (sys.is3D && cfg.biSeismic && directions.Ex && directions.Ey) {
       directions.BiXY = combineBidirectional(directions.Ex, directions.Ey, "BiXY", "双向地震 Ex+0.85Ey");

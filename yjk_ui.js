@@ -129,26 +129,42 @@
       freeLoadRib.classList.toggle("yjk-hidden", showYjkLoadRib);
     }
     var mgr = $("yjkManagerCard");
+    var showMgr = yjk && (D.menu === "model" || D.menu === "load");
     if (mgr) {
-      mgr.classList.toggle("hidden", !yjk);
-      if (yjk) { renderManagerPanel(); }
+      mgr.classList.toggle("hidden", !showMgr);
+      if (showMgr) { renderManagerPanel(); }
     }
+    // YJK 标准层平面建模时，隐藏底部冗余的自由模式节点/杆件面板与子标签，避免误操作与重复堆叠
+    var tgtCur = getActiveTarget();
+    var hideFreeModelPane = yjk && D.menu === "model" && tgtCur.kind === "std";
+    var mSub = $("modelSubTabs");
+    if (mSub && D.menu === "model") { mSub.classList.toggle("hidden", hideFreeModelPane); }
+    var pMod = $("pane-model");
+    if (pMod && D.menu === "model") { pMod.classList.toggle("hidden", hideFreeModelPane); }
     // 顶部全局「选择」按钮同步高亮状态
     var selBtn = document.querySelector('#ribbonBar button[data-rmode="select"]');
     if (selBtn && yjk && (D.menu === "model" || D.menu === "load")) {
       selBtn.classList.toggle("active", ui.tool === "select");
     }
-    // 在 YJK 平面编辑状态下，将 0号窗 标牌改为当前标准层名称
+    // 将 0号窗 标牌准确同步为当前视图内容
     var w0 = $("wtag0");
     if (w0 && yjk) {
-      var tgt = getActiveTarget();
+      var tgt = tgtCur;
       if (plan2d) {
-        var sf = getActiveStdFloor();
-        w0.textContent = "YJK 平面 · " + (sf ? sf.name : "标准层");
+        if (isDesignPlanActive()) {
+          w0.textContent = "YJK 平面配筋简图";
+        } else {
+          var sf = getActiveStdFloor();
+          w0.textContent = "YJK 平面 · " + (sf ? sf.name : "标准层");
+        }
       } else if (tgt.kind === "space") {
         w0.textContent = "YJK 空间层 (3D)";
       } else {
-        w0.textContent = "YJK 全楼 3D";
+        var wk0 = (D.winAssign && D.winAssign[0]) || "persp";
+        if (wk0 === "plan") { w0.textContent = "0号 平面 Z=" + Number(D.planeZ || 0).toFixed(1) + "m"; }
+        else if (wk0 === "secX") { w0.textContent = "0号 X向剖面 Y=" + Number(D.secY0 || 0).toFixed(1); }
+        else if (wk0 === "secY") { w0.textContent = "0号 Y向剖面 X=" + Number(D.secX0 || 0).toFixed(1); }
+        else { w0.textContent = "YJK 全楼 3D"; }
       }
     }
   }
@@ -235,12 +251,62 @@
   function renderManagerPanel() {
     var box = $("yjkManagerCard");
     if (!box) { return; }
-    if (!isYJK()) { box.classList.add("hidden"); return; }
+    var D = host && host.getD ? host.getD() : {};
+    if (!isYJK() || (D.menu !== "model" && D.menu !== "load")) {
+      box.classList.add("hidden");
+      return;
+    }
     var proj = getProj();
     if (!proj) { return; }
     box.classList.remove("hidden");
 
     var tgt = getActiveTarget();
+
+    // 荷载菜单下：仅展示紧凑的「标准层楼面荷载」速控条（不显示建模布置工具、默认截面与楼层管理）
+    if (D.menu === "load") {
+      var sfCur = getActiveStdFloor();
+      var hl = [];
+      hl.push('<div class="sec-head"><span class="sec-ttl">YJK 楼面荷载</span>');
+      hl.push('<span class="sec-acts"><button type="button" class="ibtn' + (ui.tool === "slabLoad" ? " active" : "") + '" data-ytool="slabLoad" title="点击楼板施加恒/活载">↓ 点板布载</button></span></div>');
+      hl.push('<div class="sec-body">');
+      hl.push('<div class="inline-row" style="gap:6px;margin-bottom:5px"><span style="font-size:11px;color:var(--tx-2);white-space:nowrap">标准层</span>');
+      hl.push('<select id="yjk-load-sf" style="flex:1;height:24px;font-size:11.5px">');
+      (proj.stdFloors || []).forEach(function (sf) {
+        hl.push('<option value="' + esc(sf.id) + '"' + (sfCur && sfCur.id === sf.id ? " selected" : "") + '>' + esc(sf.name) + '</option>');
+      });
+      hl.push('</select></div>');
+      hl.push('<div class="grid2">');
+      hl.push('<label>板恒 D(kN/m²)<input type="number" step="0.5" id="yd-slabd" value="' + ui.defaults.slabD + '"></label>');
+      hl.push('<label>板活 L(kN/m²)<input type="number" step="0.5" id="yd-slabl" value="' + ui.defaults.slabL + '"></label>');
+      hl.push('</div>');
+      // 若平面已选中某块楼板或某根梁，允许就地修改其荷载
+      if (ui.sel && sfCur && ui.sel.kind === "slab") {
+        var slL = sfCur.slabs.filter(function (s) { return s.id === ui.sel.id; })[0];
+        if (slL) {
+          hl.push('<div class="yjk-ctx-box" style="margin-top:6px"><div class="yjk-ctx-ttl">已选楼板 · ' + esc(slL.id) + '</div>');
+          hl.push('<div class="grid2">');
+          hl.push('<label>恒载 D<input type="number" step="0.5" id="yp-sl-d" value="' + num(slL.loads && slL.loads.D, -5) + '"></label>');
+          hl.push('<label>活载 L<input type="number" step="0.5" id="yp-sl-l" value="' + num(slL.loads && slL.loads.L, -2) + '"></label>');
+          hl.push('<label>板厚 t<input type="number" step="0.01" id="yp-sl-t" value="' + num(slL.t, 0.12) + '"></label>');
+          hl.push('<label>导荷<select id="yp-sl-mode">' +
+            '<option value="twoWay"' + (slL.loadMode === "twoWay" ? " selected" : "") + '>双向45°</option>' +
+            '<option value="oneWayX"' + (slL.loadMode === "oneWayX" ? " selected" : "") + '>单向X</option>' +
+            '<option value="oneWayY"' + (slL.loadMode === "oneWayY" ? " selected" : "") + '>单向Y</option>' +
+            '<option value="femShell"' + (slL.loadMode === "femShell" ? " selected" : "") + '>壳板</option>' +
+            '</select></label>');
+          hl.push('</div><button type="button" class="ibtn pri" id="yp-apply-sl" style="width:100%;margin-top:5px">应用楼板荷载</button></div>');
+        }
+      }
+      hl.push('</div>');
+      box.innerHTML = hl.join("");
+      var sfSel = $("yjk-load-sf");
+      if (sfSel) {
+        sfSel.addEventListener("change", function () { setViewTarget("std", this.value); });
+      }
+      bindManagerEvents();
+      return;
+    }
+
     var cStats = (host && host.getCompileStats && host.getCompileStats()) || null;
 
     // 统计每个标准层被哪些自然层引用

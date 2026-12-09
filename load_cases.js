@@ -736,6 +736,51 @@
     var active = activeCaseIds(store, opts);
     var caseAnas = {};
     var firstOk = null;
+
+    // 一次刚度组装 + 一次稀疏 Skyline LDL^T 分解，全部线弹性工况复用（5~8× 提速）
+    var solverMod = (opts && opts.solverMod) || global.FrameSolver || null;
+    var usePrepared = !!(solverMod && typeof solverMod.prepare === "function" &&
+      typeof solverMod.solvePrepared === "function" && solverFn === solverMod.solve);
+    var prep = null;
+    function getPrep() {
+      if (!prep && usePrepared) {
+        // 确保与 3D 判定一致（若仅有面外荷载导致 3D，合并全部荷载的 3D 标志给 prepare）
+        var probeLoads = {};
+        active.forEach(function (cid) {
+          var b = store && store[cid];
+          if (b && b.nodeLoads) {
+            Object.keys(b.nodeLoads).forEach(function (k) {
+              var nl = b.nodeLoads[k];
+              if (!nl) { return; }
+              var dst = probeLoads[k] || (probeLoads[k] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+              dst.fx += Math.abs(nl.fx || 0); dst.fy += Math.abs(nl.fy || 0); dst.fz += Math.abs(nl.fz || 0);
+              dst.mx += Math.abs(nl.mx || 0); dst.my += Math.abs(nl.my || 0); dst.mz += Math.abs(nl.mz || 0);
+            });
+          }
+        });
+        prep = solverMod.prepare(Object.assign({}, baseCtx, { nodeLoads: probeLoads }));
+      }
+      return prep;
+    }
+
+    function runOne(bucket) {
+      if (usePrepared) {
+        var pr = getPrep();
+        if (pr) {
+          return solverMod.solvePrepared(pr, {
+            memLoads: bucket.memLoads,
+            nodeLoads: bucket.nodeLoads,
+            areaLoads: bucket.areaLoads
+          });
+        }
+      }
+      return solverFn(Object.assign({}, baseCtx, {
+        memLoads: bucket.memLoads,
+        nodeLoads: bucket.nodeLoads,
+        areaLoads: bucket.areaLoads
+      }));
+    }
+
     active.forEach(function (cid) {
       var bucket = (store && store[cid]) ? store[cid] : emptyBucket();
       if (cid === "D" && opts && opts.autoSelfWeight) {
@@ -745,12 +790,7 @@
       if (cid === "D" && opts && opts.constructionSim) {
         res = solveConstructionStages(solverFn, baseCtx, bucket);
       } else {
-        var ctx = Object.assign({}, baseCtx, {
-          memLoads: bucket.memLoads,
-          nodeLoads: bucket.nodeLoads,
-          areaLoads: bucket.areaLoads
-        });
-        res = solverFn(ctx);
+        res = runOne(bucket);
       }
       caseAnas[cid] = res;
       if (!firstOk && res && res.ok) { firstOk = res; }
@@ -761,9 +801,7 @@
       if (pats.hasPattern) {
         ["L_A", "L_B"].forEach(function (pid) {
           var pb = pats[pid];
-          var resP = solverFn(Object.assign({}, baseCtx, {
-            memLoads: pb.memLoads, nodeLoads: pb.nodeLoads, areaLoads: pb.areaLoads
-          }));
+          var resP = runOne(pb);
           if (resP && resP.ok) {
             caseAnas[pid] = resP;
             if (active.indexOf(pid) < 0) { active.push(pid); }

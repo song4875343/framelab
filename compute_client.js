@@ -1,0 +1,331 @@
+/* FrameLab 异步计算调度客户端（Web Worker + file:// 自动降级 + 任务取消 + 智能规模判定）
+ * ----------------------------------------------------------------------------
+ * 对外接口（window.FrameCompute）：
+ *   run(kind, payload, opts) -> Promise<result>   （异步提交重计算，支持进度回调与自动取消同槽位旧任务）
+ *   cancelSlot(slot)                              （立即取消某类任务；Worker 模式下立刻 terminate 中断 CPU）
+ *   cancelAll()                                   （取消全部进行中任务）
+ *   onStatus(fn)                                  （订阅任务状态/进度，驱动非阻塞进度浮条）
+ *   estimateDof(model, dim, NSUB, AMESH)          （O(1) 估算分析自由度，供智能自动/手动计算判定）
+ *   shouldAutoSolve(model, dim, autoMode, NSUB, AMESH)
+ *   getBackend()                                  （"worker" | "async-fallback"）
+ */
+(function (global) {
+  "use strict";
+
+  var VERSION = "1.0.0";
+  var _jobSeq = 0;
+  var _worker = null;
+  var _workerFailed = false;
+  var _activeJob = null; // { jobId, slot, kind, label, startedAt, pct, detail, resolve, reject, onProgress }
+  var _queue = [];       // 同时间 Worker 串行执行，避免多任务抢占内存；新同槽任务自动替换旧排队任务
+  var _listeners = [];
+  var _timerHandle = null;
+
+  var KIND_LABELS = {
+    solveAllCases: "多工况静力分析",
+    responseSpectrum: "振型分解反应谱",
+    runDesign: "规范配筋与综合指标设计",
+    evaluateOverall: "总体综合指标核算"
+  };
+
+  function canUseWorker() {
+    if (_workerFailed) { return false; }
+    if (typeof Worker !== "function") { return false; }
+    try {
+      if (global.location && global.location.protocol === "file:") {
+        // Chrome/Edge 在 file:// 协议下会拒绝外部脚本 Worker，自动走主线程异步让帧降级
+        return false;
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function getBackend() {
+    return canUseWorker() ? "worker" : "async-fallback";
+  }
+
+  function emitStatus() {
+    var st = _activeJob ? {
+      busy: true,
+      jobId: _activeJob.jobId,
+      slot: _activeJob.slot,
+      kind: _activeJob.kind,
+      label: _activeJob.label,
+      pct: _activeJob.pct || 0,
+      detail: _activeJob.detail || "",
+      elapsedMs: Date.now() - _activeJob.startedAt,
+      queued: _queue.length,
+      backend: getBackend()
+    } : {
+      busy: false,
+      jobId: 0,
+      slot: "",
+      kind: "",
+      label: "",
+      pct: 0,
+      detail: "",
+      elapsedMs: 0,
+      queued: 0,
+      backend: getBackend()
+    };
+    _listeners.forEach(function (fn) { try { fn(st); } catch (e) {} });
+  }
+
+  function startElapsedTicker() {
+    if (_timerHandle) { return; }
+    _timerHandle = setInterval(function () {
+      if (!_activeJob) { stopElapsedTicker(); return; }
+      emitStatus();
+    }, 150);
+  }
+  function stopElapsedTicker() {
+    if (_timerHandle) { clearInterval(_timerHandle); _timerHandle = null; }
+  }
+
+  function ensureWorker() {
+    if (_worker) { return _worker; }
+    if (!canUseWorker()) { return null; }
+    try {
+      var w = new Worker("compute_worker.js");
+      w.onmessage = function (ev) {
+        var msg = ev && ev.data;
+        if (!msg || !_activeJob || msg.jobId !== _activeJob.jobId) { return; }
+        if (msg.type === "progress") {
+          _activeJob.pct = Math.max(0, Math.min(100, msg.pct || 0));
+          _activeJob.detail = msg.detail || "";
+          if (_activeJob.onProgress) { try { _activeJob.onProgress(_activeJob.pct, _activeJob.detail); } catch (e) {} }
+          emitStatus();
+          return;
+        }
+        var doneJob = _activeJob;
+        _activeJob = null;
+        if (msg.type === "done") {
+          doneJob.resolve({ result: msg.result, elapsedMs: msg.elapsedMs || (Date.now() - doneJob.startedAt), backend: "worker" });
+        } else {
+          doneJob.reject(new Error(msg.error || "后台计算失败"));
+        }
+        pumpQueue();
+      };
+      w.onerror = function (err) {
+        // Worker 脚本加载失败（例如受限沙盒/离线打包）时平滑降级为异步分片执行，不丢当前任务
+        _workerFailed = true;
+        try { w.terminate(); } catch (e) {}
+        _worker = null;
+        if (_activeJob) {
+          var retryJob = _activeJob;
+          _activeJob = null;
+          runJobLocalAsync(retryJob);
+        } else {
+          pumpQueue();
+        }
+      };
+      _worker = w;
+      return w;
+    } catch (e) {
+      _workerFailed = true;
+      return null;
+    }
+  }
+
+  function resetWorker() {
+    if (_worker) {
+      try { _worker.terminate(); } catch (e) {}
+      _worker = null;
+    }
+  }
+
+  // 主线程异步让帧降级（用于 file:// 双击打开或无 Worker 环境；执行前先让出一帧渲染进度条）
+  function runJobLocalAsync(job) {
+    _activeJob = job;
+    job.pct = 8;
+    job.detail = "准备计算...";
+    emitStatus();
+    startElapsedTicker();
+
+    setTimeout(function () {
+      if (!_activeJob || _activeJob.jobId !== job.jobId) { return; }
+      var t0 = Date.now();
+      try {
+        var kind = job.kind, payload = job.payload || {}, result = null;
+        var onProg = function (pct, detail) {
+          if (_activeJob && _activeJob.jobId === job.jobId) {
+            _activeJob.pct = pct;
+            _activeJob.detail = detail || "";
+            if (job.onProgress) { try { job.onProgress(pct, detail); } catch (e) {} }
+          }
+        };
+        if (kind === "solveAllCases") {
+          result = global.FrameLoadCases.solveAllCases(
+            global.FrameSolver.solve,
+            payload.baseCtx,
+            payload.loadCaseStore,
+            Object.assign({}, payload.opts || {}, { solverMod: global.FrameSolver })
+          );
+        } else if (kind === "responseSpectrum") {
+          result = global.FrameResponseSpectrum.run(
+            Object.assign({}, payload, { solver: global.FrameSolver, onProgress: onProg })
+          );
+        } else if (kind === "runDesign") {
+          var dRes = global.FrameDesign.runDesign(Object.assign({}, payload.designArgs || {}, { onProgress: onProg }));
+          var oRes = (payload.overallArgs && global.FrameOverallReport)
+            ? global.FrameOverallReport.evaluate(Object.assign({}, payload.overallArgs, { designRes: dRes }))
+            : null;
+          result = { designRes: dRes, overallRes: oRes };
+        } else if (kind === "evaluateOverall") {
+          result = global.FrameOverallReport.evaluate(payload);
+        } else {
+          throw new Error("未知计算任务：" + kind);
+        }
+        if (!_activeJob || _activeJob.jobId !== job.jobId) { return; }
+        _activeJob = null;
+        job.resolve({ result: result, elapsedMs: Date.now() - t0, backend: "async-fallback" });
+      } catch (err) {
+        if (_activeJob && _activeJob.jobId === job.jobId) {
+          _activeJob = null;
+          job.reject(err);
+        }
+      }
+      pumpQueue();
+    }, 16);
+  }
+
+  function pumpQueue() {
+    if (_activeJob) { return; }
+    if (!_queue.length) {
+      stopElapsedTicker();
+      emitStatus();
+      return;
+    }
+    var nextJob = _queue.shift();
+    var w = ensureWorker();
+    if (!w) {
+      runJobLocalAsync(nextJob);
+      return;
+    }
+    _activeJob = nextJob;
+    _activeJob.pct = 5;
+    _activeJob.detail = "已派发至后台线程...";
+    emitStatus();
+    startElapsedTicker();
+    try {
+      w.postMessage({ jobId: nextJob.jobId, kind: nextJob.kind, payload: nextJob.payload });
+    } catch (err) {
+      // 若 payload 含不可克隆字段或 Worker 异常，自动降级本地异步
+      _activeJob = null;
+      runJobLocalAsync(nextJob);
+    }
+  }
+
+  function makeCancelErr(slot) {
+    var e = new Error("已取消计算");
+    e.cancelled = true;
+    e.slot = slot || "";
+    return e;
+  }
+
+  function cancelSlot(slot) {
+    // 清理队列中同槽位任务
+    var kept = [];
+    for (var i = 0; i < _queue.length; i++) {
+      if (!slot || _queue[i].slot === slot) {
+        _queue[i].reject(makeCancelErr(_queue[i].slot));
+      } else {
+        kept.push(_queue[i]);
+      }
+    }
+    _queue = kept;
+
+    // 若当前正在运行的是该槽位任务，立即终止 Worker 释放 CPU！
+    if (_activeJob && (!slot || _activeJob.slot === slot)) {
+      var killed = _activeJob;
+      _activeJob = null;
+      resetWorker();
+      killed.reject(makeCancelErr(killed.slot));
+      pumpQueue();
+    } else {
+      emitStatus();
+    }
+  }
+
+  function cancelAll() {
+    cancelSlot(null);
+  }
+
+  function run(kind, payload, opts) {
+    opts = opts || {};
+    var slot = opts.slot || kind;
+    var replaceSameSlot = opts.replace !== false;
+    if (replaceSameSlot) {
+      cancelSlot(slot);
+    }
+    var jobId = ++_jobSeq;
+    var label = opts.label || KIND_LABELS[kind] || kind;
+    return new Promise(function (resolve, reject) {
+      var job = {
+        jobId: jobId,
+        slot: slot,
+        kind: kind,
+        label: label,
+        payload: payload,
+        startedAt: Date.now(),
+        pct: 0,
+        detail: "排队等待中...",
+        onProgress: typeof opts.onProgress === "function" ? opts.onProgress : null,
+        resolve: resolve,
+        reject: reject
+      };
+      _queue.push(job);
+      pumpQueue();
+    });
+  }
+
+  function onStatus(fn) {
+    if (typeof fn === "function") { _listeners.push(fn); }
+    return function unsubscribe() {
+      var idx = _listeners.indexOf(fn);
+      if (idx >= 0) { _listeners.splice(idx, 1); }
+    };
+  }
+
+  // O(1) 估算核心结构自由度（经链凝聚后，主要取决于几何节点与壳细分节点）
+  function estimateDof(model, dim, NSUB, AMESH) {
+    if (!model) { return 0; }
+    var is3D = (dim === "3d") || (model.nodes || []).some(function (n) { return Math.abs(n.y || 0) > 1e-9; });
+    var st = is3D ? 6 : 3;
+    var nNodes = (model.nodes || []).length;
+    var nAreas = (model.areas || []).length;
+    var am = Math.max(1, Number(AMESH) || 2);
+    var areaExtra = nAreas * Math.max(0, (am + 1) * (am + 1) - 4);
+    var coreDof = (nNodes + areaExtra) * st;
+    var nSub = Math.max(1, Number(NSUB) || 5);
+    var rawDof = (nNodes + (model.members || []).length * Math.max(0, nSub - 1) + areaExtra) * st;
+    return { coreDof: coreDof, rawDof: rawDof, is3D: is3D };
+  }
+
+  // 智能计算策略：
+  //   "auto"   —— 始终编辑后自动重算
+  //   "manual" —— 编辑时不自动重算，仅标脏待点「计算」
+  //   "smart"  —— 核心自由度 <= 900 且总自由度 <= 4500 时自动重算，中大模型切为标脏按需算（保证 60fps 建模）
+  function shouldAutoSolve(model, dim, autoMode, NSUB, AMESH) {
+    var mode = autoMode || "smart";
+    if (mode === "auto") { return true; }
+    if (mode === "manual") { return false; }
+    var est = estimateDof(model, dim, NSUB, AMESH);
+    return est.coreDof <= 900 && est.rawDof <= 4500;
+  }
+
+  var api = {
+    version: VERSION,
+    run: run,
+    cancelSlot: cancelSlot,
+    cancelAll: cancelAll,
+    onStatus: onStatus,
+    getBackend: getBackend,
+    estimateDof: estimateDof,
+    shouldAutoSolve: shouldAutoSolve,
+    isBusy: function () { return !!_activeJob; }
+  };
+
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+  global.FrameCompute = api;
+})(typeof window !== "undefined" ? window : globalThis);
