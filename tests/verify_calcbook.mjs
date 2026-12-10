@@ -238,11 +238,32 @@ assert.ok(rColTuned.worstZone.etaPMM < rCol.worstZone.etaPMM, "Upgraded column c
 
 // ---------- 5. 计算书 HTML + SVG 渲染质量检查（亮/暗主题 + 详细/简明 + 梁/柱/钢） ----------
 for (const isLight of [false, true]) {
-  for (const detailMode of ["detail", "simple"]) {
-    assertCleanHtml(`beam-${isLight}-${detailMode}`, calcbook.renderHtml(model.members[6], rBeam, { isLight, detailMode, combos }));
-    assertCleanHtml(`col-${isLight}-${detailMode}`, calcbook.renderHtml(model.members[1], rCol, { isLight, detailMode, combos }));
-    assertCleanHtml(`steel-${isLight}-${detailMode}`, calcbook.renderHtml(model.members[9], rSteel, { isLight, detailMode, combos }));
-  }
+  const beamDet = calcbook.renderHtml(model.members[6], rBeam, { isLight, detailMode: "detail", combos });
+  const beamSim = calcbook.renderHtml(model.members[6], rBeam, { isLight, detailMode: "simple", combos });
+  assertCleanHtml(`beam-${isLight}-detail`, beamDet);
+  assertCleanHtml(`beam-${isLight}-simple`, beamSim);
+  assert.equal((beamSim.match(/<svg /g) || []).length, 4, "Beam simple mode must include envelope + 3 section SVGs");
+  assert.ok(!beamSim.includes('class="cb-step"') && !beamSim.includes('class="cb-sign-row"') && beamSim.includes('class="cb-meter"'),
+    "Beam simple mode must use toolbox-level summary without formula steps or sign row");
+  assert.ok(beamDet.length > beamSim.length + 3000, "Beam detail mode must be substantially longer than simple mode");
+
+  const colDet = calcbook.renderHtml(model.members[1], rCol, { isLight, detailMode: "detail", combos });
+  const colSim = calcbook.renderHtml(model.members[1], rCol, { isLight, detailMode: "simple", combos });
+  assertCleanHtml(`col-${isLight}-detail`, colDet);
+  assertCleanHtml(`col-${isLight}-simple`, colSim);
+  assert.equal((colSim.match(/<svg /g) || []).length, 4, "Column simple mode must include envelope + 3 PMM SVGs");
+  assert.ok(!colSim.includes('class="cb-step"') && !colSim.includes('class="cb-sign-row"') && colSim.includes('class="cb-meter"'),
+    "Column simple mode must use toolbox-level summary without formula steps or sign row");
+  assert.ok(colDet.length > colSim.length + 2500, "Column detail mode must be substantially longer than simple mode");
+
+  const steelDet = calcbook.renderHtml(model.members[9], rSteel, { isLight, detailMode: "detail", combos });
+  const steelSim = calcbook.renderHtml(model.members[9], rSteel, { isLight, detailMode: "simple", combos });
+  assertCleanHtml(`steel-${isLight}-detail`, steelDet);
+  assertCleanHtml(`steel-${isLight}-simple`, steelSim);
+  assert.equal((steelSim.match(/<svg /g) || []).length, 3, "Steel simple mode must include envelope + elevation/meter + section SVGs");
+  assert.ok(!steelSim.includes('class="cb-step"') && !steelSim.includes('class="cb-sign-row"') && steelSim.includes('class="cb-meter"'),
+    "Steel simple mode must use toolbox-level summary without formula steps or sign row");
+  assert.ok(steelDet.length > steelSim.length + 1000, "Steel detail mode must be longer than simple mode");
 }
 
 // 检查 Markdown 兼容输出无 NaN/undefined
@@ -250,6 +271,77 @@ for (const isLight of [false, true]) {
   const md = design.mdCalcBook(model.members[mid], memSec[mid], memMat[mid].label, memRebar[mid], dRes.members[mid]);
   assert.ok(md.length > 200 && !/\bNaN\b|\bInfinity\b|\bundefined\b/.test(md), `mdCalcBook M${mid} invalid`);
 });
+
+// ---------- 6. 楼板详细/简明计算书 + 手算公式闭环 + 实配微调反算 + 矢量简图验证 ----------
+{
+  const slabMeta = {
+    label: "S1", yjkSlabId: "S1", ctrlStory: "1F",
+    lx: 6.0, ly: 5.0, t: 0.12, mat: { label: "C30" },
+    loadMode: "twoWay", loads: { D: -5.0, L: -2.0 },
+    fixedEdges: { L: true, R: true, B: false, T: true }
+  };
+  const rSlab = design.designClassicSlab(slabMeta, { envId: "1", codeConc: "GB50010-2020" });
+  assert.equal(rSlab.sections.length, 6, "Slab must produce 6 control sections (botX, botY, topL/R/B/T)");
+  assert.ok(Math.abs(rSlab.loadDetail.qUls - (1.3 * 5.0 + 1.5 * 2.0)) < 1e-9, "qUls must equal 1.3D+1.5L=9.5 kN/m²");
+
+  // 逐截面手算数值等价性校验（确保计算书中每一步公式与代入结果 100% 可手算复核）
+  for (const sec of rSlab.sections) {
+    const expAlphaS = (sec.Md * 1e6) / (sec.a1 * rSlab.cc.fc * 1000 * sec.h0 * sec.h0);
+    assert.ok(Math.abs(sec.alphaS - expAlphaS) < 1e-9, `${sec.key}: alphaS hand check mismatch`);
+    const expAsCalc = (sec.a1 * rSlab.cc.fc * 1000 * sec.x) / rSlab.rb.fy;
+    assert.ok(Math.abs(sec.asCalc - expAsCalc) < 1e-6, `${sec.key}: As,calc hand check mismatch`);
+    const expXReal = (rSlab.rb.fy * sec.asReal) / (sec.a1 * rSlab.cc.fc * 1000);
+    assert.ok(Math.abs(sec.xReal - expXReal) < 1e-6, `${sec.key}: xReal hand check mismatch`);
+    const expMu = sec.a1 * rSlab.cc.fc * 1000 * sec.xRealEff * (sec.h0 - 0.5 * sec.xRealEff) * 1e-6;
+    assert.ok(Math.abs(sec.Mu - expMu) < 1e-9, `${sec.key}: Mu hand check mismatch`);
+    assert.ok(sec.Mu + 1e-6 >= sec.Md, `${sec.key}: auto-selected slab bar must satisfy Mu >= Md`);
+  }
+
+  // 实配板筋微调反算验证（调弱 vs 调强）
+  const rSlabWeak = design.designClassicSlab(slabMeta, {
+    envId: "1", overrides: { bars: { botX: { dia: 6, gap: 200 }, botY: { dia: 6, gap: 200 } } }
+  });
+  const rSlabStrong = design.designClassicSlab(slabMeta, {
+    envId: "1", overrides: { bars: { botX: { dia: 12, gap: 100 }, botY: { dia: 12, gap: 100 } } }
+  });
+  assert.ok(rSlabWeak.sections[1].etaM > rSlabStrong.sections[1].etaM, "Smaller slab bars must yield higher etaM");
+  assert.ok(rSlabWeak.deflDetail.val > rSlabStrong.deflDetail.val, "Smaller slab bars must yield larger deflection");
+
+  // 渲染亮/暗 × 详细/简明 4 组楼板计算书，核对双矢量简图、规范条款、代入公式及详简差异
+  for (const isLight of [false, true]) {
+    const htmlDet = calcbook.renderSlabHtml(slabMeta, rSlab, { isLight, detailMode: "detail" });
+    const htmlSim = calcbook.renderSlabHtml(slabMeta, rSlab, { isLight, detailMode: "simple" });
+    assertCleanHtml(`slab-classic-${isLight}-detail`, htmlDet);
+    assertCleanHtml(`slab-classic-${isLight}-simple`, htmlSim);
+    assert.equal((htmlDet.match(/<svg /g) || []).length, 2, "Slab detail calcbook must include 2 vector SVGs (plan + section)");
+    assert.equal((htmlSim.match(/<svg /g) || []).length, 2, "Slab simple calcbook must include 2 vector SVGs");
+    assert.ok(htmlDet.includes("GB 55001-2021") && htmlDet.includes("GB 50010 §6.2.10") &&
+      htmlDet.includes("GB 50010 §7.1.2") && htmlDet.includes("GB 50010 §7.2.2") &&
+      htmlDet.includes("αs = Md·10⁶") && htmlDet.includes("x实 = fy·As,real"),
+      "Slab detail calcbook must include norm clauses, formulas and substitutions");
+    assert.ok(!htmlSim.includes("三、六控制截面正截面受弯配筋与承载力反算") && !htmlSim.includes('class="cb-step"') &&
+      !htmlSim.includes('class="cb-sign-row"') && htmlSim.includes('class="cb-meter"') && htmlDet.length > htmlSim.length + 3000,
+      "Slab simple mode must be concise (no eqSteps/sign row) while detail mode includes full 6-section derivations");
+  }
+
+  // 弹性壳板（femShell）计算书同样支持（含 Wood-Armer 折算与冲切验算）
+  const rShellSlab = design.designSlab(
+    { id: 88, nodes: [1, 2, 3, 4] },
+    [{ aid: 88, cx: 2, cy: 2, s: { mx: 9.2, my: 7.6, mxy: 1.8, vx: 32, vy: 28 } }],
+    { t: 0.14 }, { label: "C30" }, { grade: "HRB400" },
+    { envId: "1", nodesMap: { 1: { x: 0, y: 0, z: 3.6 }, 2: { x: 6, y: 0, z: 3.6 }, 3: { x: 6, y: 5, z: 3.6 }, 4: { x: 0, y: 5, z: 3.6 } } }
+  );
+  const htmlShellDet = calcbook.renderHtml({ label: "S88", areaId: 88 }, rShellSlab, { isLight: true, detailMode: "detail" });
+  const htmlShellSim = calcbook.renderHtml({ label: "S88", areaId: 88 }, rShellSlab, { isLight: true, detailMode: "simple" });
+  assertCleanHtml("slab-shell-detail", htmlShellDet);
+  assertCleanHtml("slab-shell-simple", htmlShellSim);
+  assert.equal((htmlShellSim.match(/<svg /g) || []).length, 2, "Shell slab simple calcbook must include 2 vector SVGs");
+  assert.ok(!htmlShellSim.includes('class="cb-step"') && htmlShellSim.includes('class="cb-meter"'), "Shell slab simple calcbook must be concise");
+  assert.ok(htmlShellDet.includes("Wood-Armer") && htmlShellDet.includes("GB 50010 §6.5.1"), "Shell slab calcbook must include Wood-Armer and punching shear check");
+
+  const mdSlab = design.mdSlabCalcBook(slabMeta, rSlab);
+  assert.ok(mdSlab.length > 200 && !/\bNaN\b|\bInfinity\b|\bundefined\b/.test(mdSlab), "mdSlabCalcBook invalid");
+}
 
 // 验证零分配 Float64Array 流式采样路径与传统 sampleMemberCombinations + applySeismicAdjustmentsToProfile 完全数值等价
 {

@@ -184,10 +184,10 @@ console.log("\n## 2. YJK 平面模式适配器（1F vs 3F 隔离 & 标准层最�
     sc1F.walls.length === 2 && sc1F.slabs.length === 2,
     `grids=${sc1F.gridLines.length}, beams=${sc1F.beams.length}(LL=${sc1F.stats.coupling}), cols=${sc1F.columns.length}, walls=${sc1F.walls.length}, slabs=${sc1F.slabs.length}`);
 
-  check("双模式楼板同时展示：右跨为 femShell（有实配）+ 左跨为 classic twoWay（板厚/荷载）",
-    sc1F.slabs.some((s) => s.loadMode === "femShell" && s.pi && s.pi.asXcm2m > 0) &&
-    sc1F.slabs.some((s) => s.loadMode === "twoWay" && !s.areaId),
-    sc1F.slabs.map((s) => `${s.label}:${s.loadMode}`).join(", "));
+  check("双模式楼板同时展示且均已完成全量配筋设计：femShell + classic twoWay 均含板底与支座负筋",
+    sc1F.slabs.some((s) => s.loadMode === "femShell" && s.pi && s.pi.asBotXcm2m > 0 && s.pi.asTopLcm2m > 0) &&
+    sc1F.slabs.some((s) => s.loadMode === "twoWay" && !s.areaId && s.pi && s.pi.asBotXcm2m > 0 && s.pi.asTopRcm2m > 0),
+    sc1F.slabs.map((s) => `${s.label}:${s.loadMode}(底X=${s.pi && s.pi.asBotXcm2m},右负=${s.pi && s.pi.asTopRcm2m})`).join(", "));
 
   // 同一柱位（X=12, Y=5）在 1F 与 3F 轴压比应严格不同（1F > 3F，验证绝无跨层污染）
   const col1 = sc1F.columns.find((c) => Math.abs(c.x - 12) < 0.1 && Math.abs(c.y - 5) < 0.1);
@@ -235,6 +235,37 @@ console.log("\n## 4. 柱四象限自动避让算法（pickColumnQuadrant）");
   check("十字中柱自动落在 45° 对角净空象限",
     qCross && Math.abs(qCross.dx) === 1 && Math.abs(qCross.dy) === 1,
     qCross ? `chosen=${qCross.id}` : "missing");
+
+  // 左边柱（梁沿 0°, +90°, -90°）：外侧为 NW/SW，绝不塞进内部 NE/SE 压盖梁端
+  const qLeftEdge = FrameRebarPlan.pickColumnQuadrant({ x: 0, y: 5 }, [0, Math.PI / 2, -Math.PI / 2]);
+  check("左边柱自动选择外侧开放象限（NW/SW），绝不压盖内部梁端",
+    qLeftEdge && qLeftEdge.dx === -1,
+    qLeftEdge ? `chosen=${qLeftEdge.id}` : "missing");
+
+  // 竖向梁/墙统一字头朝左（-90°）：无论起点在上还是在下，规范角一律为 -π/2
+  const caUp = FrameRebarPlan.canonicalLineAngle(100, 300, 100, 100);
+  const caDown = FrameRebarPlan.canonicalLineAngle(100, 100, 100, 300);
+  const caLeft = FrameRebarPlan.canonicalLineAngle(300, 100, 100, 100);
+  check("竖向梁无论方向一律统一为 -90°（字头朝左），且反向时正确设置 flipped=true",
+    Math.abs(caUp.ang + Math.PI / 2) < 1e-6 && caUp.flipped === false &&
+    Math.abs(caDown.ang + Math.PI / 2) < 1e-6 && caDown.flipped === true &&
+    Math.abs(caLeft.ang) < 1e-6 && caLeft.flipped === true,
+    `up=(${(caUp.ang * 180 / Math.PI).toFixed(0)}°,flip=${caUp.flipped}), down=(${(caDown.ang * 180 / Math.PI).toFixed(0)}°,flip=${caDown.flipped})`);
+
+  // 板与梁柱墙核互斥状态机验证
+  const prevRef = { beams: true, columns: true, walls: true, joints: true };
+  let lay = FrameRebarPlan.createDefaultLayers();
+  const defOk = lay.beams && lay.columns && lay.walls && lay.joints && !lay.slabs;
+  lay = FrameRebarPlan.toggleRebarLayer(lay, "slabs", prevRef);
+  const slabOnOk = lay.slabs && !lay.beams && !lay.columns && !lay.walls && !lay.joints;
+  lay = FrameRebarPlan.toggleRebarLayer(lay, "slabs", prevRef);
+  const slabOffRestoreOk = !lay.slabs && lay.beams && lay.columns && lay.walls && lay.joints;
+  lay = FrameRebarPlan.toggleRebarLayer(lay, "slabs", prevRef);
+  lay = FrameRebarPlan.toggleRebarLayer(lay, "beams", prevRef);
+  const beamFromSlabOk = !lay.slabs && lay.beams && !lay.columns && !lay.walls && !lay.joints;
+  check("板与梁柱墙核互斥逻辑完备（默认板关 → 点板全关梁柱墙核 → 再点板恢复 → 板态点梁切梁关板）",
+    defOk && slabOnOk && slabOffRestoreOk && beamFromSlabOk,
+    `def=${defOk}, slabOn=${slabOnOk}, restore=${slabOffRestoreOk}, beamFromSlab=${beamFromSlabOk}`);
 }
 
 // ==================== 5. Canvas2D 渲染器 4 模式 + 超限红字警示验证 ====================
@@ -243,30 +274,40 @@ console.log("\n## 5. Canvas2D 渲染器全 4 模式与超限红字验证");
   function makeMockCtx() {
     const texts = [];
     const strokes = [];
+    const fills = [];
+    const rotations = [];
+    let fillRectCount = 0;
+    let fillCount = 0;
     const ctx = {
       fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, font: "", textAlign: "left", textBaseline: "alphabetic",
-      save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+      save() {}, restore() {}, translate() {}, scale() {},
+      rotate(rad) { rotations.push(rad); },
       beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, rect() {},
       setLineDash() {},
-      fill() {},
+      fill() { fillCount++; fills.push(this.fillStyle); },
       stroke() { strokes.push(this.strokeStyle); },
-      fillRect() {},
+      fillRect() { fillRectCount++; },
       strokeRect() { strokes.push(this.strokeStyle); },
       strokeText() {},
       fillText(t, x, y) { texts.push({ text: String(t), color: this.fillStyle, x, y }); },
       measureText(t) { return { width: String(t).length * 6.5 }; }
     };
-    return { ctx, texts, strokes };
+    return { ctx, texts, strokes, fills, rotations, get fillRectCount() { return fillRectCount; }, get fillCount() { return fillCount; } };
   }
 
   const sc1F = FrameRebarPlan.buildFloorRebarSceneFromYJK(yjk, compileMap, model, designRes,
     { kind: "story", storyId: yjk.storyAssembly[0].id }, { memSec, areaSec });
-  // 注入一个人工超限梁与超限节点核心区，验证红字与红框警示
+  // 注入一个人工超限梁与超限节点核心区，并翻转一根竖向梁起终点以验证竖向文字统一朝左
   if (sc1F.beams.length) {
     sc1F.beams[0] = Object.assign({}, sc1F.beams[0], {
       ok: false,
       pi: Object.assign({}, sc1F.beams[0].pi, { maxEta: 1.35, failTags: ["受弯超筋"], torsionCm2: 4.2, waistText: "N4Φ14" })
     });
+  }
+  const vBeamIdx = sc1F.beams.findIndex((b) => Math.abs(b.x1 - b.x2) < 0.05 && Math.abs(b.y1 - b.y2) > 1);
+  if (vBeamIdx >= 0) {
+    const vb = sc1F.beams[vBeamIdx];
+    sc1F.beams[vBeamIdx] = Object.assign({}, vb, { x1: vb.x2, y1: vb.y2, x2: vb.x1, y2: vb.y1 });
   }
   sc1F.joints.push({
     nodeId: 1, x: 12, y: 5, ok: false, eta: 1.28, etaSec: 1.15, ctrlStory: "1F"
@@ -278,25 +319,112 @@ console.log("\n## 5. Canvas2D 渲染器全 4 模式与超限红字验证");
     bs: 60
   };
 
+  // 默认模式（梁柱墙核开启、板互斥关闭）
   const mRebar = makeMockCtx();
   FrameRebarPlan.drawFloorRebarPlan(mRebar.ctx, sc1F, tf, { mode: "rebar", light: false, cw: 1000, ch: 660, showTitle: true });
   const joinedRebar = mRebar.texts.map((x) => x.text).join(" | ");
   const hasRedRebar = mRebar.texts.some((x) => /#ef4444|#dc2626/i.test(x.color));
-  check("rebar 模式输出梁3区段/箍筋G/抗扭N(cm²)/连梁LL/柱Uc/墙YBZ或GBZ/板双向/节点核心区红字",
-    /G\d/.test(joinedRebar) && /N4\.2/.test(joinedRebar) && /LL /.test(joinedRebar) && /Uc=/.test(joinedRebar) &&
-    /(YBZ|GBZ)/.test(joinedRebar) && /X:/.test(joinedRebar) && /核✘1\.15/.test(joinedRebar) && hasRedRebar,
-    `texts=${mRebar.texts.length}, redHit=${hasRedRebar}`);
+  const hasWrongVertRot = mRebar.rotations.some((r) => r > Math.PI / 2 - 1e-3 || r < -Math.PI / 2 - 1e-3);
+  check("rebar 模式输出梁3区段/箍筋G(cm²/100mm)/抗扭N/连梁LL/柱Uc与B-H/墙YBZ或GBZ/节点核心区红字且竖向无朝右旋转",
+    /G0\.\d-0\.\d/.test(joinedRebar) && /N4\.2/.test(joinedRebar) && /LL /.test(joinedRebar) &&
+    /Uc=/.test(joinedRebar) && /B\d+\.\d\/H\d+\.\d/.test(joinedRebar) &&
+    /(YBZ|GBZ)/.test(joinedRebar) && /核✘1\.15/.test(joinedRebar) && hasRedRebar && !hasWrongVertRot,
+    `texts=${mRebar.texts.length}, redHit=${hasRedRebar}, wrongVertRot=${hasWrongVertRot}`);
 
-  // 验证图层开关（复数 key 兼容：隐藏梁与墙，只显示柱与板）
-  const mLayer = makeMockCtx();
-  FrameRebarPlan.drawFloorRebarPlan(mLayer.ctx, sc1F, tf, {
-    mode: "rebar", light: false, cw: 1000, ch: 660, showTitle: false,
-    layers: { beams: false, walls: false, columns: true, slabs: true, joints: false }
+  // 验证中缩放（lod=1，bs=22）下所有梁（含正常绿梁）常态显示箍筋 G，且上下铁始终完整 3 数不折叠
+  const tfLod1 = { toX: (x) => 100 + x * 22, toY: (y) => 360 - y * 22, bs: 22 };
+  const mLod1 = makeMockCtx();
+  FrameRebarPlan.drawFloorRebarPlan(mLod1.ctx, sc1F, tfLod1, {
+    mode: "rebar", light: true, cw: 1000, ch: 660, showTitle: false,
+    layers: { beams: true, columns: false, walls: false, slabs: false, joints: false, grids: false }
   });
-  const joinedLayer = mLayer.texts.map((x) => x.text).join(" | ");
-  check("图层开关生效：关闭 beams/walls 后隐藏梁箍筋与墙分布筋，保留柱 Uc 与板 X:",
-    !/N4\.2/.test(joinedLayer) && !/(YBZ|GBZ)/.test(joinedLayer) && /Uc=/.test(joinedLayer) && /X:/.test(joinedLayer),
-    `filteredTexts=${mLayer.texts.length}`);
+  const gTextsLod1 = mLod1.texts.filter((x) => /G\d+\.\d-\d+\.\d/.test(x.text));
+  const beamTextsCount = mLod1.texts.length;
+  check("lod=1 中缩放下所有梁（含正常绿梁）均常态显示箍筋 G 且底筋完整三段不省略",
+    gTextsLod1.length === sc1F.beams.length && beamTextsCount >= sc1F.beams.length * 3,
+    `gCount=${gTextsLod1.length}/${sc1F.beams.length}, totalBeamTexts=${beamTextsCount}`);
+
+  // 验证楼板专属配筋模式（点击「板」：仅显板底双向正筋+跨梁支座负筋，隐藏梁柱墙核配筋文字，保留结构几何骨架）
+  const mSlabOnly = makeMockCtx();
+  FrameRebarPlan.drawFloorRebarPlan(mSlabOnly.ctx, sc1F, tf, {
+    mode: "rebar", light: true, cw: 1000, ch: 660, showTitle: true,
+    layers: { beams: false, columns: false, walls: false, joints: false, slabs: true }
+  });
+  const joinedSlabOnly = mSlabOnly.texts.map((x) => x.text).join(" | ");
+  const mergedSupports = FrameRebarPlan.collectMergedSlabSupports(sc1F.slabs);
+  check("楼板模式全量显示板底双向正筋+公共支座去重负筋，且隐藏所有梁/柱/墙/核配筋文字",
+    !/G0\./.test(joinedSlabOnly) && !/Uc=/.test(joinedSlabOnly) && !/(YBZ|GBZ)/.test(joinedSlabOnly) &&
+    /楼板计算配筋简图/.test(joinedSlabOnly) && /h=120/.test(joinedSlabOnly) &&
+    mergedSupports.length === 7 && mSlabOnly.fillRectCount >= sc1F.columns.length,
+    `slabTexts=${mSlabOnly.texts.length}, mergedSupports=${mergedSupports.length}, colWireframes=${mSlabOnly.fillRectCount}`);
+
+  const mSlabReal = makeMockCtx();
+  FrameRebarPlan.drawFloorRebarPlan(mSlabReal.ctx, sc1F, tf, {
+    mode: "real", light: true, cw: 1000, ch: 660, showTitle: false,
+    layers: { beams: false, columns: false, walls: false, joints: false, slabs: true }
+  });
+  const joinedSlabReal = mSlabReal.texts.map((x) => x.text).join(" | ");
+  check("楼板 real 模式输出双向底筋与四边支座实配规格（Φ/C/@）",
+    /[ΦC]\d+@\d+/.test(joinedSlabReal) && mSlabReal.texts.length >= 10,
+    `slabRealTexts=${mSlabReal.texts.length}`);
+
+  // 验证超限楼板在点选状态与未选中状态有明确视觉区分（蓝底+蓝实框+红虚警示边）
+  const scFailSlab = Object.assign({}, sc1F, {
+    slabs: sc1F.slabs.map((s, idx) => idx === 0 ? Object.assign({}, s, { ok: false }) : s)
+  });
+  const failTarget = scFailSlab.slabs[0];
+  const mFailUnsel = makeMockCtx();
+  FrameRebarPlan.drawFloorRebarPlan(mFailUnsel.ctx, scFailSlab, tf, {
+    mode: "rebar", light: true, cw: 1000, ch: 660, showTitle: false,
+    layers: { beams: false, columns: false, walls: false, joints: false, slabs: true, grids: false }
+  });
+  const mFailSel = makeMockCtx();
+  FrameRebarPlan.drawFloorRebarPlan(mFailSel.ctx, scFailSlab, tf, {
+    mode: "rebar", light: true, cw: 1000, ch: 660, showTitle: false,
+    selAreaId: failTarget.areaId, selSlabId: failTarget.yjkSlabId,
+    layers: { beams: false, columns: false, walls: false, joints: false, slabs: true, grids: false }
+  });
+  const unselHasBlueFill = mFailUnsel.fills.some((f) => /37,99,235/i.test(f));
+  const selHasBlueFill = mFailSel.fills.some((f) => /37,99,235/i.test(f));
+  const selHasBlueStroke = mFailSel.strokes.some((st) => /#2563eb/i.test(st));
+  const selHasRedStroke = mFailSel.strokes.some((st) => /#ef4444/i.test(st));
+  check("超限楼板被选中时以蓝底+蓝实框明确区分于未选中红底状态，并保留红色超限警示",
+    !unselHasBlueFill && selHasBlueFill && selHasBlueStroke && selHasRedStroke,
+    `unselBlue=${unselHasBlueFill}, selBlueFill=${selHasBlueFill}, selBlueStroke=${selHasBlueStroke}, selRedWarn=${selHasRedStroke}`);
+
+  const svgSlabOnly = FrameRebarPlan.exportFloorRebarSVG(sc1F, {
+    mode: "rebar",
+    layers: { beams: false, walls: false, columns: false, slabs: true, joints: false }
+  });
+  check("SVG 楼板模式导出含板底与支座负筋折线符号、楼板图例且无梁柱墙配筋文字",
+    svgSlabOnly.includes("<polyline ") && svgSlabOnly.includes("楼板配筋简图") &&
+    !svgSlabOnly.includes("Uc=") && !svgSlabOnly.includes("NaN"),
+    `polylines=${(svgSlabOnly.match(/<polyline /g) || []).length}`);
+
+  // 验证图层开关（关闭梁/柱/墙/板/核后仅隐藏钢筋标注，几何构件保留绘制）
+
+  const mGeomOnly = makeMockCtx();
+  FrameRebarPlan.drawFloorRebarPlan(mGeomOnly.ctx, sc1F, tf, {
+    mode: "rebar", light: true, cw: 1000, ch: 660, showTitle: false,
+    layers: { grids: false, beams: false, walls: false, columns: false, slabs: false, joints: false }
+  });
+  check("关闭全部配筋图层后仅隐藏钢筋文字，梁/柱/墙/板几何构件仍完整保留绘制",
+    mGeomOnly.texts.length === 0 &&
+    mGeomOnly.fillRectCount === sc1F.columns.length &&
+    mGeomOnly.strokes.length >= sc1F.beams.length + sc1F.walls.length &&
+    mGeomOnly.fillCount >= sc1F.slabs.length,
+    `texts=${mGeomOnly.texts.length}, colRects=${mGeomOnly.fillRectCount}, strokes=${mGeomOnly.strokes.length}, fills=${mGeomOnly.fillCount}`);
+
+  const svgGeomOnly = FrameRebarPlan.exportFloorRebarSVG(sc1F, {
+    mode: "rebar",
+    layers: { grids: false, beams: false, walls: false, columns: false, slabs: false, joints: false }
+  });
+  check("SVG 导出关闭全部配筋图层后保留柱/梁/墙/板几何图元，隐藏钢筋文字",
+    (svgGeomOnly.match(/class="lbl"/g) || []).length === 0 &&
+    (svgGeomOnly.match(/<polygon /g) || []).length === sc1F.slabs.length &&
+    (svgGeomOnly.match(/<line /g) || []).length === sc1F.beams.length + sc1F.walls.length &&
+    (svgGeomOnly.match(/<rect /g) || []).length >= sc1F.columns.length + 1,
+    `lbls=${(svgGeomOnly.match(/class="lbl"/g) || []).length}, svgLen=${svgGeomOnly.length}`);
 
   const mReal = makeMockCtx();
   FrameRebarPlan.drawFloorRebarPlan(mReal.ctx, sc1F, tf, { mode: "real", light: true, cw: 1000, ch: 660, showTitle: true });
@@ -346,6 +474,14 @@ console.log("\n## 5. Canvas2D 渲染器全 4 模式与超限红字验证");
   check("点击楼板中心精确命中对应楼板 areaId",
     !!(hitSlab && hitSlab.kind === "slab" && hitSlab.areaId === targetSlab.areaId),
     hitSlab ? `kind=${hitSlab.kind}, aid=${hitSlab.areaId}` : "miss");
+
+  const classicSlab = sc1F.slabs.find((s) => !s.areaId && s.yjkSlabId);
+  const hitClassic = FrameRebarPlan.hitTestRebarPlan(sc1F, tf, tf.toX(classicSlab.cx), tf.toY(classicSlab.cy), { slabs: true, beams: false, columns: false, walls: false });
+  const hitHiddenBeam = FrameRebarPlan.hitTestRebarPlan(sc1F, tf, tf.toX(bMx), tf.toY(bMy), { slabs: true, beams: false, columns: false, walls: false });
+  check("楼板图层模式下点击经典导荷板精确命中 yjkSlabId，且不误命中已隐藏的梁",
+    !!(hitClassic && hitClassic.kind === "slab" && hitClassic.yjkSlabId === classicSlab.yjkSlabId) &&
+    !(hitHiddenBeam && hitHiddenBeam.kind === "beam"),
+    hitClassic ? `yjkSlabId=${hitClassic.yjkSlabId}` : "miss");
 
   // ==================== 7. 矢量 SVG 与全楼多页打印 HTML 导出 ====================
   console.log("\n## 7. 矢量 SVG 与全楼多页可打印 HTML 导出");

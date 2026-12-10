@@ -26,12 +26,39 @@ const ROOT = path.resolve(HERE, "..");
 const drawOps = []; // {el, op, ...}
 function makeCtx(elId) {
   const store = {};
+  let curPath = [];
   return new Proxy(store, {
     get(t, k) {
       if (k === "measureText") { return () => ({ width: 10 }); }
       if (k === "getImageData") { return () => ({ data: [] }); }
+      if (k === "beginPath") { return () => { curPath = []; }; }
+      if (k === "moveTo") { return (x, y) => { curPath.push([x, y]); }; }
+      if (k === "lineTo") { return (x, y) => { curPath.push([x, y]); }; }
+      if (k === "closePath") { return () => { curPath.closed = true; }; }
+      if (k === "stroke") {
+        return () => {
+          if (curPath.length >= 2) {
+            drawOps.push({
+              el: elId, op: "stroke",
+              pts: curPath.slice(), closed: !!curPath.closed,
+              stroke: String(t.strokeStyle || ""), lw: t.lineWidth || 0
+            });
+          }
+        };
+      }
+      if (k === "fill") {
+        return () => {
+          if (curPath.length >= 3) {
+            drawOps.push({
+              el: elId, op: "fill",
+              pts: curPath.slice(), closed: !!curPath.closed,
+              fill: String(t.fillStyle || "")
+            });
+          }
+        };
+      }
       if (k === "arc") {
-        return (x, y, r) => { drawOps.push({ el: elId, op: "arc", r, fill: t.fillStyle, stroke: t.strokeStyle }); };
+        return (x, y, r) => { drawOps.push({ el: elId, op: "arc", x, y, r, fill: t.fillStyle, stroke: t.strokeStyle }); };
       }
       if (k in t) { return t[k]; }
       return () => undefined; // 吸收一切绘图调用
@@ -139,22 +166,81 @@ const rgbStrokes = new Set(
 check("主窗云图出现 ≥3 种杆段颜色（旧逻辑恒为 1 种整杆色）",
   rgbStrokes.size >= 3, "distinct=" + rgbStrokes.size);
 
-console.log("## Case 2 细分分割点（暗黄色小点，仅几何视图）");
+console.log("## Case 2 细分分割点（暗黄色小点，建模/位移/内力视图统一受「细分显示」控制）");
 st.D.view = "model";
+st.D.showAreaMesh = true;
 drawOps.length = 0;
 FL.rebuild();
 st = FL.state();
 const DOTFILL = "rgba(140,110,0,0.92)";
-const dotArcs = drawOps.filter((o) => o.el === "cv" && o.op === "arc" && o.r === 2 && o.fill === DOTFILL);
-check("几何视图下 4 个中间细分点各绘制（每点被相邻两子段各画一次，共 8 个圆）",
-  dotArcs.length === 8, "dotArcs=" + dotArcs.length);
+const dotCount = () => drawOps.filter((o) => o.el === "cv" && o.op === "arc" && o.r === 2 && o.fill === DOTFILL).length;
+check("几何视图开启「细分显示」时 4 个中间细分点各绘制（共 8 个圆）",
+  dotCount() === 8, "dotArcs=" + dotCount());
+drawOps.length = 0;
+st.D.showAreaMesh = false;
+FL.rebuild();
+st = FL.state();
+check("几何视图关闭「细分显示」后杆内部分段点隐藏",
+  dotCount() === 0, "dotArcs=" + dotCount());
+st.D.showAreaMesh = true;
 drawOps.length = 0;
 st.D.view = "disp";
 FL.rebuild();
 st = FL.state();
-check("位移视图下细分点不再绘制",
-  drawOps.filter((o) => o.el === "cv" && o.op === "arc" && o.r === 2 && o.fill === DOTFILL).length === 0,
-  "dotArcs=" + drawOps.filter((o) => o.el === "cv" && o.op === "arc" && o.r === 2 && o.fill === DOTFILL).length);
+check("位移结果视图开启「细分显示」时同步绘制杆内部分段点",
+  dotCount() === 8, "dotArcs=" + dotCount());
+drawOps.length = 0;
+st.D.showAreaMesh = false;
+FL.draw();
+check("位移结果视图关闭「细分显示」后立即隐藏杆内部分段点",
+  dotCount() === 0, "dotArcs=" + dotCount());
+st.D.showAreaMesh = true;
+drawOps.length = 0;
+st.D.view = "force";
+FL.draw();
+check("内力结果视图开启「细分显示」时同步绘制杆内部分段点",
+  dotCount() === 8, "dotArcs=" + dotCount());
+drawOps.length = 0;
+st.D.showAreaMesh = false;
+FL.draw();
+check("内力结果视图关闭「细分显示」后立即隐藏杆内部分段点",
+  dotCount() === 0, "dotArcs=" + dotCount());
+st.D.showAreaMesh = true;
+
+console.log("## Case 2b 杆件母单元收缩（端部收缩 0.86，内部细分无缝连接）");
+st.D.view = "model";
+st.D.showAreaShrink = false;
+drawOps.length = 0;
+FL.draw();
+const memSegsNoShrink = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && !o.closed && o.lw === 2.4 && o.pts.length === 2);
+const spanLen = (segs) => {
+  if (!segs.length) { return 0; }
+  const p0 = segs[0].pts[0], p1 = segs[segs.length - 1].pts[1];
+  return Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+};
+const maxInternalGap = (segs) => {
+  let mg = 0;
+  for (let i = 0; i + 1 < segs.length; i++) {
+    const a = segs[i].pts[1], b = segs[i + 1].pts[0];
+    mg = Math.max(mg, Math.hypot(a[0] - b[0], a[1] - b[1]));
+  }
+  return mg;
+};
+const lenFull = spanLen(memSegsNoShrink);
+st.D.showAreaShrink = true;
+drawOps.length = 0;
+FL.draw();
+const memSegsShrink = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && !o.closed && o.lw === 2.4 && o.pts.length === 2);
+const lenShrink = spanLen(memSegsShrink);
+const memRatio = lenFull > 1e-6 ? lenShrink / lenFull : 0;
+const memGap = maxInternalGap(memSegsShrink);
+check("杆件收缩绘制 5 段且总长度缩至母杆 86%",
+  memSegsShrink.length === 5 && Math.abs(memRatio - 0.86) < 0.01,
+  "segs=" + memSegsShrink.length + " ratio=" + memRatio.toFixed(4));
+check("杆件收缩后内部细分节点无缝衔接（gap=0）",
+  memGap < 1e-6, "maxGap=" + memGap.toExponential(2));
+st.D.showAreaShrink = false;
+st.D.view = "disp";
 
 // ---------- 加顶层楼面壳（共面 XY@z=4，参与内置 3D） + areaDiv 3x2 ----------
 console.log("## Case 3/4 壳选中与细分线");
@@ -184,12 +270,72 @@ if (v) {
   check("空白处点空", miss && miss.area == null && miss.node == null && miss.member == null, JSON.stringify(miss));
   check("selectArea 链路", FL.selectArea(shellId) === shellId);
 }
-// 面收缩开起重画不报错，细分线仍在
-st.D.showAreaShrink = true;
+// 辅助：计算闭合多边形集合的外包围盒宽度
+function bboxWidth(polys) {
+  let minX = Infinity, maxX = -Infinity;
+  polys.forEach((p) => p.pts.forEach((q) => { if (q[0] < minX) minX = q[0]; if (q[0] > maxX) maxX = q[0]; }));
+  return maxX - minX;
+}
+
+console.log("## Case 5 母面级收缩（不收缩内部细分，关闭细分显示时仅显 1 片整面收缩）");
+// 先取未收缩建模视图下壳外框宽度
+st.D.view = "model";
+st.D.showAreaShrink = false;
+st.D.showAreaMesh = false;
 drawOps.length = 0;
-FL.rebuild();
-st = FL.state();
-check("收缩显示下仍 6 子单元", st.ana && st.ana.areaElems && st.ana.areaElems.length === 6);
+FL.draw();
+const areaPolysBase = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.closed && o.pts.length >= 4 && Math.abs(o.lw - 1.5) < 0.05);
+const wBase = bboxWidth(areaPolysBase);
+check("建模视图关闭「细分显示」且未收缩：仅描 1 片母面外框",
+  areaPolysBase.length === 1, "polys=" + areaPolysBase.length);
+
+// 建模视图：关闭「细分显示」+ 开启「收缩」→ 仍是 1 片整面收缩（绝不拆成 6 片子面！）
+st.D.showAreaShrink = true;
+st.D.showAreaMesh = false;
+drawOps.length = 0;
+FL.draw();
+const areaFillsNoMeshShrink = drawOps.filter((o) => o.el === "cv" && o.op === "fill" && o.closed && o.pts.length >= 4 && /59,130,246|37,99,235/.test(o.fill));
+const areaStrokesNoMeshShrink = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.closed && o.pts.length >= 4 && Math.abs(o.lw - 1.5) < 0.05);
+const wShrinkNoMesh = bboxWidth(areaStrokesNoMeshShrink);
+const areaRatioNoMesh = wBase > 1e-6 ? wShrinkNoMesh / wBase : 0;
+check("建模视图关闭「细分显示」+ 开启「收缩」：仅 1 片母面填充与描边，绝不出现子面拆分",
+  areaFillsNoMeshShrink.length === 1 && areaStrokesNoMeshShrink.length === 1,
+  "fills=" + areaFillsNoMeshShrink.length + " strokes=" + areaStrokesNoMeshShrink.length);
+check("母面收缩尺寸比例严格等于 0.88",
+  Math.abs(areaRatioNoMesh - 0.88) < 0.01, "ratio=" + areaRatioNoMesh.toFixed(4));
+
+// 建模视图：开启「细分显示」+ 开启「收缩」→ 6 子单元无缝贴合在 0.88 母面内（唯一顶点数应为 (3+1)*(2+1)=12，而非 6*4=24 拆分点！）
+st.D.showAreaShrink = true;
+st.D.showAreaMesh = true;
+drawOps.length = 0;
+FL.draw();
+const cellStrokesMeshShrink = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.closed && o.pts.length === 4 && Math.abs(o.lw - 1.4) < 0.05);
+const uniqVerts = new Set();
+cellStrokesMeshShrink.forEach((p) => p.pts.forEach((q) => uniqVerts.add(Math.round(q[0] * 100) + "," + Math.round(q[1] * 100))));
+const wShrinkMesh = bboxWidth(cellStrokesMeshShrink);
+const areaRatioMesh = wBase > 1e-6 ? wShrinkMesh / wBase : 0;
+check("开启「细分显示」+「收缩」：6 子单元保持无缝共节点（12 个唯一顶点，非 24 个分裂点）",
+  cellStrokesMeshShrink.length === 6 && uniqVerts.size === 12,
+  "cells=" + cellStrokesMeshShrink.length + " uniqVerts=" + uniqVerts.size);
+check("开启「细分显示」+「收缩」：整体外框仍按 0.88 收缩",
+  Math.abs(areaRatioMesh - 0.88) < 0.01, "ratio=" + areaRatioMesh.toFixed(4));
+
+// 结果位移视图：开启/关闭「细分显示」真正切换子网格描边（6 个子格描边 ↔ 1 个母面外轮廓）
+st.D.view = "disp";
+st.D.showAreaShrink = false;
+st.D.showAreaMesh = true;
+drawOps.length = 0;
+FL.draw();
+const dispMeshOn = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.closed && o.pts.length === 4 && Math.abs(o.lw - 1.0) < 0.05);
+st.D.showAreaMesh = false;
+drawOps.length = 0;
+FL.draw();
+const dispMeshOffCells = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.closed && o.pts.length === 4 && Math.abs(o.lw - 1.0) < 0.05);
+const dispMeshOffOuter = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.closed && o.pts.length >= 4 && Math.abs(o.lw - 1.1) < 0.05);
+check("位移结果视图「细分显示」开启→6 个内部子网格线，关闭→0 内部线 + 1 条外轮廓",
+  dispMeshOn.length === 6 && dispMeshOffCells.length === 0 && dispMeshOffOuter.length === 1,
+  "on=" + dispMeshOn.length + " offCells=" + dispMeshOffCells.length + " offOuter=" + dispMeshOffOuter.length);
+st.D.showAreaMesh = true;
 
 if (nFail > 0) { console.log("\nRESULT: FAIL (" + nFail + ")"); process.exit(1); }
 console.log("\nRESULT: ALL PASS");

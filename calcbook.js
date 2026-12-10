@@ -24,6 +24,7 @@
       return {
         bg: "#ffffff", card: "#f6f8fc", border: "#cbd5e6",
         text: "#1e293b", muted: "#5a6b88", dim: "#475569", accent: "#0b7fa8", neutral: "#64748b",
+        load: "#e06d1f",
         zoneL: "rgba(11,127,168,0.07)", zoneM: "rgba(34,153,84,0.06)", zoneR: "rgba(11,127,168,0.07)",
         mPos: "#2563eb", mPosFill: "rgba(37,99,235,0.16)",
         mNeg: "#dc2626", mNegFill: "rgba(220,38,38,0.14)",
@@ -38,6 +39,7 @@
     return {
       bg: "#262c3e", card: "#2f364c", border: "#485270",
       text: "#edf0f7", muted: "#9aa5c2", dim: "#9aa5c2", accent: "#e5b567", neutral: "#94a3b8",
+      load: "#fb923c",
       zoneL: "rgba(229,181,103,0.08)", zoneM: "rgba(99,224,106,0.06)", zoneR: "rgba(229,181,103,0.08)",
       mPos: "#60a5fa", mPosFill: "rgba(96,165,250,0.20)",
       mNeg: "#f87171", mNegFill: "rgba(248,113,113,0.20)",
@@ -54,6 +56,32 @@
     return ok
       ? '<span class="cb-badge ok">' + esc(textOk || "✔ 满足") + '</span>'
       : '<span class="cb-badge fail">' + esc(textFail || "✘ 不满足") + '</span>';
+  }
+
+  function warnBadge(txt) {
+    return '<span class="cb-badge warn">▲ ' + esc(txt) + '</span>';
+  }
+
+  function barMeter(ratio, ok) {
+    var pct = clamp((isFinite(ratio) ? ratio : 0) * 100, 0, 100);
+    var cls = !ok ? "fail" : (ratio > 0.85 ? "warn" : "ok");
+    return '<span class="cb-meter"><span class="cb-meter-fill ' + cls + '" style="width:' + fx(pct, 1) + '%"></span></span>';
+  }
+
+  function getColPMMEngine() {
+    if (global.FrameColumnPMM) { return global.FrameColumnPMM; }
+    if (typeof require === "function") {
+      try { return require("./column_pmm.js"); } catch (e) {}
+    }
+    return null;
+  }
+
+  function getSteelEngine() {
+    if (global.FrameSteelToolbox) { return global.FrameSteelToolbox; }
+    if (typeof require === "function") {
+      try { return require("./steel_toolbox.js"); } catch (e) {}
+    }
+    return null;
   }
 
   function eqStep(title, clause, lines) {
@@ -335,7 +363,8 @@
     return h;
   }
 
-  function renderHeaderCard(m, r) {
+  function renderHeaderCard(m, r, opts) {
+    var isDetail = !opts || opts.detailMode !== "simple";
     var cls = r.cls || { label: r.kind === "col" ? "柱" : "梁", manual: false, angleDeg: 0 };
     var secTxt = "—";
     if (r.sec) {
@@ -345,7 +374,7 @@
     }
     var h = '<div class="cb-header-card ' + (r.ok ? "ok" : "fail") + '">';
     h += '<div class="cb-hc-top">';
-    h += '<div><div class="cb-hc-title">构件 M' + m.id + '（' + esc(cls.label) + '）结构设计详细计算书</div>';
+    h += '<div><div class="cb-hc-title">构件 M' + m.id + '（' + esc(cls.label) + '）' + (isDetail ? '结构设计详细计算书' : '结构设计简明计算书') + '</div>';
     h += '<div class="cb-hc-sub">节点 N' + m.a + ' → N' + m.b + ' · 杆长 L = ' + fx(r.L, 3) + ' m · 轴线倾角 ' + fx(cls.angleDeg, 1) + '°（' + (cls.manual ? "手动指定" : "自动识别") + '）</div></div>';
     h += '<div class="cb-hc-status">' + badge(r.ok, "✔ 综合验算通过", "✘ 存在不满足项") + '</div>';
     h += '</div>';
@@ -461,6 +490,61 @@
     var isDetail = !opts || opts.detailMode !== "simple";
     var h = [];
 
+    if (!isDetail) {
+      // === 简明汇总模式（配图 + 工具箱简洁版汇总表） ===
+      h.push('<div class="cb-sec"><h3>1. 内力包络与三截面配筋示意图</h3>');
+      h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
+      h.push('<div class="cb-sec-grid">' + r.zones.map(function (z) { return drawBeamSectionSVG(z, r.geom, r.rb, isLight); }).join("") + '</div>');
+      h.push('</div>');
+
+      h.push('<div class="cb-sec"><h3>2. 三区段内力与配筋结果总览</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制区段</th><th>上拉 Md⁻ / 实配</th><th>下拉 Md⁺ / 实配</th><th>剪力 Vd / 箍筋</th><th>裂缝 wmax</th><th>状态</th></tr></thead><tbody>');
+      r.zones.forEach(function (z) {
+        h.push('<tr>'
+          + '<td><b>' + esc(z.name) + '</b><div class="cb-subcell">' + esc(z.rangeText) + '</div></td>'
+          + '<td><b>' + esc(z.top.bar.text) + '</b> (η=' + fx(z.top.etaM, 2) + ')<div class="cb-subcell">Md⁻=' + fx(z.top.Md, 1) + ' kN·m · 需' + fx(z.top.asNeed, 0) + '</div></td>'
+          + '<td><b>' + esc(z.bot.bar.text) + '</b> (η=' + fx(z.bot.etaM, 2) + ')<div class="cb-subcell">Md⁺=' + fx(z.bot.Md, 1) + ' kN·m · 需' + fx(z.bot.asNeed, 0) + '</div></td>'
+          + '<td><b>' + esc(z.shear.stir.text) + '</b> (η=' + fx(z.shear.etaV, 2) + ')<div class="cb-subcell">Vd=' + fx(z.shear.Vd, 1) + ' kN / Vu=' + fx(z.shear.Vu, 1) + '</div></td>'
+          + '<td>' + fx(z.crack.wmax, 3) + ' mm<div class="cb-subcell">≤' + fx(z.crack.wLim, 2) + ' mm</div></td>'
+          + '<td style="text-align:center">' + badge(z.ok, "✔", "✘") + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+
+      var maxEtaM = 0, maxEtaV = 0, minRho = 99, maxRho = 0, rhoMinLim = 0.002;
+      var maxRows = 1, minSn = 999, snMinLim = 25, layoutAllOk = true, rhoAllOk = true;
+      var maxCrack = 0, crackLim = (r.env && r.env.wLim) || 0.3;
+      r.zones.forEach(function (z) {
+        maxEtaM = Math.max(maxEtaM, z.top.etaM, z.bot.etaM);
+        maxEtaV = Math.max(maxEtaV, z.shear.etaV);
+        minRho = Math.min(minRho, z.top.rhoReal, z.bot.rhoReal);
+        maxRho = Math.max(maxRho, z.top.rhoReal, z.bot.rhoReal);
+        rhoMinLim = Math.max(rhoMinLim, z.top.rhoMin, z.bot.rhoMin);
+        maxRows = Math.max(maxRows, z.top.bar.rowCount || 1, z.bot.bar.rowCount || 1);
+        minSn = Math.min(minSn, z.top.bar.sn || 999, z.bot.bar.sn || 999);
+        snMinLim = Math.max(snMinLim, z.top.bar.snMin || 25, z.bot.bar.snMin || 25);
+        if (!z.top.bar.spacingOk || !z.bot.bar.spacingOk || (z.top.bar.rowCount || 1) > 3 || (z.bot.bar.rowCount || 1) > 3) { layoutAllOk = false; }
+        if (z.top.rhoReal + 1e-6 < z.top.rhoMin || z.bot.rhoReal + 1e-6 < z.bot.rhoMin || z.top.rhoReal > 0.025 + 1e-6 || z.bot.rhoReal > 0.025 + 1e-6) { rhoAllOk = false; }
+        maxCrack = Math.max(maxCrack, z.crack.wmax || 0);
+        crackLim = z.crack.wLim || crackLim;
+      });
+      var dfS = r.deflDetail || { val: r.defl || 0, lim: r.deflAllow || 1, limDen: 200, ok: r.deflOk !== false };
+      var deflRatio = dfS.lim > 0 ? (dfS.val / dfS.lim) : 0;
+      var crackRatio = crackLim > 0 ? (maxCrack / crackLim) : 0;
+      var coverMinB = (r.env && r.env.cBeam) || r.geom.c;
+      var coverOkB = r.geom.c >= coverMinB;
+
+      h.push('<div class="cb-sec"><h3>3. 承载力、构造、挠度与裂缝验算汇总</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>验算项目</th><th>计算结果</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>'
+        + '<tr><td>正截面受弯（三区段最不利）</td><td><b>ηM = ' + fx(maxEtaM, 3) + '</b></td><td>≤ 1.000（Mu ≥ Md）</td><td>' + barMeter(maxEtaM, !!r.bendOk) + '</td><td>' + badge(!!r.bendOk) + '</td></tr>'
+        + '<tr><td>斜截面受剪（三区段最不利）</td><td><b>ηV = ' + fx(maxEtaV, 3) + '</b>（' + esc(r.stirrup ? r.stirrup.text : "") + '）</td><td>≤ 1.000（Vu ≥ Vd）</td><td>' + barMeter(maxEtaV, !!r.shearOk) + '</td><td>' + badge(!!r.shearOk) + '</td></tr>'
+        + '<tr><td>纵筋配筋率 ρ</td><td>' + fx(minRho * 100, 2) + '% ~ ' + fx(maxRho * 100, 2) + '%</td><td>' + fx(rhoMinLim * 100, 2) + '% ≤ ρ ≤ 2.50%</td><td>' + barMeter(maxRho / 0.025, rhoAllOk) + '</td><td>' + badge(rhoAllOk) + '</td></tr>'
+        + '<tr><td>排布与水平净距 / 保护层</td><td>' + maxRows + '排 · sn=' + fx(minSn, 0) + 'mm · c=' + fx(r.geom.c, 0) + 'mm</td><td>≤3排 · sn≥' + fx(snMinLim, 0) + ' · c≥' + fx(coverMinB, 0) + 'mm</td><td>' + barMeter(maxRows / 3, layoutAllOk && coverOkB) + '</td><td>' + badge(layoutAllOk && coverOkB) + '</td></tr>'
+        + '<tr><td>整梁长期挠度 f</td><td><b>' + fx(dfS.val, 2) + ' mm</b></td><td>[f] = ' + fx(dfS.lim, 2) + ' mm (L/' + (dfS.limDen || 200) + ')</td><td>' + barMeter(deflRatio, !!dfS.ok) + '</td><td>' + badge(!!dfS.ok) + '</td></tr>'
+        + '<tr><td>最大裂缝宽度 wmax</td><td><b>' + fx(maxCrack, 3) + ' mm</b></td><td>[w] = ' + fx(crackLim, 2) + ' mm</td><td>' + barMeter(crackRatio, !!r.crackOk) + '</td><td>' + badge(!!r.crackOk) + '</td></tr>'
+        + '</tbody></table></div></div>');
+      return h.join("");
+    }
+
     // 1. 三截面结果总览表（紧凑 7 列，避免窄分栏挤字）
     h.push('<div class="cb-sec"><h3>一、三区段配筋结果总览与控制内力包络</h3>');
     h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
@@ -571,8 +655,81 @@
   function renderColBody(m, r, opts) {
     var isLight = !!(opts && opts.isLight);
     var isDetail = !opts || opts.detailMode !== "simple";
-    var pmmEng = global.FrameColumnPMM || (typeof require === "function" ? (function () { try { return require("./column_pmm.js"); } catch (e) { return null; } })() : null);
+    var pmmEng = getColPMMEngine();
+    var wz = r.worstZone || r.zones[0];
     var h = [];
+
+    function colPmmSvgsHtml() {
+      if (!pmmEng || !wz || !wz.pmm || !r.cage) { return ""; }
+      var pal = palette(isLight);
+      var pmmMockRes = {
+        geom: { b: r.geom.b, h: r.geom.h, c: r.geom.c, A: r.geom.b * r.geom.h },
+        cc: r.cc,
+        rb: r.rb,
+        axial: { muLim: wz.muLim, mu: wz.muN, ok: wz.axialOk },
+        rebar: { cage: r.cage, rhoAllActual: r.rhoAllActual },
+        shear: { etaBiShear: wz.shear.etaBiShear, stirrup: r.stirrup },
+        pmm: wz.pmm
+      };
+      return '<div class="cb-pmm-grid">'
+        + '<div>' + pmmEng.drawColBiaxialSectionSVG(pmmMockRes, pal) + '</div>'
+        + '<div>' + pmmEng.drawColPMCurveSVG(pmmMockRes, pal) + '</div>'
+        + '<div>' + pmmEng.drawColMxMyContourSVG(pmmMockRes, pal) + '</div>'
+        + '</div>';
+    }
+
+    if (!isDetail) {
+      // === 简明汇总模式（配图 + 工具箱简洁版汇总表） ===
+      h.push('<div class="cb-sec"><h3>1. 内力包络与双向偏压 PMM 配图（最不利截面：' + esc(wz ? wz.name : "—") + '）</h3>');
+      h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
+      var pmmSvgs = colPmmSvgsHtml();
+      if (pmmSvgs) { h.push(pmmSvgs); }
+      h.push('</div>');
+
+      h.push('<div class="cb-sec"><h3>2. 三区段内力与双向配筋方案总览</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制区段</th><th>区间范围</th><th>轴力 Nd (kN)</th><th>弯矩 Mx (kN·m)</th><th>弯矩 My (kN·m)</th><th>轴压比 μN</th><th>PMM η</th><th>抗剪 ηV</th><th>状态</th></tr></thead><tbody>');
+      r.zones.forEach(function (z) {
+        h.push('<tr><td><b>' + esc(z.name) + '</b></td><td>' + esc(z.rangeText) + '</td>'
+          + '<td>' + fx(z.Nd, 1) + '</td><td>' + fx(z.Mx, 2) + '</td><td>' + fx(z.My, 2) + '</td>'
+          + '<td>' + fx(z.muN, 3) + ' / ' + fx(z.muLim, 2) + '</td>'
+          + '<td><b>' + fx(z.etaPMM, 3) + '</b></td>'
+          + '<td>' + fx(z.shear.etaBiShear, 3) + '</td>'
+          + '<td style="text-align:center">' + badge(z.ok, "✔", "✘") + '</td></tr>');
+      });
+      h.push('</tbody></table></div>');
+      if (r.cage) {
+        h.push('<div class="cb-kv-grid">'
+          + '<div><span>实配四边纵筋</span><b>' + esc(r.cage.text) + '（As=' + fx(r.cage.asTotal, 0) + ' mm², ρ=' + fx(r.rhoAllActual * 100, 2) + '%）</b></div>'
+          + '<div><span>实配柱箍筋</span><b>' + esc(r.stirrup ? r.stirrup.text : "—") + '</b></div>'
+          + '<div><span>控制截面（' + esc(wz ? wz.name : "—") + '）</span><b>M*=' + fx(wz ? wz.MresAmp : 0, 1) + ' / Muα=' + fx(wz && wz.pmm ? wz.pmm.McapRes : 0, 1) + ' kN·m</b></div>'
+          + '</div>');
+      }
+      h.push('</div>');
+
+      var maxMuN = 0, muLimC = wz ? wz.muLim : 0.85, maxEtaPMM = 0, maxEtaVC = 0;
+      r.zones.forEach(function (z) {
+        maxMuN = Math.max(maxMuN, z.muN || 0);
+        muLimC = z.muLim || muLimC;
+        maxEtaPMM = Math.max(maxEtaPMM, z.etaPMM || 0);
+        maxEtaVC = Math.max(maxEtaVC, z.shear ? z.shear.etaBiShear : 0);
+      });
+      var coverMinC = (r.env && r.env.cCol) || r.geom.c;
+      var coverOkC = r.geom.c >= coverMinC;
+      var rhoOkC = !!r.minRebarOk && (r.rhoAllActual <= 0.05 + 1e-6);
+      var minClrC = r.cage ? Math.min(r.cage.clearX, r.cage.clearY) : 0;
+      var snMinC = r.cage ? r.cage.snMin : 50;
+      var layoutOkC = r.cage ? (!!r.cage.layoutOk && coverOkC) : coverOkC;
+
+      h.push('<div class="cb-sec"><h3>3. 承载力、轴压比与构造验算汇总</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>验算项目</th><th>计算结果</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>'
+        + '<tr><td>双向偏压 PMM 包络</td><td><b>ηPMM = ' + fx(maxEtaPMM, 3) + '</b>（K=' + fx(maxEtaPMM > 1e-6 ? 1 / maxEtaPMM : 99, 2) + '）</td><td>≤ 1.000</td><td>' + barMeter(maxEtaPMM, !!r.bendOk) + '</td><td>' + badge(!!r.bendOk) + '</td></tr>'
+        + '<tr><td>柱轴压比 μN</td><td><b>' + fx(maxMuN, 3) + '</b></td><td>≤ ' + fx(muLimC, 2) + '（' + esc(r.seismic.label) + '）</td><td>' + barMeter(muLimC > 0 ? maxMuN / muLimC : 0, !!r.axialOk) + '</td><td>' + badge(!!r.axialOk) + '</td></tr>'
+        + '<tr><td>双向斜截面受剪 ηV</td><td><b>ηV = ' + fx(maxEtaVC, 3) + '</b>（' + esc(r.stirrup ? r.stirrup.text : "") + '）</td><td>≤ 1.000</td><td>' + barMeter(maxEtaVC, !!r.shearOk) + '</td><td>' + badge(!!r.shearOk) + '</td></tr>'
+        + '<tr><td>全截面配筋率 ρ总</td><td>' + fx(r.rhoAllActual * 100, 2) + '%（' + esc(r.cage ? r.cage.shortText : "") + '）</td><td>' + fx(r.rhoAllMin * 100, 2) + '% ≤ ρ ≤ 5.00%</td><td>' + barMeter(r.rhoAllActual / 0.05, rhoOkC) + '</td><td>' + badge(rhoOkC) + '</td></tr>'
+        + '<tr><td>纵筋净距与保护层</td><td>B:' + fx(r.cage ? r.cage.clearX : 0, 0) + ' / H:' + fx(r.cage ? r.cage.clearY : 0, 0) + ' mm · c=' + fx(r.geom.c, 0) + ' mm</td><td>sn ≥ ' + fx(snMinC, 0) + ' mm · c ≥ ' + fx(coverMinC, 0) + ' mm</td><td>' + barMeter(minClrC > 0 ? snMinC / minClrC : 1, layoutOkC) + '</td><td>' + badge(layoutOkC) + '</td></tr>'
+        + '</tbody></table></div></div>');
+      return h.join("");
+    }
 
     h.push('<div class="cb-sec"><h3>一、全柱内力包络与三区段控制结果</h3>');
     h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
@@ -591,24 +748,10 @@
     h.push('</tbody></table></div>');
 
     // PMM 专业矢量图组（最不利控制截面）
-    var wz = r.worstZone || r.zones[0];
-    if (pmmEng && wz && wz.pmm && r.cage) {
-      var pal = palette(isLight);
-      var pmmMockRes = {
-        geom: { b: r.geom.b, h: r.geom.h, c: r.geom.c, A: r.geom.b * r.geom.h },
-        cc: r.cc,
-        rb: r.rb,
-        axial: { muLim: wz.muLim, mu: wz.muN, ok: wz.axialOk },
-        rebar: { cage: r.cage, rhoAllActual: r.rhoAllActual },
-        shear: { etaBiShear: wz.shear.etaBiShear, stirrup: r.stirrup },
-        pmm: wz.pmm
-      };
+    var pmmDetHtml = colPmmSvgsHtml();
+    if (pmmDetHtml) {
       h.push('<div class="cb-sec"><h3>二、最不利截面（' + esc(wz.name) + '）双向偏压 PMM 纤维截面包络图</h3>');
-      h.push('<div class="cb-pmm-grid">');
-      h.push('<div>' + pmmEng.drawColBiaxialSectionSVG(pmmMockRes, pal) + '</div>');
-      h.push('<div>' + pmmEng.drawColPMCurveSVG(pmmMockRes, pal) + '</div>');
-      h.push('<div>' + pmmEng.drawColMxMyContourSVG(pmmMockRes, pal) + '</div>');
-      h.push('</div></div>');
+      h.push(pmmDetHtml + '</div>');
     }
 
     // 三区段逐一详细推导
@@ -665,15 +808,110 @@
     return h.join("");
   }
 
-  /* ==================== 6. 钢构件三区段详细计算书 ==================== */
+  /* ==================== 6. 钢构件三区段计算书（含截面与应力比配图） ==================== */
+
+  function drawSteelFallbackSectionSVG(r, isLight) {
+    var pal = palette(isLight);
+    var sec = r.sec || {};
+    var W = 236, H = 196;
+    var cx = W / 2, cy = 98;
+    var s = '<svg class="cb-svg cb-sec-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" rx="6" fill="' + pal.bg + '" stroke="' + pal.border + '" stroke-width="1"/>';
+    s += '<text x="10" y="16" fill="' + pal.text + '" font-size="10.2" font-weight="700">钢构件截面示意 · ' + esc(r.mat || "") + '</text>';
+    s += '<line x1="36" y1="' + cy + '" x2="' + (W - 36) + '" y2="' + cy + '" stroke="' + pal.dim + '" stroke-width="0.8" stroke-dasharray="4,3"/>';
+    s += '<line x1="' + cx + '" y1="30" x2="' + cx + '" y2="166" stroke="' + pal.dim + '" stroke-width="0.8" stroke-dasharray="4,3"/>';
+    var strokeCol = r.ok ? pal.accent : pal.fail;
+    if (sec.type === "circle") {
+      s += '<circle cx="' + cx + '" cy="' + cy + '" r="46" fill="' + pal.compFill + '" stroke="' + strokeCol + '" stroke-width="1.8"/>';
+      s += '<text x="' + cx + '" y="166" text-anchor="middle" fill="' + pal.text + '" font-size="9.5" font-weight="600">D=' + fx((sec.d || 0.3) * 1000, 0) + ' mm</text>';
+    } else if (sec.type === "I") {
+      var hMm = (sec.h || 0.4) * 1000, bMm = (sec.b || 0.2) * 1000;
+      var sc = Math.min(108 / Math.max(hMm, 50), 96 / Math.max(bMm, 50));
+      var bh = Math.max(54, hMm * sc), bw = Math.max(36, bMm * sc);
+      var twp = clamp((sec.tw || 0.008) * 1000 * sc, 4, bw * 0.25);
+      var tfp = clamp((sec.tf || 0.012) * 1000 * sc, 4, bh * 0.22);
+      var xL = cx - bw / 2, xR = cx + bw / 2, yT = cy - bh / 2, yB = cy + bh / 2;
+      var ptsH = [
+        [xL, yT], [xR, yT], [xR, yT + tfp], [cx + twp / 2, yT + tfp],
+        [cx + twp / 2, yB - tfp], [xR, yB - tfp], [xR, yB], [xL, yB],
+        [xL, yB - tfp], [cx - twp / 2, yB - tfp], [cx - twp / 2, yT + tfp], [xL, yT + tfp]
+      ].map(function (q) { return q[0].toFixed(1) + "," + q[1].toFixed(1); }).join(" ");
+      s += '<polygon points="' + ptsH + '" fill="' + pal.compFill + '" stroke="' + strokeCol + '" stroke-width="1.6"/>';
+      s += '<text x="' + (xL - 6) + '" y="' + (cy + 3) + '" text-anchor="end" fill="' + pal.text + '" font-size="9.2" font-weight="600">H=' + fx(hMm, 0) + '</text>';
+      s += '<text x="' + cx + '" y="' + (yB + 13) + '" text-anchor="middle" fill="' + pal.text + '" font-size="9.2" font-weight="600">B=' + fx(bMm, 0) + '</text>';
+    } else {
+      var bhR = 96, bwR = 64;
+      s += '<rect x="' + (cx - bwR / 2) + '" y="' + (cy - bhR / 2) + '" width="' + bwR + '" height="' + bhR + '" fill="' + pal.compFill + '" stroke="' + strokeCol + '" stroke-width="1.6"/>';
+      s += '<text x="' + cx + '" y="166" text-anchor="middle" fill="' + pal.text + '" font-size="9.2" font-weight="600">' + fx((sec.b || 0.2) * 1000, 0) + '×' + fx((sec.h || 0.3) * 1000, 0) + ' mm</text>';
+    }
+    s += '<text x="10" y="186" fill="' + (r.ok ? pal.ok : pal.fail) + '" font-size="9.2" font-weight="700">最不利应力比 η = ' + fx(r.ratio, 3) + '（f=' + fx(r.allow, 0) + ' MPa）</text>';
+    s += '</svg>';
+    return s;
+  }
 
   function renderSteelBody(m, r, opts) {
     var isLight = !!(opts && opts.isLight);
+    var isDetail = !opts || opts.detailMode !== "simple";
+    var steelEng = getSteelEngine();
+    var zones = r.zones || [];
+    var wz = zones.reduce(function (a, b2) { return (!a || b2.ratio > a.ratio) ? b2 : a; }, zones[0] || null);
+    var pal = palette(isLight);
     var h = [];
+
+    function steelDiagramsHtml() {
+      var out = '<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>';
+      if (steelEng && steelEng.renderSteelSVG && wz && wz.tbRes) {
+        out += steelEng.renderSteelSVG(wz.tbRes, pal);
+      } else {
+        out += '<div class="cb-svg-wrap">' + drawSteelFallbackSectionSVG(r, isLight) + '</div>';
+      }
+      return out;
+    }
+
+    if (!isDetail) {
+      // === 简明汇总模式（配图 + 工具箱简洁版汇总表） ===
+      h.push('<div class="cb-sec"><h3>1. 内力包络、应力比与截面配图' + (wz ? ('（控制区段：' + esc(wz.name) + '）') : '') + '</h3>');
+      h.push(steelDiagramsHtml());
+      h.push('</div>');
+
+      h.push('<div class="cb-sec"><h3>2. 三区段内力与应力比汇总</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制区段</th><th>区间范围</th><th>M (kN·m)</th><th>N (kN)</th><th>V (kN)</th><th>控制组合</th><th>σ (MPa)</th><th>τ (MPa)</th><th>综合应力比 η</th><th>状态</th></tr></thead><tbody>');
+      zones.forEach(function (z) {
+        h.push('<tr><td><b>' + esc(z.name) + '</b></td><td>' + esc(z.rangeText) + '</td>'
+          + '<td>' + fx(z.M, 2) + '</td><td>' + fx(z.N, 2) + '</td><td>' + fx(z.V, 2) + '</td>'
+          + '<td>' + esc(z.comboM) + '</td><td>' + fx(z.sigma, 1) + '</td><td>' + fx(z.tau, 1) + '</td>'
+          + '<td><b>' + fx(z.ratio, 3) + '</b></td><td style="text-align:center">' + badge(z.ok, "✔", "✘") + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+
+      h.push('<div class="cb-sec"><h3>3. 强度、整体稳定、局部稳定与长细比验算汇总</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>');
+      if (wz && wz.tbRes) {
+        var tb = wz.tbRes, st = tb.strength, sb = tb.stability, loc = tb.local, sl = tb.slender;
+        h.push('<tr><td>正应力（含翘曲 σω）</td><td><b>' + fx(st.sigTotal, 1) + ' MPa</b></td><td>f = ' + tb.mat.f + ' MPa（γx=' + fx(tb.plastic.gammaX, 2) + '）</td><td>' + barMeter(st.etaNormal, st.okNormal) + ' ' + fx(st.etaNormal, 2) + '</td><td style="text-align:center">' + badge(st.okNormal) + '</td></tr>');
+        h.push('<tr><td>剪扭合剪应力 τ</td><td><b>' + fx(st.tauMax, 1) + ' MPa</b></td><td>fv = ' + fx(st.fvEff, 1) + ' MPa</td><td>' + barMeter(st.etaShear, st.okShear) + ' ' + fx(st.etaShear, 2) + '</td><td style="text-align:center">' + badge(st.okShear) + '</td></tr>');
+        h.push('<tr><td>折算应力 σeq</td><td><b>' + fx(st.sigEq, 1) + ' MPa</b></td><td>1.1f = ' + fx(st.sigEqAllow, 1) + ' MPa</td><td>' + barMeter(st.etaEq, st.okEq) + ' ' + fx(st.etaEq, 2) + '</td><td style="text-align:center">' + badge(st.okEq) + '</td></tr>');
+        h.push('<tr><td>面内整体稳定</td><td><b>η内 = ' + fx(sb.etaIn, 3) + '</b>（φx=' + fx(sb.phiX, 3) + '）</td><td>≤ 1.000</td><td>' + barMeter(sb.etaIn, sb.okIn) + '</td><td style="text-align:center">' + badge(sb.okIn) + '</td></tr>');
+        h.push('<tr><td>面外/侧扭整体稳定</td><td><b>η外 = ' + fx(sb.etaOut, 3) + '</b>（φy=' + fx(sb.phiY, 3) + ', φb=' + fx(sb.phiB, 3) + '）</td><td>≤ 1.000</td><td>' + barMeter(sb.etaOut, sb.okOut) + '</td><td style="text-align:center">' + badge(sb.okOut) + '</td></tr>');
+        (loc.items || []).forEach(function (it) {
+          h.push('<tr><td>局稳 · ' + esc(it.part) + '</td><td>' + fx(it.val, 1) + '（ρ=' + fx(it.rho, 2) + '）</td><td>≤ ' + fx(it.lim, 1) + '（' + esc(it.cls) + '）</td><td>' + barMeter(it.val / Math.max(it.lim, 1), it.ok) + '</td><td style="text-align:center">' + badge(it.ok) + '</td></tr>');
+        });
+        h.push('<tr><td>长细比 λx / λy(yz)</td><td><b>' + fx(sl.lamX, 1) + ' / ' + fx(sl.lamYZ, 1) + '</b></td><td>[λ] = ' + sl.lamLim + '</td><td>' + barMeter(sl.ratio, sl.ok) + '</td><td style="text-align:center">' + badge(sl.ok) + '</td></tr>');
+      } else {
+        var maxSig = wz ? wz.sigma : 0, maxTau = wz ? wz.tau : 0, fvRef = wz ? wz.fv : r.allow * 0.58;
+        var etaSig = r.allow > 0 ? maxSig / r.allow : 0, etaTau = fvRef > 0 ? maxTau / fvRef : 0;
+        h.push('<tr><td>压弯正应力 σ</td><td><b>' + fx(maxSig, 1) + ' MPa</b></td><td>f = ' + fx(r.allow, 0) + ' MPa</td><td>' + barMeter(etaSig, etaSig <= 1) + ' ' + fx(etaSig, 2) + '</td><td style="text-align:center">' + badge(etaSig <= 1) + '</td></tr>');
+        h.push('<tr><td>抗剪应力 τ</td><td><b>' + fx(maxTau, 1) + ' MPa</b></td><td>fv = ' + fx(fvRef, 1) + ' MPa</td><td>' + barMeter(etaTau, etaTau <= 1) + ' ' + fx(etaTau, 2) + '</td><td style="text-align:center">' + badge(etaTau <= 1) + '</td></tr>');
+        h.push('<tr><td>三区段综合应力比 η</td><td><b>' + fx(r.ratio, 3) + '</b></td><td>≤ 1.000</td><td>' + barMeter(r.ratio, !!r.ok) + '</td><td style="text-align:center">' + badge(!!r.ok) + '</td></tr>');
+      }
+      h.push('</tbody></table></div></div>');
+      return h.join("");
+    }
+
     h.push('<div class="cb-sec"><h3>一、全杆件内力包络与三区段应力比汇总</h3>');
-    h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
+    h.push(steelDiagramsHtml());
     h.push('<table class="cb-tbl"><thead><tr><th>控制区段</th><th>区间范围</th><th>M (kN·m)</th><th>N (kN)</th><th>V (kN)</th><th>控制组合</th><th>σ (MPa)</th><th>τ (MPa)</th><th>综合应力比 η</th><th>状态</th></tr></thead><tbody>');
-    (r.zones || []).forEach(function (z) {
+    zones.forEach(function (z) {
       h.push('<tr><td><b>' + esc(z.name) + '</b></td><td>' + esc(z.rangeText) + '</td>'
         + '<td>' + fx(z.M, 2) + '</td><td>' + fx(z.N, 2) + '</td><td>' + fx(z.V, 2) + '</td>'
         + '<td>' + esc(z.comboM) + '</td><td>' + fx(z.sigma, 1) + '</td><td>' + fx(z.tau, 1) + '</td>'
@@ -682,7 +920,7 @@
     h.push('</tbody></table></div>');
 
     h.push('<div class="cb-sec"><h3>二、三区段逐一验算明细（' + esc(r.codeSteel) + '）</h3>');
-    (r.zones || []).forEach(function (z, idx) {
+    zones.forEach(function (z, idx) {
       var lines = [
         '控制内力：<code>M = ' + fx(z.M, 2) + ' kN·m</code>（x=' + fx(z.xM, 2) + 'm，' + esc(z.comboM) + '），<code>N = ' + fx(z.N, 2) + ' kN</code>，<code>V = ' + fx(z.V, 2) + ' kN</code>',
         '压弯强度：<code>σ = |N|/A + |M|/W = ' + fx(z.sigmaN, 2) + ' + ' + fx(z.sigmaM, 2) + ' = <b>' + fx(z.sigma, 2) + ' MPa</b></code> ≤ <code>f = ' + fx(r.allow, 0) + ' MPa</code>（<code>ησ = ' + fx(z.etaNormal, 3) + '</code>）',
@@ -713,9 +951,10 @@
     return h;
   }
 
-  function renderFooter(m, r) {
+  function renderFooter(m, r, opts) {
+    var isDetail = !opts || opts.detailMode !== "simple";
     var h = [];
-    if (r.type === "conc") {
+    if (isDetail && r.type === "conc") {
       var concV = r.concVol || 0;
       var longA = (r.kind === "col" || r.kind === "brace")
         ? (r.cage ? r.cage.asTotal : 0)
@@ -730,10 +969,490 @@
         + '<div><span>钢筋合计</span><b>' + fx(longW + stirW, 1) + ' kg</b></div>'
         + '</div></div>');
     }
+    var recLine = "";
+    if (r.type === "steel") {
+      recLine = '<div class="cb-con-rebar">三区段应力比：<b>η = ' + esc(r.yjkEta) + '</b>（最大 ' + fx(r.ratio, 3) + '）· ' + esc(r.mat) + ' · ' + esc(r.codeSteel) + '</div>';
+    } else if (r.kind === "col" || r.kind === "brace") {
+      recLine = '<div class="cb-con-rebar">实配四边纵筋：<b>' + esc(r.cage ? r.cage.text : "—") + '</b>，箍筋 <b>' + esc(r.stirrup ? r.stirrup.text : "—") + '</b></div>';
+    } else if (r.zones && r.zones.length >= 3) {
+      recLine = '<div class="cb-con-rebar">配筋摘要：左支座上 <b>' + esc(r.zones[0].top.bar.text) + '</b> · 跨中下 <b>' + esc(r.zones[1].bot.bar.text) + '</b> · 右支座上 <b>' + esc(r.zones[2].top.bar.text) + '</b> · 箍筋 <b>' + esc(r.stirrup ? r.stirrup.text : "—") + '</b></div>';
+    }
     h.push('<div class="cb-conclusion ' + (r.ok ? "ok" : "fail") + '">'
       + '<div class="cb-con-t">' + (r.ok ? "✔ 综合结论：构件 M" + m.id + " 满足现行规范承载力、正常使用及构造要求。" : "✘ 综合结论：构件 M" + m.id + " 存在不满足项，请检查上方标红截面或调整截面尺寸/实配钢筋。") + '</div>'
+      + recLine
+      + (isDetail ? ('<div class="cb-sign-row"><span>计算：____________</span><span>校对：____________</span><span>审核：____________</span><span>日期：' + new Date().toISOString().slice(0, 10) + '</span></div>') : "")
+      + '</div>');
+    return h.join("");
+  }
+
+  /* ==================== 7B. 楼板计算简图与详细计算书（YJK/理正送审级） ==================== */
+
+  function drawSlabPlanDiagramSVG(sl, r, isLight) {
+    var pal = palette(isLight);
+    var W = 380, H = 250;
+    var lx = Math.max(0.5, Number(r.lx) || 4.0);
+    var ly = Math.max(0.5, Number(r.ly) || 4.0);
+    var maxW = 196, maxH = 128;
+    var sc = Math.min(maxW / lx, maxH / ly);
+    var pw = lx * sc, ph = ly * sc;
+    var px0 = (W - pw) / 2, py0 = 54 + (maxH - ph) / 2;
+    var px1 = px0 + pw, py1 = py0 + ph;
+    var cx = 0.5 * (px0 + px1), cy = 0.5 * (py0 + py1);
+    var fe = r.fixedEdges || (sl && sl.fixedEdges) || { L: false, R: false, B: false, T: false };
+
+    var secs = r.sections || [];
+    var sByKey = {};
+    secs.forEach(function (sec) { sByKey[sec.key] = sec; });
+    var bX = sByKey.botX || { Md: r.mBotX || 0, spec: r.specX || { text: "Φ8@200" }, ok: true };
+    var bY = sByKey.botY || { Md: r.mBotY || 0, spec: r.specY || { text: "Φ8@200" }, ok: true };
+    var tL = sByKey.topL || { Md: r.mTopL || 0, spec: r.specTopL || { text: "Φ8@200" }, ok: true };
+    var tR = sByKey.topR || { Md: r.mTopR || 0, spec: r.specTopR || { text: "Φ8@200" }, ok: true };
+    var tB = sByKey.topB || { Md: r.mTopB || 0, spec: r.specTopB || { text: "Φ8@200" }, ok: true };
+    var tT = sByKey.topT || { Md: r.mTopT || 0, spec: r.specTopT || { text: "Φ8@200" }, ok: true };
+
+    var colBot = pal.ok;
+    var colTop = pal.mPos;
+    var s = '<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" rx="6" fill="' + pal.bg + '" stroke="' + pal.border + '" stroke-width="1"/>';
+    s += '<text x="12" y="18" fill="' + pal.text + '" font-size="10.5" font-weight="700">楼板计算简图与配筋平面示意图</text>';
+    var qBadge = r.loadDetail ? ('q=' + fx(r.loadDetail.qUls, 2) + ' kN/m² · h=' + fx(r.geom ? r.geom.h : (r.t * 1000), 0) + 'mm') : ('有限元壳板 · h=' + fx(r.geom ? r.geom.h : (r.t * 1000), 0) + 'mm');
+    s += '<text x="' + (W - 12) + '" y="18" text-anchor="end" fill="' + pal.muted + '" font-size="9">' + esc(qBadge) + '</text>';
+
+    // 板面填充
+    s += '<rect x="' + px0.toFixed(1) + '" y="' + py0.toFixed(1) + '" width="' + pw.toFixed(1) + '" height="' + ph.toFixed(1) + '" fill="' + pal.conc + '" stroke="none"/>';
+
+    // 四边支承边界符号（固支连续边=双实线+斜线阴影；外支座简支边=虚线）
+    function drawEdgeSupport(x1, y1, x2, y2, isFix, nx, ny) {
+      if (isFix) {
+        s += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + pal.concStroke + '" stroke-width="2.2"/>';
+        var len = Math.hypot(x2 - x1, y2 - y1), steps = Math.max(4, Math.floor(len / 11));
+        for (var k = 0; k <= steps; k++) {
+          var t = k / steps;
+          var hx = x1 + (x2 - x1) * t, hy = y1 + (y2 - y1) * t;
+          s += '<line x1="' + hx.toFixed(1) + '" y1="' + hy.toFixed(1) + '" x2="' + (hx + nx * 6 + ny * 3).toFixed(1) + '" y2="' + (hy + ny * 6 - nx * 3).toFixed(1) + '" stroke="' + pal.muted + '" stroke-width="0.9"/>';
+        }
+      } else {
+        s += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + pal.concStroke + '" stroke-width="1.5" stroke-dasharray="5,3"/>';
+      }
+    }
+    drawEdgeSupport(px0, py0, px0, py1, !!fe.L, -1, 0); // 左边 -X
+    drawEdgeSupport(px1, py0, px1, py1, !!fe.R, 1, 0);  // 右边 +X
+    drawEdgeSupport(px0, py1, px1, py1, !!fe.B, 0, 1);  // 下边 -Y
+    drawEdgeSupport(px0, py0, px1, py0, !!fe.T, 0, -1); // 上边 +Y
+
+    // 板底跨中 X/Y 双向正筋符号（45° 弯钩）
+    var yBx = cy + Math.min(14, ph * 0.14);
+    var xBy = cx - Math.min(18, pw * 0.14);
+    var hX = Math.max(24, pw * 0.28), hY = Math.max(20, ph * 0.28), hk = 6;
+    var cBX = bX.ok ? colBot : pal.fail;
+    var cBY = bY.ok ? colBot : pal.fail;
+    s += '<polyline points="' + (cx - hX + hk).toFixed(1) + ',' + (yBx - hk).toFixed(1) + ' ' + (cx - hX).toFixed(1) + ',' + yBx.toFixed(1) + ' ' + (cx + hX).toFixed(1) + ',' + yBx.toFixed(1) + ' ' + (cx + hX - hk).toFixed(1) + ',' + (yBx - hk).toFixed(1) + '" fill="none" stroke="' + cBX + '" stroke-width="1.7"/>';
+    s += '<text x="' + (cx + 12).toFixed(1) + '" y="' + (yBx - 4).toFixed(1) + '" text-anchor="middle" fill="' + cBX + '" font-size="9" font-weight="700">X底 ' + esc(bX.spec.text) + '</text>';
+    s += '<text x="' + (cx + 12).toFixed(1) + '" y="' + (yBx + 10).toFixed(1) + '" text-anchor="middle" fill="' + pal.muted + '" font-size="8">M=' + fx(bX.Md, 2) + '</text>';
+
+    s += '<polyline points="' + (xBy - hk).toFixed(1) + ',' + (cy + hY - hk).toFixed(1) + ' ' + xBy.toFixed(1) + ',' + (cy + hY).toFixed(1) + ' ' + xBy.toFixed(1) + ',' + (cy - hY).toFixed(1) + ' ' + (xBy - hk).toFixed(1) + ',' + (cy - hY + hk).toFixed(1) + '" fill="none" stroke="' + cBY + '" stroke-width="1.7"/>';
+    s += '<g transform="translate(' + (xBy - 4).toFixed(1) + ',' + (cy - 4).toFixed(1) + ') rotate(-90)">';
+    s += '<text x="0" y="0" text-anchor="middle" fill="' + cBY + '" font-size="9" font-weight="700">Y底 ' + esc(bY.spec.text) + '</text>';
+    s += '<text x="0" y="11" text-anchor="middle" fill="' + pal.muted + '" font-size="8">M=' + fx(bY.Md, 2) + '</text></g>';
+
+    // 四边支座负筋符号（90° 向下/向右弯钩）
+    var armX = Math.min(26, pw * 0.22), armY = Math.min(22, ph * 0.22), nk = 5;
+    var cTL = tL.ok ? colTop : pal.fail, cTR = tR.ok ? colTop : pal.fail;
+    var cTB = tB.ok ? colTop : pal.fail, cTT = tT.ok ? colTop : pal.fail;
+    // 左支座负筋
+    s += '<polyline points="' + (px0 - 12).toFixed(1) + ',' + (cy + nk).toFixed(1) + ' ' + (px0 - 12).toFixed(1) + ',' + cy.toFixed(1) + ' ' + (px0 + armX).toFixed(1) + ',' + cy.toFixed(1) + ' ' + (px0 + armX).toFixed(1) + ',' + (cy + nk).toFixed(1) + '" fill="none" stroke="' + cTL + '" stroke-width="1.6"/>';
+    s += '<text x="' + (px0 - 15).toFixed(1) + '" y="' + (cy - 2).toFixed(1) + '" text-anchor="end" fill="' + cTL + '" font-size="8.6" font-weight="700">' + esc(tL.spec.text) + '</text>';
+    s += '<text x="' + (px0 - 15).toFixed(1) + '" y="' + (cy + 9).toFixed(1) + '" text-anchor="end" fill="' + pal.muted + '" font-size="7.8">-' + fx(tL.Md, 2) + '</text>';
+    // 右支座负筋
+    s += '<polyline points="' + (px1 - armX).toFixed(1) + ',' + (cy + nk).toFixed(1) + ' ' + (px1 - armX).toFixed(1) + ',' + cy.toFixed(1) + ' ' + (px1 + 12).toFixed(1) + ',' + cy.toFixed(1) + ' ' + (px1 + 12).toFixed(1) + ',' + (cy + nk).toFixed(1) + '" fill="none" stroke="' + cTR + '" stroke-width="1.6"/>';
+    s += '<text x="' + (px1 + 15).toFixed(1) + '" y="' + (cy - 2).toFixed(1) + '" text-anchor="start" fill="' + cTR + '" font-size="8.6" font-weight="700">' + esc(tR.spec.text) + '</text>';
+    s += '<text x="' + (px1 + 15).toFixed(1) + '" y="' + (cy + 9).toFixed(1) + '" text-anchor="start" fill="' + pal.muted + '" font-size="7.8">-' + fx(tR.Md, 2) + '</text>';
+    // 上支座负筋
+    s += '<polyline points="' + (cx + nk).toFixed(1) + ',' + (py0 - 10).toFixed(1) + ' ' + cx.toFixed(1) + ',' + (py0 - 10).toFixed(1) + ' ' + cx.toFixed(1) + ',' + (py0 + armY).toFixed(1) + ' ' + (cx + nk).toFixed(1) + ',' + (py0 + armY).toFixed(1) + '" fill="none" stroke="' + cTT + '" stroke-width="1.6"/>';
+    s += '<text x="' + (cx + 10).toFixed(1) + '" y="' + (py0 - 11).toFixed(1) + '" text-anchor="start" fill="' + cTT + '" font-size="8.6" font-weight="700">上负 ' + esc(tT.spec.text) + ' (-' + fx(tT.Md, 2) + ')</text>';
+    // 下支座负筋
+    s += '<polyline points="' + (cx + nk).toFixed(1) + ',' + (py1 - armY).toFixed(1) + ' ' + cx.toFixed(1) + ',' + (py1 - armY).toFixed(1) + ' ' + cx.toFixed(1) + ',' + (py1 + 10).toFixed(1) + ' ' + (cx + nk).toFixed(1) + ',' + (py1 + 10).toFixed(1) + '" fill="none" stroke="' + cTB + '" stroke-width="1.6"/>';
+    s += '<text x="' + (cx + 10).toFixed(1) + '" y="' + (py1 + 18).toFixed(1) + '" text-anchor="start" fill="' + cTB + '" font-size="8.6" font-weight="700">下负 ' + esc(tB.spec.text) + ' (-' + fx(tB.Md, 2) + ')</text>';
+
+    // 尺寸标注 lx / ly
+    var dimY = py1 + 31;
+    s += '<line x1="' + px0.toFixed(1) + '" y1="' + dimY.toFixed(1) + '" x2="' + px1.toFixed(1) + '" y2="' + dimY.toFixed(1) + '" stroke="' + pal.muted + '" stroke-width="1"/>';
+    s += '<text x="' + cx.toFixed(1) + '" y="' + (dimY + 11).toFixed(1) + '" text-anchor="middle" fill="' + pal.text + '" font-size="9" font-weight="600">lx = ' + fx(lx, 2) + ' m</text>';
+    var dimX = px1 + 66;
+    s += '<line x1="' + Math.min(W - 22, dimX).toFixed(1) + '" y1="' + py0.toFixed(1) + '" x2="' + Math.min(W - 22, dimX).toFixed(1) + '" y2="' + py1.toFixed(1) + '" stroke="' + pal.muted + '" stroke-width="1"/>';
+    s += '<g transform="translate(' + Math.min(W - 10, dimX + 11).toFixed(1) + ',' + cy.toFixed(1) + ') rotate(-90)">';
+    s += '<text x="0" y="0" text-anchor="middle" fill="' + pal.text + '" font-size="9" font-weight="600">ly = ' + fx(ly, 2) + ' m</text></g>';
+
+    // 底部图例
+    s += '<text x="12" y="' + (H - 8) + '" fill="' + pal.muted + '" font-size="8.2">图例：实线斜纹=连续固支边 · 虚线=外支座边 · 绿线=板底正筋 · 蓝线=支座负筋（弯矩 kN·m/m）</text>';
+    s += '</svg>';
+    return s;
+  }
+
+  function drawSlabSectionDiagramSVG(sl, r, isLight) {
+    var pal = palette(isLight);
+    var W = 286, H = 250;
+    var g = r.geom || { h: Math.round((r.t || 0.12) * 1000), c: 15, h0x: 100, h0y: 92 };
+    var secs = r.sections || [];
+    var ctrlSec = secs.reduce(function (a, b2) { return (b2 && (!a || b2.Md > a.Md)) ? b2 : a; }, secs[0]) || { name: "跨中底筋", Md: 0, Mu: 0, xReal: 10, h0: g.h0x, spec: { text: "Φ8@200", dia: 8, gap: 200 }, isTop: false };
+    var bx = 36, by = 64, bw = 214, bh = 88;
+    var scH = bh / Math.max(g.h, 80);
+
+    var s = '<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" rx="6" fill="' + pal.bg + '" stroke="' + pal.border + '" stroke-width="1"/>';
+    s += '<text x="12" y="18" fill="' + pal.text + '" font-size="10.5" font-weight="700">1m 板带截面构造详图</text>';
+    s += '<text x="' + (W - 12) + '" y="18" text-anchor="end" fill="' + pal.muted + '" font-size="8.8">b=1000 × h=' + fx(g.h, 0) + ' mm</text>';
+
+    // 混凝土矩形截面
+    s += '<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" fill="' + pal.conc + '" stroke="' + pal.concStroke + '" stroke-width="1.6"/>';
+
+    // 主导控制截面受压区高度阴影
+    var xComp = ctrlSec.xReal || ctrlSec.x || 0;
+    if (xComp > 0.5) {
+      var xh = Math.min(bh * 0.45, Math.max(8, xComp * scH));
+      var cy0 = ctrlSec.isTop ? (by + bh - xh) : by;
+      var naY = ctrlSec.isTop ? (by + bh - xh) : (by + xh);
+      s += '<rect x="' + (bx + 1) + '" y="' + cy0.toFixed(1) + '" width="' + (bw - 2) + '" height="' + xh.toFixed(1) + '" fill="' + pal.compFill + '"/>';
+      s += '<line x1="' + (bx - 5) + '" y1="' + naY.toFixed(1) + '" x2="' + (bx + bw + 5) + '" y2="' + naY.toFixed(1) + '" stroke="' + pal.compStroke + '" stroke-dasharray="3,2" stroke-width="1.2"/>';
+      s += '<text x="' + (bx + bw - 4) + '" y="' + (naY + (ctrlSec.isTop ? -3 : 10)).toFixed(1) + '" text-anchor="end" fill="' + pal.compStroke + '" font-size="8.5" font-weight="600">受压区 x=' + fx(xComp, 1) + 'mm</text>';
+    }
+
+    // 顶层支座负筋（蓝色）与底层 X/Y 双向正筋（绿色/红）
+    var yTop = by + clamp(g.c * scH + 4, 11, 22);
+    var yBotX = by + bh - clamp(g.c * scH + 4, 11, 22);
+    var yBotY = yBotX - 7;
+    s += '<line x1="' + (bx + 8) + '" y1="' + (yTop + 6).toFixed(1) + '" x2="' + (bx + bw - 8) + '" y2="' + (yTop + 6).toFixed(1) + '" stroke="' + pal.mPos + '" stroke-width="1.5" stroke-dasharray="4,2"/>';
+    s += '<line x1="' + (bx + 8) + '" y1="' + yBotY.toFixed(1) + '" x2="' + (bx + bw - 8) + '" y2="' + yBotY.toFixed(1) + '" stroke="' + pal.ok + '" stroke-width="1.6"/>';
+    for (var i = 0; i < 6; i++) {
+      var rx = bx + 18 + i * ((bw - 36) / 5);
+      s += '<circle cx="' + rx.toFixed(1) + '" cy="' + yTop.toFixed(1) + '" r="3.2" fill="' + pal.mPos + '" stroke="' + pal.bg + '" stroke-width="0.6"/>';
+      s += '<circle cx="' + rx.toFixed(1) + '" cy="' + yBotX.toFixed(1) + '" r="3.2" fill="' + pal.ok + '" stroke="' + pal.bg + '" stroke-width="0.6"/>';
+    }
+
+    // 标注板厚 h、保护层 c、有效高度 h0x/h0y
+    s += '<text x="' + (bx - 5) + '" y="' + (by + bh / 2 + 3).toFixed(1) + '" text-anchor="end" fill="' + pal.text + '" font-size="9" font-weight="700">h=' + fx(g.h, 0) + '</text>';
+    var topMaxSec = secs.slice(2).reduce(function (a, b2) { return (!a || b2.asNeed > a.asNeed) ? b2 : a; }, null);
+    var botXSec = secs[0], botYSec = secs[1];
+    s += '<text x="' + bx + '" y="' + (by - 18) + '" fill="' + pal.mPos + '" font-size="8.8" font-weight="700">支座负筋（最不利）：' + esc(topMaxSec ? topMaxSec.spec.text : "—") + '</text>';
+    s += '<text x="' + bx + '" y="' + (by - 6) + '" fill="' + pal.muted + '" font-size="8">保护层 c=' + fx(g.c, 0) + 'mm · 有效高度 h0x=' + fx(g.h0x, 0) + ' / h0y=' + fx(g.h0y, 0) + ' mm</text>';
+    s += '<text x="' + bx + '" y="' + (by + bh + 18) + '" fill="' + pal.ok + '" font-size="8.8" font-weight="700">板底 X：' + esc(botXSec ? botXSec.spec.text : "—") + '  |  板底 Y：' + esc(botYSec ? botYSec.spec.text : "—") + '</text>';
+    s += '<text x="' + bx + '" y="' + (by + bh + 33) + '" fill="' + pal.text + '" font-size="8.5">主控截面：' + esc(ctrlSec.name) + '</text>';
+    s += '<text x="' + bx + '" y="' + (by + bh + 47) + '" fill="' + pal.muted + '" font-size="8.5">Md=' + fx(ctrlSec.Md, 2) + ' ≤ Mu=' + fx(ctrlSec.Mu, 2) + ' kN·m/m（η=' + fx(ctrlSec.etaM, 3) + '）</text>';
+    s += '</svg>';
+    return s;
+  }
+
+  function renderSlabToolbar(sl, r, opts) {
+    var mode = (opts && opts.detailMode) || "detail";
+    var envId = (r.env && r.env.id) || "1";
+    var h = '<div class="cb-toolbar cb-no-print">';
+    h += '<label class="cb-ctl">环境类别<select data-cb-act="env">';
+    [["1", "一类 (c=15, w≤0.30)"], ["2a", "二a类 (c=20, w≤0.20)"], ["2b", "二b类 (c=25, w≤0.20)"], ["3a", "三a类 (c=30, w≤0.20)"]].forEach(function (it) {
+      h += '<option value="' + it[0] + '"' + (envId === it[0] ? " selected" : "") + '>' + it[1] + '</option>';
+    });
+    h += '</select></label>';
+    h += '<div class="cb-seg">';
+    h += '<button type="button" data-cb-mode="detail"' + (mode === "detail" ? ' class="active"' : "") + '>详细公式</button>';
+    h += '<button type="button" data-cb-mode="simple"' + (mode === "simple" ? ' class="active"' : "") + '>简明汇总</button>';
+    h += '</div>';
+    h += '<button type="button" class="cb-btn-reset" data-cb-act="reset">重置自动选筋</button>';
+    h += '</div>';
+    return h;
+  }
+
+  function renderSlabHeaderCard(sl, r, opts) {
+    var isDetail = !opts || opts.detailMode !== "simple";
+    var lbl = (sl && sl.label) || (r.aid != null ? ("S" + r.aid) : "楼板");
+    var modeMap = { femShell: "弹性壳板（有限元 Wood-Armer 法）", twoWay: "双向板（Marcus 弹性系数法）", oneWayX: "X向单向板", oneWayY: "Y向单向板" };
+    var fe = r.fixedEdges || (sl && sl.fixedEdges) || {};
+    var fixDesc = ["左(-X):" + (fe.L ? "固支" : "外支座"), "右(+X):" + (fe.R ? "固支" : "外支座"), "下(-Y):" + (fe.B ? "固支" : "外支座"), "上(+Y):" + (fe.T ? "固支" : "外支座")].join(" · ");
+    var g = r.geom || { h: Math.round((r.t || 0.12) * 1000), c: 15, h0x: 100, h0y: 92, lx: r.lx, ly: r.ly };
+    var h = '<div class="cb-header-card ' + (r.ok ? "ok" : "fail") + '">';
+    h += '<div class="cb-hc-top">';
+    h += '<div><div class="cb-hc-title">楼板 ' + esc(lbl) + (isDetail ? ' 结构设计详细计算书' : ' 结构设计简明计算书') + '</div>';
+    h += '<div class="cb-hc-sub">' + esc((sl && sl.ctrlStory) ? (sl.ctrlStory + " · ") : "") + '跨度 ' + fx(g.lx, 2) + ' m × ' + fx(g.ly, 2) + ' m · 板厚 h = ' + fx(g.h, 0) + ' mm · ' + esc(fixDesc) + '</div></div>';
+    h += '<div class="cb-hc-status">' + badge(r.ok, "✔ 综合验算通过", "✘ 存在不满足项") + '</div>';
+    h += '</div>';
+    h += '<div class="cb-kv-grid">';
+    h += '<div><span>设计规范</span><b>' + esc(r.codeConc || "GB50010-2020") + '</b></div>';
+    h += '<div><span>板块尺寸</span><b>' + fx(g.lx, 2) + ' × ' + fx(g.ly, 2) + ' m · h=' + fx(g.h, 0) + ' mm</b></div>';
+    h += '<div><span>混凝土</span><b>' + esc(r.mat || "C30") + ' (fc=' + r.cc.fc + ', ft=' + r.cc.ft + ' MPa)</b></div>';
+    h += '<div><span>受力钢筋</span><b>' + esc(r.grade || "HRB400") + ' (fy=' + r.rb.fy + ', Es=' + (r.rb.Es / 1000) + 'GPa)</b></div>';
+    h += '<div><span>保护层 / 环境</span><b>c=' + fx(g.c, 0) + 'mm · ' + esc((r.env && r.env.label) || "一类") + '</b></div>';
+    h += '<div><span>计算方法</span><b>' + esc(modeMap[r.loadMode] || "双向板") + '</b></div>';
+    h += '</div></div>';
+    return h;
+  }
+
+  function renderSlabBarTuner(sections) {
+    if (!sections || !sections.length) { return ""; }
+    var dias = [6, 8, 10, 12, 14, 16];
+    var gaps = [100, 120, 125, 150, 180, 200];
+    var shortNames = { botX: "板底X", botY: "板底Y", topL: "左负筋", topR: "右负筋", topB: "下负筋", topT: "上负筋" };
+    function optsNum(arr, val, prefix) {
+      return arr.map(function (v) {
+        return '<option value="' + v + '"' + (v === val ? " selected" : "") + '>' + (prefix || "") + v + '</option>';
+      }).join("");
+    }
+    var h = '<div class="cb-tuner cb-no-print">';
+    h += '<span class="cb-tuner-lbl">板筋微调</span>';
+    sections.forEach(function (sec) {
+      h += '<span class="cb-tuner-grp">' + esc(shortNames[sec.key] || sec.key) + ' '
+        + '<select data-cb-slab-pos="' + sec.key + '" data-cb-slab-field="dia">' + optsNum(dias, sec.spec.dia, "Φ") + '</select>'
+        + '<select data-cb-slab-pos="' + sec.key + '" data-cb-slab-field="gap">' + optsNum(gaps, sec.spec.gap, "@") + '</select></span>';
+    });
+    h += '</div>';
+    return h;
+  }
+
+  function renderSlabSectionSteps(sec, cc, rb) {
+    var lines = [];
+    lines.push('控制内力与有效高度：<code>b = 1000 mm</code>，<code>h = ' + fx(sec.h, 0) + ' mm</code>，<code>as = ' + fx(sec.asDist, 0) + ' mm</code> → <code>h0 = h - as = <b>' + fx(sec.h0, 0) + ' mm</b></code>；<code>Md = <b>' + fx(sec.Md, 2) + ' kN·m/m</b></code>');
+    lines.push('界限受压区判别：<code>α1 = ' + fx(sec.a1, 2) + '</code>，<code>β1 = ' + fx(sec.b1, 2) + '</code>，<code>ξb = β1 / [1 + fy/(Es·0.0033)] = ' + fx(sec.b1, 2) + ' / [1 + ' + rb.fy + '/(' + rb.Es + '×0.0033)] = <b>' + fx(sec.xib, 3) + '</b></code>，<code>αs,max = ξb(1 - 0.5ξb) = <b>' + fx(sec.alphaSmax, 3) + '</b></code>');
+    lines.push('受弯系数代入：<code>αs = Md·10⁶ / (α1·fc·b·h0²) = (' + fx(sec.Md, 2) + '×10⁶) / (' + fx(sec.a1, 2) + '×' + cc.fc + '×1000×' + fx(sec.h0, 0) + '²) = <b>' + fx(sec.alphaS, 4) + '</b></code> ' + (!sec.overReinf ? "≤" : "＞") + ' <code>αs,max = ' + fx(sec.alphaSmax, 3) + '</code> ' + badge(!sec.overReinf, "单筋适用", "超筋预警"));
+    lines.push('相对受压区与理论配筋：<code>ξ = 1 - √(1 - 2αs) = <b>' + fx(sec.xi, 4) + '</b></code> → <code>x = ξ·h0 = <b>' + fx(sec.x, 1) + ' mm</b></code>；<code>As,calc = α1·fc·b·x / fy = ' + fx(sec.a1, 2) + '×' + cc.fc + '×1000×' + fx(sec.x, 1) + ' / ' + rb.fy + ' = <b>' + fx(sec.asCalc, 1) + ' mm²/m</b></code>');
+    lines.push('最小配筋率核对：<code>ρmin = max(0.20%, 0.45·ft/fy) = max(0.200%, 0.45×' + cc.ft + '/' + rb.fy + ') = <b>' + fx(sec.rhoMin * 100, 3) + '%</b></code> → <code>As,min = ρmin·b·h = ' + fx(sec.rhoMin * 100, 3) + '%×1000×' + fx(sec.h, 0) + ' = <b>' + fx(sec.asMin, 1) + ' mm²/m</b></code> → <code>As,need = max(As,calc, As,min) = <b>' + fx(sec.asNeed, 1) + ' mm²/m</b> (' + fx(sec.asNeed / 100, 2) + ' cm²/m)</code>');
+    lines.push('实配钢筋面积：实配 <b>' + esc(sec.spec.text) + '</b> → <code>As,real = (π·d²/4)·(1000/s) = (π×' + sec.spec.dia + '²/4)×(1000/' + sec.spec.gap + ') = <b>' + fx(sec.asReal, 1) + ' mm²/m</b></code>（<code>ρ = ' + fx(sec.rhoReal * 100, 3) + '%</code> ' + (sec.minOk ? "≥" : "＜") + ' <code>ρmin</code>）');
+    lines.push('抗弯承载力手算反算：<code>x实 = fy·As,real / (α1·fc·b) = ' + rb.fy + '×' + fx(sec.asReal, 1) + ' / (' + fx(sec.a1, 2) + '×' + cc.fc + '×1000) = <b>' + fx(sec.xReal, 1) + ' mm</b></code> → <code>Mu = α1·fc·b·x实·(h0 - x实/2) = ' + fx(sec.a1, 2) + '×' + cc.fc + '×1000×' + fx(sec.xRealEff, 1) + '×(' + fx(sec.h0, 0) + ' - ' + fx(sec.xRealEff / 2, 1) + ')×10⁻⁶ = <b>' + fx(sec.Mu, 2) + ' kN·m/m</b></code> ' + (sec.capOk ? "≥" : "＜") + ' <code>Md = ' + fx(sec.Md, 2) + ' kN·m/m</code>（<b>ηM = ' + fx(sec.etaM, 3) + '</b>） ' + badge(sec.ok));
+    return eqStep(sec.name, "GB 50010 §6.2.10 / §8.5.1", lines);
+  }
+
+  function renderSlabBody(sl, r, opts) {
+    var isLight = !!(opts && opts.isLight);
+    var isDetail = !opts || opts.detailMode !== "simple";
+    var sections = r.sections || [];
+    var lbl = (sl && sl.label) || (r.aid != null ? ("S" + r.aid) : "楼板");
+    var h = [];
+
+    if (!isDetail) {
+      // === 简明汇总模式（双矢量简图 + 工具箱简洁版汇总表） ===
+      h.push('<div class="cb-sec"><h3>1. 楼板计算简图、剖面构造与配筋总览</h3>');
+      h.push('<div class="cb-zc-visual" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)">');
+      h.push('<div class="cb-svg-wrap">' + drawSlabPlanDiagramSVG(sl, r, isLight) + '</div>');
+      h.push('<div class="cb-svg-wrap">' + drawSlabSectionDiagramSVG(sl, r, isLight) + '</div>');
+      h.push('</div>');
+      if (r.loadDetail) {
+        var ldS = r.loadDetail;
+        h.push('<div class="cb-kv-grid">'
+          + '<div><span>荷载标准值</span><b>D=' + fx(ldS.gD, 2) + ' / L=' + fx(ldS.gL, 2) + ' kN/m²</b></div>'
+          + '<div><span>基本组合设计值</span><b>q=' + fx(ldS.qUls, 2) + ' kN/m²（' + esc(ldS.ulsCtrl) + '）</b></div>'
+          + '<div><span>标准 / 准永久组合</span><b>qk=' + fx(ldS.qSlsk, 2) + ' / qq=' + fx(ldS.qSlsq, 2) + ' kN/m²</b></div>'
+          + '</div>');
+      } else if (r.momentDetail) {
+        var fmS = r.momentDetail;
+        h.push('<div class="cb-kv-grid">'
+          + '<div><span>壳单元统计</span><b>' + (fmS.elemCount || 0) + ' 个弹性壳单元</b></div>'
+          + '<div><span>有限元峰值弯矩</span><b>|Mx|=' + fx(fmS.mxRawMax, 2) + ' / |My|=' + fx(fmS.myRawMax, 2) + ' kN·m/m</b></div>'
+          + '<div><span>Wood-Armer 设计峰值</span><b>Mx*=' + fx(fmS.mxMax, 2) + ' / My*=' + fx(fmS.myMax, 2) + ' kN·m/m</b></div>'
+          + '</div>');
+      }
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制截面</th><th>h0 (mm)</th><th>弯矩 Md (kN·m/m)</th><th>需求 As,need (mm²/m)</th><th>实配钢筋</th><th>实配 As,real (mm²/m)</th><th>抗弯 Mu (kN·m/m)</th><th>利用比 ηM</th><th>状态</th></tr></thead><tbody>');
+      sections.forEach(function (sec) {
+        h.push('<tr><td><b>' + esc(sec.name) + '</b></td>'
+          + '<td>' + fx(sec.h0, 0) + '</td>'
+          + '<td>' + fx(sec.Md, 2) + '</td>'
+          + '<td>' + fx(sec.asNeed, 0) + ' <span class="cb-subcell">(' + fx(sec.asNeed / 100, 1) + 'cm²)</span></td>'
+          + '<td><b>' + esc(sec.spec.text) + '</b></td>'
+          + '<td>' + fx(sec.asReal, 0) + '</td>'
+          + '<td>' + fx(sec.Mu, 2) + '</td>'
+          + '<td><b>' + fx(sec.etaM, 3) + '</b></td>'
+          + '<td style="text-align:center">' + badge(sec.ok, "✔", "✘") + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+
+      var maxEtaMS = 0, flexOkS = true, minRhoS = 99, rhoMinLimS = 0.002, minOkS = true;
+      sections.forEach(function (sec) {
+        maxEtaMS = Math.max(maxEtaMS, sec.etaM || 0);
+        if (!sec.capOk) { flexOkS = false; }
+        if (sec.rhoReal != null) { minRhoS = Math.min(minRhoS, sec.rhoReal); }
+        if (sec.rhoMin != null) { rhoMinLimS = Math.max(rhoMinLimS, sec.rhoMin); }
+        if (!sec.minOk) { minOkS = false; }
+      });
+      if (minRhoS > 10) { minRhoS = rhoMinLimS; }
+      h.push('<div class="cb-sec"><h3>2. 承载力、构造、挠度与裂缝验算汇总</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>验算项目</th><th>计算结果</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>'
+        + '<tr><td>正截面受弯（六截面控制）</td><td><b>ηM = ' + fx(maxEtaMS, 3) + '</b></td><td>≤ 1.000（Mu ≥ Md）</td><td>' + barMeter(maxEtaMS, flexOkS) + '</td><td>' + badge(flexOkS) + '</td></tr>'
+        + '<tr><td>最小配筋率 ρmin 与构造</td><td>ρmin,实 = ' + fx(minRhoS * 100, 2) + '% · c=' + fx(r.geom ? r.geom.c : 15, 0) + 'mm</td><td>ρ ≥ ' + fx(rhoMinLimS * 100, 2) + '%</td><td>' + barMeter(minRhoS > 0 ? rhoMinLimS / minRhoS : 1, minOkS) + '</td><td>' + badge(minOkS) + '</td></tr>');
+      if (r.crackDetail) {
+        var crS = r.crackDetail;
+        h.push('<tr><td>最大裂缝宽度 wmax</td><td><b>' + fx(crS.wmax, 3) + ' mm</b>（' + esc(crS.name) + '）</td><td>[w] = ' + fx(crS.wLim, 2) + ' mm</td><td>' + barMeter(crS.wLim > 0 ? crS.wmax / crS.wLim : 0, crS.ok) + '</td><td>' + badge(crS.ok) + '</td></tr>');
+      }
+      if (r.deflDetail) {
+        var dfS = r.deflDetail;
+        h.push('<tr><td>短跨长期挠度 f / 跨厚比</td><td><b>' + fx(dfS.val, 2) + ' mm</b>（l₀/h=' + fx(dfS.spanThickRatio, 1) + '）</td><td>[f] = ' + fx(dfS.lim, 2) + ' mm · l₀/h≤' + dfS.spanThickLim + '</td><td>' + barMeter(dfS.lim > 0 ? dfS.val / dfS.lim : 0, dfS.ok) + '</td><td>' + badge(dfS.ok) + '</td></tr>');
+      }
+      if (r.punchDetail) {
+        var pdS = r.punchDetail;
+        h.push('<tr><td>板受冲切承载力</td><td>Fl=' + fx(pdS.Fl, 1) + ' kN（η冲=' + fx(pdS.punchRatio, 3) + '）</td><td>Fcap=' + fx(pdS.FpunchCap, 1) + ' kN</td><td>' + barMeter(pdS.punchRatio, pdS.ok) + '</td><td>' + badge(pdS.ok) + '</td></tr>');
+      }
+      h.push('</tbody></table></div></div>');
+
+      var bXS = sections[0] ? sections[0].spec.text : "—", bYS = sections[1] ? sections[1].spec.text : "—";
+      var topMaxS = sections.slice(2).reduce(function (a, b2) { return (!a || b2.asNeed > a.asNeed) ? b2 : a; }, null);
+      h.push('<div class="cb-conclusion ' + (r.ok ? "ok" : "fail") + '">'
+        + '<div class="cb-con-t">' + (r.ok ? "✔ 综合结论：楼板 " + esc(lbl) + " 满足现行规范正截面受弯、裂缝、挠度及构造配筋要求。" : "✘ 综合结论：楼板 " + esc(lbl) + " 存在不满足项，请检查上方标红截面或调整板厚/实配钢筋。") + '</div>'
+        + '<div class="cb-con-rebar">推荐板筋：板底 X向 <b>' + esc(bXS) + '</b> · Y向 <b>' + esc(bYS) + '</b>' + (topMaxS ? (' · 支座负筋（最不利）<b>' + esc(topMaxS.spec.text) + '</b>') : '') + '</div>'
+        + '</div>');
+      return h.join("");
+    }
+
+    // 一、计算简图 + 剖面构造 + 6 控制截面总览表（详细模式）
+    h.push('<div class="cb-sec"><h3>一、楼板计算简图、剖面构造与配筋总览</h3>');
+    h.push('<div class="cb-zc-visual" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)">');
+    h.push('<div class="cb-svg-wrap">' + drawSlabPlanDiagramSVG(sl, r, isLight) + '</div>');
+    h.push('<div class="cb-svg-wrap">' + drawSlabSectionDiagramSVG(sl, r, isLight) + '</div>');
+    h.push('</div>');
+    h.push(renderSlabBarTuner(sections));
+    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制截面</th><th>h0 (mm)</th><th>弯矩 Md (kN·m/m)</th><th>需求 As,need (mm²/m)</th><th>实配钢筋</th><th>实配 As,real (mm²/m)</th><th>抗弯 Mu (kN·m/m)</th><th>利用比 ηM</th><th>状态</th></tr></thead><tbody>');
+    sections.forEach(function (sec) {
+      h.push('<tr><td><b>' + esc(sec.name) + '</b></td>'
+        + '<td>' + fx(sec.h0, 0) + '</td>'
+        + '<td>' + fx(sec.Md, 2) + '</td>'
+        + '<td>' + fx(sec.asNeed, 0) + ' <span class="cb-subcell">(' + fx(sec.asNeed / 100, 1) + 'cm²)</span></td>'
+        + '<td><b>' + esc(sec.spec.text) + '</b></td>'
+        + '<td>' + fx(sec.asReal, 0) + '</td>'
+        + '<td>' + fx(sec.Mu, 2) + '</td>'
+        + '<td><b>' + fx(sec.etaM, 3) + '</b></td>'
+        + '<td style="text-align:center">' + badge(sec.ok, "✔", "✘") + '</td></tr>');
+    });
+    h.push('</tbody></table></div></div>');
+
+    // 二、荷载组合与弯矩内力计算过程
+    h.push('<div class="cb-sec"><h3>二、荷载组合与控制弯矩计算</h3><div class="cb-steps">');
+    if (r.loadDetail) {
+      var ld = r.loadDetail;
+      var lLines = [
+        '荷载标准值：恒载 <code>D = ' + fx(ld.gD, 2) + ' kN/m²</code>' + (ld.usedSelfWeightFallback ? '（未输恒载，按板自重 25×' + fx(r.t, 2) + ' 计）' : '') + '，活载 <code>L = ' + fx(ld.gL, 2) + ' kN/m²</code>'
+      ];
+      if (isDetail) {
+        lLines.push('基本组合 ①（可变荷载控制）：<code>q1 = 1.3D + 1.5L = 1.3×' + fx(ld.gD, 2) + ' + 1.5×' + fx(ld.gL, 2) + ' = <b>' + fx(ld.qUls1, 2) + ' kN/m²</b></code>');
+        lLines.push('基本组合 ②（永久荷载控制）：<code>q2 = 1.35D + 1.5×0.7L = 1.35×' + fx(ld.gD, 2) + ' + 1.05×' + fx(ld.gL, 2) + ' = <b>' + fx(ld.qUls2, 2) + ' kN/m²</b></code>');
+        lLines.push('控制基本组合：<code>q = max(q1, q2) = <b>' + fx(ld.qUls, 2) + ' kN/m²</b></code>（由 ' + esc(ld.ulsCtrl) + ' 控制）；标准组合 <code>qk = D + L = ' + fx(ld.qSlsk, 2) + ' kN/m²</code>；准永久组合 <code>qq = D + 0.5L = ' + fx(ld.qSlsq, 2) + ' kN/m²</code>');
+      } else {
+        lLines.push('基本组合设计值：<code>q = <b>' + fx(ld.qUls, 2) + ' kN/m²</b></code>（' + esc(ld.ulsCtrl) + '）；标准 <code>qk = ' + fx(ld.qSlsk, 2) + '</code>，准永久 <code>qq = ' + fx(ld.qSlsq, 2) + ' kN/m²</code>');
+      }
+      h.push(eqStep("2.1 荷载组合设计值", "GB 55001-2021 §3.1.8 / GB 50009", lLines));
+
+      var md = r.momentDetail || {};
+      var fe = r.fixedEdges || {};
+      var mLines = [];
+      if (md.method === "twoWayMarcus") {
+        mLines.push('双向板边界判别：<code>lx = ' + fx(r.lx, 2) + ' m</code>，<code>ly = ' + fx(r.ly, 2) + ' m</code>，长短边比 <code>' + fx(Math.max(r.lx, r.ly) / Math.min(r.lx, r.ly), 2) + ' ＜ 3.0</code>；X向固支边数 <code>nFX=' + md.nFX + '</code>（kX=' + fx(md.kX, 1) + '），Y向固支边数 <code>nFY=' + md.nFY + '</code>（kY=' + fx(md.kY, 1) + '）');
+        if (isDetail) {
+          mLines.push('荷载分配（Marcus 板带刚度法）：<code>wX = kX·ly⁴ / (kX·ly⁴ + kY·lx⁴) = ' + fx(md.kX, 1) + '×' + fx(r.ly, 2) + '⁴ / (' + fx(md.kX, 1) + '×' + fx(r.ly, 2) + '⁴ + ' + fx(md.kY, 1) + '×' + fx(r.lx, 2) + '⁴) = <b>' + fx(md.wX, 4) + '</b></code>，<code>wY = 1 - wX = <b>' + fx(md.wY, 4) + '</b></code>');
+          mLines.push('扭转折减与条带弯矩：<code>μx = ' + fx(md.redX, 4) + '</code>，<code>μy = ' + fx(md.redY, 4) + '</code> → <code>Mx0 = wX·cMX0·μx·q·lx² = ' + fx(md.wX, 4) + '×' + fx(md.cMX0, 4) + '×' + fx(md.redX, 4) + '×' + fx(ld.qUls, 2) + '×' + fx(r.lx, 2) + '² = <b>' + fx(md.mX0, 2) + ' kN·m/m</b></code>；<code>My0 = wY·cMY0·μy·q·ly² = <b>' + fx(md.mY0, 2) + ' kN·m/m</b></code>');
+          mLines.push('计入泊松比 ν=0.2 的跨中正弯矩：<code>M底X = Mx0 + 0.2·My0 = ' + fx(md.mX0, 2) + ' + 0.2×' + fx(md.mY0, 2) + ' = <b>' + fx(r.mBotX, 2) + ' kN·m/m</b></code>；<code>M底Y = My0 + 0.2·Mx0 = ' + fx(md.mY0, 2) + ' + 0.2×' + fx(md.mX0, 2) + ' = <b>' + fx(r.mBotY, 2) + ' kN·m/m</b></code>');
+          mLines.push('支座负弯矩：连续固支边 <code>M支X = 1.15·wX·cSupX·q·lx² = <b>' + fx(md.mSupXFix, 2) + ' kN·m/m</b></code>，<code>M支Y = 1.15·wY·cSupY·q·ly² = <b>' + fx(md.mSupYFix, 2) + ' kN·m/m</b></code>（外支座梁边按弱嵌固取 max(0.5M跨中, 0.35M固支)） → <code>左=' + fx(r.mTopL, 2) + '</code>（' + (fe.L ? "固支" : "外边") + '），<code>右=' + fx(r.mTopR, 2) + '</code>（' + (fe.R ? "固支" : "外边") + '），<code>下=' + fx(r.mTopB, 2) + '</code>（' + (fe.B ? "固支" : "外边") + '），<code>上=' + fx(r.mTopT, 2) + '</code>（' + (fe.T ? "固支" : "外边") + '）');
+        } else {
+          mLines.push('双向板弯矩汇总：跨中 <code>M底X=' + fx(r.mBotX, 2) + '</code> / <code>M底Y=' + fx(r.mBotY, 2) + '</code>，支座负弯矩 <code>左=' + fx(r.mTopL, 2) + ' / 右=' + fx(r.mTopR, 2) + ' / 下=' + fx(r.mTopB, 2) + ' / 上=' + fx(r.mTopT, 2) + ' kN·m/m</code>');
+        }
+        h.push(eqStep("2.2 双向板弹性弯矩计算", "《建筑结构静力计算手册》弹性双向板法", mLines));
+      } else {
+        var dirSpan = md.method === "oneWayX" ? r.lx : r.ly;
+        var dirLbl = md.method === "oneWayX" ? "X 向" : "Y 向";
+        var cMid = md.method === "oneWayX" ? md.cMX0 : md.cMY0;
+        var cSup = md.method === "oneWayX" ? md.cSupX : md.cSupY;
+        mLines.push('单向板受力方向：' + dirLbl + '（跨度 <code>l = ' + fx(dirSpan, 2) + ' m</code>），弯矩系数 <code>c跨中 = ' + fx(cMid, 4) + '</code>，<code>c固支 = ' + fx(cSup, 4) + '</code>');
+        mLines.push('主受力方向弯矩：跨中 <code>M跨中 = ' + fx(cMid, 4) + '×' + fx(ld.qUls, 2) + '×' + fx(dirSpan, 2) + '² = <b>' + fx(md.method === "oneWayX" ? r.mBotX : r.mBotY, 2) + ' kN·m/m</b></code>；垂直方向按构造分布筋控制（取 0.2M跨中 且满足最小配筋率）');
+        h.push(eqStep("2.2 单向板弯矩计算", "GB 50010 §9.1 / 连续板系数法", mLines));
+      }
+    } else if (r.momentDetail) {
+      var fm = r.momentDetail;
+      var fLines = [
+        '有限元壳单元统计：共 ' + (fm.elemCount || 0) + ' 个壳单元，峰值弯矩 <code>|Mx|max = ' + fx(fm.mxRawMax, 2) + '</code>，<code>|My|max = ' + fx(fm.myRawMax, 2) + '</code>，最大扭矩 <code>|Mxy|max = ' + fx(fm.mxyMax, 2) + ' kN·m/m</code>'
+      ];
+      if (isDetail) {
+        fLines.push('Wood-Armer 扭矩折算设计弯矩：<code>Mx* = |Mx| + |Mxy| = <b>' + fx(fm.mxMax, 2) + ' kN·m/m</b></code>，<code>My* = |My| + |Mxy| = <b>' + fx(fm.myMax, 2) + ' kN·m/m</b></code>');
+        fLines.push('各控制部位包络弯矩：<code>M底X=' + fx(r.mBotX, 2) + '</code>，<code>M底Y=' + fx(r.mBotY, 2) + '</code>，<code>M左负=' + fx(r.mTopL, 2) + '</code>，<code>M右负=' + fx(r.mTopR, 2) + '</code>，<code>M下负=' + fx(r.mTopB, 2) + '</code>，<code>M上负=' + fx(r.mTopT, 2) + ' kN·m/m</code>');
+      }
+      h.push(eqStep("2.1 弹性壳有限元内力提取（Wood-Armer 折算）", "GB 50010 §5.4 / Wood-Armer 准则", fLines));
+    }
+    h.push('</div></div>');
+
+    // 三、六控制截面正截面受弯配筋详细代入（仅详细公式模式展开）
+    if (isDetail) {
+      h.push('<div class="cb-sec"><h3>三、六控制截面正截面受弯配筋与承载力反算（逐项可手算复核）</h3><div class="cb-steps">');
+      sections.forEach(function (sec) {
+        h.push(renderSlabSectionSteps(sec, r.cc, r.rb));
+      });
+      h.push('</div></div>');
+    }
+
+    // 四、正常使用极限状态验算（裂缝 + 挠度 + 跨厚比 + 冲切）
+    var secIdx = isDetail ? "四" : "三";
+    h.push('<div class="cb-sec"><h3>' + secIdx + '、正常使用极限状态与抗冲切验算</h3><div class="cb-steps">');
+    if (r.crackDetail) {
+      var cr = r.crackDetail;
+      var crLines = [];
+      if (isDetail) {
+        crLines.push('最不利裂缝控制截面：<b>' + esc(cr.name) + '</b>（实配 ' + esc(cr.specText) + '，<code>As = ' + fx(cr.asReal, 1) + ' mm²/m</code>，<code>h0 = ' + fx(cr.h0, 0) + ' mm</code>，准永久弯矩 <code>Mq = ' + fx(cr.Mq, 2) + ' kN·m/m</code>）');
+        crLines.push('有效配筋率与钢筋应力：<code>ρte = clamp(As/(0.5bh), 0.01, 0.10) = <b>' + fx(cr.rhoTe, 4) + '</b></code>；<code>σsq = Mq·10⁶/(0.87·h0·As) = (' + fx(cr.Mq, 2) + '×10⁶)/(0.87×' + fx(cr.h0, 0) + '×' + fx(cr.asReal, 1) + ') = <b>' + fx(cr.sigmaSq, 1) + ' MPa</b></code>');
+        crLines.push('不均匀系数：<code>ψ = clamp(1.1 - 0.65·ftk/(ρte·σsq), 0.2, 1.0) = clamp(1.1 - 0.65×' + r.cc.ftk + '/(' + fx(cr.rhoTe, 4) + '×' + fx(cr.sigmaSq, 1) + ')) = <b>' + fx(cr.psi, 3) + '</b></code>');
+        crLines.push('最大裂缝宽度代入（<code>cs = clamp(' + fx(cr.cCov, 0) + ', 20, 65) = ' + fx(cr.cs, 0) + ' mm</code>，<code>deq = ' + cr.dia + ' mm</code>）：<code>wmax = 1.9·ψ·(σsq/Es)·(1.9cs + 0.08·deq/ρte) = 1.9×' + fx(cr.psi, 3) + '×(' + fx(cr.sigmaSq, 1) + '/' + r.rb.Es + ')×(1.9×' + fx(cr.cs, 0) + ' + 0.08×' + cr.dia + '/' + fx(cr.rhoTe, 4) + ') = <b>' + fx(cr.wmax, 3) + ' mm</b></code> ' + (cr.ok ? "≤" : "＞") + ' <code>[w] = ' + fx(cr.wLim, 2) + ' mm</code> ' + badge(cr.ok));
+      } else {
+        crLines.push('最不利截面（' + esc(cr.name) + '，<code>Mq=' + fx(cr.Mq, 2) + ' kN·m/m</code>）：<code>wmax = <b>' + fx(cr.wmax, 3) + ' mm</b></code> ' + (cr.ok ? "≤" : "＞") + ' <code>[w] = ' + fx(cr.wLim, 2) + ' mm</code> ' + badge(cr.ok));
+      }
+      h.push(eqStep("最大裂缝宽度验算（准永久组合）", "GB 50010 §7.1.2", crLines));
+    }
+
+    if (r.deflDetail) {
+      var df = r.deflDetail;
+      var dfLines = [];
+      if (isDetail) {
+        dfLines.push('短跨计算板带：' + df.shortDir + ' 向（<code>l0 = ' + fx(df.l0mm, 0) + ' mm</code>，<code>h0 = ' + fx(df.h0, 0) + ' mm</code>，<code>As = ' + fx(df.asReal, 1) + ' mm²/m</code>，<code>ρ = ' + fx(df.rho * 100, 3) + '%</code>，<code>αE = Es/Ec = ' + fx(df.alphaE, 2) + '</code>）');
+        dfLines.push('短期刚度：<code>Mk = ' + fx(df.Mk, 2) + ' kN·m/m</code>，<code>Mq = ' + fx(df.Mq, 2) + ' kN·m/m</code>，<code>ψ = ' + fx(df.psi, 3) + '</code> → <code>Bs = Es·As·h0² / (1.15ψ + 0.2 + 6αE·ρ) = <b>' + (df.Bs / 1e12).toFixed(3) + '×10¹² N·mm²/m</b></code>');
+        dfLines.push('长期刚度：<code>θ = ' + fx(df.theta, 1) + '</code> → <code>B = Mk / [Mq(θ - 1) + Mk] · Bs = <b>' + (df.B / 1e12).toFixed(3) + '×10¹² N·mm²/m</b></code>（毛截面 <code>EcI0 = ' + (df.EcI0 / 1e12).toFixed(3) + '×10¹² N·mm²/m</code>）');
+        dfLines.push('受弯挠度代入（支承系数 <code>αf = ' + fx(df.alphaF, 4) + '</code>）：<code>f = αf·Mk·l0² / B = ' + fx(df.alphaF, 4) + '×(' + fx(df.Mk, 2) + '×10⁶)×' + fx(df.l0mm, 0) + '² / (' + (df.B / 1e12).toFixed(3) + '×10¹²) = <b>' + fx(df.val, 2) + ' mm</b></code> ' + (df.ok ? "≤" : "＞") + ' <code>[f] = l0/' + df.limDen + ' = ' + fx(df.lim, 2) + ' mm</code> ' + badge(df.ok));
+        dfLines.push('板厚刚度跨厚比核对：<code>l0/h = ' + fx(df.l0mm, 0) + ' / ' + fx(r.geom.h, 0) + ' = <b>' + fx(df.spanThickRatio, 1) + '</b></code> ' + (df.spanThickOk ? "≤" : "＞") + ' <code>' + df.spanThickLim + '</code> ' + badge(df.spanThickOk, "✔ 满足", "提示偏薄"));
+      } else {
+        dfLines.push('短跨挠度：<code>f = <b>' + fx(df.val, 2) + ' mm</b></code> ' + (df.ok ? "≤" : "＞") + ' <code>[f] = l0/' + df.limDen + ' = ' + fx(df.lim, 2) + ' mm</code> ' + badge(df.ok) + '；跨厚比 <code>l0/h = ' + fx(df.spanThickRatio, 1) + '/' + df.spanThickLim + '</code> ' + badge(df.spanThickOk, "✔", "偏薄"));
+      }
+      h.push(eqStep("短期/长期刚度、挠度与跨厚比验算", "GB 50010 §7.2.2 / §7.2.3 / 表3.4.3 / §9.1.2", dfLines));
+    }
+
+    if (r.punchDetail) {
+      var pd = r.punchDetail;
+      var pLines = [];
+      if (isDetail) {
+        pLines.push('临界截面周长（按柱宽 ' + pd.colSize + '×' + pd.colSize + ' mm 估算）：<code>um = 4×(' + pd.colSize + ' + ' + fx(pd.h0, 0) + ') = <b>' + fx(pd.um, 0) + ' mm</b></code>；峰值剪力 <code>vmax = ' + fx(pd.vMax, 2) + ' kN/m</code> → <code>Fl = vmax·um = <b>' + fx(pd.Fl, 2) + ' kN</b></code>');
+        pLines.push('受冲切承载力：<code>Fcap = 0.7·βh·ft·um·h0 = 0.7×' + fx(pd.betaH, 2) + '×' + r.cc.ft + '×' + fx(pd.um, 0) + '×' + fx(pd.h0, 0) + '×10⁻³ = <b>' + fx(pd.FpunchCap, 2) + ' kN</b></code>（<code>η冲 = ' + fx(pd.punchRatio, 3) + '</code>） ' + badge(pd.ok));
+      } else {
+        pLines.push('<code>Fl = ' + fx(pd.Fl, 1) + ' kN</code> ' + (pd.ok ? "≤" : "＞") + ' <code>Fcap = ' + fx(pd.FpunchCap, 1) + ' kN</code>（<code>η冲 = ' + fx(pd.punchRatio, 3) + '</code>） ' + badge(pd.ok));
+      }
+      h.push(eqStep("板受冲切承载力验算", "GB 50010 §6.5.1", pLines));
+    }
+    h.push('</div></div>');
+
+    // 五、材料用量估算 + 送审结论签字栏
+    var areaM2 = (r.geom && r.geom.areaM2) || (r.lx * r.ly);
+    var concV = areaM2 * (r.t || 0.12);
+    var asBotSum = ((sections[0] && sections[0].asReal) || 0) + ((sections[1] && sections[1].asReal) || 0); // mm²/m
+    var botW = asBotSum * 1e-6 * areaM2 * 7850;
+    // 四边支座负筋伸入板内约 0.25 跨，按各边长度估算负筋重量
+    var topW = ((((sections[2] && sections[2].asReal) || 0) + ((sections[3] && sections[3].asReal) || 0)) * (r.ly * 0.25 * r.lx)
+      + (((sections[4] && sections[4].asReal) || 0) + ((sections[5] && sections[5].asReal) || 0)) * (r.lx * 0.25 * r.ly)) * 1e-6 * 7850;
+    var totW = botW + topW;
+    h.push('<div class="cb-sec"><h3>材料用量估算（单块楼板 ' + fx(areaM2, 2) + ' m²）</h3><div class="cb-kv-grid">'
+      + '<div><span>混凝土体积</span><b>' + fx(concV, 3) + ' m³</b></div>'
+      + '<div><span>板底筋估算</span><b>' + fx(botW, 1) + ' kg</b></div>'
+      + '<div><span>支座负筋估算</span><b>' + fx(topW, 1) + ' kg</b></div>'
+      + '<div><span>钢筋合计 / 含钢量</span><b>' + fx(totW, 1) + ' kg（' + fx(totW / Math.max(areaM2, 0.01), 1) + ' kg/m²）</b></div>'
+      + '</div></div>');
+    h.push('<div class="cb-conclusion ' + (r.ok ? "ok" : "fail") + '">'
+      + '<div class="cb-con-t">' + (r.ok ? "✔ 综合结论：楼板 " + esc(lbl) + " 满足现行规范正截面受弯、裂缝、挠度及构造配筋要求。" : "✘ 综合结论：楼板 " + esc(lbl) + " 存在不满足项，请检查上方标红截面或调整板厚/实配钢筋。") + '</div>'
       + '<div class="cb-sign-row"><span>计算：____________</span><span>校对：____________</span><span>审核：____________</span><span>日期：' + new Date().toISOString().slice(0, 10) + '</span></div>'
       + '</div>');
+
+    return h.join("");
+  }
+
+  function renderSlabHtml(sl, r, opts) {
+    opts = opts || {};
+    var h = ['<div class="cb-doc">'];
+    h.push(renderSlabToolbar(sl, r, opts));
+    h.push(renderSlabHeaderCard(sl, r, opts));
+    h.push(renderSlabBody(sl, r, opts));
+    h.push('</div>');
     return h.join("");
   }
 
@@ -741,10 +1460,14 @@
 
   function renderHtml(m, r, opts) {
     opts = opts || {};
+    if (r && r.kind === "slab") {
+      return renderSlabHtml(m, r, opts);
+    }
+    var isDetail = opts.detailMode !== "simple";
     var h = ['<div class="cb-doc">'];
     h.push(renderTopToolbar(m, r, opts));
-    h.push(renderHeaderCard(m, r));
-    if (opts.combos && opts.combos.length) {
+    h.push(renderHeaderCard(m, r, opts));
+    if (isDetail && opts.combos && opts.combos.length) {
       h.push(renderCombosSection(opts.combos));
     }
     if (r.type === "steel") {
@@ -754,7 +1477,7 @@
     } else {
       h.push(renderBeamBody(m, r, opts));
     }
-    h.push(renderFooter(m, r));
+    h.push(renderFooter(m, r, opts));
     h.push('</div>');
     return h.join("");
   }
@@ -771,6 +1494,12 @@
       if (act === "l0Factor" && handlers.onL0Change) {
         var lv = parseFloat(t.value);
         if (isFinite(lv) && lv >= 0.5 && lv <= 3.0) { handlers.onL0Change(lv); }
+        return;
+      }
+      var sp = t.getAttribute("data-cb-slab-pos");
+      var sf = t.getAttribute("data-cb-slab-field");
+      if (sp && sf && handlers.onSlabBarTune) {
+        handlers.onSlabBarTune(sp, sf, parseInt(t.value, 10));
         return;
       }
       var zk = t.getAttribute("data-cb-zone");
@@ -798,6 +1527,9 @@
   var api = {
     drawMemberEnvelopeSVG: drawMemberEnvelopeSVG,
     drawBeamSectionSVG: drawBeamSectionSVG,
+    drawSlabPlanDiagramSVG: drawSlabPlanDiagramSVG,
+    drawSlabSectionDiagramSVG: drawSlabSectionDiagramSVG,
+    renderSlabHtml: renderSlabHtml,
     renderHtml: renderHtml,
     bindInteractions: bindInteractions
   };
