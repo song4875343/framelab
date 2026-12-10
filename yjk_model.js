@@ -272,7 +272,14 @@
       }) : [],
       spaceLayer: createEmptySpaceLayer(),
       nodeBcOverrides: (raw.nodeBcOverrides && typeof raw.nodeBcOverrides === "object") ? clone(raw.nodeBcOverrides) : {},
-      acknowledgedNotices: (raw.acknowledgedNotices && typeof raw.acknowledgedNotices === "object") ? clone(raw.acknowledgedNotices) : {}
+      acknowledgedNotices: (raw.acknowledgedNotices && typeof raw.acknowledgedNotices === "object") ? clone(raw.acknowledgedNotices) : {},
+      windAutoCfg: (raw.windAutoCfg && typeof raw.windAutoCfg === "object") ? {
+        enabled: raw.windAutoCfg.enabled !== false,
+        w0: Math.max(0.05, num(raw.windAutoCfg.w0, 0.45)),
+        roughness: String(raw.windAutoCfg.roughness || "B").toUpperCase(),
+        muS: Math.max(0.1, num(raw.windAutoCfg.muS, 1.3)),
+        betaZ: Math.max(0.1, num(raw.windAutoCfg.betaZ, 1.0))
+      } : null
     };
     if (raw.spaceLayer && typeof raw.spaceLayer === "object") {
       proj.spaceLayer.visible = raw.spaceLayer.visible !== false;

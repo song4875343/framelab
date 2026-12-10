@@ -25,7 +25,8 @@ const CORE_MODULES = [
   "response_spectrum.js",
   "yjk_model.js",
   "model_check.js",
-  "rebar_plan.js"
+  "rebar_plan.js",
+  "project_io.js"
 ];
 
 for (const file of CORE_MODULES) {
@@ -49,6 +50,7 @@ const FrameRebarPlan = globalThis.FrameRebarPlan;
 const FrameCalcBook = globalThis.FrameCalcBook;
 const FrameColumnPMM = globalThis.FrameColumnPMM;
 const FrameSteelToolbox = globalThis.FrameSteelToolbox;
+const FrameProjectIO = globalThis.FrameProjectIO;
 
 // 标准材料库（E 单位 kN/m² = kPa，与 index.html 完全一致）
 const MATERIALS = {
@@ -650,6 +652,17 @@ function runPipeline(input, opts) {
     design,
     overall,
     saveSnapshot(filePath) { return saveSnapshot(snapshot, filePath); },
+    saveProject(dirPath, projectName) {
+      if (!FrameProjectIO) throw new Error("project_io.js 未加载");
+      const bundle = FrameProjectIO.buildProjectBundle(projectName || "framelab-project", snapshot, {
+        ana, caseAnas, anaSource: "builtin", anaXaraMeta: null,
+        rsRes: spectrum, rsRunMeta: null, rsOwnedModal: !!(spectrum && spectrum.ok),
+        extModalSpectrum: spectrum && spectrum.modalSpectrum ? spectrum.modalSpectrum : null,
+        designRes: design, overallRes: overall,
+        dirtyFlags: { static: !ana, spectrum: !(spectrum && spectrum.ok), design: !design }
+      });
+      return FrameProjectIO.saveBundleToNodeFs(dirPath, bundle);
+    },
     exportCheckReportHTML(title) {
       return FrameModelCheck.buildCheckReportHTML(postCheck, { title: title || "FrameLab 数检报告" });
     },
@@ -687,6 +700,7 @@ const api = {
   FrameCalcBook,
   FrameColumnPMM,
   FrameSteelToolbox,
+  FrameProjectIO,
   MATERIALS,
   DEF_STIFF,
   // 便捷建模与寻址工具
@@ -702,6 +716,10 @@ const api = {
   toSnapshot,
   saveSnapshot,
   loadSnapshotFile,
+  loadProject(jsonFilePath) {
+    if (!FrameProjectIO) throw new Error("project_io.js 未加载");
+    return FrameProjectIO.loadBundleFromNodeFs(jsonFilePath);
+  },
   runPipeline
 };
 

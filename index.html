@@ -1170,6 +1170,33 @@
 
   /* 检查规则勾选与自然语言(LLM)规则管理弹窗 */
   #checkRulesModal .modal-box { width: min(780px, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
+  /* 工程拆分保存/打开弹窗与状态提示条 */
+  #projIoModal .modal-box { width: min(580px, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
+  #projIoModal .modal-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; font-size: 12px; }
+  .pio-summary { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--bd-hair); background: var(--bg-panel); line-height: 1.55; color: var(--tx-1); }
+  .pio-summary .pio-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+  .pio-tag { font-size: 10.5px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--bd-hair); background: var(--bg-ctrl); color: var(--tx-2); }
+  .pio-tag.ok { border-color: rgba(34,197,94,.45); color: #22c55e; background: rgba(34,197,94,.08); }
+  body.light .pio-tag.ok { color: #15803d; }
+  .pio-tag.warn { border-color: rgba(245,158,11,.45); color: #f59e0b; }
+  .pio-field { display: flex; align-items: center; gap: 8px; }
+  .pio-field label { font-size: 12px; color: var(--tx-2); white-space: nowrap; }
+  .pio-field input[type="text"] { flex: 1; padding: 5px 8px; border-radius: 5px; border: 1px solid var(--bd-hair); background: var(--bg-ctrl); color: var(--tx-1); font-size: 12.5px; }
+  .pio-cards { display: flex; flex-direction: column; gap: 7px; }
+  .pio-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 6px; border: 1px solid var(--bd-hair); background: var(--bg-panel); cursor: pointer; text-align: left; color: inherit; transition: border-color .15s, background .15s; }
+  .pio-card:hover { border-color: var(--accent); background: var(--bg-hover); }
+  .pio-card.primary { border-color: var(--accent); }
+  .pio-card-main { flex: 1; min-width: 0; }
+  .pio-card-ttl { font-weight: 600; font-size: 12.5px; color: var(--tx-1); display: flex; align-items: center; gap: 6px; }
+  .pio-card-desc { font-size: 11px; color: var(--tx-2); margin-top: 2px; line-height: 1.45; }
+  .pio-list { max-height: 220px; overflow-y: auto; border: 1px solid var(--bd-hair); border-radius: 6px; background: var(--bg-panel); }
+  .pio-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--bd-hair); cursor: pointer; }
+  .pio-list-row:last-child { border-bottom: none; }
+  .pio-list-row:hover { background: var(--bg-hover); }
+  .pio-note { font-size: 11px; color: var(--tx-2); line-height: 1.5; }
+  .proj-toast { position: fixed; right: 18px; bottom: 22px; z-index: 9999; max-width: min(460px, 90vw); padding: 9px 13px; border-radius: 7px; border: 1px solid var(--accent); background: var(--bg-panel); color: var(--tx-1); font-size: 12px; line-height: 1.45; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .proj-toast.warn { border-color: #f59e0b; }
+  .proj-toast.hidden { display: none; }
   #checkRulesModal .modal-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; }
   .cr-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .cr-search {
@@ -1317,12 +1344,14 @@
             <input type="range" id="top-gscale" min="0.3" max="3" step="0.1" value="1" />
             <b id="v-gscale">1.0×</b>
           </div>
-          <button class="tb" id="btnSave" type="button" data-i18n="top.save">保存</button>
-          <button class="tb" id="btnOpen" type="button" data-i18n="top.open">打开</button>
+          <button class="tb" id="btnSave" type="button" data-i18n="top.save" title="保存工程（模型 JSON + 同名结果文件夹；Ctrl+S）">保存</button>
+          <button class="tb" id="btnSaveAs" type="button" title="另存为工程目录 / 工程包 ZIP / 纯模型 JSON">另存</button>
+          <button class="tb" id="btnOpen" type="button" data-i18n="top.open" title="打开工程（支持工程目录、.framelab.zip 或单文件 .json）">打开</button>
           <button class="tb" id="btn-sidepanel" type="button" data-i18n="top.panel" data-i18n-title="top.panelTip" title="折叠/展开左侧面板">面板</button>
           <button class="tb" id="btnTheme" type="button" data-i18n="top.themeLight">亮色主题</button>
           <select class="tb-lang" id="langSelect" data-i18n-title="top.langTip" title="切换界面语言 / Language" aria-label="Language"></select>
-          <input type="file" id="fileInput" accept=".json,.framelab,.txt,application/json" style="display:none" />
+          <input type="file" id="fileInput" accept=".json,.zip,.framelab,.txt,application/json,application/zip" style="display:none" />
+          <input type="file" id="dirInput" webkitdirectory multiple style="display:none" />
         </div>
       </div>
 
@@ -2863,7 +2892,19 @@
     </div>
   </div>
 </div>
+<!-- 工程拆分保存/打开对话框（主模型 JSON + 同名结果文件夹） -->
+<div id="projIoModal" class="modal-mask hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span id="projIoTitle">保存工程</span>
+      <button type="button" class="ibtn" id="projIoClose">关闭</button>
+    </div>
+    <div class="modal-body" id="projIoBody"></div>
+  </div>
+</div>
+<div id="projToast" class="proj-toast hidden"></div>
 <script src="load_cases.js"></script>
+<script src="project_io.js"></script>
 <script src="column_pmm.js"></script>
 <script src="steel_toolbox.js"></script>
 <script src="design.js"></script>
@@ -12010,10 +12051,10 @@
       fy = 0; mx = 0; mz = 0;
     }
     Object.keys(selNodes).forEach(function (k) { nodeLoads[+k] = { fx: fx, fy: fy, fz: fz, mx: mx, my: my, mz: mz }; });
-    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; }
+    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } }
     rebuild();
   });
-  $("nl-clear").addEventListener("click", function () { Object.keys(selNodes).forEach(function (k) { delete nodeLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; } rebuild(); });
+  $("nl-clear").addEventListener("click", function () { Object.keys(selNodes).forEach(function (k) { delete nodeLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } } rebuild(); });
   $("ml-type").addEventListener("change", function () {
     var t = $("ml-type").value;
     $("ml-udl").classList.toggle("hidden", t !== "udl");
@@ -12028,10 +12069,10 @@
     else if (t === "point") { ld = { type: "point", P: fI(parseFloat($("ml-P").value) || 0), a: lenI(parseFloat($("ml-a").value) || 0) }; }
     else { ld = { type: "trap", q1: lI(parseFloat($("ml-q1").value) || 0), q2: lI(parseFloat($("ml-q2").value) || 0), c: lenI(parseFloat($("ml-c").value) || 0), d: lenI(parseFloat($("ml-d").value) || 0) }; }
     Object.keys(selMembers).forEach(function (k) { if (!memLoads[+k]) { memLoads[+k] = []; } memLoads[+k].push(JSON.parse(JSON.stringify(ld))); });
-    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; }
+    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } }
     rebuild();
   });
-  $("ml-clear").addEventListener("click", function () { Object.keys(selMembers).forEach(function (k) { delete memLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; } rebuild(); });
+  $("ml-clear").addEventListener("click", function () { Object.keys(selMembers).forEach(function (k) { delete memLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } } rebuild(); });
 
   // 面荷载（整体坐标三向 qx、qy、qz，kN/m²）
   $("al-apply").addEventListener("click", function () {
@@ -12040,10 +12081,10 @@
     var qy = aI(parseFloat(qyel && qyel.value) || 0);
     var qz = aI(parseFloat(qzel && qzel.value) || 0);
     Object.keys(selAreas).forEach(function (k) { areaLoads[+k] = { qx: qx, qy: qy, qz: qz }; });
-    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; }
+    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } }
     rebuild();
   });
-  $("al-clear").addEventListener("click", function () { Object.keys(selAreas).forEach(function (k) { delete areaLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; } rebuild(); });
+  $("al-clear").addEventListener("click", function () { Object.keys(selAreas).forEach(function (k) { delete areaLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } } rebuild(); });
 
   // 材料（默认 C30；混凝土构件附带钢筋 HRB400）
   (function initMaterialOptions() {
@@ -12774,6 +12815,15 @@
       wyCount: FrameLoadCases.countCaseItems(loadCaseStore.Wy),
       at: Date.now()
     };
+    if (D.modelMode === "yjk" && yjkProject) {
+      yjkProject.windAutoCfg = {
+        enabled: true,
+        w0: useW0,
+        roughness: useRough,
+        muS: useMuS,
+        betaZ: 1.0
+      };
+    }
     if ($("wind-w0")) { $("wind-w0").value = String(useW0); }
     if ($("wind-rough")) { $("wind-rough").value = useRough; }
     if ($("wind-mus")) { $("wind-mus").value = String(useMuS); }
@@ -15568,6 +15618,18 @@
     if ($("sup-rz")) { $("sup-rz").checked = !!D.rigidEndZone; }
     if ($("sup-pdelta")) { $("sup-pdelta").checked = !!D.pDelta; }
     if ($("sup-const")) { $("sup-const").checked = !!D.constructionSim; }
+    var wSrc = (D.autoWindMeta && D.autoWindMeta.source === "auto") ? D.autoWindMeta
+      : ((yjkProject && yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled) ? yjkProject.windAutoCfg : null);
+    var ovW = D.overallCfg || {};
+    if ($("wind-w0")) {
+      $("wind-w0").value = String(wSrc && isFinite(wSrc.w0) ? wSrc.w0 : (ovW.windW0 != null ? ovW.windW0 : 0.45));
+    }
+    if ($("wind-rough")) {
+      $("wind-rough").value = String((wSrc && wSrc.roughness) || ovW.windRoughness || "B").toUpperCase();
+    }
+    if ($("wind-mus")) {
+      $("wind-mus").value = String(wSrc && isFinite(wSrc.muS) ? wSrc.muS : (ovW.windShapeCoef != null ? ovW.windShapeCoef : 1.3));
+    }
     if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
     if (D.designMode === "drift" || D.designMode === "top") { D.designMode = "info"; }
     ["designModes", "designModes2"].forEach(function (gid) {
@@ -15667,15 +15729,603 @@
     }
   }
   $("btnTheme").addEventListener("click", function () { setLight(!D.light); });
-  $("btnSave").addEventListener("click", saveModelToFile);
-  $("btnOpen").addEventListener("click", function () { $("fileInput").click(); });
+
+  /* ================= 工程拆分保存/打开（主模型 JSON + 同名结果文件夹） ================= */
+  function pioEscHtml(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  var _projToastTimer = null;
+  function showProjToast(msg, isWarn, durationMs) {
+    var el = $("projToast");
+    if (!el) { return; }
+    el.textContent = msg;
+    el.classList.toggle("warn", !!isWarn);
+    el.classList.remove("hidden");
+    if (_projToastTimer) { clearTimeout(_projToastTimer); }
+    _projToastTimer = setTimeout(function () {
+      el.classList.add("hidden");
+    }, durationMs || 4200);
+  }
+
+  function closeProjIoModal() {
+    var m = $("projIoModal");
+    if (m) { m.classList.add("hidden"); }
+  }
+  if ($("projIoClose")) { $("projIoClose").addEventListener("click", closeProjIoModal); }
+  if ($("projIoModal")) {
+    $("projIoModal").addEventListener("click", function (ev) {
+      if (ev.target === $("projIoModal")) { closeProjIoModal(); }
+    });
+  }
+
+  function collectResultsState(opts) {
+    opts = opts || {};
+    var hasStatic = !!(caseAnas && Object.keys(caseAnas).some(function (k) { return caseAnas[k] && caseAnas[k].ok; }));
+    var hasXara = !!(anaSource === "xara" && ana && ana.ok);
+    var hasRs = !!(rsRes && rsRes.ok);
+    var hasDesign = !!designRes;
+    var hasOverall = !!overallRes;
+    if (opts.onlyIfAny && !hasStatic && !hasXara && !hasRs && !hasDesign && !hasOverall && !extModalSpectrum) {
+      return null;
+    }
+    return {
+      ana: ana,
+      caseAnas: caseAnas,
+      anaSource: anaSource,
+      anaXaraMeta: anaXaraMeta,
+      rsRes: rsRes,
+      rsRunMeta: rsRunMeta,
+      rsOwnedModal: rsOwnedModal,
+      extModalSpectrum: extModalSpectrum,
+      rsCrossCheck: rsCrossCheck,
+      rsOsRes: rsOsRes,
+      designRes: designRes,
+      overallRes: overallRes,
+      dirtyFlags: {
+        static: !!dirtyFlags.static,
+        spectrum: !!dirtyFlags.spectrum,
+        design: !!dirtyFlags.design
+      },
+      lastComputeMeta: lastComputeMeta ? Object.assign({}, lastComputeMeta) : null
+    };
+  }
+
+  function formatModuleTagsHtml(mods) {
+    var labels = { static: "静力结果", spectrum: "模态/反应谱", design: "配筋设计", overall: "综合指标" };
+    if (!mods || !mods.length) {
+      return '<span class="pio-tag">仅模型（尚无计算结果）</span>';
+    }
+    return mods.map(function (m) {
+      return '<span class="pio-tag ok">✔ ' + (labels[m] || m) + '</span>';
+    }).join("");
+  }
+
+  function downloadBlob(blob, filename) {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 250);
+  }
+
+  function buildCurrentProjectBundle(nameOverride) {
+    var curDoc = docById(activeDocId);
+    var rawName = nameOverride || (curDoc && curDoc.io && curDoc.io.projectName) || (curDoc && curDoc.name) || "";
+    var snap = buildSnapshot();
+    var resState = collectResultsState();
+    if (window.FrameProjectIO && FrameProjectIO.buildProjectBundle) {
+      return FrameProjectIO.buildProjectBundle(rawName, snap, resState);
+    }
+    return null;
+  }
+
+  function applyLoadedProjectBundle(parsed, fallbackName, ioBinding) {
+    if (!parsed || !parsed.snapshot) { return; }
+    var name = (parsed.snapshot.projectMeta && parsed.snapshot.projectMeta.name) || fallbackName || "导入的工程";
+    openDocument(name, parsed.snapshot, {
+      results: parsed.results || null,
+      io: ioBinding || null
+    });
+    var st = parsed.status || {};
+    var modNames = { static: "静力", spectrum: "反应谱", design: "设计", overall: "综合指标" };
+    if (st.restoredModules && st.restoredModules.length) {
+      var restoredTxt = st.restoredModules.map(function (m) { return modNames[m] || m; }).join(" / ");
+      var warnTxt = (st.warnings && st.warnings.length) ? ("；提示：" + st.warnings[0]) : "";
+      showProjToast("✔ 已打开「" + name + "」并恢复结果：" + restoredTxt + warnTxt, !!(st.warnings && st.warnings.length), 5000);
+    } else if (st.warnings && st.warnings.length) {
+      showProjToast("⚠ 已打开「" + name + "」：" + st.warnings[0], true, 5500);
+    } else {
+      showProjToast("已打开模型「" + name + "」（未附带结果文件夹）", false, 3200);
+    }
+  }
+
+  async function saveActiveToBoundTarget(curDoc) {
+    if (!curDoc || !curDoc.io || !window.FrameProjectIO) { return false; }
+    var io = curDoc.io;
+    var bundle = buildCurrentProjectBundle(io.projectName || curDoc.name);
+    if (!bundle) { return false; }
+    try {
+      if (io.kind === "fsa" && io.dirHandle) {
+        if (typeof io.dirHandle.requestPermission === "function") {
+          var perm = await io.dirHandle.requestPermission({ mode: "readwrite" });
+          if (perm !== "granted") { showProjToast("未获得目录写入权限，请重新选择保存目录。", true); return false; }
+        }
+        await FrameProjectIO.saveBundleToFsaDir(io.dirHandle, bundle);
+        curDoc.name = bundle.projectName;
+        io.projectName = bundle.projectName;
+        renderDocTabs();
+        var s = bundle.summary;
+        showProjToast("✔ 已原地保存 " + bundle.jsonFileName + (s.hasResults ? (" + " + bundle.resultsDirName + "/（" + s.modules.join("/") + "，" + FrameProjectIO.formatBytes(s.totalBytes) + "）") : "（仅模型）"));
+        return true;
+      }
+      if (io.kind === "server" && io.baseUrl) {
+        await FrameProjectIO.saveBundleToServer(io.baseUrl, bundle);
+        curDoc.name = bundle.projectName;
+        io.projectName = bundle.projectName;
+        renderDocTabs();
+        var s2 = bundle.summary;
+        showProjToast("✔ 已保存到本地服务 projects/" + bundle.jsonFileName + (s2.hasResults ? (" + projects/" + bundle.resultsDirName + "/（" + FrameProjectIO.formatBytes(s2.totalBytes) + "）") : ""));
+        return true;
+      }
+      if (io.kind === "neutralino" && io.filePath && FrameProjectIO.hasNeutralinoFS()) {
+        await FrameProjectIO.saveBundleToNeutralino(io.filePath, bundle);
+        var s3 = bundle.summary;
+        showProjToast("✔ 已保存 " + bundle.jsonFileName + (s3.hasResults ? (" + " + bundle.resultsDirName + "/（" + FrameProjectIO.formatBytes(s3.totalBytes) + "）") : ""));
+        return true;
+      }
+    } catch (e) {
+      showProjToast("保存失败：" + ((e && e.message) || e), true, 5500);
+      return false;
+    }
+    return false;
+  }
+
+  function openSaveProjectModal() {
+    if (!window.FrameProjectIO) { saveModelToFile(); return; }
+    var m = $("projIoModal"), ttl = $("projIoTitle"), body = $("projIoBody");
+    if (!m || !body) { saveModelToFile(); return; }
+    var curDoc = docById(activeDocId);
+    var defName = FrameProjectIO.sanitizeProjectName((curDoc && curDoc.io && curDoc.io.projectName) || (curDoc && curDoc.name) || "", "framelab");
+    var bundlePreview = buildCurrentProjectBundle(defName);
+    var sm = bundlePreview.summary;
+
+    ttl.textContent = "保存工程（模型 JSON + 同名结果文件夹）";
+    var hasFSA = FrameProjectIO.supportsFSA();
+    var hasNeu = FrameProjectIO.hasNeutralinoFS();
+    var boundNote = "";
+    if (curDoc && curDoc.io) {
+      var lbl = curDoc.io.kind === "fsa" ? ("已绑定目录 · " + curDoc.io.projectName)
+        : (curDoc.io.kind === "server" ? ("已绑定本地服务 projects/" + curDoc.io.projectName)
+          : (curDoc.io.filePath || curDoc.io.projectName));
+      boundNote = '<div class="pio-note">当前文档位置：<b>' + pioEscHtml(lbl) + '</b>（平时按「保存」或 Ctrl+S 将直接原地覆盖）</div>';
+    }
+
+    body.innerHTML =
+      '<div class="pio-summary">' +
+        '<div><b>当前可保存内容</b>：主模型 JSON <b>' + FrameProjectIO.formatBytes(sm.mainBytes) + '</b>' +
+        (sm.hasResults ? (' ＋ 同名结果文件夹 <b>' + FrameProjectIO.formatBytes(sm.resultBytes) + '</b>（共 ' + sm.fileCount + ' 个纯 JSON 文件）') : '（当前尚无计算结果，仅保存模型与荷载）') + '</div>' +
+        '<div class="pio-tags">' + formatModuleTagsHtml(sm.modules) + '</div>' +
+      '</div>' +
+      boundNote +
+      '<div class="pio-field">' +
+        '<label for="pio-save-name">工程名称</label>' +
+        '<input type="text" id="pio-save-name" value="' + pioEscHtml(defName) + '" placeholder="例如：办公楼A" />' +
+      '</div>' +
+      '<div class="pio-cards" id="pio-save-cards">' +
+        (hasNeu ? (
+          '<button type="button" class="pio-card primary" id="pio-btn-save-neu">' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">💾 保存到本地路径（&lt;工程名&gt;.json + 同名结果文件夹）</div>' +
+            '<div class="pio-card-desc">选择保存位置后自动写出主 JSON，并在同级自动创建同名结果文件夹。</div></div>' +
+            '<span class="ibtn solid">选择路径</span>' +
+          '</button>'
+        ) : '') +
+        (hasFSA ? (
+          '<button type="button" class="pio-card primary" id="pio-btn-save-fsa">' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">📁 保存到本地文件夹（推荐：&lt;工程名&gt;.json + &lt;工程名&gt;/）</div>' +
+            '<div class="pio-card-desc">选择磁盘上任意目录，自动写入纯文本模型 JSON 与同名纯 JSON 结果文件夹；后续按 Ctrl+S 可一键原地更新。</div></div>' +
+            '<span class="ibtn solid">选目录保存</span>' +
+          '</button>'
+        ) : '') +
+        '<div id="pio-server-save-slot"></div>' +
+        '<button type="button" class="pio-card' + (!hasFSA && !hasNeu ? ' primary' : '') + '" id="pio-btn-save-zip">' +
+          '<div class="pio-card-main"><div class="pio-card-ttl">📦 导出完整工程包 .framelab.zip（含 &lt;工程名&gt;.json + &lt;工程名&gt;/）</div>' +
+          '<div class="pio-card-desc">适用于直接双击 index.html（file://）或发给同事；解压后就是标准「.json + 同名结果文件夹」，也可直接用「打开」读取。</div></div>' +
+          '<span class="ibtn">下载 ZIP</span>' +
+        '</button>' +
+        '<button type="button" class="pio-card" id="pio-btn-save-json">' +
+          '<div class="pio-card-main"><div class="pio-card-ttl">📄 仅导出模型与荷载 .json（轻量化单文件）</div>' +
+          '<div class="pio-card-desc">只保存几何、属性、荷载、风载配置、总信息与 YJK 源模型（' + FrameProjectIO.formatBytes(sm.mainBytes) + '），不含结果文件夹。</div></div>' +
+          '<span class="ibtn">下载 JSON</span>' +
+        '</button>' +
+      '</div>' +
+      (!hasFSA && !hasNeu ? '<div class="pio-note">💡 提示：浏览器在 <code>file://</code> 直开模式下禁止网页直接创建磁盘文件夹；若通过 <code>start_server.bat</code> 启动（<code>http://127.0.0.1:8007</code>），即可直接选择任意磁盘文件夹读写，或直连下方本地服务工程库。</div>' : '');
+
+    m.classList.remove("hidden");
+
+    function getChosenName() {
+      var inp = $("pio-save-name");
+      return FrameProjectIO.sanitizeProjectName((inp && inp.value) || defName, "framelab");
+    }
+
+    if ($("pio-btn-save-fsa")) {
+      $("pio-btn-save-fsa").addEventListener("click", async function () {
+        try {
+          var name = getChosenName();
+          var dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+          var bundle = buildCurrentProjectBundle(name);
+          await FrameProjectIO.saveBundleToFsaDir(dirHandle, bundle);
+          if (curDoc) {
+            curDoc.name = bundle.projectName;
+            curDoc.io = { kind: "fsa", dirHandle: dirHandle, projectName: bundle.projectName };
+            renderDocTabs();
+          }
+          closeProjIoModal();
+          showProjToast("✔ 已保存 " + bundle.jsonFileName + (bundle.summary.hasResults ? (" + " + bundle.resultsDirName + "/（" + FrameProjectIO.formatBytes(bundle.summary.totalBytes) + "）") : ""));
+        } catch (e) {
+          if (e && e.name === "AbortError") { return; }
+          alert("保存失败：" + ((e && e.message) || e));
+        }
+      });
+    }
+
+    if ($("pio-btn-save-neu")) {
+      $("pio-btn-save-neu").addEventListener("click", async function () {
+        try {
+          var name = getChosenName();
+          var fp = await window.Neutralino.os.showSaveDialog("保存 FrameLab 工程", {
+            defaultPath: name + ".json",
+            filters: [{ name: "FrameLab 工程", extensions: ["json"] }]
+          });
+          if (!fp) { return; }
+          var bn = fp.replace(/^.*[\\/]/, "").replace(/\.json$/i, "");
+          var bundle = buildCurrentProjectBundle(bn || name);
+          await FrameProjectIO.saveBundleToNeutralino(fp, bundle);
+          if (curDoc) {
+            curDoc.name = bundle.projectName;
+            curDoc.io = { kind: "neutralino", filePath: fp, projectName: bundle.projectName };
+            renderDocTabs();
+          }
+          closeProjIoModal();
+          showProjToast("✔ 已保存 " + bundle.jsonFileName + (bundle.summary.hasResults ? (" + " + bundle.resultsDirName + "/") : ""));
+        } catch (e) {
+          alert("保存失败：" + ((e && e.message) || e));
+        }
+      });
+    }
+
+    $("pio-btn-save-zip").addEventListener("click", function () {
+      try {
+        var name = getChosenName();
+        var bundle = buildCurrentProjectBundle(name);
+        var zipBytes = FrameProjectIO.encodeBundleToZip(bundle);
+        downloadBlob(new Blob([zipBytes], { type: "application/zip" }), bundle.projectName + ".framelab.zip");
+        if (curDoc) { curDoc.name = bundle.projectName; renderDocTabs(); }
+        closeProjIoModal();
+        showProjToast("✔ 已导出工程包 " + bundle.projectName + ".framelab.zip（" + FrameProjectIO.formatBytes(zipBytes.length) + "）");
+      } catch (e) {
+        alert("导出 ZIP 失败：" + ((e && e.message) || e));
+      }
+    });
+
+    $("pio-btn-save-json").addEventListener("click", function () {
+      var name = getChosenName();
+      var bundle = buildCurrentProjectBundle(name);
+      downloadBlob(new Blob([bundle.mainText], { type: "application/json" }), bundle.jsonFileName);
+      if (curDoc) { curDoc.name = bundle.projectName; renderDocTabs(); }
+      closeProjIoModal();
+      showProjToast("✔ 已导出模型文件 " + bundle.jsonFileName + "（" + FrameProjectIO.formatBytes(bundle.summary.mainBytes) + "）");
+    });
+
+    // 异步探测本地桥接服务（http://127.0.0.1:8007），即使在 file:// 下也能直接写盘到 projects/
+    FrameProjectIO.probeServerBridge().then(function (srv) {
+      var slot = $("pio-server-save-slot");
+      if (!srv || !slot || m.classList.contains("hidden")) { return; }
+      slot.innerHTML =
+        '<button type="button" class="pio-card' + (!hasFSA && !hasNeu ? ' primary' : '') + '" id="pio-btn-save-srv">' +
+          '<div class="pio-card-main"><div class="pio-card-ttl">🖥️ 保存到本地服务工程库（projects/&lt;工程名&gt;.json + 同名目录）</div>' +
+          '<div class="pio-card-desc">通过已运行的 xara_server.py 直接落盘到 <code>' + pioEscHtml(srv.projectsDir) + '</code>（纯 JSON 文件）。</div></div>' +
+          '<span class="ibtn solid">直存本机</span>' +
+        '</button>';
+      $("pio-btn-save-srv").addEventListener("click", async function () {
+        try {
+          var name = getChosenName();
+          var bundle = buildCurrentProjectBundle(name);
+          await FrameProjectIO.saveBundleToServer(srv.baseUrl, bundle);
+          if (curDoc) {
+            curDoc.name = bundle.projectName;
+            curDoc.io = { kind: "server", baseUrl: srv.baseUrl, projectName: bundle.projectName };
+            renderDocTabs();
+          }
+          closeProjIoModal();
+          showProjToast("✔ 已保存到 projects/" + bundle.jsonFileName + (bundle.summary.hasResults ? (" + projects/" + bundle.resultsDirName + "/（" + FrameProjectIO.formatBytes(bundle.summary.totalBytes) + "）") : ""));
+        } catch (e) {
+          alert("保存到本地服务失败：" + ((e && e.message) || e));
+        }
+      });
+    });
+  }
+
+  function renderProjectPickerInsideModal(titleText, projects, onPick, hintHtml) {
+    var m = $("projIoModal"), ttl = $("projIoTitle"), body = $("projIoBody");
+    if (!m || !body) { return; }
+    ttl.textContent = titleText;
+    var rows = projects.map(function (p, idx) {
+      var tStr = p.savedAt ? String(p.savedAt).replace("T", " ").slice(0, 19) : "";
+      var badge = p.hasResults
+        ? '<span class="pio-tag ok">✔ 含同名结果目录' + (p.modules && p.modules.length ? ('：' + p.modules.join('/')) : '') + '</span>'
+        : '<span class="pio-tag">仅模型 JSON</span>';
+      return '<div class="pio-list-row" data-pidx="' + idx + '">' +
+        '<div><div style="font-weight:600;color:var(--tx-1)">' + pioEscHtml(p.name) + '.json</div>' +
+        '<div style="font-size:10.5px;color:var(--tx-2);margin-top:2px">' + (tStr ? pioEscHtml(tStr) + ' · ' : '') + badge + '</div></div>' +
+        '<button type="button" class="ibtn pri">打开</button>' +
+      '</div>';
+    }).join("");
+    body.innerHTML = (hintHtml || "") + '<div class="pio-list">' + rows + '</div>';
+    m.classList.remove("hidden");
+    var rowEls = body.querySelectorAll(".pio-list-row");
+    for (var i = 0; i < rowEls.length; i++) {
+      (function (el) {
+        el.addEventListener("click", function () {
+          var idx = parseInt(el.getAttribute("data-pidx"), 10);
+          if (projects[idx]) { onPick(projects[idx]); }
+        });
+      })(rowEls[i]);
+    }
+  }
+
+  function openLoadProjectModal() {
+    if (!window.FrameProjectIO) { $("fileInput").click(); return; }
+    var m = $("projIoModal"), ttl = $("projIoTitle"), body = $("projIoBody");
+    if (!m || !body) { $("fileInput").click(); return; }
+    var hasFSA = FrameProjectIO.supportsFSA();
+    var hasNeu = FrameProjectIO.hasNeutralinoFS();
+
+    ttl.textContent = "打开工程（自动读取模型 JSON + 同名结果文件夹）";
+    body.innerHTML =
+      '<div class="pio-cards">' +
+        (hasNeu ? (
+          '<button type="button" class="pio-card primary" id="pio-btn-open-neu">' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">📂 打开本地工程（.json + 自动载入同名结果文件夹）</div>' +
+            '<div class="pio-card-desc">选择工程主 JSON 文件，自动检测并加载同级同名文件夹里的静力、反应谱、设计与综合指标结果。</div></div>' +
+            '<span class="ibtn solid">选择文件</span>' +
+          '</button>'
+        ) : '') +
+        (hasFSA ? (
+          '<button type="button" class="pio-card primary" id="pio-btn-open-fsa">' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">📁 打开工程目录（推荐：读取 .json + 同名结果目录，并绑定原地保存）</div>' +
+            '<div class="pio-card-desc">选择存放 <code>&lt;工程名&gt;.json</code> 与 <code>&lt;工程名&gt;/</code> 的目录，自动配对加载全部计算与设计结果，后续可直接 Ctrl+S 原地保存。</div></div>' +
+            '<span class="ibtn solid">选目录打开</span>' +
+          '</button>'
+        ) : (
+          '<button type="button" class="pio-card primary" id="pio-btn-open-dir">' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">📁 打开工程文件夹（读取 .json + 同名结果目录）</div>' +
+            '<div class="pio-card-desc">选择包含 <code>&lt;工程名&gt;.json</code> 与同名结果文件夹的目录，即可在 file:// 模式下完整恢复所有计算与设计结果。</div></div>' +
+            '<span class="ibtn solid">选文件夹</span>' +
+          '</button>'
+        )) +
+        '<button type="button" class="pio-card" id="pio-btn-open-file">' +
+          '<div class="pio-card-main"><div class="pio-card-ttl">📄 打开单个文件（.framelab.zip 工程包 或 .json 模型）</div>' +
+          '<div class="pio-card-desc">打开 <code>.framelab.zip</code> 将自动解压并恢复全部计算/设计结果；打开普通 <code>.json</code> 则仅加载前处理模型（兼容旧版文件）。</div></div>' +
+          '<span class="ibtn">选文件</span>' +
+        '</button>' +
+      '</div>' +
+      '<div id="pio-server-open-slot"></div>';
+
+    m.classList.remove("hidden");
+
+    if ($("pio-btn-open-fsa")) {
+      $("pio-btn-open-fsa").addEventListener("click", async function () {
+        try {
+          var dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+          var scan = await FrameProjectIO.scanFsaDir(dirHandle);
+          if (scan.pickedResultsSubdir) {
+            alert("您选中的是结果子文件夹（内含 manifest.json）。请选择包含「<工程名>.json」和同名结果文件夹的上一级目录。");
+            return;
+          }
+          if (!scan.projects.length) {
+            alert("该目录下未找到 FrameLab 工程 .json 文件。");
+            return;
+          }
+          async function doLoadFsa(p) {
+            try {
+              var parsed = await FrameProjectIO.loadBundleFromFsaDir(dirHandle, p.name);
+              closeProjIoModal();
+              applyLoadedProjectBundle(parsed, p.name, { kind: "fsa", dirHandle: dirHandle, projectName: p.name });
+            } catch (eL) {
+              alert("读取工程失败：" + ((eL && eL.message) || eL));
+            }
+          }
+          if (scan.projects.length === 1) {
+            await doLoadFsa(scan.projects[0]);
+          } else {
+            renderProjectPickerInsideModal("选择该目录中的工程", scan.projects, doLoadFsa,
+              '<div class="pio-note">在所选目录中发现 <b>' + scan.projects.length + '</b> 个工程文件，点击即可载入：</div>');
+          }
+        } catch (e) {
+          if (e && e.name === "AbortError") { return; }
+          alert("打开目录失败：" + ((e && e.message) || e));
+        }
+      });
+    }
+
+    if ($("pio-btn-open-dir")) {
+      $("pio-btn-open-dir").addEventListener("click", function () {
+        var di = $("dirInput");
+        if (di) { di.click(); }
+      });
+    }
+
+    if ($("pio-btn-open-neu")) {
+      $("pio-btn-open-neu").addEventListener("click", async function () {
+        try {
+          var res = await window.Neutralino.os.showOpenDialog("打开 FrameLab 工程", {
+            filters: [{ name: "FrameLab 工程", extensions: ["json"] }]
+          });
+          var fp = Array.isArray(res) ? res[0] : res;
+          if (!fp) { return; }
+          var bn = fp.replace(/^.*[\\/]/, "").replace(/\.json$/i, "");
+          var parsed = await FrameProjectIO.loadBundleFromNeutralino(fp);
+          closeProjIoModal();
+          applyLoadedProjectBundle(parsed, bn, { kind: "neutralino", filePath: fp, projectName: bn });
+        } catch (e) {
+          alert("读取工程失败：" + ((e && e.message) || e));
+        }
+      });
+    }
+
+    $("pio-btn-open-file").addEventListener("click", function () {
+      closeProjIoModal();
+      $("fileInput").click();
+    });
+
+    // 探测本地服务工程库
+    FrameProjectIO.probeServerBridge().then(function (srv) {
+      var slot = $("pio-server-open-slot");
+      if (!srv || !slot || m.classList.contains("hidden")) { return; }
+      FrameProjectIO.listServerProjects(srv.baseUrl).then(function (info) {
+        if (m.classList.contains("hidden")) { return; }
+        var list = info.projects || [];
+        if (!list.length) {
+          slot.innerHTML = '<div class="pio-note">🖥️ 本地服务工程库（<code>' + pioEscHtml(info.projectsDir || srv.projectsDir) + '</code>）目前为空。</div>';
+          return;
+        }
+        var rows = list.map(function (p, idx) {
+          var tStr = p.savedAt ? String(p.savedAt).replace("T", " ").slice(0, 19) : "";
+          var badge = p.hasResults
+            ? '<span class="pio-tag ok">✔ ' + (p.modules && p.modules.length ? p.modules.join("/") : "含结果") + '</span>'
+            : '<span class="pio-tag">仅模型</span>';
+          return '<div class="pio-list-row" data-sidx="' + idx + '">' +
+            '<div><div style="font-weight:600;color:var(--tx-1)">' + pioEscHtml(p.name) + '.json</div>' +
+            '<div style="font-size:10.5px;color:var(--tx-2);margin-top:2px">' + pioEscHtml(tStr) + ' · ' + badge + '</div></div>' +
+            '<button type="button" class="ibtn pri">打开</button>' +
+          '</div>';
+        }).join("");
+        slot.innerHTML =
+          '<div class="pio-note" style="margin-bottom:4px"><b>🖥️ 本地服务工程库</b>（<code>' + pioEscHtml(info.projectsDir || srv.projectsDir) + '</code>）：</div>' +
+          '<div class="pio-list">' + rows + '</div>';
+        var rEls = slot.querySelectorAll(".pio-list-row");
+        for (var i = 0; i < rEls.length; i++) {
+          (function (el) {
+            el.addEventListener("click", async function () {
+              var idx = parseInt(el.getAttribute("data-sidx"), 10);
+              var p = list[idx]; if (!p) { return; }
+              try {
+                var parsed = await FrameProjectIO.loadBundleFromServer(srv.baseUrl, p.name);
+                closeProjIoModal();
+                applyLoadedProjectBundle(parsed, p.name, { kind: "server", baseUrl: srv.baseUrl, projectName: p.name });
+              } catch (eS) {
+                alert("加载本地服务工程失败：" + ((eS && eS.message) || eS));
+              }
+            });
+          })(rEls[i]);
+        }
+      }).catch(function () {});
+    });
+  }
+
+  $("btnSave").addEventListener("click", function () {
+    var curDoc = docById(activeDocId);
+    if (curDoc && curDoc.io && window.FrameProjectIO) {
+      saveActiveToBoundTarget(curDoc).then(function (ok) {
+        if (!ok) { openSaveProjectModal(); }
+      });
+      return;
+    }
+    openSaveProjectModal();
+  });
+  if ($("btnSaveAs")) {
+    $("btnSaveAs").addEventListener("click", openSaveProjectModal);
+  }
+  $("btnOpen").addEventListener("click", openLoadProjectModal);
+  window.addEventListener("keydown", function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === "s" || ev.key === "S")) {
+      ev.preventDefault();
+      if (ev.shiftKey) { openSaveProjectModal(); return; }
+      var curDoc = docById(activeDocId);
+      if (curDoc && curDoc.io && window.FrameProjectIO) {
+        saveActiveToBoundTarget(curDoc).then(function (ok) { if (!ok) { openSaveProjectModal(); } });
+      } else {
+        openSaveProjectModal();
+      }
+    }
+  });
   $("fileInput").addEventListener("change", function (ev) {
     var f = ev.target.files && ev.target.files[0]; if (!f) { return; }
+    var isZip = /\.zip$/i.test(f.name || "");
+    if (isZip && window.FrameProjectIO) {
+      var rz = new FileReader();
+      rz.onload = function () {
+        FrameProjectIO.decodeZipToProjects(rz.result).then(function (zipRes) {
+          if (zipRes.pickedResultsSubdir) {
+            alert("该压缩包仅包含结果子目录（manifest.json），缺少主模型 .json 文件。");
+            return;
+          }
+          if (!zipRes.projects.length) {
+            alert("ZIP 中未找到 FrameLab 工程 .json 文件。");
+            return;
+          }
+          function openZipEntry(p) {
+            try {
+              var parsed = zipRes.extractProject(p);
+              closeProjIoModal();
+              applyLoadedProjectBundle(parsed, p.name, null);
+            } catch (eZ) {
+              alert("解析工程包失败：" + ((eZ && eZ.message) || eZ));
+            }
+          }
+          if (zipRes.projects.length === 1) {
+            openZipEntry(zipRes.projects[0]);
+          } else {
+            renderProjectPickerInsideModal("选择工程包内的项目", zipRes.projects, openZipEntry,
+              '<div class="pio-note">在 ZIP 中找到 <b>' + zipRes.projects.length + '</b> 个工程，请选择：</div>');
+          }
+        }).catch(function (err) {
+          alert("读取 ZIP 失败：" + ((err && err.message) || err));
+        });
+      };
+      rz.readAsArrayBuffer(f);
+      ev.target.value = "";
+      return;
+    }
     var r = new FileReader();
     r.onload = function () { loadModelFromText(String(r.result), (f.name || "").replace(/\.[^.]+$/, "")); };
     r.readAsText(f);
     ev.target.value = "";
   });
+  if ($("dirInput")) {
+    $("dirInput").addEventListener("change", function (ev) {
+      var files = ev.target.files;
+      if (!files || !files.length || !window.FrameProjectIO) { return; }
+      var scan = FrameProjectIO.scanFileList(files);
+      if (scan.pickedResultsSubdir) {
+        alert("您选中的是结果子文件夹（内含 manifest.json）。请选择包含「<工程名>.json」和同名结果文件夹的上一级目录。");
+        ev.target.value = "";
+        return;
+      }
+      if (!scan.projects.length) {
+        alert("所选文件夹中未找到 FrameLab 工程 .json 文件。");
+        ev.target.value = "";
+        return;
+      }
+      async function openDirEntry(p) {
+        try {
+          var parsed = await FrameProjectIO.loadBundleFromFileList(scan, p);
+          closeProjIoModal();
+          applyLoadedProjectBundle(parsed, p.name, null);
+        } catch (eD) {
+          alert("读取工程文件夹失败：" + ((eD && eD.message) || eD));
+        }
+      }
+      if (scan.projects.length === 1) {
+        openDirEntry(scan.projects[0]);
+      } else {
+        renderProjectPickerInsideModal("选择文件夹中的工程", scan.projects, openDirEntry,
+          '<div class="pio-note">在所选目录中找到 <b>' + scan.projects.length + '</b> 个工程文件，点击载入：</div>');
+      }
+      ev.target.value = "";
+    });
+  }
 
   // 读取 OpenSees 文件（OpenSeesPy .py / Tcl .tcl）→ 解析为快照 → 作为新计算文件打开
   function importOsText(txt, name) {
@@ -15711,10 +16361,10 @@
   // 构建当前完整状态快照（与保存文件格式一致）
   function buildSnapshot() {
     return {
-      app: "FrameLab", ver: 2,
+      app: "FrameLab", ver: 3,
       D: {
         bays: D.bays, stories: D.stories, W: D.W, h: D.h, NSUB: D.NSUB, AMESH: D.AMESH, HMAX: D.HMAX,
-        mag: D.mag, dscale: D.dscale, loadScale: D.loadScale, displayScale: D.displayScale || 1, view: D.view,
+        mag: D.mag, dscale: D.dscale, loadScale: D.loadScale, displayScale: D.displayScale || 1, view: D.view, menu: D.menu || "result",
         nodeTolMm: D.nodeTolMm, dim: D.dim || "2d", modelMode: D.modelMode || "free",
         baysX: D.baysX, baysY: D.baysY, WX: D.WX, WY: D.WY,
         winAssign: D.winAssign, planeZ: D.planeZ, secY0: D.secY0, secX0: D.secX0,
@@ -15757,8 +16407,11 @@
   }
   function cloneSnap(s) { return JSON.parse(JSON.stringify(s)); }
 
-  // 将快照应用到当前工作状态（含 ver<2 老文件迁移：2D 竖向 y→z、uy→uz、rz→ry、fy→fz、mz→my、qy→qz、剖面 y→z）
-  function applySnapshot(s) {
+  // 将快照应用到当前工作状态（含 ver<2 老文件迁移；若传入 opts.results 则直接恢复已算结果免重算）
+  function applySnapshot(s, opts) {
+    opts = opts || {};
+    var restoredRes = opts.results || null;
+    var hasRestoredResults = !!(restoredRes && typeof restoredRes === "object");
     var m = s.model;
     m.nodes = m.nodes || []; m.members = m.members || []; m.areas = m.areas || [];
     var isOld = !m.nodes.some(function (n) { return n && isFinite(n.z); });
@@ -15826,6 +16479,17 @@
     }
     syncActiveCaseRefs();
     caseAnas = {};
+    anaSource = "builtin";
+    anaXaraMeta = null;
+    rsRes = null;
+    rsRunMeta = null;
+    rsOwnedModal = false;
+    extModalSpectrum = null;
+    rsCrossCheck = null;
+    rsOsRes = null;
+    designRes = null;
+    overallRes = null;
+    lastComputeMeta = { text: "", ms: 0 };
     selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; pendingMember = null; pendingArea = []; stationM = null;
     pendingCut = null; cutHover = null; cutDrag = null;
     if (s.D) { Object.keys(s.D).forEach(function (k) { if (s.D[k] !== undefined) { D[k] = s.D[k]; } }); }
@@ -15872,27 +16536,100 @@
     if (D.showCuts === undefined) { D.showCuts = true; }
     if (D.displayScale == null) { D.displayScale = D.loadScale || 1; }
     if (!s.D || s.D.autoWindMeta === undefined) { D.autoWindMeta = null; }
-    rsRunMeta = null;
+    if (D.modelMode === "yjk" && yjkProject) {
+      if (D.autoWindMeta && D.autoWindMeta.source === "auto" && !yjkProject.windAutoCfg) {
+        yjkProject.windAutoCfg = {
+          enabled: true,
+          w0: D.autoWindMeta.w0,
+          roughness: D.autoWindMeta.roughness,
+          muS: D.autoWindMeta.muS,
+          betaZ: D.autoWindMeta.betaZ || 1.0
+        };
+      } else if (yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled && !hasRestoredResults &&
+          window.FrameLoadCases && !FrameLoadCases.hasCaseLoads(loadCaseStore.Wx) && !FrameLoadCases.hasCaseLoads(loadCaseStore.Wy)) {
+        applyGeneratedWindLoads(yjkProject.windAutoCfg.w0, yjkProject.windAutoCfg.roughness, yjkProject.windAutoCfg.muS);
+        syncActiveCaseRefs();
+      }
+    }
     if (window.FrameOverallReport) { D.overallCfg = FrameOverallReport.defaultConfig(D.overallCfg); }
-    try { mergeDuplicateNodes(); } catch (e) {}
+    if (!hasRestoredResults) {
+      try { mergeDuplicateNodes(); } catch (e) {}
+    }
     applyDToUI();
     syncDimUI();
     if (window.FrameYJKUI && FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
-    rebuild();
+
+    if (hasRestoredResults) {
+      caseAnas = restoredRes.caseAnas || {};
+      anaSource = restoredRes.anaSource || "builtin";
+      anaXaraMeta = restoredRes.anaXaraMeta || null;
+      rsRes = restoredRes.rsRes || null;
+      rsRunMeta = restoredRes.rsRunMeta || null;
+      rsOwnedModal = !!restoredRes.rsOwnedModal;
+      extModalSpectrum = restoredRes.extModalSpectrum || (rsOwnedModal && rsRes ? rsRes.modalSpectrum : null);
+      rsCrossCheck = restoredRes.rsCrossCheck || null;
+      rsOsRes = restoredRes.rsOsRes || null;
+      designRes = restoredRes.designRes || null;
+      overallRes = restoredRes.overallRes || null;
+      lastComputeMeta = (restoredRes.lastComputeMeta && typeof restoredRes.lastComputeMeta === "object")
+        ? restoredRes.lastComputeMeta
+        : { text: "", ms: 0 };
+      dirtyFlags.static = !!(restoredRes.dirtyFlags && restoredRes.dirtyFlags.static);
+      dirtyFlags.spectrum = !!(restoredRes.dirtyFlags && restoredRes.dirtyFlags.spectrum);
+      dirtyFlags.design = !!(restoredRes.dirtyFlags && restoredRes.dirtyFlags.design);
+      injectSpectrumIntoCaseAnas();
+      ensureCombosUpToDate(false);
+      var pickedAna = null;
+      if (anaSource === "xara" && restoredRes.ana && restoredRes.ana.ok) {
+        pickedAna = restoredRes.ana;
+      } else if (Object.keys(caseAnas).length > 0 || (rsRes && rsRes.ok)) {
+        pickedAna = selectAnaForViewCase(D.viewCase || "ALL_SUM", null);
+      }
+      if (pickedAna && pickedAna.ok) {
+        modelRev++;
+        ana = pickedAna;
+        if (s.D && s.D.menu && typeof setMenu === "function") {
+          setMenu(s.D.menu, true);
+        }
+        syncDirtyUI();
+        if (typeof updateRsSummary === "function") { updateRsSummary(); }
+        if (typeof updateDesignSummary === "function") { updateDesignSummary(); }
+        if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
+        refreshModelNotices();
+        draw(); updatePopup(); updateCutPanel(false);
+        if (window.FrameYJKUI && FrameYJKUI.renderManagerPanel && D.modelMode === "yjk") { FrameYJKUI.renderManagerPanel(); }
+        if (typeof syncRebarPlanBar === "function") { syncRebarPlanBar(); }
+      } else {
+        designKeep = !!designRes;
+        rebuild();
+        if (typeof updateRsSummary === "function") { updateRsSummary(); }
+        if (typeof updateDesignSummary === "function") { updateDesignSummary(); }
+      }
+    } else {
+      rebuild();
+      if (typeof updateRsSummary === "function") { updateRsSummary(); }
+      if (typeof updateDesignSummary === "function") { updateDesignSummary(); }
+    }
     drawForceCharts();
     try { updateDispPanel(); } catch (eDp3) {}
     setMode("select");
   }
 
   function docById(id) { for (var i = 0; i < docs.length; i++) { if (docs[i].id === id) { return docs[i]; } } return null; }
-  function captureActive() { var d = docById(activeDocId); if (d) { d.snap = cloneSnap(buildSnapshot()); } }
+  function captureActive() {
+    var d = docById(activeDocId);
+    if (d) {
+      d.snap = cloneSnap(buildSnapshot());
+      d.results = collectResultsState({ onlyIfAny: true });
+    }
+  }
 
   function switchToDoc(id) {
     if (id === activeDocId) { return; }
     var d = docById(id); if (!d) { return; }
     captureActive();
     activeDocId = d.id;
-    applySnapshot(cloneSnap(d.snap));
+    applySnapshot(cloneSnap(d.snap), { results: d.results || null });
     renderDocTabs();
   }
 
@@ -15902,7 +16639,7 @@
     D.bays = 1; D.stories = 2; D.W = 6; D.h = 4; D.NSUB = 1; D.AMESH = 2; D.HMAX = 1.0; D.mag = 1; D.dscale = 1; D.loadScale = 1; D.displayScale = 1; D.view = "disp";
     if (window.FrameOverallReport) { D.overallCfg = FrameOverallReport.defaultConfig(); }
     D.showAxial = false; D.showMoment = true; D.showShear = false; D.showLoadVals = false; D.showForceVals = false; D.showDispVals = false; D.showExtreme = false;
-    D.dispCurveSegs = 0; D.acknowledgedNotices = {};
+    D.dispCurveSegs = 0; D.acknowledgedNotices = {}; D.autoWindMeta = null;
     D.showShellBeam = false; D.showShellCol = false; D.showShellBeamF = false; D.showShellColF = false;
     D.showExtrude = false;
     D.hideLeft = false; D.hideSide = false;
@@ -15913,28 +16650,39 @@
     D.station = 0.5; D.zoom = 1; D.px = 0; D.py = 0; resetCam3();
     D.modelMode = "free"; yjkProject = null; yjkCompileMap = null; yjkCompileStats = null;
     resetAllLoadCases();
+    designRes = null; overallRes = null; rsCrossCheck = null; rsOsRes = null; anaSource = "builtin"; anaXaraMeta = null;
     memStiff = {}; memReleases = {}; memEcc = {}; memMat = {}; memSec = {}; memRebar = {}; areaRebar = {}; areaMat = {}; areaSec = {}; memDiv = {}; areaDiv = {};
     memDesignKind = {}; memDesignOverrides = {};
     applyDToUI();
     syncDimUI();
     generateModel();
     selNodes = {}; selMembers = {}; selAreas = {}; pendingMember = null; pendingArea = []; stationM = null;
-    rebuild(); setMode("select");
+    rebuild();
+    if (typeof updateRsSummary === "function") { updateRsSummary(); }
+    if (typeof updateDesignSummary === "function") { updateDesignSummary(); }
+    setMode("select");
     docSeq++;
-    var d = { id: "doc" + docSeq, name: "计算文件 " + docSeq, snap: cloneSnap(buildSnapshot()) };
+    var d = { id: "doc" + docSeq, name: "计算文件 " + docSeq, snap: cloneSnap(buildSnapshot()), results: null, io: null };
     docs.push(d);
     activeDocId = d.id;
     renderDocTabs();
   }
 
-  // 打开外部文件为一个新的计算文件
-  function openDocument(name, snap) {
+  // 打开外部文件为一个新的计算文件（支持传入 opts.results 直接恢复结果及 opts.io 绑定保存目录）
+  function openDocument(name, snap, opts) {
+    opts = opts || {};
     captureActive();
     docSeq++;
-    var d = { id: "doc" + docSeq, name: name || ("计算文件 " + docSeq), snap: cloneSnap(snap) };
+    var d = {
+      id: "doc" + docSeq,
+      name: name || ("计算文件 " + docSeq),
+      snap: cloneSnap(snap),
+      results: opts.results || null,
+      io: opts.io || null
+    };
     docs.push(d);
     activeDocId = d.id;
-    applySnapshot(cloneSnap(d.snap));
+    applySnapshot(cloneSnap(d.snap), { results: d.results || null });
     renderDocTabs();
   }
 
@@ -15955,7 +16703,7 @@
     if (wasActive) {
       var next = docs[Math.min(idx, docs.length - 1)];
       activeDocId = next.id;
-      applySnapshot(cloneSnap(next.snap));
+      applySnapshot(cloneSnap(next.snap), { results: next.results || null });
     }
     renderDocTabs();
   }
@@ -15966,8 +16714,11 @@
     docs.forEach(function (d) {
       var t = document.createElement("div");
       t.className = "dt" + (d.id === activeDocId ? " active" : "");
-      t.title = d.name + "（双击重命名）";
-      var nm = document.createElement("span"); nm.className = "nm"; nm.textContent = d.name;
+      var bindHint = d.io
+        ? (d.io.kind === "fsa" ? " · 已绑定本地目录" : (d.io.kind === "server" ? " · 已绑定本地服务 projects/" : " · 已绑定本地路径"))
+        : "";
+      t.title = d.name + bindHint + "（双击重命名）";
+      var nm = document.createElement("span"); nm.className = "nm"; nm.textContent = (d.io ? "📁 " : "") + d.name;
       var x = document.createElement("span"); x.className = "x"; x.textContent = "×"; x.title = "关闭";
       t.appendChild(nm); t.appendChild(x);
       t.addEventListener("click", function (e) { if (e.target === x) { return; } switchToDoc(d.id); });
@@ -15975,7 +16726,11 @@
       t.addEventListener("dblclick", function (e) {
         e.stopPropagation();
         var n = prompt("重命名计算文件", d.name);
-        if (n != null && n.trim()) { d.name = n.trim(); renderDocTabs(); }
+        if (n != null && n.trim()) {
+          d.name = n.trim();
+          if (d.io && d.io.projectName) { d.io.projectName = window.FrameProjectIO ? FrameProjectIO.sanitizeProjectName(d.name) : d.name; }
+          renderDocTabs();
+        }
       });
       wrap.appendChild(t);
     });
@@ -15988,21 +16743,19 @@
   function initDocs() {
     docs = []; docSeq = 0;
     docSeq++;
-    docs.push({ id: "doc" + docSeq, name: "计算文件 " + docSeq, snap: cloneSnap(buildSnapshot()) });
+    docs.push({ id: "doc" + docSeq, name: "计算文件 " + docSeq, snap: cloneSnap(buildSnapshot()), results: null, io: null });
     activeDocId = docs[0].id;
     renderDocTabs();
   }
 
   function saveModelToFile() {
     var snap = buildSnapshot();
-    snap.app = "FrameLab"; snap.ver = 1; snap.savedAt = new Date().toISOString();
+    snap.app = "FrameLab"; snap.ver = 3; snap.savedAt = new Date().toISOString();
     var blob = new Blob([JSON.stringify(snap, null, 1)], { type: "application/json" });
-    var a = document.createElement("a");
+    var curDoc = docById(activeDocId);
     var ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    a.href = URL.createObjectURL(blob);
-    a.download = "framelab-" + ts + ".json";
-    document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    var base = (curDoc && curDoc.name && window.FrameProjectIO) ? FrameProjectIO.sanitizeProjectName(curDoc.name, "framelab") : ("framelab-" + ts);
+    downloadBlob(blob, base + ".json");
   }
 
   function loadModelFromText(txt, name) {
@@ -16231,7 +16984,12 @@
       return ana;
     },
     clearExternalAna: function () { anaSource = "builtin"; anaXaraMeta = null; rebuild(); },
-    openDoc: function (name, snap) { openDocument(name, snap); return true; },
+    openDoc: function (name, snap, opts) { openDocument(name, snap, opts); return true; },
+    buildProjectBundle: function (name) { return buildCurrentProjectBundle(name); },
+    applyProjectBundle: function (parsed, name, ioBinding) { applyLoadedProjectBundle(parsed, name, ioBinding); return true; },
+    collectResultsState: function () { return collectResultsState(); },
+    openSaveModal: openSaveProjectModal,
+    openLoadModal: openLoadProjectModal,
     exportFloorRebarSVG: function (opts) { return exportCurrentRebarPlanSVG(opts); },
     exportAllFloorsRebarHTML: function (opts) { return exportAllFloorsRebarPlanHTML(opts); },
     yjk: {
@@ -16265,12 +17023,21 @@
     areaSec = res.areaSec || {};
     areaRebar = res.areaRebar || {};
     areaDiv = res.areaDiv || {};
+    var preservedWindCfg = (yjkProject && yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled)
+      ? { w0: yjkProject.windAutoCfg.w0, roughness: yjkProject.windAutoCfg.roughness, muS: yjkProject.windAutoCfg.muS }
+      : ((D.autoWindMeta && D.autoWindMeta.source === "auto")
+        ? { w0: D.autoWindMeta.w0, roughness: D.autoWindMeta.roughness, muS: D.autoWindMeta.muS }
+        : null);
     loadCaseStore = window.FrameLoadCases ? FrameLoadCases.normalizeStore(res.loadCaseStore) : res.loadCaseStore;
     D.autoWindMeta = null;
     rsRunMeta = null;
     combosCustom = false;
     loadCombos = [];
     caseAnas = {};
+    var hasManualYjkWind = !!(window.FrameLoadCases && (FrameLoadCases.hasCaseLoads(loadCaseStore.Wx) || FrameLoadCases.hasCaseLoads(loadCaseStore.Wy)));
+    if (preservedWindCfg && !hasManualYjkWind) {
+      applyGeneratedWindLoads(preservedWindCfg.w0, preservedWindCfg.roughness, preservedWindCfg.muS);
+    }
     syncActiveCaseRefs();
     ensureCombosUpToDate(true);
     yjkCompileMap = res.compileMap;
@@ -16293,6 +17060,7 @@
   function enterYJKWithProject(proj, msg) {
     if (!window.FrameYJK) { return; }
     yjkProject = FrameYJK.normalizeProject(proj);
+    if (!yjkProject.windAutoCfg) { D.autoWindMeta = null; }
     D.modelMode = "yjk";
     D.dim = "3d";
     D.winAssign = ["plan", "persp", "secX", "secY"];

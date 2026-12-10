@@ -1,6 +1,6 @@
 # FrameLab · 平面 / 三维结构分析器
 
-一个**纯前端、零依赖**的结构分析与设计工具，运行在浏览器中（同时支持 **Node.js 零 DOM 无头编排 `headless.js` 与内置 AI Agent Skill**）。采用 **Ribbon 命令栏（建模 / 荷载 / 检查 / 分析 / 结果 / 设计 / 设置）+ 左侧停靠属性检查器** 现代界面，内置**中/英文双语切换**（`i18n.js`）、**顶栏全局「显示比例」同步缩放**、**多文档标签页**、**模型保存/打开**、**亮/暗主题**与**单位切换**（m/mm、kN/N）。支持 **SAP2000 风格自由 2D/3D 空间建模** 与 **YJK 风格「轴网/辅助轴线标准层 + 楼层组装 + 空间层」平面建筑建模双模式无缝双向转换（含移动/拷贝/镜像与撤销重做）**；内置对标 YJK/PKPM 的 **「检查」模块（`model_check.js`：手动模型/荷载/45°导荷校核 + 53 项自动体检含 22 项超常规预警 + 宽松守门 + 规则勾选与双路径 LLM 扩展接口）**；**自研引擎（`solver.js`）与 OpenSees/xara 引擎（`xara.js`）双引擎全功能对齐**，原生支持 **3D 6 自由度弯曲壳（Mindlin-Reissner SRI / `ASDShellQ4` 含板弯矩 `mx/my/mxy`）**、**刚性楼板隔板**、**杆端铰接释放与刚性偏心**、**现浇楼板刚度放大 / 梁扭矩折减 / 连梁折减 / 梁柱刚域**、**剪力墙开洞自动连梁拆分**、**二阶 P-Δ 几何刚度**、**模拟施工加载 3**、**地下室 m 法侧向土弹簧与嵌固端刚度比判定**。支持 **YJK 多荷载工况（D/L/Wx/Wy/Ex/Ey）**、**GB 50009 自动风荷载与活载棋盘不利布置**、**CQC/SRSS 振型分解反应谱（含 ±5% 偶然偏心与双向/竖向地震）**、**「⚡ 全过程」一键自动检查+风载+反应谱+规范配筋联动**、**GB 50011 抗震内力调整全链条（调幅/强柱弱梁/强剪弱弯/角柱/薄弱层）**、**梁弯剪扭 + 连梁 + 梁柱节点核心区抗剪 + 剪力墙/双模式楼板规范配筋**、**全楼平面配筋简图总览图（YJK 平面与自由 3D/2D 双模式 + 梁柱墙核与楼板互斥图层 + 3D 利用率热力图 + 矢量 SVG / 多页可打印图集导出）**、**10 大类 80 项总信息弹窗与 10 章深度综合指标报表**、**三区段送审级图文详细计算书（含楼板计算书）**，以及独立的**构件设计工具箱**（梁 / 板 / 双向偏压柱 PMM 包络 / 钢梁四模块）。
+一个**纯前端、零依赖**的结构分析与设计工具，运行在浏览器中（同时支持 **Node.js 零 DOM 无头编排 `headless.js` 与内置 AI Agent Skill**）。采用 **Ribbon 命令栏（建模 / 荷载 / 检查 / 分析 / 结果 / 设计 / 设置）+ 左侧停靠属性检查器** 现代界面，内置**中/英文双语切换**（`i18n.js`）、**顶栏全局「显示比例」同步缩放**、**多文档标签页（切页保留计算/设计结果）**、**工程拆分保存/打开（`project_io.js`：轻量化 `<工程名>.json` + 同名纯 JSON 结果文件夹，免重算恢复）**、**亮/暗主题**与**单位切换**（m/mm、kN/N）。支持 **SAP2000 风格自由 2D/3D 空间建模** 与 **YJK 风格「轴网/辅助轴线标准层 + 楼层组装 + 空间层」平面建筑建模双模式无缝双向转换（含移动/拷贝/镜像与撤销重做）**；内置对标 YJK/PKPM 的 **「检查」模块（`model_check.js`：手动模型/荷载/45°导荷校核 + 53 项自动体检含 22 项超常规预警 + 宽松守门 + 规则勾选与双路径 LLM 扩展接口）**；**自研引擎（`solver.js`）与 OpenSees/xara 引擎（`xara.js`）双引擎全功能对齐**，原生支持 **3D 6 自由度弯曲壳（Mindlin-Reissner SRI / `ASDShellQ4` 含板弯矩 `mx/my/mxy`）**、**刚性楼板隔板**、**杆端铰接释放与刚性偏心**、**现浇楼板刚度放大 / 梁扭矩折减 / 连梁折减 / 梁柱刚域**、**剪力墙开洞自动连梁拆分**、**二阶 P-Δ 几何刚度**、**模拟施工加载 3**、**地下室 m 法侧向土弹簧与嵌固端刚度比判定**。支持 **YJK 多荷载工况（D/L/Wx/Wy/Ex/Ey）**、**GB 50009 自动风荷载与活载棋盘不利布置**、**CQC/SRSS 振型分解反应谱（含 ±5% 偶然偏心与双向/竖向地震）**、**「⚡ 全过程」一键自动检查+风载+反应谱+规范配筋联动**、**GB 50011 抗震内力调整全链条（调幅/强柱弱梁/强剪弱弯/角柱/薄弱层）**、**梁弯剪扭 + 连梁 + 梁柱节点核心区抗剪 + 剪力墙/双模式楼板规范配筋**、**全楼平面配筋简图总览图（YJK 平面与自由 3D/2D 双模式 + 梁柱墙核与楼板互斥图层 + 3D 利用率热力图 + 矢量 SVG / 多页可打印图集导出）**、**10 大类 80 项总信息弹窗与 10 章深度综合指标报表**、**三区段送审级图文详细计算书（含楼板计算书）**，以及独立的**构件设计工具箱**（梁 / 板 / 双向偏压柱 PMM 包络 / 钢梁四模块）。
 
 > **坐标体系（2D/3D 统一）**：二维平面即 **X-Z 平面**（X 水平、Z 竖向，与 SAP2000 一致），Y 为面外方向。
 > 节点自由度为 `ux、uz、ry`，节点荷载为 `Fx、Fz、My`，面荷载为 `qx、qz`，面应力为 `σx、σz、τxz`。
@@ -91,8 +91,18 @@
   - **方案二（宏观审图，推荐概念经验评审）**：`FrameLab.registerLLMModelReviewer(asyncFn)` + `runLLMModelReview(prompt)`，由 `buildModelDigestForLLM()` 自动生成约 300~800 Token 的高密度工程摘要交由大模型输出总工评审意见；弹窗内置 `?` 悬停帮助气泡对比说明。
 
 ### 🤖 无头编排入口与 AI Agent Skill（`headless.js` + `.agents/skills/framelab-headless/SKILL.md`）
-- **零 DOM Node.js 无头运行**：`const FL = require("./headless.js")` 直接导出全部核心引擎与轴号寻址辅助（`addColAtAxis / addBeamByAxis / addWallByAxis / parseSection / parseMaterial`）；一行 `FL.runPipeline(proj, { overallCfg })` 自动完成编译、53 项体检、风载、反应谱、静力求解、规范配筋、10 章总体指标与平衡复核，并输出与浏览器「打开」按钮 100% 兼容的 `.framelab.json` 快照及平面配筋 SVG / 数检 HTML。
+- **零 DOM Node.js 无头运行**：`const FL = require("./headless.js")` 直接导出全部核心引擎与轴号寻址辅助（`addColAtAxis / addBeamByAxis / addWallByAxis / parseSection / parseMaterial`）；一行 `FL.runPipeline(proj, { overallCfg })` 自动完成编译、53 项体检、风载、反应谱、静力求解、规范配筋、10 章总体指标与平衡复核，支持导出 `.framelab.json` 快照、`pack.saveProject(dir, name)` 拆分工程（`<名>.json` + `<名>/` 结果文件夹）及平面配筋 SVG / 数检 HTML。
 - **内置标准 Agent Skill**：提供 [.agents/skills/framelab-headless/SKILL.md](.agents/skills/framelab-headless/SKILL.md) 与根目录 [AGENTS.md](AGENTS.md)，支持 Antigravity、Claude Code、Codex、Cursor 等 Agent 自动发现；在建模工具条提供 **`🤖 AI Skill`** 快捷引导弹窗，可一键复制 Skill 路径与开箱即用提示词，直接配合结构平面图、CAD (DXF)、PDF 或文字描述驱动建模与计算。
+
+### 💾 工程拆分保存与计算/设计结果持久化（`project_io.js`）
+- **「轻量化主 JSON + 同名纯 JSON 结果文件夹」双载体结构**（对标 YJK / PKPM，适合耗时较长的大规模项目）：
+  - **`<工程名>.json`**（`ver: 3`，向下兼容旧版 `ver: 1/2`）：仅存几何、构件属性、各工况荷载、**YJK/自由模式自动风荷载配置（`yjkProject.windAutoCfg` 与 `D.autoWindMeta`，重编译与重新打开不再丢失）**、荷载组合、总信息与 YJK 源模型，轻巧易分享；
+  - **`<工程名>/` 同名结果目录**（全部纯 `.json`）：按模块拆分存储 `manifest.json`、`static/<case>.json`（含可选 `static/xara.json`）、`spectrum.json`（模态/反应谱）、`design.json`（规范配筋）、`overall.json`（10 章综合指标）；无损脱水去重（剔除重复反应谱工况、`byMember` 索引及求解期刚度矩阵，加载时自动重建，`evalElemDisp` 精度误差 `0.00e+0`），删除结果目录也不影响主模型。
+- **四层输入指纹防过期校验**：`manifest.json` 记录 `model / load / spectrumCfg / designCfg` 四层指纹——打开工程全匹配时**免重算秒恢复**全部云图、振型预览、配筋简图与综合指标；仅修改设计规范或抗震参数时自动复用上游有效结果并精准标脏下游；模型/荷载变更则拒绝载入旧结果并提示重算。
+- **多端自适应读写与快捷操作**：
+  - **`start_server.bat` 浏览器模式（`http://127.0.0.1:8007`）**：Chrome/Edge 通过 File System Access API 直接选任意磁盘目录写入 `<名>.json` + `<名>/`，绑定后按 **`保存` / `Ctrl+S`** 一键原地覆盖；同时支持 `xara_server.py` 本地服务工程库（`/api/projects`、`/api/project/save`、`/api/project/load`）；
+  - **直接双击 `index.html`（`file://` 模式）**：支持「打开工程文件夹」（`webkitdirectory` 配对读 `.json` + 同名结果目录）、零依赖 `.framelab.zip` 打包/解包（兼容 STORE/DEFLATE）、纯 `.json` 导出，以及在后台开启 `start_server.bat` 时跨源直存本地 `projects/` 工程库；
+  - **Neutralino 桌面版 & Node.js `headless.js`**：共用同一套规范，无缝互通；**多文档标签页切换**亦保留各自内存中的静力/反应谱/设计结果。
 
 ### 建模（自由 2D/3D 模式）
 - **网格快速生成**：左侧「网格生成」面板默认收起，点击标题展开，输入跨数、层数、跨度、层高，一键生成多跨多层框架。
@@ -100,8 +110,8 @@
 - **单元编辑**：移动、复制（带偏移并继承材料/截面/刚度/细分）、删除选中节点/杆件/面。
 - **节点坐标编辑**、**单元离散数**（每根杆件划分为若干有限元单元）可调。
 - **边界条件**：固定端 / 铰支 / 辊轴（Ux 或 Uz）/ 自由，图形化显示支座。
-- **模型保存 / 打开**：右上角「保存」将完整模型（节点、杆件、面、材料、截面、荷载、细分、显示设置、单位等）导出为 JSON 文件；「打开」载入该文件恢复全部状态。
-- **多文档标签页**：标题栏下方为计算文件标签，每个标签独立保存一个完整模型与显示设置。点击切换、双击重命名、点 `×` 关闭、点 `+` 新建空白文件；「打开」的 JSON 会作为新的计算文件标签加入，互不干扰。
+- **工程保存 / 另存 / 打开**：右上角「保存」（`Ctrl+S`）/「另存」将模型、荷载（含自动风载配置）与总信息写入 `<工程名>.json`，并将静力/反应谱/配筋设计/综合指标写入同名纯 JSON 结果文件夹 `<工程名>/`（`file://` 下支持 `.framelab.zip` 或经本地服务直存）；「打开」自动配对读取并免重算恢复全部结果（兼容旧版单 `.json`）。
+- **多文档标签页**：标题栏下方为计算文件标签，每个标签独立保存模型、显示设置与已算结果（含绑定的本地目录标识 `📁`）。点击切换（不丢失已算结果）、双击重命名、点 `×` 关闭、点 `+` 新建空白文件；「打开」的工程会作为新标签加入，互不干扰。
 - **一键示例**：「载入示例」生成 2 跨 3 层带荷载框架；「载入面/壳示例」生成底部固定的悬臂墙 + 侧向荷载。
 
 ### 单元类型
@@ -301,8 +311,11 @@ FrameLab.rebuild();           // 重新分析并重绘
 FrameLab.newDoc();            // 新建一个空白计算文件（标签页）
 FrameLab.listDocs();          // 列出所有计算文件标签：[{id,name,active}]
 FrameLab.switchDoc(id);       // 切换到指定计算文件
-FrameLab.openDoc(name, snap); // 以快照打开为新的计算文件（导入/迁移入口）
-FrameLab.state();             // 获取模型 / 结果数据
+FrameLab.openDoc(name, snap, opts); // 以快照（及可选 opts.results / opts.io）打开为新的计算文件
+FrameLab.buildProjectBundle(name);  // 生成主模型 JSON + 同名结果文件夹 bundle
+FrameLab.applyProjectBundle(parsed, name, io); // 载入解析后的拆分工程包并免重算恢复结果
+FrameLab.collectResultsState();     // 采集当前静力/反应谱/设计/综合指标状态
+FrameLab.state();                   // 获取模型 / 结果数据
 FrameLab.runDesign();         // 按当前规范设置执行钢/混凝土设计，返回 designRes
 FrameLab.designResult();      // 获取上次设计结果
 FrameLab.exportFloorRebarSVG(opts);     // 导出当前楼层高清矢量平面配筋简图 SVG
@@ -501,6 +514,7 @@ framelab/
 ├── compute_worker.js       # 后台 Web Worker 计算内核（静力/反应谱/全楼配筋/10章综合指标零阻塞异步执行）
 ├── compute_client.js       # 异步任务调度器、智能自动/手动计算判定（estimateDof）与毫秒级任务取消
 ├── load_cases.js           # YJK 多荷载工况、自重、GB50009 自动风、活载棋盘、模拟施工3、轻量位移叠加与零分配流式组合采样
+├── project_io.js           # 工程拆分保存/读取引擎（主模型 JSON + 同名纯 JSON 结果文件夹、四层指纹、无损脱水还原、零依赖 ZIP 与多端适配器）
 ├── response_spectrum.js    # 振型分解反应谱独立引擎（CQC/SRSS、±5% 偶然偏心、双向/竖向地震、最小剪重比放大）
 ├── yjk_model.js            # YJK 平面标准层 + 楼层组装 + 空间层内核、辅助轴线/编辑操作、墙开洞连梁拆分与双向编译/逆向识别
 ├── yjk_ui.js               # YJK 建模交互界面（紧凑顶栏、2D 平面绘制、移动拷贝镜像撤销重做、洞口/释放/偏心编辑、检查覆盖层）
@@ -510,7 +524,7 @@ framelab/
 ├── .agents/skills/framelab-headless/SKILL.md # 标准 AI Agent Skill（供外部 LLM 零试错无头建模与计算）
 ├── xara.js                 # OpenSees/xara 双引擎集成（全功能静态/施工阶段/反应谱脚本导出、桥接调用与板弯矩回填）
 ├── opensees_import.js      # OpenSees 文件读取：OpenSeesPy(.py)/Tcl(.tcl) → 模型快照
-├── xara_server.py          # 本地桥接服务（标准库实现）：执行脚本 + 静态托管 + 示例中转
+├── xara_server.py          # 本地桥接服务（标准库实现）：执行脚本 + 静态托管 + 示例中转 + 本地工程库读写(/api/projects, /api/project/save|load)
 ├── run_xara.py             # 命令行离线运行导出的 xara 脚本并提取结果
 ├── start_server.bat        # 一键启动：uv sync + 运行桥接（默认 8007，可传端口）
 ├── pyproject.toml + uv.lock# 桥接环境声明与锁定（xara/opensees/mkl）
@@ -561,6 +575,7 @@ framelab/
 │   ├── verify_design_full_process.mjs    # 开始设计前置提示与「⚡全过程」按总信息自动补齐/重算风载与反应谱回归（20/20）
 │   ├── verify_model_check.mjs            # 53 项自动体检(含 22 项超常规预警)/手动核查/宽松守门/规则勾选/双路径 LLM 接口回归（33/33）
 │   ├── verify_headless.mjs               # headless.js 零 DOM 轴号建模全流程/.framelab.json 往返/Agent Skill 与 UI 入口回归（13/13）
+│   ├── verify_project_io.mjs             # 工程拆分保存/读取（主 JSON + 同名纯 JSON 结果目录）/ YJK 自动风载持久化 / 四层指纹 / ZIP & 桥接联调回归（32/32）
 │   └── verify_button_states.mjs          # 工具条与面板按钮联动状态专项回归
 ├── docs/                   # 界面截图
 │   ├── 01-displacement.png
@@ -613,7 +628,8 @@ framelab/
 - `node tests/verify_ui_disp_extrude_yjk_bc.mjs` —— **结果位移专页、3D 渐变拉伸云图与分台阶支座 6DOF 覆盖回归**（22/22 PASS）；
 - `node tests/verify_design_full_process.mjs` —— **「开始设计」前置检查与「⚡ 全过程」自动风载/反应谱按总信息重算联动回归**（20/20 PASS）；
 - `node tests/verify_model_check.mjs` —— **模型与荷载检查模块全量回归**（53 项内置规则含 22 项超常规预警、安全自动修复、YJK 漏载与导荷守恒、静力平衡误差 `0%`、宽松守门条、全过程前置体检自动修复与阻断拦截、规则勾选配置与双路径 LLM 沙箱/摘要接口，33/33 PASS）；
-- `node tests/verify_headless.mjs` —— **无头编排 `headless.js` 与 AI Agent Skill 端到端回归**（YJK 3 层框剪轴号建模一键全流程、SVG 与 HTML 导出、`.framelab.json` 往返重算、自由 2D 框架与阻断拦截、Skill 文件与界面提示校验，13/13 PASS）。
+- `node tests/verify_headless.mjs` —— **无头编排 `headless.js` 与 AI Agent Skill 端到端回归**（YJK 3 层框剪轴号建模一键全流程、SVG 与 HTML 导出、`.framelab.json` 往返重算、自由 2D 框架与阻断拦截、Skill 文件与界面提示校验，13/13 PASS）；
+- `node tests/verify_project_io.mjs` —— **工程拆分持久化与自动风荷载保留端到端回归**（YJK 自动风荷载重编译不丢失、`主 JSON + 同名纯 JSON 结果文件夹` 瘦身落盘与 `0.00e+0` 零重算还原、`.framelab.zip` 与 `webkitdirectory` 往返、四层输入指纹局部/全量过期检验、多标签页切换保留结果、`xara_server.py` 本地工程库 HTTP 联调与路径安全拦截、`headless.js` 往返，32/32 PASS）。
 
 ### 大规模高层框剪性能实测（Node v22 · `NSUB=1` · 纯 JS 自研引擎）
 
