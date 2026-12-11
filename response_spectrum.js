@@ -980,7 +980,7 @@
       });
     }
 
-    return { ok: modes.length > 0, modes: modes, masterCount: nm, slaveCount: ns };
+    return { ok: modes.length > 0, modes: modes, masterCount: nm, slaveCount: ns, fac: fac };
   }
 
   /* ==================== 5. 单方向反应谱响应计算（同时支持 CQC 与 SRSS，复用单位振型内力零重复 recover） ==================== */
@@ -1153,7 +1153,175 @@
     return built;
   }
 
-  function computeDirectionResponse(sys, unitModePack, massInfo, storyInfo, modes, rhoMat, sp, dirDef, method, applyMinShearAdj) {
+  /**
+   * 规范规定水平力法（楼层剪力差静力法 · JGJ 3 §3.4.5 & 条文说明 / YJK / PKPM 默认）
+   * 由振型组合后的各层弹性地震剪力反算各楼层规定水平力 Fi = Vi - Vi+1（顶层 Fn = Vn），
+   * 按质量分布精确施加于各楼层质心，并叠加 ±5% 垂直边长偶然偏心扭矩 Te,i = ±0.05·L⊥,i·Fi，
+   * 复用已分解稀疏刚度矩阵 K = LDL^T 静力回代求解位移比 δmax/δavg 与层间位移比 Δmax/Δavg。
+   */
+  function computePrescribedHorizontalDisp(sys, fac, massInfo, storyInfo, baseStories, dirDef) {
+    if (!sys || !sys.is3D || !fac || typeof fac.solveFree !== "function" || !dirDef || dirDef.isVertical) { return null; }
+    var nStories = storyInfo.nStories, levels = storyInfo.levels;
+    if (nStories <= 0 || !levels || levels.length <= nStories || !baseStories || baseStories.length < nStories) { return null; }
+    var ndof = sys.ndof, st = sys.stride, all3 = sys.all3;
+    var rad = (dirDef.angleDeg || 0) * Math.PI / 180;
+    var cosA = Math.cos(rad), sinA = Math.sin(rad);
+    var eccSign = dirDef.eccSign || 0;
+    var dof2f = fac.dof2f, freeMap = fac.free, nf = fac.nf;
+    var rhsFree = new Float64Array(nf);
+
+    // 1. 提取各楼层基底方向弹性剪力（不放大原值）并反算楼层剪力差 Fi = Vi - Vi+1
+    var VbyS = new Array(nStories + 2).fill(0);
+    for (var s0 = 1; s0 <= nStories; s0++) {
+      var bs = baseStories[s0 - 1];
+      VbyS[s0] = bs ? Math.abs(bs.shearRaw != null ? bs.shearRaw : (bs.shear || 0)) : 0;
+    }
+    var storyF = new Array(nStories + 1).fill(0);
+    var storyTe = new Array(nStories + 1).fill(0);
+    var globalLperp = Math.abs(cosA) * storyInfo.By + Math.abs(sinA) * storyInfo.Bx;
+
+    for (var s = 1; s <= nStories; s++) {
+      var Fs = VbyS[s] - VbyS[s + 1];
+      storyF[s] = Fs;
+      var ids = levels[s].nodeIds || [];
+      if (!ids.length || Math.abs(Fs) < 1e-12) { continue; }
+
+      // 本层垂直于地震方向的楼层边长 L⊥,s（JGJ 3 §4.3.3）
+      var pMin = Infinity, pMax = -Infinity;
+      var wSum = 0, xm = 0, ym = 0;
+      var nodeList = [];
+      for (var k = 0; k < ids.length; k++) {
+        var gi = sys.idx[ids[k]];
+        if (gi === undefined) { continue; }
+        var x = all3[gi][0], y = all3[gi][1];
+        var perp = -sinA * x + cosA * y;
+        if (perp < pMin) { pMin = perp; }
+        if (perp > pMax) { pMax = perp; }
+        var wi = massInfo.nodeW[gi] || 0;
+        wSum += wi;
+        xm += wi * x; ym += wi * y;
+        nodeList.push({ gi: gi, x: x, y: y, w: wi });
+      }
+      if (!nodeList.length) { continue; }
+      if (wSum <= 1e-12) {
+        wSum = nodeList.length; xm = 0; ym = 0;
+        for (var k0 = 0; k0 < nodeList.length; k0++) {
+          nodeList[k0].w = 1;
+          xm += nodeList[k0].x; ym += nodeList[k0].y;
+        }
+      }
+      xm /= wSum; ym /= wSum;
+
+      var LperpS = (isFinite(pMin) && isFinite(pMax) && (pMax - pMin) > 1e-3) ? (pMax - pMin) : globalLperp;
+      var Te = (eccSign !== 0 && LperpS > 1e-6) ? (eccSign * 0.05 * LperpS * Fs) : 0;
+      storyTe[s] = Te;
+
+      var Js = 0;
+      for (var k1 = 0; k1 < nodeList.length; k1++) {
+        var dx1 = nodeList[k1].x - xm, dy1 = nodeList[k1].y - ym;
+        Js += nodeList[k1].w * (dx1 * dx1 + dy1 * dy1);
+      }
+
+      var Fx = Fs * cosA, Fy = Fs * sinA;
+      for (var k2 = 0; k2 < nodeList.length; k2++) {
+        var nd = nodeList[k2];
+        var frac = nd.w / wSum;
+        var fxNode = Fx * frac;
+        var fyNode = Fy * frac;
+        if (Math.abs(Te) > 1e-12 && Js > 1e-9) {
+          fxNode += -Te * nd.w * (nd.y - ym) / Js;
+          fyNode += Te * nd.w * (nd.x - xm) / Js;
+        }
+        var fIdxX = dof2f[st * nd.gi], fIdxY = dof2f[st * nd.gi + 1];
+        if (fIdxX >= 0) { rhsFree[fIdxX] += fxNode; }
+        if (fIdxY >= 0) { rhsFree[fIdxY] += fyNode; }
+      }
+    }
+
+    // 2. 静力回代求解全楼节点位移 uFull
+    var uFree = fac.solveFree(rhsFree);
+    if (!uFree) { return null; }
+    var uFull = new Float64Array(ndof);
+    for (var fi = 0; fi < nf; fi++) { uFull[freeMap[fi]] = uFree[fi]; }
+
+    // 3. 逐层统计规定水平力位移比 δmax/δavg 与层间位移比 Δmax/Δavg（JGJ 3 §3.4.5：平均位移取两端极值均值 (max+min)/2）
+    var modelMembers = (sys.model && sys.model.members) || [];
+    var nodesMap = {};
+    (sys.nodes || []).forEach(function (n) { nodesMap[n.id] = n; });
+    var outByStory = new Array(nStories + 1).fill(null);
+
+    for (var si = 1; si <= nStories; si++) {
+      var lvIds = levels[si].nodeIds || [];
+      var dMaxAbs = 0, dSignedMax = -Infinity, dSignedMin = Infinity, dAbsSum = 0, dCnt = 0, dNid = null;
+      for (var ni = 0; ni < lvIds.length; ni++) {
+        var gid = sys.idx[lvIds[ni]];
+        if (gid === undefined) { continue; }
+        var uProj = cosA * (uFull[st * gid] || 0) + sinA * (uFull[st * gid + 1] || 0);
+        var uAbs = Math.abs(uProj);
+        if (uProj > dSignedMax) { dSignedMax = uProj; }
+        if (uProj < dSignedMin) { dSignedMin = uProj; }
+        dAbsSum += uAbs; dCnt++;
+        if (uAbs > dMaxAbs) { dMaxAbs = uAbs; dNid = lvIds[ni]; }
+      }
+      var dMid = (dCnt >= 2 && isFinite(dSignedMax) && isFinite(dSignedMin)) ? Math.abs(0.5 * (dSignedMax + dSignedMin)) : 0;
+      var dMean = dCnt > 0 ? (dAbsSum / dCnt) : 0;
+      var dAvg = dMid > 1e-6 ? dMid : dMean;
+      var dRatio = (dCnt >= 2 && dAvg > 1e-5) ? (dMaxAbs / dAvg) : 1.0;
+
+      // 逐柱统计层间位移（优先竖向柱，避免斜撑跨平面节点干扰）
+      var storyCols = [];
+      var hasVertCol = false;
+      for (var mi = 0; mi < modelMembers.length; mi++) {
+        var mm = modelMembers[mi];
+        var nA = nodesMap[mm.a], nB = nodesMap[mm.b];
+        if (!nA || !nB) { continue; }
+        var gA = sys.idx[mm.a], gB = sys.idx[mm.b];
+        if (gA === undefined || gB === undefined) { continue; }
+        var lA = storyInfo.nearestLevel(all3[gA][2]), lB = storyInfo.nearestLevel(all3[gB][2]);
+        if (!((lA === si && lB === si - 1) || (lB === si && lA === si - 1))) { continue; }
+        var gTop = (lA === si) ? gA : gB, gBot = (lA === si) ? gB : gA;
+        var topNid = (lA === si) ? mm.a : mm.b;
+        var dxy = Math.hypot(all3[gTop][0] - all3[gBot][0], all3[gTop][1] - all3[gBot][1]);
+        var dz = Math.abs(all3[gTop][2] - all3[gBot][2]);
+        var isBr = (mm.type === "brace") || (dz > 1e-6 && dxy > 0.25 * dz);
+        if (!isBr) { hasVertCol = true; }
+        storyCols.push({ gTop: gTop, gBot: gBot, topNid: topNid, isBr: isBr });
+      }
+      var drMaxAbs = 0, drSignedMax = -Infinity, drSignedMin = Infinity, drAbsSum = 0, drCnt = 0, drNid = dNid;
+      for (var ci = 0; ci < storyCols.length; ci++) {
+        var sc = storyCols[ci];
+        if (hasVertCol && sc.isBr) { continue; }
+        var uTop = cosA * (uFull[st * sc.gTop] || 0) + sinA * (uFull[st * sc.gTop + 1] || 0);
+        var uBot = cosA * (uFull[st * sc.gBot] || 0) + sinA * (uFull[st * sc.gBot + 1] || 0);
+        var du = uTop - uBot, duAbs = Math.abs(du);
+        if (du > drSignedMax) { drSignedMax = du; }
+        if (du < drSignedMin) { drSignedMin = du; }
+        drAbsSum += duAbs; drCnt++;
+        if (duAbs > drMaxAbs) { drMaxAbs = duAbs; drNid = sc.topNid; }
+      }
+      var drMid = (drCnt >= 2 && isFinite(drSignedMax) && isFinite(drSignedMin)) ? Math.abs(0.5 * (drSignedMax + drSignedMin)) : 0;
+      var drMean = drCnt > 0 ? (drAbsSum / drCnt) : 0;
+      var drAvg = drMid > 1e-6 ? drMid : drMean;
+      var drRatio = (drCnt >= 2 && drAvg > 1e-5) ? (drMaxAbs / drAvg) : dRatio;
+
+      outByStory[si] = {
+        story: si,
+        forceF: storyF[si],
+        torqueTe: storyTe[si],
+        maxDispMm: dMaxAbs * 1000,
+        avgDispMm: dAvg * 1000,
+        dispNodeId: dNid,
+        dispRatio: dRatio,
+        driftMm: drMaxAbs * 1000,
+        avgDriftMm: drAvg * 1000,
+        driftNodeId: drNid,
+        driftRatio: drRatio
+      };
+    }
+    return outByStory;
+  }
+
+  function computeDirectionResponse(sys, unitModePack, massInfo, storyInfo, modes, rhoMat, sp, dirDef, method, applyMinShearAdj, fac, baseStoriesForPrescribed, dispRatioMethod) {
     var ndof = sys.ndof, is3D = !!sys.is3D, st = sys.stride, all3 = sys.all3;
     var rad = (dirDef.angleDeg || 0) * Math.PI / 180;
     var cosA = Math.cos(rad), sinA = Math.sin(rad);
@@ -1337,8 +1505,35 @@
         shearWeightPct: swPct, adjFactor: adjF, effAdjFactor: effAdj,
         maxDispMm: dispMax * 1000, avgDispMm: avgDispM * 1000, dispNodeId: dispNodeId,
         driftMm: driftMax * 1000, avgDriftMm: avgDriftM * 1000, driftNodeId: driftNodeId,
-        theta: driftMax / dh, dispRatio: dispRatio, driftRatio: driftRatio
+        theta: driftMax / dh,
+        dispRatio: dispRatio, driftRatio: driftRatio,
+        dispRatioCQC: dispRatio, driftRatioCQC: driftRatio
       });
+    }
+
+    // 规范规定水平力法（楼层剪力差静力法 · JGJ 3 §3.4.5）：同步计算并保留规定水平力与 CQC 两套位移比，按总信息设置切换生效值
+    var drMode = (String(dispRatioMethod || "prescribed").toLowerCase() === "cqc") ? "cqc" : "prescribed";
+    var presByStory = (!isVert && is3D && nStories > 0 && fac)
+      ? computePrescribedHorizontalDisp(sys, fac, massInfo, storyInfo, baseStoriesForPrescribed || storiesOut, dirDef)
+      : null;
+    if (presByStory) {
+      for (var ps = 0; ps < storiesOut.length; ps++) {
+        var stItem = storiesOut[ps];
+        var pr = presByStory[stItem.story];
+        if (!pr) { continue; }
+        stItem.prescribedForce = pr.forceF;
+        stItem.prescribedTorque = pr.torqueTe;
+        stItem.maxDispMmPrescribed = pr.maxDispMm;
+        stItem.avgDispMmPrescribed = pr.avgDispMm;
+        stItem.driftMmPrescribed = pr.driftMm;
+        stItem.avgDriftMmPrescribed = pr.avgDriftMm;
+        stItem.dispRatioPrescribed = pr.dispRatio;
+        stItem.driftRatioPrescribed = pr.driftRatio;
+        if (drMode === "prescribed") {
+          stItem.dispRatio = pr.dispRatio;
+          stItem.driftRatio = pr.driftRatio;
+        }
+      }
     }
 
     // 合成完整可可视化/可设计的组合 ana 对象（Signed CQC / Signed SRSS，保留主导振型符号，支持 ±Ex 设计组合）
@@ -1769,13 +1964,19 @@
       dirDefs.push({ key: "Ez", label: "Ez (竖向地震 0.65α)", angleDeg: 0, eccSign: 0, isVertical: true });
     }
 
+    var dispRatioMethod = (String(args.dispRatioMethod || cfg.dispRatioMethod || "prescribed").toLowerCase() === "cqc") ? "cqc" : "prescribed";
     var directions = {};
     dirDefs.forEach(function (dd, di) {
       if (onProgress) {
         onProgress(62 + Math.round(((di + 1) / Math.max(1, dirDefs.length)) * 32),
           "组合地震方向 " + dd.key + " (" + method + ")...");
       }
-      directions[dd.key] = computeDirectionResponse(sys, unitModePack, massInfo, storyInfo, modes, rhoMat, sp, dd, method, applyMinShearAdj);
+      var baseStoriesForPres = null;
+      if (dd.eccSign !== 0) {
+        if (dd.key.indexOf("Ey") === 0 && directions.Ey) { baseStoriesForPres = directions.Ey.stories; }
+        else if (dd.key.indexOf("Ex") === 0 && directions.Ex) { baseStoriesForPres = directions.Ex.stories; }
+      }
+      directions[dd.key] = computeDirectionResponse(sys, unitModePack, massInfo, storyInfo, modes, rhoMat, sp, dd, method, applyMinShearAdj, eigRes.fac, baseStoriesForPres, dispRatioMethod);
     });
     if (sys.is3D && cfg.biSeismic && directions.Ex && directions.Ey) {
       directions.BiXY = combineBidirectional(directions.Ex, directions.Ey, "BiXY", "双向地震 Ex+0.85Ey");
@@ -1795,6 +1996,7 @@
     var modalSpectrum = {
       source: "FrameResponseSpectrum (" + method + " · " + sp.levelLabel + ")",
       method: method,
+      dispRatioMethod: dispRatioMethod,
       modes: modes.map(function (md) {
         return {
           mode: md.mode, T: md.T, Traw: md.Traw, freq: md.freq, angleDeg: md.angleDeg,
@@ -1822,7 +2024,7 @@
 
     return {
       ok: true, version: VERSION, is3D: sys.is3D,
-      method: method, spectrum: sp,
+      method: method, dispRatioMethod: dispRatioMethod, spectrum: sp,
       massInfo: { totalWeight: massInfo.totalWeight, selfWt: massInfo.selfWt, deadExtWt: massInfo.deadExtWt, liveWt: massInfo.liveWt, totalActiveMassX: massInfo.totalActiveMassX, totalActiveMassY: massInfo.totalActiveMassY },
       dofInfo: { ndof: sys.ndof, master: eigRes.masterCount, slave: eigRes.slaveCount },
       modes: modes, modeAnas: modeAnas, _unitModeFast: unitModeFast, rhoMat: rhoMat,
@@ -1987,14 +2189,16 @@
     }
 
     // 5. 逐层反应谱地震剪力、剪重比与位移明细表（对齐 YJK WZQ.OUT / WDISP.OUT）
-    var storyDirs = ["Ex", "Ey"].filter(function (dk) { return rsRes.directions && rsRes.directions[dk] && rsRes.directions[dk].stories && rsRes.directions[dk].stories.length; });
+    var drMethodTag = (rsRes.dispRatioMethod === "cqc") ? "CQC/SRSS直接位移法" : "规定水平力法·楼层剪力差";
+    var storyDirs = ["Ex", "Ey", "Ex+", "Ex-", "Ey+", "Ey-"].filter(function (dk) { return rsRes.directions && rsRes.directions[dk] && rsRes.directions[dk].stories && rsRes.directions[dk].stories.length; });
     if (storyDirs.length) {
-      h.push('<div class="cb-sec"><h3>五、逐层地震剪力、剪重比与弹性位移明细（CQC vs SRSS · 对齐 YJK WZQ/WDISP）</h3>');
-      storyDirs.forEach(function (dk) {
+      h.push('<div class="cb-sec"><h3>五、逐层地震剪力、剪重比与弹性位移明细（CQC vs SRSS · 位移比算法：' + drMethodTag + ' · 对齐 YJK WZQ/WDISP）</h3>');
+      storyDirs.forEach(function (dk, dIdx) {
         var dirObj = rsRes.directions[dk];
-        h.push('<details class="cb-details" open><summary><b>' + esc(dirObj.label) + '</b>（基底剪力 ' + fx(dirObj.baseShear, 1) + ' kN · 基底剪重比 ' + fx(dirObj.baseShearWeightPct, 2) + '% · 主导振型 M' + (dirObj.domMode || 1) + '）</summary>');
+        var openDir = forPrint || dIdx < 2;
+        h.push('<details class="cb-details"' + (openDir ? ' open' : '') + '><summary><b>' + esc(dirObj.label) + '</b>（基底剪力 ' + fx(dirObj.baseShear, 1) + ' kN · 基底剪重比 ' + fx(dirObj.baseShearWeightPct, 2) + '% · 主导振型 M' + (dirObj.domMode || 1) + '）</summary>');
         h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
-        h.push('<th>层号</th><th>层高(m)</th><th>累计ΣG(kN)</th><th>CQC剪力(kN)</th><th>SRSS剪力(kN)</th><th>差异(%)</th><th>采用剪力(含调)</th><th>剪重比(%)</th><th>调整系数</th><th>最大位移(mm)</th><th>位移比</th><th>层间位移(mm)</th><th>层间位移角</th>');
+        h.push('<th>层号</th><th>层高(m)</th><th>累计ΣG(kN)</th><th>CQC剪力(kN)</th><th>SRSS剪力(kN)</th><th>差异(%)</th><th>采用剪力(含调)</th><th>剪重比(%)</th><th>调整系数</th><th>最大位移(mm)</th><th>位移比(' + (rsRes.dispRatioMethod === "cqc" ? 'CQC' : '规定力') + ')</th><th>层间位移(mm)</th><th>层间位移角</th>');
         h.push('</tr></thead><tbody>');
         for (var si = dirObj.stories.length - 1; si >= 0; si--) {
           var stR = dirObj.stories[si];
@@ -2029,6 +2233,7 @@
     L.push("  FrameLab 振型分解反应谱分析结果（WZQ.OUT / WDISP.OUT 对标格式）");
     L.push("================================================================================");
     L.push("  振型组合方法    : " + rsRes.method + (rsRes.method === "CQC" ? "（完全二次型，考虑扭转耦联）" : "（平方和开平方 SRSS）"));
+    L.push("  扭转位移比算法  : " + (rsRes.dispRatioMethod === "cqc" ? "振型组合直接位移法 (CQC/SRSS)" : "规定水平力法（楼层剪力差静力法 · JGJ 3 §3.4.5 默认）"));
     L.push("  地震水准与烈度  : " + sp.levelLabel + " / " + sp.intensity + "度  αmax=" + fx(sp.alphaMax, 3) + "  Tg=" + fx(sp.tg, 2) + "s  ζ=" + fx(sp.zeta, 2) + "  ψT=" + fx(sp.periodFactor, 2));
     L.push("  谱曲线参数      : γ=" + fx(sp.gamma, 4) + "  η1=" + fx(sp.eta1, 4) + "  η2=" + fx(sp.eta2, 4));
     L.push("  重力荷载代表值  : ΣG=" + fx(rsRes.massInfo.totalWeight, 1) + " kN (自重 " + fx(rsRes.massInfo.selfWt, 1) + " + 外恒 " + fx(rsRes.massInfo.deadExtWt, 1) + " + ψq活 " + fx(rsRes.massInfo.liveWt, 1) + ")");

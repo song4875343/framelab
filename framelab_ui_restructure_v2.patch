@@ -1,0 +1,2898 @@
+From af17f3cf326da295f086bce71132add3a2e4a4d4 Mon Sep 17 00:00:00 2001
+From: FrameLab Bot <framelab-bot@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 03:59:04 +0000
+Subject: [PATCH] feat(ui): unify overallCfg single source of truth, auto
+ loads, 3-stage check & Ch.11 sanity report
+
+---
+ .agents/skills/framelab-headless/SKILL.md |   5 +-
+ README.md                                 |  19 +-
+ docs/UI_RESTRUCTURE_PLAN.md               |  14 +-
+ headless.js                               |  92 ++-
+ i18n.js                                   |  18 +-
+ index.html                                | 775 +++++++++++-----------
+ load_cases.js                             |  92 ++-
+ model_check.js                            | 262 ++++----
+ overall_report.js                         | 168 ++++-
+ project_io.js                             |   6 +
+ tests/verify_auto_loads.mjs               | 309 +++++++++
+ tests/verify_design_full_process.mjs      | 151 ++---
+ tests/verify_model_check.mjs              |   8 +-
+ tests/verify_project_io.mjs               |  18 +-
+ tests/verify_response_spectrum.mjs        |   8 +-
+ 15 files changed, 1319 insertions(+), 626 deletions(-)
+ create mode 100644 tests/verify_auto_loads.mjs
+
+diff --git a/.agents/skills/framelab-headless/SKILL.md b/.agents/skills/framelab-headless/SKILL.md
+index 750e90d..c0436d8 100644
+--- a/.agents/skills/framelab-headless/SKILL.md
++++ b/.agents/skills/framelab-headless/SKILL.md
+@@ -7,7 +7,7 @@ description: >-
+ 
+ # FrameLab 无头建模与计算 Skill（`headless.js`）
+ 
+-FrameLab 的全部核心引擎（YJK 标准层建模、53 项自动体检、荷载工况与组合、稀疏静力求解、振型分解反应谱、规范配筋设计、10 章总体指标、平面配筋简图 SVG）均为**零 DOM 纯 JS**，通过根目录 [headless.js](../../../headless.js) 即可在 Node.js 中直接编排并导出浏览器完全兼容的 `.framelab.json` 工程文件。
++FrameLab 的全部核心引擎（YJK 标准层建模、51 项三阶段自动体检、荷载工况与组合、稀疏静力求解、振型分解反应谱、规范配筋设计、11 章总体指标（含第 11 章结果合理性判断）、平面配筋简图 SVG）均为**零 DOM 纯 JS**，通过根目录 [headless.js](../../../headless.js) 即可在 Node.js 中直接编排并导出浏览器完全兼容的 `.framelab.json` 工程文件。
+ 
+ ## 1. 核心单位、坐标与正负号约定（务必遵守）
+ 
+@@ -27,7 +27,7 @@ FrameLab 的全部核心引擎（YJK 标准层建模、53 项自动体检、荷
+    - **多层建筑（框架 / 框剪 / 剪力墙 / 空间屋盖）** → 优先使用 **YJK 模式** + `headless.js` 轴号寻址辅助（`addColAtAxis` / `addBeamByAxis` / `addWallByAxis` / `autoDetectSlabs`），自动处理梁墙交点打断、闭合找板、45° 双向导荷与底层自动固接，几乎零拓扑错误。
+    - **非建筑杆壳（桁架 / 桥梁 / 刚架 / 异形壳）** → 构造自由模型 `{ model: { nodes, members, areas }, memMat, memSec, loadCaseStore, D: { dim: "2d"|"3d" } }`。
+ 3. **一行运行全流程**：调用 `FL.runPipeline(input, opts)`，自动完成：
+-   `编译 → 53项自动体检(+自动修复) → 自动风载 → CQC/SRSS反应谱 → 多工况静力求解 → 规范配筋 → 10章总体指标 → 静力平衡复核`。
++   `编译 → 51项三阶段自动体检(+自动修复) → 自动风载 → CQC/SRSS反应谱 → 多工况静力求解 → 规范配筋 → 11章总体指标（含结果合理性判断） → 静力平衡复核`。
+ 4. **读取紧凑结果并自检迭代**：
+    - 检查 `res.summary`（含 `check.score / issues`、`spectrum` 周期与剪重比、`overall.checks`、`design.overLimitMembers`）。
+    - 如存在致命错误、超常规预警或超限构件（位移角/轴压比/超筋），调整截面/布置后重跑。
+@@ -130,6 +130,7 @@ res.saveSnapshot("out/frame2d.framelab.json");
+   - `FL.addBeamByAxis(proj, sf, x1, y1, x2, y2, { sec, mat, releaseA?, releaseB?, loads? })`
+   - `FL.addWallByAxis(proj, sf, x1, y1, x2, y2, { t, mat, openings? })`
+ - **全流程执行**：
++  - `FL.setAutoLoads(proj, { wind, spectrum })` / `FL.runSpectrum(proj, opts)` / `FL.getOverallReport(res)` / `FL.runFullProcess(input, opts)` — 与重构后 UI 自动荷载/全过程体系对齐的快捷编排接口
+   - `FL.runPipeline(input, opts)` — `opts`: `{ overallCfg, autoFix=true, autoWind=true, runSpectrum=true, runDesign=true, runOverall=true, ignoreCheckErrors=false, ruleConfig }`
+   - 返回 `res`：`{ ok, blockedByCheck, summary, preCheck, postCheck, digest, ana, caseAnas, combos, spectrum, design, overall, snapshot, saveSnapshot(fp), renderRebarSVG(storyIdx, mode), exportCheckReportHTML(), exportOverallReportHTML() }`
+ - **文件读写**：
+diff --git a/README.md b/README.md
+index 4ce8899..1ba4efe 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # FrameLab · 平面 / 三维结构分析器
+ 
+-一个**纯前端、零依赖**的结构分析与设计工具，运行在浏览器中（同时支持 **Node.js 零 DOM 无头编排 `headless.js` 与内置 AI Agent Skill**）。采用 **Ribbon 命令栏（建模 / 荷载 / 检查 / 分析 / 结果 / 设计 / 设置）+ 左侧停靠属性检查器** 现代界面，内置**中/英文双语切换**（`i18n.js`）、**顶栏全局「显示比例」同步缩放**、**多文档标签页（切页保留计算/设计结果）**、**工程拆分保存/打开（`project_io.js`：轻量化 `<工程名>.json` + 同名纯 JSON 结果文件夹，免重算恢复）**、**亮/暗主题**与**单位切换**（m/mm、kN/N）。支持 **SAP2000 风格自由 2D/3D 空间建模** 与 **YJK 风格「轴网/辅助轴线标准层 + 楼层组装 + 空间层」平面建筑建模双模式无缝双向转换（含移动/拷贝/镜像与撤销重做）**；内置对标 YJK/PKPM 的 **「检查」模块（`model_check.js`：手动模型/荷载/45°导荷校核 + 53 项自动体检含 22 项超常规预警 + 宽松守门 + 规则勾选与双路径 LLM 扩展接口）**；**自研引擎（`solver.js`）与 OpenSees/xara 引擎（`xara.js`）双引擎全功能对齐**，原生支持 **3D 6 自由度弯曲壳（Mindlin-Reissner SRI / `ASDShellQ4` 含板弯矩 `mx/my/mxy`）**、**刚性楼板隔板**、**杆端铰接释放与刚性偏心**、**现浇楼板刚度放大 / 梁扭矩折减 / 连梁折减 / 梁柱刚域**、**剪力墙开洞自动连梁拆分**、**二阶 P-Δ 几何刚度**、**模拟施工加载 3**、**地下室 m 法侧向土弹簧与嵌固端刚度比判定**。支持 **YJK 多荷载工况（D/L/Wx/Wy/Ex/Ey）**、**GB 50009 自动风荷载与活载棋盘不利布置**、**CQC/SRSS 振型分解反应谱（含 ±5% 偶然偏心与双向/竖向地震）**、**「⚡ 全过程」一键自动检查+风载+反应谱+规范配筋联动**、**GB 50011 抗震内力调整全链条（调幅/强柱弱梁/强剪弱弯/角柱/薄弱层）**、**梁弯剪扭 + 连梁 + 梁柱节点核心区抗剪 + 剪力墙/双模式楼板规范配筋**、**全楼平面配筋简图总览图（YJK 平面与自由 3D/2D 双模式 + 梁柱墙核与楼板互斥图层 + 3D 利用率热力图 + 矢量 SVG / 多页可打印图集导出）**、**10 大类 80 项总信息弹窗与 10 章深度综合指标报表**、**三区段送审级图文详细计算书 / 简明汇总计算书（含楼板计算书，响应式列宽 + 矢量配图）**，以及独立的**构件设计工具箱**（梁 / 板 / 双向偏压柱 PMM 包络 / 钢梁四模块）。
++一个**纯前端、零依赖**的结构分析与设计工具，运行在浏览器中（同时支持 **Node.js 零 DOM 无头编排 `headless.js` 与内置 AI Agent Skill**）。采用 **Ribbon 命令栏（建模 / 荷载 / 检查 / 分析 / 结果 / 设计 / 设置）+ 左侧停靠属性检查器** 现代界面，内置**中/英文双语切换**（`i18n.js`）、**顶栏全局「显示比例」同步缩放**、**多文档标签页（切页保留计算/设计结果）**、**工程拆分保存/打开（`project_io.js`：轻量化 `<工程名>.json` + 同名纯 JSON 结果文件夹，免重算恢复）**、**亮/暗主题**与**单位切换**（m/mm、kN/N）。支持 **SAP2000 风格自由 2D/3D 空间建模** 与 **YJK 风格「轴网/辅助轴线标准层 + 楼层组装 + 空间层」平面建筑建模双模式无缝双向转换（含移动/拷贝/镜像与撤销重做）**；内置对标 YJK/PKPM 的 **「检查」模块（`model_check.js`：手动模型/荷载/45°导荷校核 + 51 项三阶段自动体检含 21 项超常规预警 + 宽松守门 + 规则勾选与双路径 LLM 扩展接口）**；**自研引擎（`solver.js`）与 OpenSees/xara 引擎（`xara.js`）双引擎全功能对齐**，原生支持 **3D 6 自由度弯曲壳（Mindlin-Reissner SRI / `ASDShellQ4` 含板弯矩 `mx/my/mxy`）**、**刚性楼板隔板**、**杆端铰接释放与刚性偏心**、**现浇楼板刚度放大 / 梁扭矩折减 / 连梁折减 / 梁柱刚域**、**剪力墙开洞自动连梁拆分**、**二阶 P-Δ 几何刚度**、**模拟施工加载 3**、**地下室 m 法侧向土弹簧与嵌固端刚度比判定**。支持 **YJK 多荷载工况（D/L/Wx/Wy/Ex/Ey）**、**GB 50009 自动风荷载与活载棋盘不利布置**、**CQC/SRSS 振型分解反应谱（含 ±5% 偶然偏心与双向/竖向地震）**、**「⚡ 全过程」一键自动检查+风载+反应谱+规范配筋联动**、**GB 50011 抗震内力调整全链条（调幅/强柱弱梁/强剪弱弯/角柱/薄弱层）**、**梁弯剪扭 + 连梁 + 梁柱节点核心区抗剪 + 剪力墙/双模式楼板规范配筋**、**全楼平面配筋简图总览图（YJK 平面与自由 3D/2D 双模式 + 梁柱墙核与楼板互斥图层 + 3D 利用率热力图 + 矢量 SVG / 多页可打印图集导出）**、**10 大类 80 项总信息弹窗与 11 章深度综合指标报表（含第 11 章结果合理性判断）**、**三区段送审级图文详细计算书 / 简明汇总计算书（含楼板计算书，响应式列宽 + 矢量配图）**，以及独立的**构件设计工具箱**（梁 / 板 / 双向偏压柱 PMM 包络 / 钢梁四模块）。
+ 
+ > **坐标体系（2D/3D 统一）**：二维平面即 **X-Z 平面**（X 水平、Z 竖向，与 SAP2000 一致），Y 为面外方向。
+ > 节点自由度为 `ux、uz、ry`，节点荷载为 `Fx、Fz、My`，面荷载为 `qx、qz`，面应力为 `σx、σz、τxz`。
+@@ -76,22 +76,22 @@
+ - **空间层（Space Layer）**：仿 YJK 空间结构设计模块，支持在任意自然层/柱顶/梁端拾取锚点（`AnchorRef`），自由布置越层斜撑、空间网架/坡屋面/连廊等非平面规则构件，与标准层同步编译并在 10 章综合指标报表中独立分列统计工程量。
+ - **紧凑防溢出顶栏、完整编辑工具链与 2D/3D 联动**：YJK 模式自动切换为紧凑顶栏（`平面 | 空间 | 全楼` + 辅助轴线/节点/柱/梁/墙/撑/板 + **移动/拷贝阵列/镜像 + 撤销/重做 Undo/Redo** + `🤖 AI Skill` 提示入口），左侧提供 `楼层 / 布置 / 编辑` 三子页，支持右侧标准层快速步进导航、分台阶基础自动判定与 6DOF 支座覆盖写回、平面选中构件与 3D 轴测视口实时联动高亮。
+ 
+-### 🔍 模型与荷载检查、53 项自动体检与双路径 LLM 扩展（`model_check.js`）
++### 🔍 模型与荷载检查、51 项三阶段自动体检与双路径 LLM 扩展（`model_check.js`）
+ - **独立「检查」菜单与状态徽章**：顶栏新增 **`检查`** 菜单（位于 `荷载` 与 `分析` 之间），带实时徽章（🔴 阻断错误数 / 🟡 未确认警告数 / 🟢 `✓`），与底部状态栏提示中心联动；左侧提供 **`自动体检 / 模型核查 / 荷载校核`** 三子页。
+ - **手动可视化核查（对标 YJK / PKPM）**：
+   - **模型核查**：支持按 **截面 / 材料 / 构件角色 / 连接透视**（支座标高圈、杆端铰接 `○`、刚性偏心虚线、悬挑端）一键分色渲染与聚焦暗化隔离，左侧列出归类统计表点击高亮，点选画布构件触发**全维度核查探针**。
+   - **荷载校核**：支持分来源开关（自重/板导荷/手动/45°导荷区）、YJK 平面漏输板载红色虚框警示、**楼层荷载与单位面积质量表**、**板→梁导荷守恒核验**及**外载合力 vs 支座总反力静力平衡误差**校验。
+-- **53 项自动体检（含 22 项「超常规预警」）与一键安全修复**：
++- **51 项三阶段自动体检（含 21 项「超常规预警」）与一键安全修复**：
+   - 覆盖 **几何拓扑（`GEO-01~08`：重合节点/零长杆/重复杆/孤立点/T形未打断/畸形面/上下层错位/空间锚定失效）、边界稳定（`BC-01~05`）、截面属性（`PROP-01~04`）、荷载导荷（`LOAD-01~07`）、规范平衡（`CODE-01~02`）** 以及 **22 项「超常规预警」（`ABN-01~22`：梁跨高比过大/深梁/高宽比/大跨/大悬挑/短柱/细长柱/扁柱/薄墙厚墙/薄板厚板/大跨厚比/楼面单项漏载/异常大或小荷载/层高超常规与突变/单位面积质量/混凝土标号/梁柱截面悬殊/荷载偏心/剪重比初筛）**；
+   - 支持安全批量自动修复（节点消重、清理零长杆、去重杆件、T 形交点自动打断、清理孤立点、开启自重、重置组合），支持导出可打印 HTML《模型与荷载数检报告》；
+   - **宽松预检守门 + 「⚡ 全过程」前置自检**：进入结果/设计页存在致命错误时顶部悬浮守门条（可一键修复并继续/前往检查/忽略）；点击「⚡ 全过程」先自动执行体检并修复可安全修复项，再按总信息补齐/重算风载与反应谱并完成规范设计。
+ - **检查项勾选配置与自然语言 LLM 双接口（`#checkRulesModal`）**：
+-  - 53 项内置规则及自定义规则均可按类检索、逐项勾选/取消并持久化至 `localStorage`；
++  - 51 项内置规则及自定义规则均可按类检索、逐项勾选/取消并持久化至 `localStorage`；
+   - **方案一（规则转译，推荐量化条目）**：`FrameLab.registerLLMRuleTranslator(asyncFn)` + `parseNaturalLanguageRule(prompt)`，支持声明式 JSON DSL 与只读沙箱 JS `script`（静态拦截 `window/document/fetch/eval/process` 等危险访问 + 冻结只读快照执行），一次生成永久本地毫秒级复用；
+   - **方案二（宏观审图，推荐概念经验评审）**：`FrameLab.registerLLMModelReviewer(asyncFn)` + `runLLMModelReview(prompt)`，由 `buildModelDigestForLLM()` 自动生成约 300~800 Token 的高密度工程摘要交由大模型输出总工评审意见；弹窗内置 `?` 悬停帮助气泡对比说明。
+ 
+ ### 🤖 无头编排入口与 AI Agent Skill（`headless.js` + `.agents/skills/framelab-headless/SKILL.md`）
+-- **零 DOM Node.js 无头运行**：`const FL = require("./headless.js")` 直接导出全部核心引擎与轴号寻址辅助（`addColAtAxis / addBeamByAxis / addWallByAxis / parseSection / parseMaterial`）；一行 `FL.runPipeline(proj, { overallCfg })` 自动完成编译、53 项体检、风载、反应谱、静力求解、规范配筋、10 章总体指标与平衡复核，支持导出 `.framelab.json` 快照、`pack.saveProject(dir, name)` 拆分工程（`<名>.json` + `<名>/` 结果文件夹）及平面配筋 SVG / 数检 HTML。
++- **零 DOM Node.js 无头运行**：`const FL = require("./headless.js")` 直接导出全部核心引擎与轴号寻址辅助（`addColAtAxis / addBeamByAxis / addWallByAxis / parseSection / parseMaterial`）；一行 `FL.runPipeline(proj, { overallCfg })` 自动完成编译、51 项体检、风载、反应谱、静力求解、规范配筋、10 章总体指标与平衡复核，支持导出 `.framelab.json` 快照、`pack.saveProject(dir, name)` 拆分工程（`<名>.json` + `<名>/` 结果文件夹）及平面配筋 SVG / 数检 HTML。
+ - **内置标准 Agent Skill**：提供 [.agents/skills/framelab-headless/SKILL.md](.agents/skills/framelab-headless/SKILL.md) 与根目录 [AGENTS.md](AGENTS.md)，支持 Antigravity、Claude Code、Codex、Cursor 等 Agent 自动发现；在建模工具条提供 **`🤖 AI Skill`** 快捷引导弹窗，可一键复制 Skill 路径与开箱即用提示词，直接配合结构平面图、CAD (DXF)、PDF 或文字描述驱动建模与计算。
+ 
+ ### 💾 工程拆分保存与计算/设计结果持久化（`project_io.js`）
+@@ -521,7 +521,7 @@ framelab/
+ ├── response_spectrum.js    # 振型分解反应谱独立引擎（CQC/SRSS、±5% 偶然偏心、双向/竖向地震、最小剪重比放大）
+ ├── yjk_model.js            # YJK 平面标准层 + 楼层组装 + 空间层内核、辅助轴线/编辑操作、墙开洞连梁拆分与双向编译/逆向识别
+ ├── yjk_ui.js               # YJK 建模交互界面（紧凑顶栏、2D 平面绘制、移动拷贝镜像撤销重做、洞口/释放/偏心编辑、检查覆盖层）
+-├── model_check.js          # 对标 YJK/PKPM 的 53 项自动数检（含 22 项超常规预警）、手动模型/荷载校核、安全自动修复与双路径 LLM 接口
++├── model_check.js          # 对标 YJK/PKPM 的 51 项三阶段自动数检（含 21 项超常规预警）、手动模型/荷载校核、安全自动修复与双路径 LLM 接口
+ ├── headless.js             # Node.js 零 DOM 无头编排入口（轴号建模辅助 + runPipeline 一键全流程 + .framelab.json 读写）
+ ├── AGENTS.md               # 通用 Agent 指引入口（指向工作区 Skill 与 headless.js）
+ ├── .agents/skills/framelab-headless/SKILL.md # 标准 AI Agent Skill（供外部 LLM 零试错无头建模与计算）
+@@ -575,8 +575,9 @@ framelab/
+ │   ├── verify_yjk_modeling_workflow.mjs  # YJK 辅助轴线/节点/自动打断/安全移动拷贝镜像/标准层生命周期/Undo-Redo 回归（38/38）
+ │   ├── verify_yjk_slab_load_display.mjs  # YJK 楼板 45°导荷显示与双模式（经典板+弹性壳板）荷载传递回归（18/18）
+ │   ├── verify_ui_disp_extrude_yjk_bc.mjs # 结果位移专页/3D拉伸渐变云图/分台阶支座诊断与6DOF覆盖写回回归（22/22）
+-│   ├── verify_design_full_process.mjs    # 开始设计前置提示与「⚡全过程」按总信息自动补齐/重算风载与反应谱回归（20/20）
+-│   ├── verify_model_check.mjs            # 53 项自动体检(含 22 项超常规预警)/手动核查/宽松守门/规则勾选/双路径 LLM 接口回归（33/33）
++│   ├── verify_design_full_process.mjs    # 开始设计非阻塞过期提示与「⚡全过程」单一参数源联动回归（17/17）
++│   ├── verify_auto_loads.mjs           # UI 重构单一参数源/自动风载隔离/反应谱过期指纹/三阶段数检/第11章合理性判断验收（20/20）
++│   ├── verify_model_check.mjs            # 51 项三阶段自动体检(含 21 项超常规预警)/手动核查/宽松守门/规则勾选/双路径 LLM 接口回归（33/33）
+ │   ├── verify_headless.mjs               # headless.js 零 DOM 轴号建模全流程/.framelab.json 往返/Agent Skill 与 UI 入口回归（13/13）
+ │   ├── verify_project_io.mjs             # 工程拆分保存/读取（主 JSON + 同名纯 JSON 结果目录）/ YJK 自动风载持久化 / 四层指纹 / ZIP & 桥接联调回归（32/32）
+ │   └── verify_button_states.mjs          # 工具条与面板按钮联动状态专项回归
+@@ -630,7 +631,7 @@ framelab/
+ - `node tests/verify_yjk_slab_load_display.mjs` —— **YJK 楼板导荷可视化与双模式楼板回归**（18/18 PASS）；
+ - `node tests/verify_ui_disp_extrude_yjk_bc.mjs` —— **结果位移专页、3D 渐变拉伸云图与分台阶支座 6DOF 覆盖回归**（22/22 PASS）；
+ - `node tests/verify_design_full_process.mjs` —— **「开始设计」前置检查与「⚡ 全过程」自动风载/反应谱按总信息重算联动回归**（20/20 PASS）；
+-- `node tests/verify_model_check.mjs` —— **模型与荷载检查模块全量回归**（53 项内置规则含 22 项超常规预警、安全自动修复、YJK 漏载与导荷守恒、静力平衡误差 `0%`、宽松守门条、全过程前置体检自动修复与阻断拦截、规则勾选配置与双路径 LLM 沙箱/摘要接口，33/33 PASS）；
++- `node tests/verify_model_check.mjs` —— **模型与荷载检查模块全量回归**（51 项内置规则含 22 项超常规预警、安全自动修复、YJK 漏载与导荷守恒、静力平衡误差 `0%`、宽松守门条、全过程前置体检自动修复与阻断拦截、规则勾选配置与双路径 LLM 沙箱/摘要接口，33/33 PASS）；
+ - `node tests/verify_headless.mjs` —— **无头编排 `headless.js` 与 AI Agent Skill 端到端回归**（YJK 3 层框剪轴号建模一键全流程、SVG 与 HTML 导出、`.framelab.json` 往返重算、自由 2D 框架与阻断拦截、Skill 文件与界面提示校验，13/13 PASS）；
+ - `node tests/verify_project_io.mjs` —— **工程拆分持久化与自动风荷载保留端到端回归**（YJK 自动风荷载重编译不丢失、`主 JSON + 同名纯 JSON 结果文件夹` 瘦身落盘与 `0.00e+0` 零重算还原、`.framelab.zip` 与 `webkitdirectory` 往返、四层输入指纹局部/全量过期检验、多标签页切换保留结果、`xara_server.py` 本地工程库 HTTP 联调与路径安全拦截、`headless.js` 往返，32/32 PASS）。
+ 
+diff --git a/docs/UI_RESTRUCTURE_PLAN.md b/docs/UI_RESTRUCTURE_PLAN.md
+index c3ea758..4c40756 100644
+--- a/docs/UI_RESTRUCTURE_PLAN.md
++++ b/docs/UI_RESTRUCTURE_PLAN.md
+@@ -1,6 +1,6 @@
+ # FrameLab UI 重组方案：总信息前移 · 自动荷载 · 检查/分析报告分工
+ 
+-> 状态：待实施　|　提出日期：2026-12-11　|　适用分支：main（基线提交 `7150b4e`）
++> 状态：已完成（2026-12-11，基于 `main` 最新提交 `27990f8` 实施）　|　验收：`tests/verify_auto_loads.mjs` 及全量回归通过
+ > 实施前请先阅读 [AGENTS.md](../AGENTS.md) 与 [.agents/skills/framelab-headless/SKILL.md](../.agents/skills/framelab-headless/SKILL.md)。
+ 
+ ---
+@@ -192,3 +192,15 @@ node tests/verify_button_states.mjs
+ 3. 任务 7、6（检查归类、分析报告）
+ 4. 任务 5、8（分析菜单、全过程）
+ 5. 任务 10（headless 与文档）→ 全量回归 → 提交
++
++---
++
++## 实施修订与最终落地说明（2026-12-11）
++
++按最终确认意见，本方案已全部落地并作如下精准收敛：
++1. **不新增独立「分析报告」**：保持分析菜单简洁（`▶ 计算反应谱`、`📊 反应谱报告`、`⚡ 全过程`、OpenSees），改为在既有**综合指标报告**（`overall_report.js`）中新增**「第 11 章 结果合理性判断」**（`#or-ch11`，汇总反力平衡 `CODE-01`、剪重比初判 `ABN-22` 与超限指标/构件统计），详细版与简洁版均可见。
++2. **建模与 YJK 双模式总信息入口统一**：普通建模 ribbon（`#rib-overall-cfg`）与 YJK 建模 ribbon（`#yjk-rib-overall-cfg`）首位均为 `⚙ 总信息`，打开同一 `#overallModal` 对话框。
++3. **设计面板彻底去双轨**：移除 `#designPanel` 中重复的 5 项设计规范下拉框（`#ds-steel`、`#ds-conc`、`#ds-loadcode`、`#ds-seismic`、`#ds-env`），全部从 `overallCfg`（第 7 页「设计信息」）单一读取；设计工具条 `⚙ 设计参数`（`#rib-design-cfg`）与 `#btn-overall-cfg` 直达总信息第 7 页。
++4. **自动风载与手动风载隔离**：在 `load_cases.js` 的 `Wx`/`Wy` 桶内通过 `_autoWind` 增量隔离自动风载（`setAutoWindBucket` / `clearAutoWindBucket` / `inspectWindSources`），勾选/取消自动风载不误删手动风载，同向共存时 `LOAD-06` 准确发出告警。
++5. **模型检查三阶段化（51 项内置规则）**：`model_check.js` 移出 `CODE-01` 与 `ABN-22` 至指标报告第 11 章，剩余 51 项（含 21 项超常规预警 `ABN-01~21`）按「数据完整性 / 参数一致性 / 模型合理性」三阶段分组展示。
++6. **非阻塞过期提示与工程指纹对齐**：复用 `FrameProjectIO.computeInputHashes()` 判定反应谱过期状态（`未计算 / 有效 / 已过期`）；开始设计遇到过期/未计算反应谱时弹出非阻塞 `#staleSpectrumModal`（支持「重算并设计 / 忽略直接设计 / 取消」）。
+diff --git a/headless.js b/headless.js
+index 25dbc35..819b7df 100644
+--- a/headless.js
++++ b/headless.js
+@@ -221,6 +221,7 @@ function defaultD(overrides) {
+     designEnv: "1", designSeismic: "none", calcDetailMode: "detail",
+     overallReportMode: "detail",
+     overallCfg: cfg,
++    autoLoads: { wind: false, spectrum: true },
+     autoWindMeta: null,
+     acknowledgedNotices: {},
+     dispCurveSegs: 0
+@@ -720,7 +721,96 @@ const api = {
+     if (!FrameProjectIO) throw new Error("project_io.js 未加载");
+     return FrameProjectIO.loadBundleFromNodeFs(jsonFilePath);
+   },
+-  runPipeline
++  runPipeline,
++  /**
++   * 切换自动荷载开关（自动风荷载实时生成/清除，保留手动风载；反应谱地震控制 Ex/Ey 并入组合）
++   */
++  setAutoLoads(state, patch) {
++    if (!state || !state.model) throw new Error("setAutoLoads 需要包含 model 的状态对象");
++    state.D = Object.assign(defaultD(), state.D || {});
++    state.D.overallCfg = FrameOverallReport.defaultConfig(state.D.overallCfg);
++    state.D.autoLoads = Object.assign({ wind: false, spectrum: true }, state.D.autoLoads || {});
++    state.loadCaseStore = FrameLoadCases.normalizeStore(state.loadCaseStore);
++    if (patch && patch.wind !== undefined) {
++      state.D.autoLoads.wind = !!patch.wind;
++      if (state.D.autoLoads.wind) {
++        const cfg = state.D.overallCfg;
++        const wRes = FrameLoadCases.generateWindLoads(state.model, {
++          w0: cfg.windW0 != null ? cfg.windW0 : 0.40,
++          roughness: cfg.windRoughness || "B",
++          muS: cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30,
++          betaZ: 1.0,
++          dir: "both"
++        });
++        state.loadCaseStore.Wx = FrameLoadCases.setAutoWindBucket(state.loadCaseStore.Wx, wRes.Wx);
++        state.loadCaseStore.Wy = FrameLoadCases.setAutoWindBucket(state.loadCaseStore.Wy, wRes.Wy);
++        state.D.autoWindMeta = {
++          source: "auto",
++          w0: cfg.windW0 != null ? cfg.windW0 : 0.40,
++          roughness: cfg.windRoughness || "B",
++          muS: cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30,
++          betaZ: 1.0,
++          at: Date.now()
++        };
++      } else {
++        state.loadCaseStore.Wx = FrameLoadCases.clearAutoWindBucket(state.loadCaseStore.Wx);
++        state.loadCaseStore.Wy = FrameLoadCases.clearAutoWindBucket(state.loadCaseStore.Wy);
++        state.D.autoWindMeta = null;
++      }
++    }
++    if (patch && patch.spectrum !== undefined) {
++      state.D.autoLoads.spectrum = !!patch.spectrum;
++      state.D.overallCfg.spectrumAutoInject = !!state.D.autoLoads.spectrum;
++    }
++    return Object.assign({}, state.D.autoLoads);
++  },
++  /**
++   * 单独执行振型分解反应谱分析（参数取自 overallCfg）
++   */
++  runSpectrum(state, opts) {
++    opts = opts || {};
++    if (!state || !state.model) throw new Error("runSpectrum 需要包含 model 的状态对象");
++    const D = Object.assign(defaultD(), state.D || {});
++    const cfg = FrameOverallReport.defaultConfig(D.overallCfg);
++    const rs = FrameResponseSpectrum.run({
++      solver: FrameSolver,
++      model: state.model,
++      memMat: state.memMat || {},
++      memSec: state.memSec || {},
++      memStiff: state.memStiff || {},
++      areaMat: state.areaMat || {},
++      areaSec: state.areaSec || {},
++      memDiv: state.memDiv || {},
++      areaDiv: state.areaDiv || {},
++      loadCaseStore: FrameLoadCases.normalizeStore(state.loadCaseStore),
++      overallCfg: cfg,
++      method: opts.method || cfg.spectrumMethod || "CQC",
++      seismicLevel: opts.seismicLevel || cfg.seismicLevel || "frequent",
++      numModes: opts.numModes || cfg.eigenCount || 15,
++      NSUB: D.NSUB, AMESH: D.AMESH, HMAX: D.HMAX != null ? D.HMAX : 1.0
++    });
++    state.rsRes = rs;
++    return rs;
++  },
++  /**
++   * 获取综合指标报告（含第 11 章结果合理性判断）
++   */
++  getOverallReport(resOrState) {
++    return (resOrState && resOrState.overall) || null;
++  },
++  /**
++   * 按重构后全过程流程执行：检查 → 自动风载 → 按需反应谱 → 设计 → 指标报表（含合理性判断）
++   */
++  runFullProcess(input, opts) {
++    opts = opts || {};
++    const autoLoads = opts.autoLoads || (input && input.D && input.D.autoLoads) || null;
++    const mergedOpts = Object.assign({}, opts);
++    if (autoLoads) {
++      if (mergedOpts.autoWind === undefined) mergedOpts.autoWind = !!autoLoads.wind;
++      if (mergedOpts.runSpectrum === undefined) mergedOpts.runSpectrum = !!autoLoads.spectrum;
++    }
++    return runPipeline(input, mergedOpts);
++  }
+ };
+ 
+ globalThis.FrameHeadless = api;
+diff --git a/i18n.js b/i18n.js
+index 6eb63d3..41eb232 100644
+--- a/i18n.js
++++ b/i18n.js
+@@ -107,7 +107,12 @@
+     "rib.dRebar": "配筋简图",
+     "rib.dReal": "实配钢筋",
+     "rib.dCrack": "挠度裂缝",
+-    "rib.dInfo": "总信息",
++    "rib.dInfo": "整体指标",
++    "rib.designCfg": "⚙ 设计参数",
++    "rib.autoWind": "风 自动风载",
++    "rib.autoSpectrum": "震 反应谱地震",
++    "rib.rsRun": "▶ 计算反应谱",
++    "rib.rsReport": "📊 反应谱报告",
+     "rib.overallCfg": "⚙ 总信息",
+     "rib.overallReport": "指标报表",
+     "rib.calcBook": "计算书",
+@@ -169,9 +174,11 @@
+     "act.closeSplit": "关闭分栏",
+     "act.genCalcBook": "生成详细计算书",
+     "act.overallCfg": "⚙ 总信息参数设置",
++    "act.designCfg": "⚙ 设计参数",
+     "act.overallReport": "📊 总体指标报表",
+ 
+     "sec.modelStats": "模型统计",
++    "sec.autoLoads": "自动荷载（参数取自总信息）",
+     "sec.chkSummary": "自动数检总览",
+     "sec.chkIssues": "诊断明细（点击定位高亮）",
+     "sec.chkModelViz": "图面着色与分类核查",
+@@ -446,7 +453,12 @@
+     "rib.dRebar": "Rebar Req",
+     "rib.dReal": "Rebar Prov",
+     "rib.dCrack": "Defl / Crack",
+-    "rib.dInfo": "Summary",
++    "rib.dInfo": "Overall Metrics",
++    "rib.designCfg": "⚙ Design Params",
++    "rib.autoWind": "Wind Auto",
++    "rib.autoSpectrum": "Seismic RS",
++    "rib.rsRun": "▶ Run Spectrum",
++    "rib.rsReport": "📊 Spectrum Report",
+     "rib.overallCfg": "⚙ Parameters",
+     "rib.overallReport": "Overall Report",
+     "rib.calcBook": "Calc Report",
+@@ -508,9 +520,11 @@
+     "act.closeSplit": "Close",
+     "act.genCalcBook": "Generate Calc Report",
+     "act.overallCfg": "⚙ Parameters",
++    "act.designCfg": "⚙ Design Params",
+     "act.overallReport": "📊 Overall Report",
+ 
+     "sec.modelStats": "Model Summary",
++    "sec.autoLoads": "Auto Loads (from Parameters)",
+     "sec.chkSummary": "Auto-Check Overview",
+     "sec.chkIssues": "Diagnostics (Click to Locate)",
+     "sec.chkModelViz": "Color-Coded Model Audit",
+diff --git a/index.html b/index.html
+index c0b5464..0fbc62e 100644
+--- a/index.html
++++ b/index.html
+@@ -707,7 +707,14 @@
+   #rebarPlanBar button.rp-step { width: 20px; padding: 0; font-weight: 700; }
+   #rebarPlanBar .rp-lbl { font-size: 10.5px; color: var(--tx-2); flex-shrink: 0; }
+   .rib-select { min-width: 72px; flex-shrink: 0; }
+-  #rib-rs-method { width: auto; max-width: 82px; }
++  .auto-load-row { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:4px; }
++  .auto-load-meta { font-size:10.5px; color:var(--mut); margin:2px 0 6px 20px; line-height:1.45; }
++  .auto-load-link { background:none; border:none; color:var(--acc); cursor:pointer; font-size:10.5px; padding:0 2px; text-decoration:underline; }
++  .rs-st-badge { display:inline-block; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:600; }
++  .rs-st-badge.ok { background:rgba(34,197,94,.16); color:#15803d; }
++  .rs-st-badge.stale { background:rgba(245,158,11,.18); color:#b45309; }
++  .rs-st-badge.none { background:rgba(100,116,139,.15); color:#475569; }
++  .chk-stage-hdr { font-size:11px; font-weight:700; color:var(--mut); margin:8px 0 4px; padding:3px 6px; background:var(--bg2); border-left:3px solid var(--acc); border-radius:3px; display:flex; justify-content:space-between; }
+   #view-lc-rib { min-width: 120px; max-width: 175px; }
+ 
+   /* 异步后台计算进度浮条（非阻塞，右下角紧凑显示，随时可取消） */
+@@ -1309,6 +1316,10 @@
+     #printArea svg { max-width: 100% !important; height: auto !important; }
+   }
+   #printArea { display: none; }
++  .model-ov-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-bottom:1px solid var(--border);background:var(--surface2,rgba(128,128,128,.06));font-size:11px;min-height:32px}
++  .model-ov-bar.hidden{display:none}
++  .model-ov-brief{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
++  .model-ov-bar .ibtn{flex-shrink:0;padding:2px 8px;font-size:11px}
+ </style>
+ </head>
+ <body>
+@@ -1379,6 +1390,8 @@
+ 
+         <!-- YJK 建模命令条（3 组直达：视角 | 轴线·节点·构件 | 移动·拷贝·镜像·撤销） -->
+         <div id="yjkRibStrip" class="hidden">
++          <button type="button" class="rbtn" id="yjk-rib-overall-cfg" data-i18n="rib.overallCfg" title="计算参数与结构总信息设置（唯一参数源）">⚙ 总信息</button>
++          <span class="rib-sep"></span>
+           <div class="rib-seg" id="yjkViewScope" title="切换当前标准层平面 / 空间层 / 全楼 3D 视图">
+             <button type="button" data-yscope="std" class="active">平面</button>
+             <button type="button" data-yscope="space">空间</button>
+@@ -1426,6 +1439,8 @@
+ 
+         <!-- 1. 建模常用命令 -->
+         <div class="rib-strip" data-rib="model">
++          <button type="button" class="rbtn" id="rib-overall-cfg" data-i18n="rib.overallCfg" title="计算参数与结构总信息设置（唯一参数源）">⚙ 总信息</button>
++          <span class="rib-sep"></span>
+           <button type="button" class="rbtn" data-rmode="node" data-i18n="rib.node">● 节点</button>
+           <button type="button" class="rbtn" data-rmode="member" data-i18n="rib.member">╱ 杆件</button>
+           <button type="button" class="rbtn" data-rmode="plane" data-i18n="rib.plane">▭ 平面</button>
+@@ -1455,6 +1470,9 @@
+           <button type="button" class="rbtn" data-rload="area" data-i18n="rib.loadArea">▤ 面荷载</button>
+           <span class="rib-sep"></span>
+           <button type="button" class="rbtn danger" id="rib-clear-loads" data-i18n="rib.clearLoads">清空选中荷载</button>
++          <span class="rib-sep"></span>
++          <button type="button" class="rbtn toggle" id="rib-auto-wind" data-i18n="rib.autoWind" title="勾选后按总信息实时生成 Wx/Wy 自动风荷载">风 自动风载</button>
++          <button type="button" class="rbtn toggle" id="rib-auto-spectrum" data-i18n="rib.autoSpectrum" title="启用反应谱地震工况 Ex/Ey 并入荷载组合">震 反应谱地震</button>
+           <span class="rib-spacer"></span>
+           <span class="rib-label" data-i18n="rib.display">显示</span>
+           <button type="button" class="rbtn toggle" data-rchk="showLoads" data-i18n="rib.loadSym">符号</button>
+@@ -1491,12 +1509,9 @@
+         <div class="rib-strip" data-rib="analyze">
+           <button type="button" class="rbtn primary" id="rib-rebuild" data-i18n="rib.rebuild">▶ 内置重算</button>
+           <span class="rib-sep"></span>
+-          <button type="button" class="rbtn primary" data-rclick="btn-rs-run" title="运行振型分解反应谱分析（对齐 YJK：CQC / SRSS）">▶ 反应谱</button>
+-          <select class="rib-select" id="rib-rs-method" title="反应谱振型组合方法（GB 50011 §5.2.2~5.2.3）">
+-            <option value="CQC" selected>CQC 法</option>
+-            <option value="SRSS">SRSS 法</option>
+-          </select>
+-          <button type="button" class="rbtn" data-rclick="btn-rs-report" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
++          <button type="button" class="rbtn primary" data-rclick="btn-rs-run" data-i18n="rib.rsRun" title="按总信息第4页地震参数运行振型分解反应谱分析">▶ 计算反应谱</button>
++          <button type="button" class="rbtn" data-rclick="btn-rs-report" data-i18n="rib.rsReport" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
++          <button type="button" class="rbtn" data-rclick="btn-design-full" data-i18n="rib.designFull" title="检查 → 自动风载 → 按需计算反应谱 → 设计 → 指标报表">⚡ 全过程</button>
+           <button type="button" class="rbtn" data-rclick="btn-rs-xara" title="用 OpenSees (xara) 跑模态与反应谱并与自研模块交叉印证">⚖ OpenSees 对标</button>
+           <span class="rib-sep"></span>
+           <button type="button" class="rbtn" data-rclick="btn-xara-run" data-i18n="rib.osRun">OpenSees 求解</button>
+@@ -1533,15 +1548,15 @@
+         <!-- 5. 设计常用命令 -->
+         <div class="rib-strip" data-rib="design">
+           <button type="button" class="rbtn primary" data-rclick="btn-design-run" data-i18n="rib.designRun">▶ 开始设计</button>
+-          <button type="button" class="rbtn" data-rclick="btn-design-full" data-i18n="rib.designFull" title="先自动检查模型与荷载，再按总信息自动补齐或重算风荷载与反应谱后进行设计">⚡ 全过程</button>
+-          <button type="button" class="rbtn" data-rclick="btn-overall-cfg" data-i18n="rib.overallCfg">⚙ 总信息</button>
++          <button type="button" class="rbtn" data-rclick="btn-design-full" data-i18n="rib.designFull" title="检查 → 确认自动风载 → 按需计算反应谱 → 设计 → 更新指标报表">⚡ 全过程</button>
++          <button type="button" class="rbtn" id="rib-design-cfg" data-rclick="btn-overall-cfg" data-i18n="rib.designCfg" title="打开总信息第 7 页「设计信息」">⚙ 设计参数</button>
+           <button type="button" class="rbtn" data-rclick="btn-combos">荷载组合</button>
+           <span class="rib-sep"></span>
+           <div class="rib-seg" id="rib-dmodes">
+             <button type="button" data-rdmode="rebar" class="active" data-i18n="rib.dRebar">配筋简图</button>
+             <button type="button" data-rdmode="real" data-i18n="rib.dReal">实配钢筋</button>
+             <button type="button" data-rdmode="crack" data-i18n="rib.dCrack">挠度裂缝</button>
+-            <button type="button" data-rdmode="info" data-i18n="rib.dInfo">总信息</button>
++            <button type="button" data-rdmode="info" data-i18n="rib.dInfo">整体指标</button>
+           </div>
+           <span class="rib-sep"></span>
+           <button type="button" class="rbtn" data-rclick="btn-overall-report" data-i18n="rib.overallReport">指标报表</button>
+@@ -1576,6 +1591,12 @@
+         </span>
+       </div>
+ 
++      <!-- 建模阶段总信息快捷条（普通建模与 YJK 建模共用，位于选择状态条正下方） -->
++      <div class="model-ov-bar hidden" id="modelOverallBar">
++        <span class="model-ov-brief" id="modelOverallBrief" title="当前工程总信息摘要（唯一参数源）">RC框架 · 7度(0.10g) · II类2组 · w₀=0.40</span>
++        <button type="button" class="ibtn" id="btn-model-overall-cfg" data-i18n="rib.overallCfg" title="计算参数与结构总信息设置（唯一参数源）">⚙ 总信息</button>
++      </div>
++
+       <!-- YJK 建模三子页（楼层 / 布置 / 编辑，仅 YJK 建模阶段可见） -->
+       <div class="ctrl-subtabs hidden" id="yjkSubTabs">
+         <button type="button" data-ytab="floors" class="active">楼层</button>
+@@ -1645,7 +1666,7 @@
+                 </div>
+                 <div class="chk-meta-row">
+                   <span id="chk-score-txt">健康分：100</span>
+-                  <span id="chk-rules-cnt" title="点击配置启用的检查规则项" style="cursor:pointer;text-decoration:underline dotted">规则 53/53</span>
++                  <span id="chk-rules-cnt" title="点击配置启用的检查规则项" style="cursor:pointer;text-decoration:underline dotted">规则 51/51</span>
+                   <span id="chk-time-txt">未运行</span>
+                 </div>
+                 <div class="chk-pills" id="chkCatPills">
+@@ -1780,31 +1801,14 @@
+               </span>
+             </div>
+             <div class="sec-body">
+-              <div class="grid2">
+-                <label>振型组合法<select id="rs-method">
+-                  <option value="CQC" selected>CQC (完全二次型)</option>
+-                  <option value="SRSS">SRSS (平方和开方)</option>
+-                </select></label>
+-                <label>地震水准<select id="rs-level">
+-                  <option value="frequent" selected>多遇 (小震)</option>
+-                  <option value="moderate">设防 (中震)</option>
+-                  <option value="rare">罕遇 (大震)</option>
+-                </select></label>
+-                <label>抗震烈度<select id="rs-intensity">
+-                  <option value="6">6度 (0.05g)</option>
+-                  <option value="7" selected>7度 (0.10g)</option>
+-                  <option value="7.5">7度半 (0.15g)</option>
+-                  <option value="8">8度 (0.20g)</option>
+-                  <option value="8.5">8度半 (0.30g)</option>
+-                  <option value="9">9度 (0.40g)</option>
+-                </select></label>
+-                <label>计算振型数<input type="number" id="rs-nmodes" min="3" max="60" step="3" value="15" /></label>
++              <div class="auto-load-row" style="margin-top:0">
++                <span id="rs-cfg-brief" style="font-size:11px;color:var(--mut)">7度 · 多遇 · 15阶 · CQC</span>
++                <span class="rs-st-badge none" id="rs-status-badge-ana">未计算</span>
+               </div>
+-              <label class="chk" style="margin-top:6px"><input type="checkbox" id="rs-autoinject" checked /> 自动将 Ex/Ey 并入规范地震荷载组合</label>
+               <div class="inline-row" style="margin-top:6px;gap:5px">
+                 <button class="ibtn" id="btn-rs-report" type="button" style="flex:1">📊 反应谱报告</button>
+                 <button class="ibtn" id="btn-rs-xara" type="button" style="flex:1" title="调用 OpenSees (xara) 跑模态与 CQC/SRSS 反应谱并自动交叉印证">⚖ OpenSees对标</button>
+-                <button class="ibtn" id="btn-rs-cfg" type="button" title="打开地震与反应谱参数">⚙</button>
++                <button class="ibtn" id="btn-rs-cfg" type="button" title="打开总信息第 4 页「地震信息」">⚙ 地震参数</button>
+               </div>
+               <div class="ov-brief-box" id="rs-summary-box" style="margin-top:6px">尚未运行反应谱分析；点击「计算反应谱」按 GB 50011 求解模态与 CQC/SRSS 响应。</div>
+             </div>
+@@ -2083,35 +2087,9 @@
+               </span>
+             </div>
+             <div class="sec-body">
+-              <div class="grid2">
+-                <label data-i18n="lab.steelCode">钢结构规范<select id="ds-steel">
+-                  <option value="GB50017-2003">GB50017-2003</option>
+-                  <option value="GB50017-2017" selected>GB50017-2017</option>
+-                </select></label>
+-                <label data-i18n="lab.concCode">混凝土规范<select id="ds-conc">
+-                  <option value="GB50010-2010" selected>GB50010-2010</option>
+-                  <option value="GB50010-2020">GB50010-2020</option>
+-                </select></label>
+-                <label>荷载组合规范<select id="ds-loadcode">
+-                  <option value="GB55001" selected>GB55001 (1.3/1.5)</option>
+-                  <option value="GB50009-2012">GB50009 (1.2/1.4)</option>
+-                </select></label>
+-                <label>抗震等级<select id="ds-seismic">
+-                  <option value="none" selected>非抗震</option>
+-                  <option value="g4">四级</option>
+-                  <option value="g3">三级</option>
+-                  <option value="g2">二级</option>
+-                  <option value="g1">一级</option>
+-                </select></label>
+-              </div>
+-              <div class="inline-row" style="margin-top:6px">
+-                <span class="row-lab">环境</span>
+-                <select id="ds-env">
+-                  <option value="1" selected>一类 (w≤0.30)</option>
+-                  <option value="2a">二a类 (w≤0.20)</option>
+-                  <option value="2b">二b类 (w≤0.20)</option>
+-                  <option value="3a">三a类 (w≤0.20)</option>
+-                </select>
++              <div class="ov-brief-box" id="overallCfgBrief" style="margin-top:0">RC框架 · 7度 (0.10g) · II类2组(Tg=0.40s) · 位移角1/550</div>
++              <div class="inline-row" style="margin-top:6px;gap:5px">
++                <button class="ibtn" id="btn-overall-cfg" type="button" style="flex:1" data-i18n="act.designCfg" title="打开总信息第 7 页「设计信息」">⚙ 设计参数</button>
+                 <button class="ibtn" id="btn-combos" type="button">荷载组合</button>
+               </div>
+               <div class="dmode-bar">
+@@ -2121,13 +2099,11 @@
+                 </div>
+                 <div class="seg" id="designModes2">
+                   <button type="button" data-dmode="crack" data-i18n="rib.dCrack">挠度裂缝</button>
+-                  <button type="button" data-dmode="info" data-i18n="rib.dInfo">总信息</button>
++                  <button type="button" data-dmode="info" data-i18n="rib.dInfo">整体指标</button>
+                 </div>
+               </div>
+               <div id="designSummary" data-i18n="msg.designEmpty">尚未设计，点击「开始设计」按所选规范计算。</div>
+-              <div class="ov-brief-box" id="overallCfgBrief">RC框架 · 7度 (0.10g) · II类2组(Tg=0.40s) · 位移角1/550</div>
+               <div class="inline-row" style="margin-top:6px;gap:5px">
+-                <button class="ibtn" id="btn-overall-cfg" type="button" style="flex:1" data-i18n="act.overallCfg">⚙ 总信息参数设置</button>
+                 <button class="ibtn" id="btn-overall-report" type="button" style="flex:1" data-i18n="act.overallReport">📊 总体指标报表</button>
+               </div>
+             </div>
+@@ -2336,19 +2312,24 @@
+                 <div class="pp-sel" id="lc-edit-info" style="margin-top:2px;font-size:10.5px">当前编辑工况：D 恒载</div>
+               </div>
+             </div>
+-            <div class="prop-sec" id="load-card-wind">
++            <div class="prop-sec" id="load-card-auto">
+               <div class="sec-head">
+-                <span class="sec-ttl">自动风荷载 (GB 50009)</span>
+-                <span class="sec-acts">
+-                  <button class="ibtn pri" id="btn-gen-wind" type="button">⚡ 生成风载</button>
+-                </span>
++                <span class="sec-ttl" data-i18n="sec.autoLoads">自动荷载（参数取自总信息）</span>
+               </div>
+               <div class="sec-body">
+-                <div class="pp-grid3">
+-                  <label>w₀(kN/m²)<input type="number" id="wind-w0" value="0.45" step="0.05" min="0.1" /></label>
+-                  <label>粗糙度<select id="wind-rough"><option value="A">A类</option><option value="B" selected>B类</option><option value="C">C类</option><option value="D">D类</option></select></label>
+-                  <label>体型 μs<input type="number" id="wind-mus" value="1.3" step="0.1" min="0.5" /></label>
++                <div class="auto-load-row">
++                  <label class="chk" style="margin:0"><input type="checkbox" id="chk-auto-wind" /> 自动风荷载 (Wx/Wy)</label>
++                  <button type="button" class="auto-load-link" id="lnk-auto-wind-cfg">修改 → 总信息</button>
++                </div>
++                <div class="auto-load-meta" id="auto-wind-brief">w₀=0.40 kN/m² · B类 · 体型 μs=1.30</div>
++                <div class="auto-load-row">
++                  <label class="chk" style="margin:0"><input type="checkbox" id="chk-auto-spectrum" checked /> 反应谱地震 (Ex/Ey)</label>
++                  <span style="display:inline-flex;align-items:center;gap:4px">
++                    <span class="rs-st-badge none" id="auto-spectrum-status">未计算</span>
++                    <button type="button" class="auto-load-link" id="lnk-auto-spectrum-cfg">修改 → 总信息</button>
++                  </span>
+                 </div>
++                <div class="auto-load-meta" id="auto-spectrum-brief">7度 · 多遇 · 15阶 · CQC</div>
+               </div>
+             </div>
+             <div class="prop-sec" id="load-card-node" data-ctx="node">
+@@ -2893,7 +2874,21 @@
+     <div class="yjk-help-bar" id="overallHelpBar"><b>参数说明</b>将鼠标移至或点击任意参数项，此处即时显示对应国家规范条文与取值建议（仿 YJK 即时帮助栏）。</div>
+     <div class="modal-foot">
+       <button type="button" class="ibtn" id="btnOverallCancel">取消</button>
+-      <button type="button" class="ibtn solid" id="btnOverallApply">确定并更新设计/评判</button>
++      <button type="button" class="ibtn solid" id="btnOverallApply">确定</button>
++    </div>
++  </div>
++</div>
++<!-- 反应谱未计算/已过期非阻塞确认弹窗 -->
++<div id="staleSpectrumModal" class="modal-mask hidden">
++  <div class="modal-box" style="max-width:440px">
++    <div class="modal-head">
++      <span>反应谱地震工况提示</span>
++      <button type="button" class="ibtn" id="staleSpecClose">关闭</button>
++    </div>
++    <div class="modal-body" id="staleSpecMsg" style="padding:14px 16px;font-size:12.5px;line-height:1.6">当前已启用反应谱地震，但反应谱结果尚未计算或已过期。</div>
++    <div class="modal-foot">
++      <button type="button" class="ibtn" id="btnStaleSpecContinue">直接继续设计</button>
++      <button type="button" class="ibtn solid" id="btnStaleSpecRecalc">先重算反应谱再设计</button>
+     </div>
+   </div>
+ </div>
+@@ -2958,6 +2953,7 @@
+             designEnv: "1", designSeismic: "none", calcDetailMode: "detail",
+             overallReportMode: "detail",
+             overallCfg: (window.FrameOverallReport ? FrameOverallReport.defaultConfig() : null),
++            autoLoads: { wind: false, spectrum: true },
+             autoWindMeta: null,
+             hideLeft: false, hideSide: false,
+             cam3: null, prot3: null };
+@@ -9719,8 +9715,9 @@
+       overallCfg: cfg,
+       ana: ana,
+       rsRes: rsRes,
++      autoLoads: D.autoLoads ? Object.assign({}, D.autoLoads) : { wind: false, spectrum: true },
+       windCheck: wc,
+-      rsCheck: rc,
++      rsCheck: Object.assign(rc || {}, { enabled: !D.autoLoads || !!D.autoLoads.spectrum }),
+       yjkProject: yjkProject,
+       yjkCompileMap: yjkCompileMap,
+       ruleConfig: ensureCheckRuleConfig(),
+@@ -10006,7 +10003,32 @@
+       return;
+     }
+ 
++    var stageOrder = ["data", "param", "model"];
++    var stageMetaMap = (window.FrameModelCheck && FrameModelCheck.STAGE_META) || {
++      data: { name: "数据完整性" }, param: { name: "参数一致性" }, model: { name: "模型合理性" }
++    };
++    var groupedStages = { data: [], param: [], model: [] };
+     filtered.forEach(function (it) {
++      var sg = it.stage || "model";
++      if (!groupedStages[sg]) { groupedStages[sg] = []; }
++      groupedStages[sg].push(it);
++    });
++    var renderList = [];
++    stageOrder.forEach(function (sg) {
++      if (groupedStages[sg] && groupedStages[sg].length) {
++        renderList.push({ _stageHeader: true, stage: sg, name: (stageMetaMap[sg] && stageMetaMap[sg].name) || sg, count: groupedStages[sg].length });
++        groupedStages[sg].forEach(function (it) { renderList.push(it); });
++      }
++    });
++    renderList.forEach(function (it) {
++      if (it._stageHeader) {
++        var hdr = document.createElement("div");
++        hdr.className = "chk-stage-hdr";
++        hdr.setAttribute("data-stage", it.stage);
++        hdr.innerHTML = "<span>" + it.name + "</span><span>" + it.count + " 项</span>";
++        listEl.appendChild(hdr);
++        return;
++      }
+       var acked = isNoticeAcknowledged(it);
+       var card = document.createElement("div");
+       card.className = "chk-card " + (it.severity === "error" ? "err" : (it.severity === "warning" ? "warn" : "info")) + (acked ? " acked" : "");
+@@ -10662,6 +10684,13 @@
+ 
+   function rebuild(opts) {
+     opts = opts || {};
++    if (D && D.autoLoads && D.autoLoads.wind && model && typeof computeWindGeomSig === "function") {
++      var curWSig = computeWindGeomSig();
++      if (!D.autoWindMeta || D.autoWindMeta.geomSig !== curWSig) {
++        if (typeof refreshAutoWindFromOverall === "function") { refreshAutoWindFromOverall({ silent: true, rebuild: false }); }
++      }
++    }
++    if (typeof updateAutoLoadsUI === "function") { updateAutoLoadsUI(); }
+     modelRev++;
+     if (window.FrameCompute && !opts.keepJobs) { FrameCompute.cancelSlot("static"); }
+     // 智能大模型防卡顿：在「建模 / 荷载」阶段编辑大模型（或设为手动模式）时，仅做 60fps 几何刷新并标记待计算
+@@ -12056,8 +12085,7 @@
+       fy = 0; mx = 0; mz = 0;
+     }
+     Object.keys(selNodes).forEach(function (k) { nodeLoads[+k] = { fx: fx, fy: fy, fz: fz, mx: mx, my: my, mz: mz }; });
+-    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } }
+-    rebuild();
++        rebuild();
+   });
+   $("nl-clear").addEventListener("click", function () { Object.keys(selNodes).forEach(function (k) { delete nodeLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } } rebuild(); });
+   $("ml-type").addEventListener("change", function () {
+@@ -12074,8 +12102,7 @@
+     else if (t === "point") { ld = { type: "point", P: fI(parseFloat($("ml-P").value) || 0), a: lenI(parseFloat($("ml-a").value) || 0) }; }
+     else { ld = { type: "trap", q1: lI(parseFloat($("ml-q1").value) || 0), q2: lI(parseFloat($("ml-q2").value) || 0), c: lenI(parseFloat($("ml-c").value) || 0), d: lenI(parseFloat($("ml-d").value) || 0) }; }
+     Object.keys(selMembers).forEach(function (k) { if (!memLoads[+k]) { memLoads[+k] = []; } memLoads[+k].push(JSON.parse(JSON.stringify(ld))); });
+-    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } }
+-    rebuild();
++        rebuild();
+   });
+   $("ml-clear").addEventListener("click", function () { Object.keys(selMembers).forEach(function (k) { delete memLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } } rebuild(); });
+ 
+@@ -12086,8 +12113,7 @@
+     var qy = aI(parseFloat(qyel && qyel.value) || 0);
+     var qz = aI(parseFloat(qzel && qzel.value) || 0);
+     Object.keys(selAreas).forEach(function (k) { areaLoads[+k] = { qx: qx, qy: qy, qz: qz }; });
+-    if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } }
+-    rebuild();
++        rebuild();
+   });
+   $("al-clear").addEventListener("click", function () { Object.keys(selAreas).forEach(function (k) { delete areaLoads[+k]; }); if (activeEditCase === "Wx" || activeEditCase === "Wy") { D.autoWindMeta = null; if (yjkProject) { yjkProject.windAutoCfg = null; } } rebuild(); });
+ 
+@@ -12195,7 +12221,8 @@
+     if (!D.overallCfg && window.FrameOverallReport) {
+       D.overallCfg = FrameOverallReport.defaultConfig();
+     } else if (window.FrameOverallReport) {
+-      D.overallCfg = FrameOverallReport.defaultConfig(D.overallCfg);
++      var defCfg = FrameOverallReport.defaultConfig(D.overallCfg);
++      Object.keys(defCfg).forEach(function (k) { if (D.overallCfg[k] === undefined) { D.overallCfg[k] = defCfg[k]; } });
+     }
+     if (D.overallCfg) {
+       D.overallCfg.codeConc = D.designConc || D.overallCfg.codeConc;
+@@ -12208,9 +12235,16 @@
+   }
+ 
+   function updateOverallCfgBrief() {
++    if (!window.FrameOverallReport) { return; }
++    var cfg = ensureOverallCfg();
++    var txt = FrameOverallReport.summaryText(cfg);
+     var el = $("overallCfgBrief");
+-    if (!el || !window.FrameOverallReport) { return; }
+-    el.textContent = FrameOverallReport.summaryText(ensureOverallCfg());
++    if (el) { el.textContent = txt; }
++    var mel = $("modelOverallBrief");
++    if (mel) {
++      var w0 = cfg && cfg.windW0 != null ? cfg.windW0 : 0.40;
++      mel.textContent = txt + " · w₀=" + w0;
++    }
+   }
+ 
+   function readOverallCfgFromUI() {
+@@ -12228,9 +12262,13 @@
+     if (m) { m.classList.add("hidden"); }
+     if (typeof syncRibbonToggles === "function") { syncRibbonToggles(); }
+   }
++  function openOverallModal(pageId) {
++    return openOverallDialog(pageId);
++  }
++  window.openOverallModal = openOverallModal;
+   function openOverallDialog(initialTab) {
+     if (!window.FrameOverallReport) { alert("缺少 overall_report.js"); return; }
+-    if (initialTab) { activeOvTab = initialTab; }
++    if (typeof initialTab === "string" && initialTab) { activeOvTab = initialTab; }
+     var modal = $("overallModal"), body = $("overallModalBody"), help = $("overallHelpBar");
+     if (!modal || !body) { return; }
+     var cfg = ensureOverallCfg();
+@@ -12308,47 +12346,105 @@
+     D.designSeismic = next.frameSeismicGrade;
+     D.designEnv = next.envId;
+     D.loadCode = next.loadCode;
+-    if ($("ds-conc")) { $("ds-conc").value = D.designConc; }
+-    if ($("ds-steel")) { $("ds-steel").value = D.designSteel; }
+-    if ($("ds-seismic")) { $("ds-seismic").value = D.designSeismic; }
+-    if ($("ds-env")) { $("ds-env").value = D.designEnv; }
+-    if ($("ds-loadcode")) { $("ds-loadcode").value = D.loadCode; }
++    if (toolboxApi && typeof toolboxApi.setCodeConc === "function") { toolboxApi.setCodeConc(D.designConc); }
++    if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
++    if (D.autoLoads.wind) {
++      refreshAutoWindFromOverall({ silent: true, rebuild: true });
++    }
++    if (designCodeChanged && !combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
+     updateOverallCfgBrief();
+     syncRsUI();
++    updateAutoLoadsUI();
+     syncRibbonToggles();
+     closeOverallDialog();
+-    if (rsRes && rsRes.ok && window.FrameResponseSpectrum) {
+-      if (window.FrameCompute) { runResponseSpectrumAsync({ silent: true, keepView: true }); }
+-      else { runResponseSpectrumFromUI({ silent: true, keepView: true }); }
+-    }
+     if (designRes) {
+       if (designCodeChanged) {
+-        if (!combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
+-        if (window.FrameCompute) { runDesignAsync({ silent: false }); }
+-        else { runDesignFromUI(); }
+-      } else {
+-        evaluateOverallFromUI();
+-        updateDesignSummary();
+-        if (calcPaneMode === "overall" && !$("calcPane").classList.contains("hidden")) { openOverallReport(true); }
+-        draw();
++        dirtyFlags.design = true;
++        syncDirtyUI();
+       }
++      evaluateOverallFromUI();
++      updateDesignSummary();
++      if (calcPaneMode === "overall" && !$("calcPane").classList.contains("hidden")) { openOverallReport(true); }
++      draw();
+     }
+   }
+ 
+   /* ================= YJK 振型分解反应谱分析（CQC / SRSS） ================= */
+ 
+-  function syncRsUI() {
++  function computeSpectrumInputSig() {
++    if (window.FrameProjectIO && typeof FrameProjectIO.computeInputHashes === "function" && typeof captureModelSnapshot === "function") {
++      try {
++        var h = FrameProjectIO.computeInputHashes(captureModelSnapshot());
++        if (h && h.model && h.spectrumCfg) { return h.model + "|" + h.spectrumCfg; }
++      } catch (e) {}
++    }
++    return JSON.stringify(snapshotRsCfg(ensureOverallCfg()));
++  }
++  function getSpectrumStatus() {
++    if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
++    if (!D.autoLoads.spectrum) { return { code: "disabled", label: "未启用", cls: "none", valid: false, stale: false, present: !!(rsRes && rsRes.ok) }; }
++    if (!rsRes || !rsRes.ok) { return { code: "uncomputed", label: "未计算", cls: "none", valid: false, stale: false, present: false }; }
++    var curSig = computeSpectrumInputSig();
++    var recSig = (rsRunMeta && rsRunMeta.inputSig) ? rsRunMeta.inputSig : null;
++    var cfgCheck = checkRsAgainstOverall(ensureOverallCfg());
++    var isStale = recSig ? (recSig !== curSig) : !cfgCheck.consistent;
++    if (isStale) { return { code: "stale", label: "已过期", cls: "stale", valid: false, stale: true, present: true, diffs: cfgCheck.diffs || [] }; }
++    return { code: "valid", label: "有效", cls: "ok", valid: true, stale: false, present: true };
++  }
++  function updateAutoLoadsUI() {
++    if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
++    var cfg = ensureOverallCfg() || {};
++    if ($("chk-auto-wind")) { $("chk-auto-wind").checked = !!D.autoLoads.wind; }
++    if ($("chk-auto-spectrum")) { $("chk-auto-spectrum").checked = !!D.autoLoads.spectrum; }
++    if ($("rib-auto-wind")) { $("rib-auto-wind").classList.toggle("active", !!D.autoLoads.wind); }
++    if ($("rib-auto-spectrum")) { $("rib-auto-spectrum").classList.toggle("active", !!D.autoLoads.spectrum); }
++    var w0 = cfg.windW0 != null ? cfg.windW0 : 0.40;
++    var rough = String(cfg.windRoughness || "B").toUpperCase();
++    var muS = cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30;
++    if ($("auto-wind-brief")) {
++      $("auto-wind-brief").textContent = "w₀=" + w0 + " kN/m² · " + rough + "类 · 体型 μs=" + muS;
++    }
++    var lvMap = { frequent: "多遇", moderate: "设防", rare: "罕遇" };
++    var rsText = (cfg.seismicIntensity || "7") + "度 · " + (lvMap[cfg.seismicLevel || "frequent"] || "多遇") + " · " + (cfg.eigenCount || 15) + "阶 · " + ((cfg.spectrumMethod === "SRSS") ? "SRSS" : "CQC");
++    if ($("auto-spectrum-brief")) { $("auto-spectrum-brief").textContent = rsText; }
++    if ($("rs-cfg-brief")) { $("rs-cfg-brief").textContent = rsText; }
++    var st = getSpectrumStatus();
++    ["auto-spectrum-status", "rs-status-badge-ana"].forEach(function (bid) {
++      var b = $(bid);
++      if (b) { b.textContent = st.label; b.className = "rs-st-badge " + st.cls; }
++    });
++  }
++  function setAutoLoads(patch, opts) {
++    opts = opts || {};
++    if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
+     var cfg = ensureOverallCfg() || {};
+-    var m = (cfg.spectrumMethod === "SRSS") ? "SRSS" : "CQC";
+-    var lv = cfg.seismicLevel || "frequent";
+-    if ($("rs-method")) { $("rs-method").value = m; }
+-    if ($("rib-rs-method")) { $("rib-rs-method").value = m; }
+-    if ($("rs-level")) { $("rs-level").value = lv; }
+-    if ($("rs-intensity") && cfg.seismicIntensity && cfg.seismicIntensity !== "0") {
+-      $("rs-intensity").value = String(cfg.seismicIntensity);
++    var changed = false;
++    if (patch && patch.wind !== undefined && !!patch.wind !== !!D.autoLoads.wind) {
++      D.autoLoads.wind = !!patch.wind;
++      changed = true;
++      if (D.autoLoads.wind) {
++        refreshAutoWindFromOverall({ silent: !!opts.silent, rebuild: false });
++      } else {
++        clearAutoWindLoads({ silent: !!opts.silent, rebuild: false });
++      }
++    } else if (patch && patch.wind === true && D.autoLoads.wind) {
++      refreshAutoWindFromOverall({ silent: !!opts.silent, rebuild: false });
++    }
++    if (patch && patch.spectrum !== undefined && !!patch.spectrum !== !!D.autoLoads.spectrum) {
++      D.autoLoads.spectrum = !!patch.spectrum;
++      cfg.spectrumAutoInject = !!D.autoLoads.spectrum;
++      changed = true;
++      if (!combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
+     }
+-    if ($("rs-nmodes")) { $("rs-nmodes").value = cfg.eigenCount || 15; }
+-    if ($("rs-autoinject")) { $("rs-autoinject").checked = cfg.spectrumAutoInject !== false; }
++    updateAutoLoadsUI();
++    if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
++    if (changed && opts.rebuild !== false) { rebuild(); }
++    return Object.assign({}, D.autoLoads);
++  }
++  window.setAutoLoads = setAutoLoads;
++  window.getSpectrumStatus = getSpectrumStatus;
++  function syncRsUI() {
++    updateAutoLoadsUI();
+   }
+ 
+   function updateRsSummary() {
+@@ -12380,6 +12476,7 @@
+     if (res && res.ok) {
+       dirtyFlags.spectrum = false;
+       rsRunMeta = opts._rsSnapshot || snapshotRsCfg(ensureOverallCfg());
++      rsRunMeta.inputSig = computeSpectrumInputSig();
+       if (isFinite(elapsedMs)) { lastComputeMeta = { text: "反应谱 " + Math.round(elapsedMs) + "ms", ms: elapsedMs }; }
+       extModalSpectrum = res.modalSpectrum;
+       rsOwnedModal = true;
+@@ -12594,6 +12691,13 @@
+     if (!window.FrameOverallReport || !designRes) { overallRes = null; return null; }
+     readOverallCfgFromUI();
+     var useCaseAnas = (caseAnas && Object.keys(caseAnas).length) ? caseAnas : (ana ? { D: ana } : {});
++    var lbInfo = null;
++    if (window.FrameModelCheck && typeof FrameModelCheck.buildLoadStats === "function") {
++      try {
++        var lsTmp = FrameModelCheck.buildLoadStats({ model: model, memMat: memMat, memSec: memSec, areaMat: areaMat, areaSec: areaSec, loadCaseStore: loadCaseStore, ana: ana, autoSelfWeight: !!D.autoSelfWeight, yjkProject: yjkProject, dim: D.dim || "2d" });
++        if (lsTmp && lsTmp.balance) { lbInfo = lsTmp.balance; }
++      } catch (eLb) {}
++    }
+     overallRes = FrameOverallReport.evaluate({
+       model: model, memMat: memMat, memSec: memSec,
+       areaMat: areaMat, areaSec: areaSec,
+@@ -12601,6 +12705,7 @@
+       combos: (designRes && designRes.combos) || loadCombos,
+       designRes: designRes, overallCfg: D.overallCfg,
+       modalSpectrum: extModalSpectrum,
++      loadBalance: lbInfo,
+       dim: D.dim || "2d", autoSelfWeight: !!D.autoSelfWeight
+     });
+     return overallRes;
+@@ -12801,14 +12906,22 @@
+ 
+   function applyGeneratedWindLoads(w0, roughness, muS) {
+     if (!window.FrameLoadCases || !FrameLoadCases.generateWindLoads || !model) { return null; }
+-    var useW0 = Math.max(0.05, Number(w0) || 0.40);
+-    var useRough = String(roughness || "B").toUpperCase();
+-    var useMuS = Number(muS) > 0 ? Number(muS) : 1.30;
++    var cfg = ensureOverallCfg() || {};
++    var useW0 = Math.max(0.05, Number(w0 != null ? w0 : (cfg.windW0 != null ? cfg.windW0 : 0.40)) || 0.40);
++    var useRough = String(roughness || cfg.windRoughness || "B").toUpperCase();
++    var useMuS = Number(muS != null ? muS : (cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30)) > 0 ? Number(muS != null ? muS : cfg.windShapeCoef) : 1.30;
+     var wRes = FrameLoadCases.generateWindLoads(model, {
+       w0: useW0, roughness: useRough, muS: useMuS, betaZ: 1.0, dir: "both"
+     });
+-    loadCaseStore.Wx = wRes.Wx;
+-    loadCaseStore.Wy = FrameLoadCases.hasCaseLoads(wRes.Wy) ? wRes.Wy : FrameLoadCases.emptyBucket();
++    if (typeof FrameLoadCases.setAutoWindBucket === "function") {
++      loadCaseStore.Wx = FrameLoadCases.setAutoWindBucket(loadCaseStore.Wx || FrameLoadCases.emptyBucket(), wRes.Wx);
++      loadCaseStore.Wy = FrameLoadCases.setAutoWindBucket(loadCaseStore.Wy || FrameLoadCases.emptyBucket(), wRes.Wy);
++    } else {
++      loadCaseStore.Wx = wRes.Wx;
++      loadCaseStore.Wy = FrameLoadCases.hasCaseLoads(wRes.Wy) ? wRes.Wy : FrameLoadCases.emptyBucket();
++    }
++    if (!D.autoLoads) { D.autoLoads = { wind: true, spectrum: true }; }
++    D.autoLoads.wind = true;
+     D.autoWindMeta = {
+       source: "auto",
+       w0: useW0,
+@@ -12821,22 +12934,39 @@
+       at: Date.now()
+     };
+     if (D.modelMode === "yjk" && yjkProject) {
+-      yjkProject.windAutoCfg = {
+-        enabled: true,
+-        w0: useW0,
+-        roughness: useRough,
+-        muS: useMuS,
+-        betaZ: 1.0
+-      };
++      yjkProject.windAutoCfg = { enabled: true, w0: useW0, roughness: useRough, muS: useMuS, betaZ: 1.0 };
+     }
+-    if ($("wind-w0")) { $("wind-w0").value = String(useW0); }
+-    if ($("wind-rough")) { $("wind-rough").value = useRough; }
+-    if ($("wind-mus")) { $("wind-mus").value = String(useMuS); }
++    syncActiveCaseRefs();
+     combosCustom = false;
+     ensureCombosUpToDate(true);
++    updateAutoLoadsUI();
+     if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
+     return wRes;
+   }
++  function refreshAutoWindFromOverall(opts) {
++    opts = opts || {};
++    var cfg = ensureOverallCfg() || {};
++    var wRes = applyGeneratedWindLoads(cfg.windW0 != null ? cfg.windW0 : 0.40, cfg.windRoughness || "B", cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30);
++    if (wRes && opts.rebuild) { rebuild(); }
++    return wRes;
++  }
++  function clearAutoWindLoads(opts) {
++    opts = opts || {};
++    if (window.FrameLoadCases && typeof FrameLoadCases.clearAutoWindBucket === "function") {
++      loadCaseStore.Wx = FrameLoadCases.clearAutoWindBucket(loadCaseStore.Wx);
++      loadCaseStore.Wy = FrameLoadCases.clearAutoWindBucket(loadCaseStore.Wy);
++    }
++    if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
++    D.autoLoads.wind = false;
++    D.autoWindMeta = null;
++    if (yjkProject) { yjkProject.windAutoCfg = null; }
++    syncActiveCaseRefs();
++    combosCustom = false;
++    ensureCombosUpToDate(true);
++    updateAutoLoadsUI();
++    if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
++    if (opts.rebuild) { rebuild(); }
++  }
+ 
+   function checkAutoWindAgainstOverall(cfg) {
+     cfg = cfg || ensureOverallCfg() || {};
+@@ -13023,14 +13153,41 @@
+     return { ok: false, missing: missingNames, windCheck: windCheck, rsCheck: rsCheck };
+   }
+ 
++  var _pendingStaleSpecResolve = null;
++  function promptStaleSpectrumIfNeeded(opts) {
++    opts = opts || {};
++    var st = getSpectrumStatus();
++    if (!D.autoLoads || !D.autoLoads.spectrum || st.valid) { return Promise.resolve("continue"); }
++    if (opts.silent || opts.skipStalePrompt || !$("staleSpectrumModal")) { return Promise.resolve("continue"); }
++    var msgEl = $("staleSpecMsg");
++    if (msgEl) {
++      msgEl.textContent = st.stale
++        ? "已启用反应谱地震，但模型或总信息地震参数已变更，当前反应谱结果已过期。请选择先重算反应谱再设计，或直接按当前结果继续设计。"
++        : "已启用反应谱地震，但尚未运行反应谱计算。请选择先计算反应谱再设计，或直接按当前荷载继续设计。";
++    }
++    $("staleSpectrumModal").classList.remove("hidden");
++    return new Promise(function (resolve) { _pendingStaleSpecResolve = resolve; });
++  }
++  function resolveStaleSpectrumModal(choice) {
++    if ($("staleSpectrumModal")) { $("staleSpectrumModal").classList.add("hidden"); }
++    var fn = _pendingStaleSpecResolve;
++    _pendingStaleSpecResolve = null;
++    if (typeof fn === "function") { fn(choice); }
++  }
+   function runDesignWithCheck(opts) {
+     opts = opts || {};
+-    var checkRes = checkDesignStartNotice();
+-    return runDesignAsync(opts).then(function (res) {
+-      if (checkRes && !checkRes.ok) {
+-        refreshModelNotices();
+-      }
+-      return res;
++    return promptStaleSpectrumIfNeeded(opts).then(function (choice) {
++      if (choice === "cancel") { return null; }
++      var pre = (choice === "recalc")
++        ? runResponseSpectrumAsync({ silent: !!opts.silent, keepView: true, skipViewRefresh: true, sync: !!opts.sync })
++        : Promise.resolve(null);
++      return pre.then(function () {
++        var checkRes = checkDesignStartNotice();
++        return runDesignAsync(opts).then(function (res) {
++          if (checkRes && !checkRes.ok) { refreshModelNotices(); }
++          return res;
++        });
++      });
+     });
+   }
+ 
+@@ -13088,34 +13245,22 @@
+     }
+ 
+     var cfg = ensureOverallCfg() || {};
+-    var windCheck = checkAutoWindAgainstOverall(cfg);
+-    var rsCheck = checkRsAgainstOverall(cfg);
+-    var added = [];
+-    var inconsistencies = [];
++    if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
++    var stepsDone = [];
+ 
+-    // 1. 检查/补齐或按总信息重算自动风荷载
+-    if (!windCheck.present) {
+-      var wAdded = applyGeneratedWindLoads(windCheck.target.w0, windCheck.target.roughness, windCheck.target.muS);
+-      if (wAdded) {
+-        dirtyFlags.static = true;
+-        added.push("自动风荷载(w₀=" + windCheck.target.w0 + "kN/m²," + windCheck.target.roughness + "类,μs=" + windCheck.target.muS + ")");
+-      }
+-    } else if (!windCheck.consistent) {
+-      var wRecalc = applyGeneratedWindLoads(windCheck.target.w0, windCheck.target.roughness, windCheck.target.muS);
+-      if (wRecalc) {
++    // 1. 勾选了自动风荷载时，确认自动风工况按最新总信息就绪
++    if (D.autoLoads.wind) {
++      var wFresh = refreshAutoWindFromOverall({ silent: true, rebuild: false });
++      if (wFresh) {
+         dirtyFlags.static = true;
+-        inconsistencies.push({
+-          item: "自动风荷载",
+-          diffs: windCheck.diffs.slice(),
+-          applied: "总信息值: w₀=" + windCheck.target.w0 + " kN/m², " + windCheck.target.roughness + "类, μs=" + windCheck.target.muS
+-        });
++        stepsDone.push("自动风荷载(w₀=" + (cfg.windW0 != null ? cfg.windW0 : 0.40) + "kN/m²," + (cfg.windRoughness || "B") + "类)");
+       }
+     }
+ 
+-    // 2. 检查/补充或按总信息重算反应谱
++    // 2. 勾选了反应谱地震且状态为未计算或已过期时，自动计算反应谱
++    var specSt = getSpectrumStatus();
+     var rsStepPromise;
+-    var needRs = !rsCheck.present || !rsCheck.consistent;
+-    if (needRs) {
++    if (D.autoLoads.spectrum && !specSt.valid) {
+       rsStepPromise = runResponseSpectrumAsync({
+         silent: !!opts.silent,
+         keepView: true,
+@@ -13139,92 +13284,42 @@
+           });
+           return { ok: false, error: errTxt };
+         }
+-        var appliedRsDesc = "总信息值: " + (cfg.spectrumMethod || "CQC") + ", " +
+-          (cfg.seismicIntensity || "7") + "度, Tg=" + (cfg.tg != null ? cfg.tg : 0.40) + "s, ζ=" +
+-          (cfg.dampingRatio != null ? cfg.dampingRatio : 0.05) + ", ψT=" +
+-          (cfg.periodFactor != null ? cfg.periodFactor : 0.70) + ", 振型=" + (cfg.eigenCount || 15) + "阶";
+-        if (!rsCheck.present) {
+-          added.push("反应谱计算(" + (cfg.spectrumMethod || "CQC") + "," + (cfg.seismicIntensity || "7") + "度)");
+-        } else {
+-          inconsistencies.push({
+-            item: "反应谱计算",
+-            diffs: rsCheck.diffs.slice(),
+-            applied: appliedRsDesc
+-          });
+-        }
++        stepsDone.push((specSt.stale ? "重算反应谱(" : "计算反应谱(") + (cfg.spectrumMethod || "CQC") + "," + (cfg.seismicIntensity || "7") + "度)");
+         return { ok: true };
+       });
+     } else {
+       rsStepPromise = Promise.resolve({ ok: true });
+     }
+ 
+-    // 3. 继续进行规范配筋与总体指标设计
++    // 3. 执行规范配筋设计并刷新指标报表（含第 11 章结果合理性判断）
+     return rsStepPromise.then(function (rsStep) {
+       if (!rsStep || !rsStep.ok) { return null; }
+       return runDesignAsync({ silent: !!opts.silent, sync: !!opts.sync }).then(function (dRes) {
+         if (!dRes) { return null; }
+-        // 设计完成后同步刷新一次自动体检（纳入最新求解反力平衡与位移校验）
++        evaluateOverallFromUI();
++        updateAutoLoadsUI();
+         var postCheck = (window.FrameModelCheck && typeof runModelCheck === "function")
+           ? runModelCheck({ silent: true, skipNoticeRefresh: true }) : null;
+         if (lastFullProcessCheck) { lastFullProcessCheck.postCheck = postCheck; }
+         var chkTag = autoCheckFixed.length
+           ? ("自动检查并修复(" + autoCheckFixed.join("、") + ")")
+           : "自动检查通过";
+-        if (inconsistencies.length > 0) {
+-          var nowStr = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+-          var recLines = [];
+-          var shortParts = [];
+-          if (autoCheckFixed.length) {
+-            recLines.push("• [自动体检] 已自动修复：" + autoCheckFixed.join("；"));
+-          }
+-          inconsistencies.forEach(function (inc) {
+-            shortParts.push(inc.item + "(" + inc.diffs.join("; ") + ")");
+-            recLines.push("• [" + inc.item + "] 不一致项：" + inc.diffs.join("；"));
+-            recLines.push("  └ 已按" + inc.applied + "重新计算");
+-          });
+-          if (added.length) {
+-            recLines.push("• 同时自动补充：" + added.join("、"));
+-          }
+-          var summaryText = shortParts.join("；");
+-          designProcessRecords.push({
+-            time: nowStr,
+-            items: inconsistencies,
+-            added: added.slice(),
+-            autoFixed: autoCheckFixed.slice(),
+-            summary: chkTag + "；不一致已按总信息重算：" + summaryText
+-          });
+-          if (designProcessRecords.length > 20) { designProcessRecords.shift(); }
+-          var statusShort = "⚠ " + chkTag + "，不一致已按总信息重算后设计并记录：" + summaryText;
+-          setDesignStatusNotice({
+-            level: "warn",
+-            text: statusShort,
+-            detail: statusShort + "\n" + recLines.join("\n"),
+-            noticeCard: {
+-              id: "design_overall_recalc",
+-              fingerprint: fnvHashStr(nowStr + "|" + summaryText),
+-              title: "全过程与总信息不一致，已按总信息重算记录",
+-              summary: "已完成模型自动检查，检测到已有风荷载或反应谱参数与总信息不一致，已按总信息值重新计算后完成设计（记录时间 " + nowStr + "）：",
+-              lines: recLines,
+-              ackLabel: " 已知晓（勾选后状态栏提示计数归 0）"
+-            }
+-          });
+-        } else if (added.length > 0 || autoCheckFixed.length > 0) {
+-          var okAddTxt = "✓ 全过程" + chkTag + (added.length ? ("，已按总信息补充" + added.join("、")) : "") + "并完成设计";
+-          setDesignStatusNotice({
+-            level: "ok",
+-            text: okAddTxt,
+-            detail: okAddTxt,
+-            noticeCard: null
+-          });
+-        } else {
+-          var okSyncTxt = "✓ 全过程" + chkTag + "且校验一致：自动风荷载与反应谱均与总信息一致，已完成设计";
+-          setDesignStatusNotice({
+-            level: "ok",
+-            text: okSyncTxt,
+-            detail: okSyncTxt,
+-            noticeCard: null
+-          });
+-        }
++        var nowStr = new Date().toLocaleTimeString("zh-CN", { hour12: false });
++        var okTxt = "✓ 全过程" + chkTag + (stepsDone.length ? ("，已完成" + stepsDone.join("、")) : "") + "并更新指标报表";
++        designProcessRecords.push({
++          time: nowStr,
++          items: [],
++          added: stepsDone.slice(),
++          autoFixed: autoCheckFixed.slice(),
++          summary: okTxt
++        });
++        if (designProcessRecords.length > 20) { designProcessRecords.shift(); }
++        setDesignStatusNotice({
++          level: "ok",
++          text: okTxt,
++          detail: okTxt,
++          noticeCard: null
++        });
+         return dRes;
+       });
+     });
+@@ -13775,7 +13870,7 @@
+     var body = $("calcBody");
+     var prevScroll = keepScroll ? body.scrollTop : 0;
+     var rMode = (D.overallReportMode === "brief") ? "brief" : "detail";
+-    lastCalcTitle = (rMode === "brief" ? "结构综合指标汇总表（简洁版 · " : "结构综合指标详细计算书（10章 · ") + rep.itemStats.total + "项）";
++    lastCalcTitle = (rMode === "brief" ? "结构综合指标汇总表（简洁版 · " : "结构综合指标详细计算书（11章 · ") + rep.itemStats.total + "项）";
+     lastCalcMd = "";
+     lastCalcHtml = FrameOverallReport.renderHtml(rep, { isLight: !!D.light, reportMode: rMode });
+     $("calcTitle").textContent = lastCalcTitle;
+@@ -14093,87 +14188,6 @@
+       openOverallDialog("seismic");
+     });
+   }
+-  ["rs-method", "rib-rs-method"].forEach(function (sid) {
+-    if ($(sid)) {
+-      $(sid).addEventListener("change", function () {
+-        var cfg = ensureOverallCfg();
+-        if (cfg) { cfg.spectrumMethod = $(sid).value === "SRSS" ? "SRSS" : "CQC"; }
+-        syncRsUI();
+-        if (rsRes && rsRes.ok) { runResponseSpectrumAsync({ silent: true, keepView: true }); }
+-      });
+-    }
+-  });
+-  if ($("rs-level")) {
+-    $("rs-level").addEventListener("change", function () {
+-      var cfg = ensureOverallCfg();
+-      if (cfg) { cfg.seismicLevel = $("rs-level").value; }
+-      if (rsRes && rsRes.ok) { runResponseSpectrumAsync({ silent: true, keepView: true }); }
+-    });
+-  }
+-  if ($("rs-intensity")) {
+-    $("rs-intensity").addEventListener("change", function () {
+-      var cfg = ensureOverallCfg();
+-      if (cfg && window.FrameOverallReport) {
+-        cfg.seismicIntensity = $("rs-intensity").value;
+-        var pre = FrameOverallReport.presetsForSystem(cfg.structSys, cfg.seismicIntensity, null, cfg.siteClass, cfg.seismicGroup, null);
+-        cfg.shearWeightLim = pre.shearWeightLim;
+-        updateOverallCfgBrief();
+-      }
+-      if (rsRes && rsRes.ok) { runResponseSpectrumAsync({ silent: true, keepView: true }); }
+-    });
+-  }
+-  if ($("rs-nmodes")) {
+-    $("rs-nmodes").addEventListener("change", function () {
+-      var cfg = ensureOverallCfg();
+-      var v = Math.max(1, Math.min(60, parseInt($("rs-nmodes").value, 10) || 15));
+-      $("rs-nmodes").value = v;
+-      if (cfg) { cfg.eigenCount = v; }
+-      if (rsRes && rsRes.ok) { runResponseSpectrumAsync({ silent: true, keepView: true }); }
+-    });
+-  }
+-  if ($("rs-autoinject")) {
+-    $("rs-autoinject").addEventListener("change", function () {
+-      var cfg = ensureOverallCfg();
+-      if (cfg) { cfg.spectrumAutoInject = $("rs-autoinject").checked; }
+-      if (!combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
+-      rebuild();
+-    });
+-  }
+-  if ($("ds-loadcode")) {
+-    $("ds-loadcode").addEventListener("change", function () {
+-      D.loadCode = $("ds-loadcode").value;
+-      ensureOverallCfg();
+-      ensureCombosUpToDate(true);
+-      designRes = null;
+-      refreshLoadCaseUI();
+-      updateDesignSummary();
+-      updateOverallCfgBrief();
+-    });
+-  }
+-  if ($("ds-env")) {
+-    $("ds-env").addEventListener("change", function () {
+-      D.designEnv = $("ds-env").value;
+-      var c = ensureOverallCfg();
+-      if (c && window.FrameOverallReport) {
+-        var pre = FrameOverallReport.presetsForSystem(c.structSys, c.seismicIntensity, null, null, null, D.designEnv);
+-        c.beamCover = pre.beamCover; c.colCover = pre.colCover; c.wallCover = pre.wallCover; c.crackLim = pre.crackLim;
+-      }
+-      updateOverallCfgBrief();
+-      if (designRes) { runDesignFromUI(); }
+-    });
+-  }
+-  if ($("ds-seismic")) {
+-    $("ds-seismic").addEventListener("change", function () {
+-      D.designSeismic = $("ds-seismic").value;
+-      var c = ensureOverallCfg();
+-      if (c && window.FrameOverallReport) {
+-        var pre = FrameOverallReport.presetsForSystem(c.structSys, c.seismicIntensity, D.designSeismic, null, null, null);
+-        c.colAxialLimAdj = pre.colAxialLimAdj; c.strongColCoef = pre.strongColCoef; c.colRhoMin = pre.colRhoMin;
+-      }
+-      updateOverallCfgBrief();
+-      if (designRes) { runDesignFromUI(); }
+-    });
+-  }
+   if ($("ds-mem-kind")) {
+     $("ds-mem-kind").addEventListener("change", function () {
+       var val = $("ds-mem-kind").value;
+@@ -14401,17 +14415,17 @@
+     if (!window.FrameToolbox) { alert("缺少 toolbox.js，请与 index.html 放在同一目录"); return; }
+     if (!toolboxApi) {
+       toolboxApi = window.FrameToolbox.mount($("toolboxView"), {
+-        getCodeConc: function () { return D.designConc || $("ds-conc").value || "GB50010-2010"; },
++        getCodeConc: function () { return D.designConc || (D.overallCfg && D.overallCfg.codeConc) || "GB50010-2010"; },
+         onCodeConcChange: function (c) {
+           D.designConc = c;
+-          if ($("ds-conc")) { $("ds-conc").value = c; }
+-          designRes = null; updateDesignSummary();
++          if (D.overallCfg) { D.overallCfg.codeConc = c; }
++          designRes = null; updateDesignSummary(); updateOverallCfgBrief();
+         },
+         getSelectedMember: getSelectedMemberForToolbox,
+         onClose: closeToolbox
+       });
+     } else {
+-      toolboxApi.setCodeConc(D.designConc || $("ds-conc").value || "GB50010-2010");
++      toolboxApi.setCodeConc(D.designConc || (D.overallCfg && D.overallCfg.codeConc) || "GB50010-2010");
+       toolboxApi.refreshTheme();
+     }
+     toolboxOpen = true;
+@@ -14433,11 +14447,6 @@
+     if (typeof syncRibbonToggles === "function") { syncRibbonToggles(); }
+     draw();
+   }
+-  $("ds-steel").addEventListener("change", function () { D.designSteel = $("ds-steel").value; designRes = null; updateDesignSummary(); });
+-  $("ds-conc").addEventListener("change", function () {
+-    D.designConc = $("ds-conc").value; designRes = null; updateDesignSummary();
+-    if (toolboxApi) { toolboxApi.setCodeConc(D.designConc); }
+-  });
+   function bindDMode(id) {
+     $(id).addEventListener("click", function (ev) {
+       var b = ev.target; while (b && b.tagName !== "BUTTON") { b = b.parentNode; } if (!b) { return; }
+@@ -14461,8 +14470,41 @@
+       runFullDesignProcess({ silent: false });
+     });
+   }
++  if ($("rib-overall-cfg")) {
++    $("rib-overall-cfg").addEventListener("click", function () { openOverallModal("general"); });
++  }
++  if ($("yjk-rib-overall-cfg")) {
++    $("yjk-rib-overall-cfg").addEventListener("click", function () { openOverallModal("general"); });
++  }
++  if ($("btn-model-overall-cfg")) {
++    $("btn-model-overall-cfg").addEventListener("click", function () { openOverallModal("general"); });
++  }
+   if ($("btn-overall-cfg")) {
+-    $("btn-overall-cfg").addEventListener("click", openOverallDialog);
++    $("btn-overall-cfg").addEventListener("click", function () { openOverallModal("design"); });
++  }
++  if ($("lnk-auto-wind-cfg")) {
++    $("lnk-auto-wind-cfg").addEventListener("click", function () { openOverallModal("wind"); });
++  }
++  if ($("lnk-auto-spectrum-cfg")) {
++    $("lnk-auto-spectrum-cfg").addEventListener("click", function () { openOverallModal("seismic"); });
++  }
++  if ($("chk-auto-wind")) {
++    $("chk-auto-wind").addEventListener("change", function () { setAutoLoads({ wind: this.checked }); });
++  }
++  if ($("chk-auto-spectrum")) {
++    $("chk-auto-spectrum").addEventListener("change", function () { setAutoLoads({ spectrum: this.checked }); });
++  }
++  if ($("rib-auto-wind")) {
++    $("rib-auto-wind").addEventListener("click", function () { setAutoLoads({ wind: !(D.autoLoads && D.autoLoads.wind) }); });
++  }
++  if ($("rib-auto-spectrum")) {
++    $("rib-auto-spectrum").addEventListener("click", function () { setAutoLoads({ spectrum: !(D.autoLoads && D.autoLoads.spectrum) }); });
++  }
++  if ($("staleSpecClose")) { $("staleSpecClose").addEventListener("click", function () { resolveStaleSpectrumModal("cancel"); }); }
++  if ($("btnStaleSpecContinue")) { $("btnStaleSpecContinue").addEventListener("click", function () { resolveStaleSpectrumModal("continue"); }); }
++  if ($("btnStaleSpecRecalc")) { $("btnStaleSpecRecalc").addEventListener("click", function () { resolveStaleSpectrumModal("recalc"); }); }
++  if ($("staleSpectrumModal")) {
++    $("staleSpectrumModal").addEventListener("click", function (ev) { if (ev.target === $("staleSpectrumModal")) { resolveStaleSpectrumModal("cancel"); } });
+   }
+   if ($("btn-overall-report")) {
+     $("btn-overall-report").addEventListener("click", function () {
+@@ -14746,6 +14788,9 @@
+     setBtnActiveById("btn-calcbook", calcOpen && (calcPaneMode === "member" || calcPaneMode === "slab"));
+     setBtnActiveById("btn-design-toolbox", !!toolboxOpen);
+     setBtnActiveById("btn-rs-report", calcOpen && calcPaneMode === "spectrum");
++    setBtnActiveById("rib-overall-cfg", ovModalOpen);
++    setBtnActiveById("yjk-rib-overall-cfg", ovModalOpen);
++    setBtnActiveById("btn-model-overall-cfg", ovModalOpen);
+     setBtnActiveById("btn-overall-cfg", ovModalOpen);
+     setBtnActiveById("btn-rs-cfg", ovModalOpen);
+     setBtnActiveById("btn-combos", cmbModalOpen);
+@@ -14916,6 +14961,7 @@
+     });
+     if ($("selBar")) { $("selBar").classList.toggle("hidden", m === "settings" || m === "analyze"); }
+     if ($("pp-del")) { $("pp-del").classList.toggle("hidden", m !== "model" && m !== "load"); }
++    if ($("modelOverallBar")) { $("modelOverallBar").classList.toggle("hidden", m !== "model"); }
+     if ($("modelSubTabs")) { $("modelSubTabs").classList.toggle("hidden", m !== "model"); }
+     if ($("checkSubTabs")) { $("checkSubTabs").classList.toggle("hidden", m !== "check"); }
+     if ($("resultSubTabs")) { $("resultSubTabs").classList.toggle("hidden", m !== "result"); }
+@@ -15608,12 +15654,13 @@
+     var btns = $("viewseg").getElementsByTagName("button");
+     for (var i = 0; i < btns.length; i++) { btns[i].className = btns[i].getAttribute("data-view") === D.view ? "active" : ""; }
+     if ($("btn-settings") && D.showSettings) { $("btn-settings").className = "active"; }
+-    if (!$("ds-steel")) { return; }
+-    $("ds-steel").value = D.designSteel || "GB50017-2017";
+-    $("ds-conc").value = D.designConc || "GB50010-2010";
+-    if ($("ds-loadcode")) { $("ds-loadcode").value = D.loadCode || "GB55001"; }
+-    if ($("ds-env")) { $("ds-env").value = D.designEnv || "1"; }
+-    if ($("ds-seismic")) { $("ds-seismic").value = D.designSeismic || "none"; }
++    if (D.overallCfg) {
++      D.designSteel = D.overallCfg.codeSteel || D.designSteel || "GB50017-2017";
++      D.designConc = D.overallCfg.codeConc || D.designConc || "GB50010-2010";
++      D.loadCode = D.overallCfg.loadCode || D.loadCode || "GB55001";
++      D.designEnv = D.overallCfg.envId || D.designEnv || "1";
++      D.designSeismic = D.overallCfg.frameSeismicGrade || D.designSeismic || "none";
++    }
+     if ($("chk-selfweight")) { $("chk-selfweight").checked = !!D.autoSelfWeight; }
+     if ($("chk-livepat")) { $("chk-livepat").checked = !!D.livePatterning; }
+     if ($("sup-beamamp")) { $("sup-beamamp").value = D.beamStiffAmp != null ? D.beamStiffAmp : 1.0; }
+@@ -15623,18 +15670,8 @@
+     if ($("sup-rz")) { $("sup-rz").checked = !!D.rigidEndZone; }
+     if ($("sup-pdelta")) { $("sup-pdelta").checked = !!D.pDelta; }
+     if ($("sup-const")) { $("sup-const").checked = !!D.constructionSim; }
+-    var wSrc = (D.autoWindMeta && D.autoWindMeta.source === "auto") ? D.autoWindMeta
+-      : ((yjkProject && yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled) ? yjkProject.windAutoCfg : null);
+-    var ovW = D.overallCfg || {};
+-    if ($("wind-w0")) {
+-      $("wind-w0").value = String(wSrc && isFinite(wSrc.w0) ? wSrc.w0 : (ovW.windW0 != null ? ovW.windW0 : 0.45));
+-    }
+-    if ($("wind-rough")) {
+-      $("wind-rough").value = String((wSrc && wSrc.roughness) || ovW.windRoughness || "B").toUpperCase();
+-    }
+-    if ($("wind-mus")) {
+-      $("wind-mus").value = String(wSrc && isFinite(wSrc.muS) ? wSrc.muS : (ovW.windShapeCoef != null ? ovW.windShapeCoef : 1.3));
+-    }
++    updateAutoLoadsUI();
++    updateOverallCfgBrief();
+     if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
+     if (D.designMode === "drift" || D.designMode === "top") { D.designMode = "info"; }
+     ["designModes", "designModes2"].forEach(function (gid) {
+@@ -16396,6 +16433,7 @@
+         autoComputeMode: D.autoComputeMode || "smart",
+         overallReportMode: D.overallReportMode || "detail",
+         overallCfg: D.overallCfg || null,
++        autoLoads: D.autoLoads ? { wind: !!D.autoLoads.wind, spectrum: !!D.autoLoads.spectrum } : { wind: false, spectrum: true },
+         autoWindMeta: D.autoWindMeta || null,
+         acknowledgedNotices: D.acknowledgedNotices || {},
+         showDispVals: !!D.showDispVals,
+@@ -16540,23 +16578,27 @@
+     if (D.showCutPanel === undefined) { D.showCutPanel = true; }
+     if (D.showCuts === undefined) { D.showCuts = true; }
+     if (D.displayScale == null) { D.displayScale = D.loadScale || 1; }
++    if (window.FrameOverallReport) { D.overallCfg = FrameOverallReport.defaultConfig(D.overallCfg); }
+     if (!s.D || s.D.autoWindMeta === undefined) { D.autoWindMeta = null; }
+-    if (D.modelMode === "yjk" && yjkProject) {
+-      if (D.autoWindMeta && D.autoWindMeta.source === "auto" && !yjkProject.windAutoCfg) {
+-        yjkProject.windAutoCfg = {
+-          enabled: true,
+-          w0: D.autoWindMeta.w0,
+-          roughness: D.autoWindMeta.roughness,
+-          muS: D.autoWindMeta.muS,
+-          betaZ: D.autoWindMeta.betaZ || 1.0
+-        };
+-      } else if (yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled && !hasRestoredResults &&
+-          window.FrameLoadCases && !FrameLoadCases.hasCaseLoads(loadCaseStore.Wx) && !FrameLoadCases.hasCaseLoads(loadCaseStore.Wy)) {
+-        applyGeneratedWindLoads(yjkProject.windAutoCfg.w0, yjkProject.windAutoCfg.roughness, yjkProject.windAutoCfg.muS);
+-        syncActiveCaseRefs();
++    var hasLegacyAutoWind = !!((D.autoWindMeta && D.autoWindMeta.source === "auto") || (yjkProject && yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled) || (loadCaseStore && ((loadCaseStore.Wx && loadCaseStore.Wx._autoWind) || (loadCaseStore.Wy && loadCaseStore.Wy._autoWind))));
++    if (s.D && s.D.autoLoads && typeof s.D.autoLoads === "object") {
++      D.autoLoads = { wind: !!s.D.autoLoads.wind, spectrum: s.D.autoLoads.spectrum !== false };
++    } else {
++      var hasLegacySpec = !!((restoredRes && restoredRes.rsRes && restoredRes.rsRes.ok) || (D.overallCfg && D.overallCfg.spectrumAutoInject !== false));
++      D.autoLoads = { wind: hasLegacyAutoWind, spectrum: hasLegacySpec };
++    }
++    if (D.overallCfg) { D.overallCfg.spectrumAutoInject = !!D.autoLoads.spectrum; }
++    if (D.autoLoads.wind && !hasRestoredResults) {
++      if (hasLegacyAutoWind && loadCaseStore) {
++        ["Wx", "Wy"].forEach(function (cid) {
++          var b = loadCaseStore[cid];
++          if (b && !b._autoWind && b.nodeLoads && Object.keys(b.nodeLoads).length) {
++            b._autoWind = { nodeLoads: JSON.parse(JSON.stringify(b.nodeLoads)) };
++          }
++        });
+       }
++      refreshAutoWindFromOverall({ silent: true, rebuild: false });
+     }
+-    if (window.FrameOverallReport) { D.overallCfg = FrameOverallReport.defaultConfig(D.overallCfg); }
+     if (!hasRestoredResults) {
+       try { mergeDuplicateNodes(); } catch (e) {}
+     }
+@@ -16795,6 +16837,11 @@
+   // 对外脚本接口（便于嵌入 / 自动化截图）
+   window.FrameLab = {
+     setMenu: setMenu,
++    setAutoLoads: setAutoLoads,
++    getSpectrumStatus: getSpectrumStatus,
++    refreshAutoWindFromOverall: refreshAutoWindFromOverall,
++    clearAutoWindLoads: clearAutoWindLoads,
++    openOverallModal: openOverallModal,
+     i18n: window.FrameI18n,
+     setLocale: function (c) { return window.FrameI18n ? window.FrameI18n.setLocale(c) : c; },
+     demo: seedDemo,
+@@ -17028,20 +17075,14 @@
+     areaSec = res.areaSec || {};
+     areaRebar = res.areaRebar || {};
+     areaDiv = res.areaDiv || {};
+-    var preservedWindCfg = (yjkProject && yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled)
+-      ? { w0: yjkProject.windAutoCfg.w0, roughness: yjkProject.windAutoCfg.roughness, muS: yjkProject.windAutoCfg.muS }
+-      : ((D.autoWindMeta && D.autoWindMeta.source === "auto")
+-        ? { w0: D.autoWindMeta.w0, roughness: D.autoWindMeta.roughness, muS: D.autoWindMeta.muS }
+-        : null);
++    var shouldAutoWind = !!(D.autoLoads && D.autoLoads.wind) || !!(yjkProject && yjkProject.windAutoCfg && yjkProject.windAutoCfg.enabled);
+     loadCaseStore = window.FrameLoadCases ? FrameLoadCases.normalizeStore(res.loadCaseStore) : res.loadCaseStore;
+     D.autoWindMeta = null;
+-    rsRunMeta = null;
+     combosCustom = false;
+     loadCombos = [];
+     caseAnas = {};
+-    var hasManualYjkWind = !!(window.FrameLoadCases && (FrameLoadCases.hasCaseLoads(loadCaseStore.Wx) || FrameLoadCases.hasCaseLoads(loadCaseStore.Wy)));
+-    if (preservedWindCfg && !hasManualYjkWind) {
+-      applyGeneratedWindLoads(preservedWindCfg.w0, preservedWindCfg.roughness, preservedWindCfg.muS);
++    if (shouldAutoWind) {
++      refreshAutoWindFromOverall({ silent: true, rebuild: false });
+     }
+     syncActiveCaseRefs();
+     ensureCombosUpToDate(true);
+@@ -17218,24 +17259,6 @@
+         rebuild();
+       });
+     }
+-    var bWind = $("btn-gen-wind");
+-    if (bWind && !bWind._wired) {
+-      bWind._wired = true;
+-      bWind.addEventListener("click", function () {
+-        if (!window.FrameLoadCases || !FrameLoadCases.generateWindLoads || !model) { return; }
+-        var w0 = Number($("wind-w0") && $("wind-w0").value) || 0.45;
+-        var rough = ($("wind-rough") && $("wind-rough").value) || "B";
+-        var muS = Number($("wind-mus") && $("wind-mus").value) || 1.3;
+-        var wRes = applyGeneratedWindLoads(w0, rough, muS);
+-        if (!wRes) { return; }
+-        activeEditCase = "Wx";
+-        syncActiveCaseRefs();
+-        rebuild();
+-        if (window.FrameYJKUI && D.modelMode === "yjk") {
+-          FrameYJKUI.setBanner("已按 GB 50009 (w₀=" + w0 + ", " + rough + "类) 自动生成 " + wRes.stories.length + " 层风荷载 Wx/Wy。");
+-        }
+-      });
+-    }
+     var bSup = $("btn-super-apply");
+     if (bSup && !bSup._wired) {
+       bSup._wired = true;
+diff --git a/load_cases.js b/load_cases.js
+index f6096ce..c75f891 100644
+--- a/load_cases.js
++++ b/load_cases.js
+@@ -45,6 +45,9 @@
+           nodeLoads: b.nodeLoads ? JSON.parse(JSON.stringify(b.nodeLoads)) : {},
+           areaLoads: b.areaLoads ? JSON.parse(JSON.stringify(b.areaLoads)) : {}
+         };
++        if (b._autoWind && typeof b._autoWind === "object") {
++          store[id]._autoWind = JSON.parse(JSON.stringify(b._autoWind));
++        }
+       }
+     });
+     return store;
+@@ -127,11 +130,95 @@
+   }
+ 
+   function cloneBucket(bucket) {
+-    return {
++    var out = {
+       memLoads: JSON.parse(JSON.stringify((bucket && bucket.memLoads) || {})),
+       nodeLoads: JSON.parse(JSON.stringify((bucket && bucket.nodeLoads) || {})),
+       areaLoads: JSON.parse(JSON.stringify((bucket && bucket.areaLoads) || {}))
+     };
++    if (bucket && bucket._autoWind && typeof bucket._autoWind === "object") {
++      out._autoWind = JSON.parse(JSON.stringify(bucket._autoWind));
++    }
++    return out;
++  }
++
++  // 在不破坏手动风载的前提下，替换或清除某风工况桶中的自动风荷载分量
++  function setAutoWindBucket(bucket, autoBucket) {
++    var target = bucket || emptyBucket();
++    if (!target.nodeLoads) { target.nodeLoads = {}; }
++    if (!target.memLoads) { target.memLoads = {}; }
++    if (!target.areaLoads) { target.areaLoads = {}; }
++    var prevAuto = (target._autoWind && target._autoWind.nodeLoads) || {};
++    var compKeys = ["fx", "fy", "fz", "mx", "my", "mz"];
++    Object.keys(prevAuto).forEach(function (nid) {
++      var cur = target.nodeLoads[nid];
++      var pa = prevAuto[nid];
++      if (!cur || !pa) { return; }
++      compKeys.forEach(function (k) {
++        var v = (cur[k] || 0) - (pa[k] || 0);
++        cur[k] = Math.abs(v) < 1e-9 ? 0 : Math.round(v * 1e4) / 1e4;
++      });
++      if (!hasNonZeroNodeLoad(cur)) {
++        delete target.nodeLoads[nid];
++      }
++    });
++    var nextAuto = (autoBucket && autoBucket.nodeLoads) ? JSON.parse(JSON.stringify(autoBucket.nodeLoads)) : {};
++    var hasNext = false;
++    Object.keys(nextAuto).forEach(function (nid) {
++      var na = nextAuto[nid];
++      if (!hasNonZeroNodeLoad(na)) { delete nextAuto[nid]; return; }
++      hasNext = true;
++      var cur = target.nodeLoads[nid] || (target.nodeLoads[nid] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
++      compKeys.forEach(function (k) {
++        var v = (cur[k] || 0) + (na[k] || 0);
++        cur[k] = Math.abs(v) < 1e-9 ? 0 : Math.round(v * 1e4) / 1e4;
++      });
++    });
++    if (hasNext) {
++      target._autoWind = { nodeLoads: nextAuto };
++    } else {
++      delete target._autoWind;
++    }
++    return target;
++  }
++
++  function clearAutoWindBucket(bucket) {
++    if (!bucket) { return emptyBucket(); }
++    return setAutoWindBucket(bucket, emptyBucket());
++  }
++
++  // 检查风荷载桶中是否包含自动风载与手动风载（用于 LOAD-06 同向重复检测）
++  function inspectWindSources(bucket) {
++    if (!bucket) { return { hasAuto: false, hasManual: false, autoCount: 0, manualCount: 0 }; }
++    var autoNodes = (bucket._autoWind && bucket._autoWind.nodeLoads) || {};
++    var autoCount = 0;
++    Object.keys(autoNodes).forEach(function (nid) {
++      if (hasNonZeroNodeLoad(autoNodes[nid])) { autoCount++; }
++    });
++    var manualCount = 0;
++    var compKeys = ["fx", "fy", "fz", "mx", "my", "mz"];
++    Object.keys(bucket.nodeLoads || {}).forEach(function (nid) {
++      var cur = bucket.nodeLoads[nid];
++      if (!hasNonZeroNodeLoad(cur)) { return; }
++      var pa = autoNodes[nid];
++      if (!pa) { manualCount++; return; }
++      var diff = compKeys.some(function (k) { return Math.abs((cur[k] || 0) - (pa[k] || 0)) > 1e-6; });
++      if (diff) { manualCount++; }
++    });
++    Object.keys(bucket.memLoads || {}).forEach(function (mid) {
++      var arr = bucket.memLoads[mid];
++      if (Array.isArray(arr)) {
++        arr.forEach(function (ld) { if (hasNonZeroMemLoad([ld])) { manualCount++; } });
++      }
++    });
++    Object.keys(bucket.areaLoads || {}).forEach(function (aid) {
++      if (hasNonZeroAreaLoad(bucket.areaLoads[aid])) { manualCount++; }
++    });
++    return {
++      hasAuto: autoCount > 0,
++      hasManual: manualCount > 0,
++      autoCount: autoCount,
++      manualCount: manualCount
++    };
+   }
+ 
+   // 将构件自重叠加到 D 工况副本中（不修改用户原始输入）
+@@ -1599,6 +1686,9 @@
+     applySelfWeightToBucket: applySelfWeightToBucket,
+     windHeightFactor: windHeightFactor,
+     generateWindLoads: generateWindLoads,
++    setAutoWindBucket: setAutoWindBucket,
++    clearAutoWindBucket: clearAutoWindBucket,
++    inspectWindSources: inspectWindSources,
+     buildLiveLoadPatterns: buildLiveLoadPatterns,
+     solveConstructionStages: solveConstructionStages,
+     formatComboFormula: formatComboFormula,
+diff --git a/model_check.js b/model_check.js
+index 67d5724..138bb9d 100644
+--- a/model_check.js
++++ b/model_check.js
+@@ -36,69 +36,76 @@
+     custom:   { id: "custom",   name: "自定义/AI",  order: 7 }
+   };
+ 
++  var STAGE_META = {
++    data:  { id: "data",  name: "数据完整性", order: 1 },
++    param: { id: "param", name: "参数一致性", order: 2 },
++    model: { id: "model", name: "模型合理性", order: 3 }
++  };
++
+   /* ==================== 内置规则注册表（支持逐项勾选/取消） ==================== */
+   var RULE_CATALOG = [
+     // 1. 几何与拓扑
+-    { code: "GEO-01",  category: "geo", severity: "error",   name: "重合节点 / 过近节点",       desc: "间距 ≤ 消重容差或 < 50mm 的节点", defaultEnabled: true },
+-    { code: "GEO-02",  category: "geo", severity: "error",   name: "零长度 / 极短杆件",         desc: "长度 < 0.05m 或起终点相同的无效杆", defaultEnabled: true },
+-    { code: "GEO-03",  category: "geo", severity: "error",   name: "重合重复杆件",             desc: "同起终点重复布置杆件导致刚度/自重双倍", defaultEnabled: true },
+-    { code: "GEO-04",  category: "geo", severity: "warning", name: "孤立游离节点",             desc: "未连接任何杆件或面单元的节点", defaultEnabled: true },
+-    { code: "GEO-05",  category: "geo", severity: "error",   name: "T 形未打断连接",           desc: "节点落在杆件内部未打断连接", defaultEnabled: true },
+-    { code: "GEO-05B", category: "geo", severity: "warning", name: "同层梁无交点平面交叉",     desc: "同标高水平梁相交但缺少公共节点", defaultEnabled: true },
+-    { code: "GEO-06",  category: "geo", severity: "error",   name: "退化/凹形/翘曲面单元",     desc: "面面积过小、凹四边形、严重翘曲或长宽比 > 5", defaultEnabled: true },
+-    { code: "GEO-07",  category: "geo", severity: "warning", name: "YJK 上下层柱位错位/悬空",  desc: "上层柱底在下层无承托或出现微量偏移", defaultEnabled: true },
+-    { code: "GEO-08",  category: "geo", severity: "error",   name: "YJK 空间层锚定引用失效",   desc: "空间层构件锚定的楼层节点已不存在", defaultEnabled: true },
++    { code: "GEO-01",  category: "geo", stage: "data",  severity: "error",   name: "重合节点 / 过近节点",       desc: "间距 ≤ 消重容差或 < 50mm 的节点", defaultEnabled: true },
++    { code: "GEO-02",  category: "geo", stage: "data",  severity: "error",   name: "零长度 / 极短杆件",         desc: "长度 < 0.05m 或起终点相同的无效杆", defaultEnabled: true },
++    { code: "GEO-03",  category: "geo", stage: "data",  severity: "error",   name: "重合重复杆件",             desc: "同起终点重复布置杆件导致刚度/自重双倍", defaultEnabled: true },
++    { code: "GEO-04",  category: "geo", stage: "data",  severity: "warning", name: "孤立游离节点",             desc: "未连接任何杆件或面单元的节点", defaultEnabled: true },
++    { code: "GEO-05",  category: "geo", stage: "data",  severity: "error",   name: "T 形未打断连接",           desc: "节点落在杆件内部未打断连接", defaultEnabled: true },
++    { code: "GEO-05B", category: "geo", stage: "data",  severity: "warning", name: "同层梁无交点平面交叉",     desc: "同标高水平梁相交但缺少公共节点", defaultEnabled: true },
++    { code: "GEO-06",  category: "geo", stage: "data",  severity: "error",   name: "退化/凹形/翘曲面单元",     desc: "面面积过小、凹四边形、严重翘曲或长宽比 > 5", defaultEnabled: true },
++    { code: "GEO-07",  category: "geo", stage: "model", severity: "warning", name: "YJK 上下层柱位错位/悬空",  desc: "上层柱底在下层无承托或出现微量偏移", defaultEnabled: true },
++    { code: "GEO-08",  category: "geo", stage: "data",  severity: "error",   name: "YJK 空间层锚定引用失效",   desc: "空间层构件锚定的楼层节点已不存在", defaultEnabled: true },
+     // 2. 边界与稳定
+-    { code: "BC-01",   category: "bc",  severity: "error",   name: "缺失支座 / 整体约束不足",   desc: "无支座、自由度不足或 3D 铰支座共线失稳", defaultEnabled: true },
+-    { code: "BC-02",   category: "bc",  severity: "warning", name: "基础/支座不在同一标高",     desc: "支座分布于多个标高，核实是否为分台阶基础", defaultEnabled: true },
+-    { code: "BC-03",   category: "bc",  severity: "error",   name: "局部机构 / 铰接超释放",     desc: "节点全铰释放无转动约束或悬臂根部铰接", defaultEnabled: true },
+-    { code: "BC-04",   category: "bc",  severity: "error",   name: "孤立子结构检查",           desc: "与主结构断开且无支座的独立子块", defaultEnabled: true },
+-    { code: "BC-05",   category: "bc",  severity: "error",   name: "静力求解奇异 / 极大位移",   desc: "刚度矩阵奇异或最大位移超结构尺寸 1/20", defaultEnabled: true },
++    { code: "BC-01",   category: "bc",  stage: "data",  severity: "error",   name: "缺失支座 / 整体约束不足",   desc: "无支座、自由度不足或 3D 铰支座共线失稳", defaultEnabled: true },
++    { code: "BC-02",   category: "bc",  stage: "model", severity: "warning", name: "基础/支座不在同一标高",     desc: "支座分布于多个标高，核实是否为分台阶基础", defaultEnabled: true },
++    { code: "BC-03",   category: "bc",  stage: "data",  severity: "error",   name: "局部机构 / 铰接超释放",     desc: "节点全铰释放无转动约束或悬臂根部铰接", defaultEnabled: true },
++    { code: "BC-04",   category: "bc",  stage: "data",  severity: "error",   name: "孤立子结构检查",           desc: "与主结构断开且无支座的独立子块", defaultEnabled: true },
++    { code: "BC-05",   category: "bc",  stage: "model", severity: "error",   name: "静力求解奇异 / 极大位移",   desc: "刚度矩阵奇异或最大位移超结构尺寸 1/20", defaultEnabled: true },
+     // 3. 截面与属性
+-    { code: "PROP-01", category: "prop", severity: "error",   name: "非法截面尺寸或材料参数",   desc: "尺寸/厚度/E ≤ 0、工字钢越界或泊松比非法", defaultEnabled: true },
+-    { code: "PROP-02", category: "prop", severity: "warning", name: "极端高跨比/细长比/墙厚比", desc: "梁 h/L < 1/24 或 > 1/2.5、柱 H/b > 25 等极端值", defaultEnabled: true },
+-    { code: "PROP-03", category: "prop", severity: "warning", name: "杆件刚性偏心量过大",       desc: "偏心 > 0.5m 或超过截面最大尺寸 60%", defaultEnabled: true },
+-    { code: "PROP-04", category: "prop", severity: "warning", name: "上下层柱截面/标号倒置",    desc: "上层柱截面面积或混凝土标号大于下层柱", defaultEnabled: true },
++    { code: "PROP-01", category: "prop", stage: "data",  severity: "error",   name: "非法截面尺寸或材料参数",   desc: "尺寸/厚度/E ≤ 0、工字钢越界或泊松比非法", defaultEnabled: true },
++    { code: "PROP-02", category: "prop", stage: "model", severity: "warning", name: "极端高跨比/细长比/墙厚比", desc: "梁 h/L < 1/24 或 > 1/2.5、柱 H/b > 25 等极端值", defaultEnabled: true },
++    { code: "PROP-03", category: "prop", stage: "model", severity: "warning", name: "杆件刚性偏心量过大",       desc: "偏心 > 0.5m 或超过截面最大尺寸 60%", defaultEnabled: true },
++    { code: "PROP-04", category: "prop", stage: "model", severity: "warning", name: "上下层柱截面/标号倒置",    desc: "上层柱截面面积或混凝土标号大于下层柱", defaultEnabled: true },
+     // 4. 荷载与导荷
+-    { code: "LOAD-01", category: "load", severity: "error",   name: "全模型零荷载 / 恒载缺失",   desc: "未开启自重且恒载/全工况无输入", defaultEnabled: true },
+-    { code: "LOAD-02", category: "load", severity: "warning", name: "活载工况 (L) 为空",         desc: "有楼层/楼板但活载工况无任何输入", defaultEnabled: true },
+-    { code: "LOAD-03", category: "load", severity: "warning", name: "YJK 楼板全零荷载",         desc: "标准层楼板恒载与活载均为 0 kN/m²", defaultEnabled: true },
+-    { code: "LOAD-03B",category: "load", severity: "warning", name: "楼板导荷不守恒 / 落空边",   desc: "楼板边缘缺少承托梁导致导荷折损 > 8%", defaultEnabled: true },
+-    { code: "LOAD-04", category: "load", severity: "warning", name: "重力荷载方向疑似反向",     desc: "恒/活工况下水平梁荷载为正值（向上）", defaultEnabled: true },
+-    { code: "LOAD-04B",category: "load", severity: "warning", name: "荷载量级极端超大",         desc: "线载 > 300 kN/m 或节点力 > 50,000 kN", defaultEnabled: true },
+-    { code: "LOAD-05", category: "load", severity: "warning", name: "楼层单位面积质量极端异常", desc: "楼层等效恒+活面载 < 2 或 > 30 kN/m²", defaultEnabled: true },
+-    { code: "LOAD-06", category: "load", severity: "warning", name: "自动风荷载与总信息一致",   desc: "风荷载未生成或与总信息参数不一致", defaultEnabled: true },
+-    { code: "LOAD-06B",category: "load", severity: "warning", name: "反应谱结果与总信息一致",   desc: "反应谱未计算或与总信息/模型不一致", defaultEnabled: true },
+-    { code: "LOAD-07", category: "load", severity: "warning", name: "荷载组合覆盖完整性",       desc: "存在活跃工况未被规范荷载组合覆盖", defaultEnabled: true },
+-    // 5. 规范与平衡
+-    { code: "CODE-01", category: "code", severity: "warning", name: "静力外载与支座反力平衡",   desc: "外载合力与支座总反力偏差 > 1%", defaultEnabled: true },
+-    { code: "CODE-02", category: "code", severity: "info",    name: "倾斜杆件自动归类提醒",     desc: "25°~65° 斜杆自动归为斜撑，提请确认", defaultEnabled: true },
+-    { code: "CODE-02B",category: "code", severity: "warning", name: "地下室层数与总信息一致",   desc: "YJK 地下室层数与总信息嵌固设置不一致", defaultEnabled: true },
++    { code: "LOAD-01", category: "load", stage: "data",  severity: "error",   name: "全模型零荷载 / 恒载缺失",   desc: "未开启自重且恒载/全工况无输入", defaultEnabled: true },
++    { code: "LOAD-02", category: "load", stage: "data",  severity: "warning", name: "活载工况 (L) 为空",         desc: "有楼层/楼板但活载工况无任何输入", defaultEnabled: true },
++    { code: "LOAD-03", category: "load", stage: "data",  severity: "warning", name: "YJK 楼板全零荷载",         desc: "标准层楼板恒载与活载均为 0 kN/m²", defaultEnabled: true },
++    { code: "LOAD-03B",category: "load", stage: "data",  severity: "warning", name: "楼板导荷不守恒 / 落空边",   desc: "楼板边缘缺少承托梁导致导荷折损 > 8%", defaultEnabled: true },
++    { code: "LOAD-04", category: "load", stage: "data",  severity: "warning", name: "重力荷载方向疑似反向",     desc: "恒/活工况下水平梁荷载为正值（向上）", defaultEnabled: true },
++    { code: "LOAD-04B",category: "load", stage: "data",  severity: "warning", name: "荷载量级极端超大",         desc: "线载 > 300 kN/m 或节点力 > 50,000 kN", defaultEnabled: true },
++    { code: "LOAD-05", category: "load", stage: "model", severity: "warning", name: "楼层单位面积质量极端异常", desc: "楼层等效恒+活面载 < 2 或 > 30 kN/m²", defaultEnabled: true },
++    { code: "LOAD-06", category: "load", stage: "param", severity: "warning", name: "同向自动与手动风载重复",   desc: "同一方向同时存在自动风荷载与手动风荷载，可能重复计入", defaultEnabled: true },
++    { code: "LOAD-06B",category: "load", stage: "param", severity: "info",    name: "反应谱地震状态提示",       desc: "已启用反应谱地震但尚未计算或结果已过期", defaultEnabled: true },
++    { code: "LOAD-07", category: "load", stage: "param", severity: "warning", name: "荷载组合覆盖完整性",       desc: "存在活跃工况未被规范荷载组合覆盖", defaultEnabled: true },
++    // 5. 规范参数
++    { code: "CODE-02", category: "code", stage: "param", severity: "info",    name: "倾斜杆件自动归类提醒",     desc: "25°~65° 斜杆自动归为斜撑，提请确认", defaultEnabled: true },
++    { code: "CODE-02B",category: "code", stage: "param", severity: "warning", name: "地下室层数与总信息一致",   desc: "YJK 地下室层数与总信息嵌固设置不一致", defaultEnabled: true },
+     // 6. 超常规预警（不一定是错的，提请设计人员重点核实）
+-    { code: "ABN-01",  category: "abnormal", severity: "warning", name: "梁跨高比过大（过柔梁）",     desc: "RC 梁 L/h > 18 或钢梁 L/h > 25，关注挠度裂缝与舒适度", defaultEnabled: true },
+-    { code: "ABN-02",  category: "abnormal", severity: "warning", name: "梁跨高比过小（深梁/短梁）",   desc: "L/h < 4.0 (L ≥ 1m)，平截面假定偏差大，需按深梁构造", defaultEnabled: true },
+-    { code: "ABN-03",  category: "abnormal", severity: "warning", name: "梁高宽比超常规",             desc: "RC 梁 h/b > 4.0（过窄高）或 h/b < 1.0（宽扁梁）", defaultEnabled: true },
+-    { code: "ABN-04",  category: "abnormal", severity: "warning", name: "特大跨度梁预警",             desc: "RC 梁跨度 > 12m 或钢梁 > 18m，关注起拱与竖向地震", defaultEnabled: true },
+-    { code: "ABN-05",  category: "abnormal", severity: "warning", name: "大悬挑构件预警",             desc: "悬挑长度 > 2.5m，关注倾覆抗拔、竖向地震与抗裂", defaultEnabled: true },
+-    { code: "ABN-06",  category: "abnormal", severity: "warning", name: "柱截面过小或细长柱预警",     desc: "RC 柱最小边 < 300mm 或柱细长比 H/b > 18", defaultEnabled: true },
+-    { code: "ABN-07",  category: "abnormal", severity: "warning", name: "短柱 / 超短柱剪跨比风险",    desc: "RC 柱净高比 H/hc < 4.0（剪跨比 < 2），抗震易脆性剪切", defaultEnabled: true },
+-    { code: "ABN-08",  category: "abnormal", severity: "warning", name: "柱截面扁平比过大",           desc: "矩形柱长宽比 max/min > 3.0，接近异形柱/短肢墙", defaultEnabled: true },
+-    { code: "ABN-09",  category: "abnormal", severity: "warning", name: "剪力墙过薄或超厚预警",       desc: "墙厚 < 160mm 或 > 600mm，提请核查规范限值与自重", defaultEnabled: true },
+-    { code: "ABN-10",  category: "abnormal", severity: "warning", name: "楼板厚度过薄或过厚",         desc: "现浇楼板厚度 < 100mm 或 > 250mm（厚板/转换板）", defaultEnabled: true },
+-    { code: "ABN-11",  category: "abnormal", severity: "warning", name: "楼板大跨度或跨厚比过大",     desc: "楼板短跨 > 6m 或跨厚比 > 40（双向）/ > 32（单向）", defaultEnabled: true },
+-    { code: "ABN-12",  category: "abnormal", severity: "warning", name: "楼面单项漏输恒载或活载",     desc: "YJK 楼板仅输恒载缺活载（或仅输活载缺恒载）", defaultEnabled: true },
+-    { code: "ABN-13",  category: "abnormal", severity: "warning", name: "楼面恒/活载异常偏大或偏小",  desc: "板恒载 < 2 或 > 15 kN/m²；板活载 < 0.5 或 > 12 kN/m²", defaultEnabled: true },
+-    { code: "ABN-14",  category: "abnormal", severity: "warning", name: "梁上线荷载异常偏大或极小",   desc: "手动线载 > 80 kN/m 或非零但极小 < 0.2 kN/m", defaultEnabled: true },
+-    { code: "ABN-15",  category: "abnormal", severity: "warning", name: "节点集中荷载异常偏大或极小", desc: "节点集中力 > 2000 kN 或非零但极小 < 0.1 kN", defaultEnabled: true },
+-    { code: "ABN-16",  category: "abnormal", severity: "warning", name: "楼层层高超常规",             desc: "层高 > 6.0m（高大空间）或 < 2.4m（极矮夹层）", defaultEnabled: true },
+-    { code: "ABN-17",  category: "abnormal", severity: "warning", name: "相邻楼层层高突变",           desc: "相邻楼层层高比 > 1.5，关注软弱层与刚度突变", defaultEnabled: true },
+-    { code: "ABN-18",  category: "abnormal", severity: "warning", name: "楼层等效面载偏轻或偏重",     desc: "含楼板模型楼层等效恒+活面载 < 6 或 > 22 kN/m²", defaultEnabled: true },
+-    { code: "ABN-19",  category: "abnormal", severity: "warning", name: "混凝土标号偏低或超高强",     desc: "混凝土强度等级 < C25 或 > C60，提请核查抗震与延性", defaultEnabled: true },
+-    { code: "ABN-20",  category: "abnormal", severity: "warning", name: "节点区梁柱截面悬殊",         desc: "梁宽 > 柱宽 + 50mm 或梁高 > 1.8×柱宽，关注锚固与偏心", defaultEnabled: true },
+-    { code: "ABN-21",  category: "abnormal", severity: "warning", name: "平面荷载重心显著偏心",       desc: "3D 多跨结构荷载重心偏离几何形心 > 15%，关注扭转不规则", defaultEnabled: true },
+-    { code: "ABN-22",  category: "abnormal", severity: "warning", name: "水平风/地震剪重比初筛异常",  desc: "基底水平总剪力与总重力比 < 0.2% 或 > 40%", defaultEnabled: true }
++    { code: "ABN-01",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过大（过柔梁）",     desc: "RC 梁 L/h > 18 或钢梁 L/h > 25，关注挠度裂缝与舒适度", defaultEnabled: true },
++    { code: "ABN-02",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过小（深梁/短梁）",   desc: "L/h < 4.0 (L ≥ 1m)，平截面假定偏差大，需按深梁构造", defaultEnabled: true },
++    { code: "ABN-03",  category: "abnormal", stage: "model", severity: "warning", name: "梁高宽比超常规",             desc: "RC 梁 h/b > 4.0（过窄高）或 h/b < 1.0（宽扁梁）", defaultEnabled: true },
++    { code: "ABN-04",  category: "abnormal", stage: "model", severity: "warning", name: "特大跨度梁预警",             desc: "RC 梁跨度 > 12m 或钢梁 > 18m，关注起拱与竖向地震", defaultEnabled: true },
++    { code: "ABN-05",  category: "abnormal", stage: "model", severity: "warning", name: "大悬挑构件预警",             desc: "悬挑长度 > 2.5m，关注倾覆抗拔、竖向地震与抗裂", defaultEnabled: true },
++    { code: "ABN-06",  category: "abnormal", stage: "model", severity: "warning", name: "柱截面过小或细长柱预警",     desc: "RC 柱最小边 < 300mm 或柱细长比 H/b > 18", defaultEnabled: true },
++    { code: "ABN-07",  category: "abnormal", stage: "model", severity: "warning", name: "短柱 / 超短柱剪跨比风险",    desc: "RC 柱净高比 H/hc < 4.0（剪跨比 < 2），抗震易脆性剪切", defaultEnabled: true },
++    { code: "ABN-08",  category: "abnormal", stage: "model", severity: "warning", name: "柱截面扁平比过大",           desc: "矩形柱长宽比 max/min > 3.0，接近异形柱/短肢墙", defaultEnabled: true },
++    { code: "ABN-09",  category: "abnormal", stage: "model", severity: "warning", name: "剪力墙过薄或超厚预警",       desc: "墙厚 < 160mm 或 > 600mm，提请核查规范限值与自重", defaultEnabled: true },
++    { code: "ABN-10",  category: "abnormal", stage: "model", severity: "warning", name: "楼板厚度过薄或过厚",         desc: "现浇楼板厚度 < 100mm 或 > 250mm（厚板/转换板）", defaultEnabled: true },
++    { code: "ABN-11",  category: "abnormal", stage: "model", severity: "warning", name: "楼板大跨度或跨厚比过大",     desc: "楼板短跨 > 6m 或跨厚比 > 40（双向）/ > 32（单向）", defaultEnabled: true },
++    { code: "ABN-12",  category: "abnormal", stage: "model", severity: "warning", name: "楼面单项漏输恒载或活载",     desc: "YJK 楼板仅输恒载缺活载（或仅输活载缺恒载）", defaultEnabled: true },
++    { code: "ABN-13",  category: "abnormal", stage: "model", severity: "warning", name: "楼面恒/活载异常偏大或偏小",  desc: "板恒载 < 2 或 > 15 kN/m²；板活载 < 0.5 或 > 12 kN/m²", defaultEnabled: true },
++    { code: "ABN-14",  category: "abnormal", stage: "model", severity: "warning", name: "梁上线荷载异常偏大或极小",   desc: "手动线载 > 80 kN/m 或非零但极小 < 0.2 kN/m", defaultEnabled: true },
++    { code: "ABN-15",  category: "abnormal", stage: "model", severity: "warning", name: "节点集中荷载异常偏大或极小", desc: "节点集中力 > 2000 kN 或非零但极小 < 0.1 kN", defaultEnabled: true },
++    { code: "ABN-16",  category: "abnormal", stage: "model", severity: "warning", name: "楼层层高超常规",             desc: "层高 > 6.0m（高大空间）或 < 2.4m（极矮夹层）", defaultEnabled: true },
++    { code: "ABN-17",  category: "abnormal", stage: "model", severity: "warning", name: "相邻楼层层高突变",           desc: "相邻楼层层高比 > 1.5，关注软弱层与刚度突变", defaultEnabled: true },
++    { code: "ABN-18",  category: "abnormal", stage: "model", severity: "warning", name: "楼层等效面载偏轻或偏重",     desc: "含楼板模型楼层等效恒+活面载 < 6 或 > 22 kN/m²", defaultEnabled: true },
++    { code: "ABN-19",  category: "abnormal", stage: "model", severity: "warning", name: "混凝土标号偏低或超高强",     desc: "混凝土强度等级 < C25 或 > C60，提请核查抗震与延性", defaultEnabled: true },
++    { code: "ABN-20",  category: "abnormal", stage: "model", severity: "warning", name: "节点区梁柱截面悬殊",         desc: "梁宽 > 柱宽 + 50mm 或梁高 > 1.8×柱宽，关注锚固与偏心", defaultEnabled: true },
++    { code: "ABN-21",  category: "abnormal", stage: "model", severity: "warning", name: "平面荷载重心显著偏心",       desc: "3D 多跨结构荷载重心偏离几何形心 > 15%，关注扭转不规则", defaultEnabled: true }
+   ];
+ 
++  var RULE_STAGE_MAP = {};
++  RULE_CATALOG.forEach(function (r) { RULE_STAGE_MAP[r.code] = r.stage || "model"; });
++
+   /* ==================== 自定义规则 & LLM 双路径扩展接口 ==================== */
+   var customRulesRegistry = [];
+   var llmRuleTranslator = null; // 方案一：async (naturalLanguage, schema, contextMeta) => RuleDef | RuleDef[]
+@@ -1422,6 +1429,7 @@
+         id: id,
+         code: spec.code,
+         category: spec.category,
++        stage: spec.stage || RULE_STAGE_MAP[spec.code] || "model",
+         severity: spec.severity, // "error" | "warning" | "info"
+         title: spec.title,
+         summary: spec.summary,
+@@ -2147,45 +2155,75 @@
+       }
+     }
+ 
+-    // LOAD-06: 风荷载 & 反应谱与总信息一致性（整合外部 windCheck / rsCheck）
+-    if (ctx.windCheck) {
+-      var wc = ctx.windCheck;
+-      if (!wc.present) {
+-        pushIssue({
+-          id: "check_wind_missing",
+-          code: "LOAD-06", category: "load", severity: "info",
+-          title: wc.hasAnyWind ? "自动风荷载未按总信息生成（当前为手动/示例风载）" : "尚未生成自动风荷载 (Wx/Wy)",
+-          summary: "可在荷载面板按总信息 (w₀=" + wc.target.w0 + "kN/m², " + wc.target.roughness + "类, μs=" + wc.target.muS + ") 一键补齐，或点击设计「⚡ 全过程」自动补齐。",
+-          fixAction: "recalc_wind", fixLabel: "按总信息生成风载"
++    // LOAD-06: 同方向自动风荷载与手动风荷载同时存在（可能重复计入）
++    (function () {
++      function inspectBucketWind(b) {
++        if (global.FrameLoadCases && typeof global.FrameLoadCases.inspectWindSources === "function") {
++          return global.FrameLoadCases.inspectWindSources(b);
++        }
++        if (!b) { return { hasAuto: false, hasManual: false, autoCount: 0, manualCount: 0 }; }
++        var autoNodes = (b._autoWind && b._autoWind.nodeLoads) || {};
++        var autoCnt = 0, manCnt = 0;
++        var cks = ["fx", "fy", "fz", "mx", "my", "mz"];
++        Object.keys(autoNodes).forEach(function (nid) {
++          var na = autoNodes[nid];
++          if (na && cks.some(function (k) { return Math.abs(na[k] || 0) > 1e-12; })) { autoCnt++; }
++        });
++        Object.keys(b.nodeLoads || {}).forEach(function (nid) {
++          var cur = b.nodeLoads[nid];
++          if (!cur || !cks.some(function (k) { return Math.abs(cur[k] || 0) > 1e-12; })) { return; }
++          var pa = autoNodes[nid];
++          if (!pa || cks.some(function (k) { return Math.abs((cur[k] || 0) - (pa[k] || 0)) > 1e-6; })) { manCnt++; }
++        });
++        Object.keys(b.memLoads || {}).forEach(function (mid) {
++          var arr = b.memLoads[mid];
++          if (Array.isArray(arr) && arr.length) { manCnt += arr.length; }
++        });
++        Object.keys(b.areaLoads || {}).forEach(function (aid) {
++          var al = b.areaLoads[aid];
++          if (al && (Math.abs(al.qx || 0) > 1e-12 || Math.abs(al.qz != null ? al.qz : (al.qy || 0)) > 1e-12)) { manCnt++; }
+         });
+-      } else if (!wc.consistent) {
++        return { hasAuto: autoCnt > 0, hasManual: manCnt > 0, autoCount: autoCnt, manualCount: manCnt };
++      }
++      var dupDirs = [];
++      ["Wx", "Wy"].forEach(function (cid) {
++        var st = inspectBucketWind(store && store[cid]);
++        if (st.hasAuto && st.hasManual) {
++          dupDirs.push(cid + "(自动" + st.autoCount + "项 + 手动" + st.manualCount + "项)");
++        }
++      });
++      if (dupDirs.length) {
+         pushIssue({
+-          id: "check_wind_stale",
+-          code: "LOAD-06", category: "load", severity: "warning",
+-          title: "自动风荷载与总信息不一致",
+-          summary: "差异项：" + (wc.diffs || []).join("；") + "。建议按最新总信息重新生成。",
+-          fixAction: "recalc_wind", fixLabel: "按总信息重算风载"
++          id: "check_wind_dup_auto_manual",
++          code: "LOAD-06", category: "load", stage: "param", severity: "warning",
++          title: "同方向同时存在自动风荷载与手动风荷载，可能重复计入",
++          summary: "检测到 " + dupDirs.join("、") + " 同时包含自动生成风荷载与手动输入风荷载；如非有意叠加，请取消勾选「自动风荷载」或清空手动风载。"
+         });
+       }
+-    }
++    })();
++
++    // LOAD-06B: 反应谱地震状态提示（已启用但未计算或已过期时仅报 info，不阻断）
+     if (ctx.rsCheck) {
+       var rc = ctx.rsCheck;
+-      if (!rc.present) {
+-        pushIssue({
+-          id: "check_rs_missing",
+-          code: "LOAD-06B", category: "load", severity: "info",
+-          title: "尚未运行振型分解反应谱分析 (Ex/Ey)",
+-          summary: "抗震设计前需运行反应谱计算生成地震工况 Ex/Ey，可点击下方一键计算或使用设计「⚡ 全过程」。",
+-          fixAction: "recalc_rs", fixLabel: "立即计算反应谱"
+-        });
+-      } else if (!rc.consistent) {
+-        pushIssue({
+-          id: "check_rs_stale",
+-          code: "LOAD-06B", category: "load", severity: "warning",
+-          title: "反应谱结果与当前总信息/模型不一致",
+-          summary: "差异项：" + (rc.diffs || []).join("；") + "。建议按最新总信息重算反应谱。",
+-          fixAction: "recalc_rs", fixLabel: "按总信息重算反应谱"
+-        });
++      var specEnabled = (rc.enabled !== false) && (!ctx.autoLoads || ctx.autoLoads.spectrum !== false);
++      if (specEnabled) {
++        if (!rc.present) {
++          pushIssue({
++            id: "check_rs_missing",
++            code: "LOAD-06B", category: "load", stage: "param", severity: "info",
++            title: "已启用反应谱地震，但尚未运行反应谱计算 (Ex/Ey)",
++            summary: "可在分析面板点击「计算反应谱」，或直接点击设计「⚡ 全过程」自动完成反应谱求解。",
++            fixAction: "recalc_rs", fixLabel: "立即计算反应谱"
++          });
++        } else if (!rc.consistent) {
++          pushIssue({
++            id: "check_rs_stale",
++            code: "LOAD-06B", category: "load", stage: "param", severity: "info",
++            title: "反应谱结果已过期（模型或总信息地震参数已变更）",
++            summary: (rc.diffs && rc.diffs.length ? ("差异项：" + rc.diffs.join("；") + "。") : "当前模型或地震参数与上次反应谱计算签名不一致。") + "可在分析面板重算或使用「⚡ 全过程」自动刷新。",
++            fixAction: "recalc_rs", fixLabel: "重算反应谱"
++          });
++        }
+       }
+     }
+ 
+@@ -2213,15 +2251,7 @@
+ 
+     /* ---------- 5. 规范参数与平衡 (CODE-01 ~ CODE-02) ---------- */
+ 
+-    // CODE-01: 静力平衡校验
+-    if (loadStats.balance.available && !loadStats.balance.ok) {
+-      pushIssue({
+-        code: "CODE-01", category: "code", severity: loadStats.balance.errPct > 5 ? "error" : "warning",
+-        title: "静力外载与支座反力不平衡（偏差 " + loadStats.balance.errPct + "%）",
+-        summary: "外载合力=(" + loadStats.balance.sumFx + ", " + loadStats.balance.sumFy + ", " + loadStats.balance.sumFz + ") kN，支座反力=(" +
+-          loadStats.balance.rx + ", " + loadStats.balance.ry + ", " + loadStats.balance.rz + ") kN。请核查是否存在未求解更新或数值奇异。"
+-      });
+-    }
++    // CODE-01 已移入指标报告「合理性判断」章节（纯输入侧检查不再包含结果反力平衡）
+ 
+     // CODE-02: 斜杆分类提醒 & 地下室参数一致性
+     var inclinedAutoMems = [];
+@@ -2737,24 +2767,7 @@
+       }
+     }
+ 
+-    // ABN-22: 水平风/地震剪重比初筛异常
+-    var totGrav = Math.abs(loadStats.caseSummary.D.fz) + 0.5 * Math.abs(loadStats.caseSummary.L.fz);
+-    if (totGrav > 10) {
+-      var latV = Math.max(
+-        Math.abs(loadStats.caseSummary.Wx.fx), Math.abs(loadStats.caseSummary.Wy.fy),
+-        Math.abs(loadStats.caseSummary.Ex.fx), Math.abs(loadStats.caseSummary.Ey.fy)
+-      );
+-      if (latV > 1e-6) {
+-        var swRatioPct = (latV / totGrav) * 100;
+-        if (swRatioPct < 0.2 || swRatioPct > 40.0) {
+-          pushIssue({
+-            code: "ABN-22", category: "abnormal", severity: "warning",
+-            title: "超常规预警：水平剪力与总重力比异常（" + round2(swRatioPct) + "%）",
+-            summary: "最大水平风/地震剪力 " + round2(latV) + " kN 与总重力 " + round2(totGrav) + " kN 之比超出 0.2%~40% 常规区间，提请核查参数或单位。"
+-          });
+-        }
+-      }
+-    }
++    // ABN-22 已移入指标报告「合理性判断」章节
+ 
+     /* ---------- 7. 自定义 / LLM 自然语言声明式规则评估 ---------- */
+     var activeCustomRules = customRulesRegistry.slice();
+@@ -2893,10 +2906,17 @@
+ 
+     var counts = { error: 0, warning: 0, info: 0, fixable: 0, total: issues.length };
+     var byCategory = { geo: 0, bc: 0, prop: 0, load: 0, code: 0, abnormal: 0, custom: 0 };
++    var byStage = { data: 0, param: 0, model: 0 };
++    var issuesByStage = { data: [], param: [], model: [] };
+     issues.forEach(function (it) {
+       counts[it.severity]++;
+       if (it.fixAction) { counts.fixable++; }
+       if (byCategory[it.category] != null) { byCategory[it.category]++; }
++      var sg = it.stage || RULE_STAGE_MAP[it.code] || "model";
++      it.stage = sg;
++      if (byStage[sg] == null) { byStage[sg] = 0; issuesByStage[sg] = []; }
++      byStage[sg]++;
++      issuesByStage[sg].push(it);
+     });
+ 
+     var allRulesSnapshot = listAllRules(ruleConfig);
+@@ -2910,6 +2930,8 @@
+       checkedAt: new Date().toISOString(),
+       counts: counts,
+       byCategory: byCategory,
++      byStage: byStage,
++      issuesByStage: issuesByStage,
+       ruleSummary: {
+         total: allRulesSnapshot.length,
+         enabled: enabledCnt,
+@@ -3204,7 +3226,16 @@
+         '<div class="kpi warn"><b>' + (c.warning || 0) + '</b>警告待核</div>' +
+         '<div class="kpi"><b>' + (c.info || 0) + '</b>常规提示</div>' +
+       '</div>' +
+-      '<h2>一、自动数检问题明细</h2><table><thead><tr><th style="width:36px">#</th><th style="width:56px">级别</th><th style="width:80px">规则号</th><th>问题描述</th></tr></thead><tbody>' + issueRows + '</tbody></table>' +
++      '<h2>一、自动数检问题明细（按三阶段分组）</h2>' +
++      ["data", "param", "model"].map(function (stKey) {
++        var stMeta = STAGE_META[stKey];
++        var stIssues = (report.issues || []).filter(function (x) { return (x.stage || RULE_STAGE_MAP[x.code] || "model") === stKey; });
++        var rowsHtml = stIssues.length ? stIssues.map(function (it, idx) {
++          var badge = it.severity === "error" ? '<span class="bd err">错误</span>' : (it.severity === "warning" ? '<span class="bd warn">警告</span>' : '<span class="bd info">提示</span>');
++          return '<tr><td>' + (idx + 1) + '</td><td>' + badge + '</td><td><code>' + escHtml(it.code) + '</code></td><td><b>' + escHtml(it.title) + '</b><div class="sub">' + escHtml(it.summary || "") + '</div></td></tr>';
++        }).join("") : '<tr><td colspan="4" style="color:#16a34a">✓ 本阶段未发现问题</td></tr>';
++        return '<h3>' + escHtml(stMeta.name) + '（' + stIssues.length + ' 项）</h3><table><thead><tr><th style="width:36px">#</th><th style="width:56px">级别</th><th style="width:80px">规则号</th><th>问题描述</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>';
++      }).join("") +
+       '<h2>二、构件截面归类统计</h2><table><thead><tr><th>截面规格</th><th class="r">数量</th><th class="r">总长度</th><th class="r">总面积</th></tr></thead><tbody>' + (secRows || '<tr><td colspan="4">无构件</td></tr>') + '</tbody></table>' +
+       '<h2>三、楼层荷载与单位面积质量核查</h2><table><thead><tr><th>楼层</th><th class="r">顶标高(m)</th><th class="r">面积(m²)</th><th class="r">恒载D(kN)</th><th class="r">活载L(kN)</th><th class="r">均布(kN/m²)</th><th class="r">重力代表值GE(kN)</th><th class="r">风载Vx/Vy(kN)</th></tr></thead><tbody>' + (storyRows || '<tr><td colspan="8">无楼层数据</td></tr>') + '</tbody></table>' +
+       '<h2>四、静力平衡与导荷守恒核验</h2><div class="box">' + balHtml +
+@@ -3220,6 +3251,7 @@
+     PALETTE: PALETTE,
+     ROLE_META: ROLE_META,
+     CATEGORY_META: CATEGORY_META,
++    STAGE_META: STAGE_META,
+     RULE_CATALOG: RULE_CATALOG,
+     CUSTOM_RULE_SCHEMA: CUSTOM_RULE_SCHEMA,
+     checkAll: checkAll,
+diff --git a/overall_report.js b/overall_report.js
+index 2b8715a..7155d52 100644
+--- a/overall_report.js
++++ b/overall_report.js
+@@ -1959,6 +1959,120 @@
+     var rebarWt = (designRes && designRes.rebarWt) || storyMatBuckets.reduce(function (a, b) { return a + b.rebarKg; }, 0);
+     var steelWt = (designRes && designRes.steelWt) || storyMatBuckets.reduce(function (a, b) { return a + b.steelKg; }, 0);
+ 
++    // 第 11 章：结果合理性判断（静力外载-反力平衡、剪重比初筛、整体指标与构件超限汇总）
++    var sanityBalance = (function () {
++      if (args.loadBalance && args.loadBalance.available) {
++        var lb = args.loadBalance;
++        var stB = lb.errPct > 5 ? "fail" : (lb.errPct > 1 ? "warn" : "ok");
++        return {
++          available: true,
++          sumFx: lb.sumFx, sumFy: lb.sumFy, sumFz: lb.sumFz,
++          rx: lb.rx, ry: lb.ry, rz: lb.rz,
++          errPct: lb.errPct,
++          ok: stB === "ok",
++          status: stB,
++          note: stB === "ok"
++            ? ("外载合力与支座总反力相对误差 " + fx(lb.errPct, 2) + "% ≤ 1.0%，静力平衡良好")
++            : ("外载合力与支座总反力偏差 " + fx(lb.errPct, 2) + "%（> 1%），请核查求解更新或数值奇异")
++        };
++      }
++      var refAna = (caseAnas && caseAnas.D && caseAnas.D.ok) ? caseAnas.D : (ana && ana.ok ? ana : null);
++      if (refAna && refAna.reactions && typeof refAna.reactions === "object") {
++        var rx = 0, ry = 0, rz = 0;
++        Object.keys(refAna.reactions).forEach(function (k) {
++          var r = refAna.reactions[k];
++          if (!r) { return; }
++          rx += Number(r.rx || r.fx || 0);
++          ry += Number(r.ry || r.fy || 0);
++          rz += Number(r.rz || r.fz || (hasZ ? 0 : (r.ry || r.fy || 0)));
++        });
++        var refFz = (refAna === (caseAnas && caseAnas.D)) ? (-totalD) : (-(totalD + totalL));
++        var denom = Math.max(1, Math.abs(refFz), Math.abs(rz));
++        var errPct = Math.abs(refFz + rz) / denom * 100;
++        var stB2 = errPct > 5 ? "fail" : (errPct > 1 ? "warn" : "ok");
++        return {
++          available: true,
++          sumFx: 0, sumFy: 0, sumFz: Math.round(refFz * 100) / 100,
++          rx: Math.round(rx * 100) / 100, ry: Math.round(ry * 100) / 100, rz: Math.round(rz * 100) / 100,
++          errPct: Math.round(errPct * 100) / 100,
++          ok: stB2 === "ok",
++          status: stB2,
++          note: stB2 === "ok"
++            ? ("竖向外载与基底总反力相对误差 " + fx(errPct, 2) + "% ≤ 1.0%，静力平衡良好")
++            : ("竖向外载与基底总反力偏差 " + fx(errPct, 2) + "%（> 1%），请核查支座反力或模型收敛性")
++        };
++      }
++      return {
++        available: false, sumFx: 0, sumFy: 0, sumFz: 0, rx: 0, ry: 0, rz: 0,
++        errPct: null, ok: true, status: "info",
++        note: "当前尚未获取静力求解支座反力，求解后自动核验外载与反力平衡"
++      };
++    })();
++
++    var sanityShearWeight = (function () {
++      var totG = Math.abs(totalG || (totalD + 0.5 * totalL));
++      var latV = 0, latSrc = "—";
++      function sumAbsArr(arr) {
++        var s = 0;
++        for (var i = 0; i < (arr || []).length; i++) { s += arr[i] || 0; }
++        return Math.abs(s);
++      }
++      var vWx = sumAbsArr(latWx && latWx.fx);
++      var vWy = sumAbsArr(latWy && latWy.fy);
++      var vEx = Math.max(sumAbsArr(latEx && latEx.fx), Math.abs((modal && modal.dirs && modal.dirs.Ex && modal.dirs.Ex.baseShear) || 0));
++      var vEy = Math.max(sumAbsArr(latEy && latEy.fy), Math.abs((modal && modal.dirs && modal.dirs.Ey && modal.dirs.Ey.baseShear) || 0));
++      var cands = [
++        { k: "Wx", v: vWx },
++        { k: "Wy", v: vWy },
++        { k: "Ex", v: vEx },
++        { k: "Ey", v: vEy }
++      ];
++      cands.forEach(function (c) { if (c.v > latV) { latV = c.v; latSrc = c.k; } });
++      if (totG <= 10 || latV <= 1e-6) {
++        return {
++          available: false, totGrav: Math.round(totG * 100) / 100, latV: Math.round(latV * 100) / 100,
++          latSrc: latSrc, ratioPct: null, ok: true, status: "info",
++          note: "尚无水平风/地震剪力或重力代表值过小，未执行剪重比常规区间初筛"
++        };
++      }
++      var pct = (latV / totG) * 100;
++      var okSW = (pct >= 0.2 && pct <= 40.0);
++      return {
++        available: true,
++        totGrav: Math.round(totG * 100) / 100,
++        latV: Math.round(latV * 100) / 100,
++        latSrc: latSrc,
++        ratioPct: Math.round(pct * 100) / 100,
++        ok: okSW,
++        status: okSW ? "ok" : "warn",
++        note: okSW
++          ? ("最大基底水平剪力(" + latSrc + "=" + fx(latV, 1) + " kN) 与重力代表值(" + fx(totG, 1) + " kN) 之比为 " + fx(pct, 2) + "%，位于 0.2%~40% 常规合理区间")
++          : ("最大基底水平剪力(" + latSrc + "=" + fx(latV, 1) + " kN) 与重力代表值(" + fx(totG, 1) + " kN) 之比为 " + fx(pct, 2) + "%，超出 0.2%~40% 常规区间，请核查风/地震参数或荷载单位")
++      };
++    })();
++
++    var sanityOverlimits = (function () {
++      var failItemsList = items.filter(function (it) { return it.status === "fail"; });
++      var okOL = failItemsList.length === 0 && failedCount === 0;
++      return {
++        failItemCount: failItemsList.length,
++        failMemberCount: failedCount,
++        failItems: failItemsList.map(function (it) { return { name: it.name, calcText: it.calcText, limitText: it.limitText, clause: it.clause }; }),
++        ok: okOL,
++        status: okOL ? "ok" : "fail",
++        note: okOL
++          ? "全部已校核整体控制指标及构件配筋均无超限项"
++          : ("检出 " + failItemsList.length + " 项整体指标超限、" + failedCount + " 根构件设计超限，需结合前序章节定位调整")
++      };
++    })();
++
++    var sanityChecks = {
++      balance: sanityBalance,
++      shearWeight: sanityShearWeight,
++      overlimits: sanityOverlimits,
++      ok: sanityBalance.ok && sanityShearWeight.ok && sanityOverlimits.ok
++    };
++
+     return {
+       cfg: cfg, sys: sys, safety: safety, seismicIntensity: seiInfo,
+       seismicGrade: (designRes && designRes.seismicId) || cfg.frameSeismicGrade || "none",
+@@ -2031,6 +2145,7 @@
+       sevenRatios: sevenRatios,
+       itemStats: { total: items.length, checked: passItems + failItems, pass: passItems, fail: failItems, info: infoItems },
+       failedMembers: failedList,
++      sanityChecks: sanityChecks,
+       overallOk: overallOk,
+       hasLateral: hasAnyLateral,
+       autoSelfWeight: autoSelfWeight,
+@@ -2045,7 +2160,7 @@
+   function toYjkPlainText(rep) {
+     var L = [], c = rep.cfg, g = rep.geometry, ms = rep.memberStats, st = rep.itemStats, km = rep.keyMetrics;
+     L.push("================================================================================");
+-    L.push("  FrameLab 结构综合指标评判报告（对标 YJK 新版综合指标 10 章体系）");
++    L.push("  FrameLab 结构综合指标评判报告（综合指标 11 章体系 · 含结果合理性判断）");
+     L.push("================================================================================");
+     L.push("【第 1 章 工程概况与主要计算参数】");
+     L.push("  结构体系        : " + rep.sys.label + " (" + rep.dim + ")   安全等级: " + rep.safety.label);
+@@ -2104,6 +2219,14 @@
+         L.push("    - M" + fm.mid + " (" + fm.kindLabel + ", " + fm.mat + ", " + fm.secText + "): " + fm.reasons);
+       });
+     }
++    if (rep.sanityChecks) {
++      var scT = rep.sanityChecks;
++      L.push("");
++      L.push("【第 11 章 结果合理性判断】");
++      L.push("  反力平衡: " + scT.balance.note);
++      L.push("  剪重比初筛: " + scT.shearWeight.note);
++      L.push("  超限汇总: " + scT.overlimits.note);
++    }
+     return L.join("\n");
+   }
+ 
+@@ -2374,7 +2497,7 @@
+       h.push('<button type="button" class="cb-btn-reset" data-or-act="copyTxt">📋 复制摘要</button>');
+       h.push('<div class="cb-seg">');
+       h.push('<button type="button" data-or-mode="brief" class="' + (mode === "brief" ? "active" : "") + '">简洁版（审图速查）</button>');
+-      h.push('<button type="button" data-or-mode="detail" class="' + (mode === "detail" ? "active" : "") + '">详细版（综合指标10章）</button>');
++      h.push('<button type="button" data-or-mode="detail" class="' + (mode === "detail" ? "active" : "") + '">详细版（综合指标11章）</button>');
+       h.push('</div></div>');
+     }
+ 
+@@ -2383,7 +2506,7 @@
+       var chLinks = [
+         ["or-ch1", "1.概况参数"], ["or-ch2", "2.综合指标"], ["or-ch3", "3.质心刚心"],
+         ["or-ch4", "4.动力反应谱"], ["or-ch5", "5.分工况位移"], ["or-ch6", "6.刚度薄弱层"],
+-        ["or-ch7", "7.剪重倾覆"], ["or-ch8", "8.静力平衡"], ["or-ch9", "9.构件台账"], ["or-ch10", "10.工程量"]
++        ["or-ch7", "7.剪重倾覆"], ["or-ch8", "8.静力平衡"], ["or-ch9", "9.构件台账"], ["or-ch10", "10.工程量"], ["or-ch11", "11.合理性判断"]
+       ];
+       h.push('<div class="or-chnav">');
+       chLinks.forEach(function (c) {
+@@ -2395,7 +2518,7 @@
+     // 顶部总评头卡片
+     h.push('<div class="cb-header-card ' + (rep.overallOk ? 'ok' : 'fail') + '">');
+     h.push('<div class="cb-hc-top">');
+-    h.push('<div><div class="cb-hc-title">' + (mode === "brief" ? '结构综合指标汇总表（简洁版 · 审图速查）' : '结构综合指标详细计算书（对标 YJK 新版综合指标 10 章）') + '</div>');
++    h.push('<div><div class="cb-hc-title">' + (mode === "brief" ? '结构综合指标汇总表（简洁版 · 审图速查）' : '结构综合指标详细计算书（综合指标 11 章 · 含结果合理性判断）') + '</div>');
+     h.push('<div class="cb-hc-sub">' + esc(rep.sys.label) + ' · ' + esc(rep.dim) + ' · ' + esc(rep.codeConc) + ' / ' + esc(rep.codeSteel) + ' · ' + esc(rep.seismicIntensity.label) + ' · ' + esc(rep.seismicGradeLabel) + ' · Tg=' + fx(rep.cfg.tg, 2) + 's</div></div>');
+     h.push(rep.overallOk ? '<span class="cb-badge ok">✔ 整体评判通过</span>' : '<span class="cb-badge fail">✘ 存在超限指标</span>');
+     h.push('</div>');
+@@ -2831,12 +2954,45 @@
+         h.push('</tbody></table></div>');
+       }
+       h.push('</div>');
++
++      // 第 11 章：结果合理性判断（反力平衡、剪重比初筛、指标超限汇总）
++      if (rep.sanityChecks) {
++        var sc = rep.sanityChecks;
++        h.push('<div class="cb-sec" id="or-ch11"><h3>第 11 章 结果合理性判断</h3>');
++        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
++        h.push('<th style="width:160px">合理性核查项</th><th style="width:160px">计算值</th><th style="width:130px">合理区间 / 限值</th><th style="width:68px">判定</th><th>说明与建议</th>');
++        h.push('</tr></thead><tbody>');
++        var sb = sc.balance;
++        h.push('<tr' + (sb.status === 'fail' ? ' class="or-row-fail"' : '') + '><td><b>静力外载与支座反力平衡</b></td>');
++        h.push('<td>' + (sb.available ? ('偏差 ' + fx(sb.errPct, 2) + '%（Fz=' + fx(sb.sumFz, 1) + ', Rz=' + fx(sb.rz, 1) + ' kN）') : '—') + '</td>');
++        h.push('<td>≤ 1.0%（>5% 异常）</td><td style="text-align:center">' + statusBadge(sb.status) + '</td><td>' + esc(sb.note) + '</td></tr>');
++        var sw = sc.shearWeight;
++        h.push('<tr' + (sw.status === 'warn' ? ' class="or-row-warn"' : '') + '><td><b>水平风/地震剪重比初筛</b></td>');
++        h.push('<td>' + (sw.available ? (fx(sw.ratioPct, 2) + '%（' + esc(sw.latSrc) + '）') : '—') + '</td>');
++        h.push('<td>0.2% ~ 40.0%</td><td style="text-align:center">' + statusBadge(sw.status) + '</td><td>' + esc(sw.note) + '</td></tr>');
++        var ol = sc.overlimits;
++        h.push('<tr' + (ol.status === 'fail' ? ' class="or-row-fail"' : '') + '><td><b>整体指标与构件超限汇总</b></td>');
++        h.push('<td>指标 ' + ol.failItemCount + ' 项 / 构件 ' + ol.failMemberCount + ' 根</td>');
++        h.push('<td>0 项超限</td><td style="text-align:center">' + statusBadge(ol.status) + '</td><td>' + esc(ol.note) + '</td></tr>');
++        h.push('</tbody></table></div></div>');
++      }
++    }
++
++    // 简洁版同样展示结果合理性判断摘要
++    if (mode === "brief" && rep.sanityChecks) {
++      var scB = rep.sanityChecks;
++      h.push('<div class="cb-sec" id="or-ch11"><h3>结果合理性判断</h3>');
++      h.push('<div class="cb-subcell">' +
++        '<b>反力平衡</b>：' + esc(scB.balance.note) + '<br/>' +
++        '<b>剪重比初筛</b>：' + esc(scB.shearWeight.note) + '<br/>' +
++        '<b>超限汇总</b>：' + esc(scB.overlimits.note) +
++      '</div></div>');
+     }
+ 
+     // 底部结论卡片
+     h.push('<div class="cb-conclusion ' + (rep.overallOk ? 'ok' : 'fail') + '">');
+     h.push('<div class="cb-con-t">' + (rep.overallOk ? '✔ 总体评判结论：全部已校核整体控制指标（七大比与全楼控制项）与构件设计均满足规范要求。' : '✘ 总体评判结论：共检出 ' + st.fail + ' 项整体控制指标超限、' + ms.failed + ' 根构件设计超限，请按清单调整方案后复算。') + '</div>');
+-    h.push('<div class="cb-sign-row"><span>报表模式：' + (mode === "brief" ? "简洁版（审图速查）" : "详细版（新版综合指标 10 章）") + '</span><span>校核：' + st.total + ' 项整体指标 / ' + ms.designed + ' 构件</span></div>');
++    h.push('<div class="cb-sign-row"><span>报表模式：' + (mode === "brief" ? "简洁版（审图速查）" : "详细版（综合指标 11 章，含结果合理性判断）") + '</span><span>校核：' + st.total + ' 项整体指标 / ' + ms.designed + ' 构件</span></div>');
+     h.push('</div></div>');
+     return h.join("");
+   }
+@@ -2848,7 +3004,7 @@
+     var asWord = !!opts.asWord;
+     var mode = opts.reportMode === "brief" ? "brief" : "detail";
+     var bodyHtml = renderHtml(rep, { isLight: true, forPrint: true, reportMode: mode });
+-    var title = "FrameLab 结构综合指标计算书（" + (mode === "brief" ? "简洁版" : "详细版10章") + "）";
++    var title = "FrameLab 结构综合指标计算书（" + (mode === "brief" ? "简洁版" : "详细版11章") + "）";
+     var nsAttr = asWord ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"' : '';
+     var css = [
+       'body{margin:18px auto;max-width:1020px;padding:0 16px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;font-size:12px;color:#1e293b;background:#fff;line-height:1.55}',
+diff --git a/project_io.js b/project_io.js
+index c285bdd..53d2eee 100644
+--- a/project_io.js
++++ b/project_io.js
+@@ -102,6 +102,10 @@
+       eigenCount: cfg.eigenCount,
+       accEccRatio: cfg.accEccRatio,
+       considerAccEcc: cfg.considerAccEcc,
++      eccentricity: cfg.eccentricity,
++      biSeismic: cfg.biSeismic,
++      horizAngle: cfg.horizAngle,
++      effMassLim: cfg.effMassLim,
+       vertSeismic: cfg.vertSeismic,
+       gravityDeadCoef: cfg.gravityDeadCoef,
+       liveCombPsiQ: cfg.liveCombPsiQ,
+@@ -150,6 +154,7 @@
+       loadCode: D.loadCode || "GB55001",
+       autoSelfWeight: !!D.autoSelfWeight,
+       livePatterning: !!D.livePatterning,
++      autoLoads: D.autoLoads ? { wind: !!D.autoLoads.wind, spectrum: !!D.autoLoads.spectrum } : null,
+       autoWindMeta: D.autoWindMeta ? {
+         source: D.autoWindMeta.source,
+         w0: D.autoWindMeta.w0,
+@@ -160,6 +165,7 @@
+     };
+     var spectrumCfgInput = {
+       dim: D.dim || "2d",
++      autoSpectrum: D.autoLoads ? !!D.autoLoads.spectrum : true,
+       spectrum: pickOverallSpectrumFields(D.overallCfg)
+     };
+     var designCfgInput = {
+diff --git a/tests/verify_auto_loads.mjs b/tests/verify_auto_loads.mjs
+new file mode 100644
+index 0000000..ba2f9c6
+--- /dev/null
++++ b/tests/verify_auto_loads.mjs
+@@ -0,0 +1,309 @@
++/* FrameLab UI 重构与自动荷载体系端到端验收测试（纯 Node 运行）
++ * 验证覆盖：
++ *   1. 单一参数源：DOM 无重复风载/地震/设计规范输入控件；建模与 YJK 工具条首位均为「⚙ 总信息」，设计页为「⚙ 设计参数」直达第 7 页
++ *   2. 自动风荷载与手动风荷载隔离：开启/关闭自动风荷载不误删手动风载；修改总信息 w0 实时更新自动风载；同向共存触发 LOAD-06 警告
++ *   3. 反应谱输入指纹过期检测：修改地震参数或模型荷载后状态自动变为 stale，全过程自动重算恢复 valid
++ *   4. 三阶段模型检查（data/param/model）：移除 CODE-01 / ABN-22，保留 51 项规则，报告按三阶段分组
++ *   5. 指标报告新增「第 11 章 结果合理性判断」(#or-ch11)：汇总反力平衡、剪重比初判与超限项
++ *   6. 旧版工程文件 example/framelab-2026-12-10T08-33-47.json 向后兼容自动推断 autoLoads 并正常设计
++ *   7. headless.js 新增 API（setAutoLoads / runSpectrum / getOverallReport / runFullProcess）与 runPipeline 兼容
++ * 运行：node tests/verify_auto_loads.mjs
++ */
++import { readFileSync } from "node:fs";
++import path from "node:path";
++import { fileURLToPath } from "node:url";
++import { createRequire } from "node:module";
++
++const require = createRequire(import.meta.url);
++const HERE = path.dirname(fileURLToPath(import.meta.url));
++const ROOT = path.resolve(HERE, "..");
++
++let nPass = 0, nFail = 0;
++function check(name, cond, detail) {
++  if (cond) { nPass++; console.log("  PASS " + name + (detail ? "  [" + detail + "]" : "")); }
++  else { nFail++; console.log("  FAIL " + name + (detail ? "  [" + detail + "]" : "")); }
++}
++
++const html = readFileSync(path.join(ROOT, "index.html"), "utf8");
++
++console.log("## 1. 单一参数源与菜单入口静态验收");
++{
++  const removedIds = [
++    "wind-w0", "wind-rough", "wind-mus", "btn-gen-wind",
++    "rs-method", "rs-level", "rs-intensity", "rs-nmodes", "rib-rs-method", "rs-autoinject",
++    "ds-steel", "ds-conc", "ds-loadcode", "ds-seismic", "ds-env"
++  ];
++  const lingering = removedIds.filter((id) => html.includes(`id="${id}"`));
++  check("已彻底移除全部 15 个重复的风载/地震/设计输入控件",
++    lingering.length === 0,
++    lingering.length ? `lingering=${lingering.join(",")}` : "0 duplicates");
++
++  check("建模工具条、YJK 工具条与建模左侧面板顶部均包含「⚙ 总信息」入口 (#rib-overall-cfg / #yjk-rib-overall-cfg / #modelOverallBar)",
++    html.includes('id="rib-overall-cfg"') && html.includes('id="yjk-rib-overall-cfg"') && html.includes('id="modelOverallBar"') && html.includes('id="btn-model-overall-cfg"'));
++
++  check("设计工具条包含「⚙ 设计参数」(#rib-design-cfg) 且总信息弹窗确认按钮为「确定」",
++    html.includes('id="rib-design-cfg"') &&
++    html.includes('id="btnOverallApply"') &&
++    /id="btnOverallApply"[^>]*>确定</.test(html));
++
++  check("荷载面板包含自动荷载开关卡 #load-card-auto (#chk-auto-wind / #chk-auto-spectrum) 且工具条含快捷开关",
++    html.includes('id="load-card-auto"') &&
++    html.includes('id="chk-auto-wind"') &&
++    html.includes('id="chk-auto-spectrum"') &&
++    html.includes('id="rib-auto-wind"') &&
++    html.includes('id="rib-auto-spectrum"'));
++
++  check("包含非阻塞反应谱过期确认弹窗 #staleSpectrumModal",
++    html.includes('id="staleSpectrumModal"') &&
++    html.includes('id="btnStaleSpecRecalc"') &&
++    html.includes('id="btnStaleSpecContinue"'));
++}
++
++// 搭建轻量 DOM 沙箱加载 index.html 运行时
++function makeCtx() {
++  const store = { font: "", fillStyle: "", strokeStyle: "", lineWidth: 1, textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1 };
++  return new Proxy(store, {
++    get(t, k) {
++      if (k === "measureText") return (s) => ({ width: String(s || "").length * 6 });
++      if (k === "getImageData") return () => ({ data: [] });
++      if (k === "createLinearGradient") return () => ({ addColorStop() {} });
++      return (k in t) ? t[k] : (() => undefined);
++    },
++    set(t, k, v) { t[k] = v; return true; }
++  });
++}
++
++const els = new Map();
++function makeEl(id, tagName = "DIV") {
++  const cls = new Set();
++  const attrs = {};
++  const el = {
++    id: id || "", _id: id || "", tagName: tagName.toUpperCase(), type: "",
++    value: "", checked: false, textContent: "", innerHTML: "", title: "",
++    width: 900, height: 640, clientWidth: 900, clientHeight: 640, scrollTop: 0,
++    style: {}, dataset: {}, children: [], childNodes: [], parentNode: null, nextSibling: null,
++    get firstChild() { return this.children[0] || null; },
++    get className() { return [...cls].join(" "); },
++    set className(v) { cls.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
++    classList: {
++      add(c) { cls.add(c); }, remove(c) { cls.delete(c); },
++      toggle(c, f) {
++        if (f === undefined) { if (cls.has(c)) { cls.delete(c); return false; } cls.add(c); return true; }
++        if (f) cls.add(c); else cls.delete(c);
++        return !!f;
++      },
++      contains(c) { return cls.has(c); }
++    },
++    _ls: {},
++    addEventListener(ev, fn) { (this._ls[ev] = this._ls[ev] || []).push(fn); },
++    removeEventListener() {},
++    appendChild(c) { if (c && typeof c === "object") { c.parentNode = this; this.children.push(c); } return c; },
++    insertBefore(c, ref) { if (!c) return c; c.parentNode = this; const idx = ref ? this.children.indexOf(ref) : -1; if (idx >= 0) this.children.splice(idx, 0, c); else this.children.push(c); return c; },
++    remove() {},
++    getBoundingClientRect() { return { left: 0, top: 0, width: 900, height: 640 }; },
++    getContext() { return makeCtx(); },
++    getAttribute(k) { return (k in attrs) ? attrs[k] : null; },
++    setAttribute(k, v) { attrs[k] = String(v); },
++    removeAttribute(k) { delete attrs[k]; },
++    querySelector() { return null; }, querySelectorAll() { return []; }, getElementsByTagName() { return []; },
++    click() { (this._ls.click || []).forEach((f) => f({ target: el, preventDefault() {}, stopPropagation() {} })); },
++    dispatchEvent(ev) { (this._ls[ev.type] || []).forEach((f) => f({ target: el, preventDefault() {}, stopPropagation() {} })); },
++    scrollIntoView() {}, focus() {}
++  };
++  if (id) els.set(id, el);
++  return el;
++}
++const getEl = (id) => { if (!els.has(id)) makeEl(id); return els.get(id); };
++["overallModal", "staleSpectrumModal", "comboModal", "calcPane", "toolboxView", "noticePopover", "sb-design-status", "checkGateBanner"].forEach((id) => getEl(id).classList.add("hidden"));
++
++globalThis.window = globalThis;
++globalThis.addEventListener = () => {};
++globalThis.removeEventListener = () => {};
++globalThis.devicePixelRatio = 1;
++globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
++globalThis.requestAnimationFrame = () => 1;
++globalThis.cancelAnimationFrame = () => {};
++globalThis.Event = class Event { constructor(t) { this.type = t; } };
++globalThis.alert = () => {};
++globalThis.document = {
++  body: makeEl("body", "BODY"),
++  documentElement: makeEl("html", "HTML"),
++  getElementById: getEl,
++  querySelector: () => null,
++  querySelectorAll: () => [],
++  createElement: (tag) => makeEl("", tag),
++  createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
++  addEventListener: () => {},
++  removeEventListener: () => {}
++};
++
++for (const fn of ["i18n.js", "load_cases.js", "project_io.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "solver.js", "response_spectrum.js", "model_check.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js"]) {
++  new Function(readFileSync(path.join(ROOT, fn), "utf8"))();
++}
++const mainJs = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).sort((a, b) => b.length - a.length)[0];
++new Function(mainJs)();
++
++const FL = globalThis.FrameLab;
++const LC = globalThis.FrameLoadCases;
++const MC = globalThis.FrameModelCheck;
++
++function make2DFrame() {
++  FL.newDoc();
++  const st = FL.state();
++  st.model.nodes.length = 0; st.model.members.length = 0; st.model.areas.length = 0;
++  st.model.nodes.push(
++    { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },
++    { id: 2, x: 6, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },
++    { id: 3, x: 0, y: 0, z: 3.6, bc: {} },
++    { id: 4, x: 6, y: 0, z: 3.6, bc: {} },
++    { id: 5, x: 0, y: 0, z: 7.2, bc: {} },
++    { id: 6, x: 6, y: 0, z: 7.2, bc: {} }
++  );
++  st.model.members.push(
++    { id: 1, a: 1, b: 3, type: "col" }, { id: 2, a: 2, b: 4, type: "col" },
++    { id: 3, a: 3, b: 4, type: "beam" },
++    { id: 4, a: 3, b: 5, type: "col" }, { id: 5, a: 4, b: 6, type: "col" },
++    { id: 6, a: 5, b: 6, type: "beam" }
++  );
++  for (const m of st.model.members) {
++    st.memMat[m.id] = { label: "C30", E: 3.0e7, nu: 0.2 };
++    st.memSec[m.id] = m.type === "col" ? { type: "rect", b: 0.4, h: 0.4 } : { type: "rect", b: 0.25, h: 0.5 };
++    st.memRebar[m.id] = { grade: "HRB400", fyk: 400, fd: 360 };
++  }
++  st.loadCaseStore.D.memLoads[3] = [{ type: "udl", q: -20 }];
++  st.loadCaseStore.D.memLoads[6] = [{ type: "udl", q: -16 }];
++  st.loadCaseStore.L.memLoads[3] = [{ type: "udl", q: -8 }];
++  FL.rebuild({ sync: true });
++  return FL.state();
++}
++
++console.log("\n## 2. 自动风荷载与手动风荷载隔离、实时同步及 LOAD-06 共存预警");
++{
++  const st = make2DFrame();
++  // 先手工在 Wx 节点 3 施加 5.0 kN 水平风载
++  st.loadCaseStore.Wx.nodeLoads[3] = { fx: 5.0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 };
++  st.overallCfg.windW0 = 0.40;
++  FL.setAutoLoads({ wind: true });
++  const fxWithBoth = st.loadCaseStore.Wx.nodeLoads[3].fx;
++  const srcInfo = LC.inspectWindSources(st.loadCaseStore.Wx);
++  check("开启自动风荷载后与手动风载叠加共存且 inspectWindSources 准确识别双向来源",
++    fxWithBoth > 5.0 && srcInfo.hasAuto && srcInfo.hasManual,
++    `fx=${fxWithBoth.toFixed(3)}`);
++
++  // 检查 LOAD-06 是否触发警告
++  const chkRes = FL.runModelCheck({ silent: true });
++  const hasLoad06 = chkRes.issues.some((it) => it.code === "LOAD-06");
++  check("同向手动风载与自动风荷载共存时触发 LOAD-06 警告 (stage=param)",
++    hasLoad06 && chkRes.issues.find((it) => it.code === "LOAD-06").stage === "param");
++
++  // 修改总信息 windW0 -> 0.80，验证自动风载翻倍且手动部分仍为 5.0
++  st.overallCfg.windW0 = 0.80;
++  FL.refreshAutoWindFromOverall();
++  const fxDoubled = st.loadCaseStore.Wx.nodeLoads[3].fx;
++  const auto1 = fxWithBoth - 5.0;
++  const auto2 = fxDoubled - 5.0;
++  check("修改总信息 windW0=0.80 后自动风载部分精准翻倍，手动 5.0 kN 保持不变",
++    Math.abs(auto2 - auto1 * 2) < 1e-3,
++    `auto1=${auto1.toFixed(3)}, auto2=${auto2.toFixed(3)}`);
++
++  // 关闭自动风荷载 -> 仅撤销自动风载，手动 5.0 kN 完好保留
++  FL.setAutoLoads({ wind: false });
++  const fxAfterOff = st.loadCaseStore.Wx.nodeLoads[3].fx;
++  const srcAfterOff = LC.inspectWindSources(st.loadCaseStore.Wx);
++  check("关闭自动风荷载后自动部分清除且手动风载 5.0 kN 完好保留",
++    Math.abs(fxAfterOff - 5.0) < 1e-6 && !srcAfterOff.hasAuto && srcAfterOff.hasManual,
++    `fxAfterOff=${fxAfterOff}`);
++}
++
++console.log("\n## 3. 反应谱输入指纹过期检测与全过程自动刷新");
++{
++  const st = make2DFrame();
++  FL.setAutoLoads({ wind: true, spectrum: true });
++  check("初始未计算时反应谱状态为 uncomputed", FL.getSpectrumStatus().code === "uncomputed");
++
++  await FL.runFullDesignProcess({ silent: true, sync: true });
++  check("全过程完成后反应谱状态变为 valid", FL.getSpectrumStatus().code === "valid");
++
++  // 修改地震烈度 -> 变为 stale
++  st.overallCfg.seismicIntensity = "8";
++  check("修改总信息地震烈度后反应谱状态变为 stale (已过期)", FL.getSpectrumStatus().code === "stale");
++
++  await FL.runFullDesignProcess({ silent: true, sync: true });
++  check("再次运行全过程后反应谱重算并恢复 valid", FL.getSpectrumStatus().code === "valid");
++
++  // 修改恒荷载 -> 模型/荷载指纹变化 -> 变为 stale
++  st.loadCaseStore.D.memLoads[3] = [{ type: "udl", q: -25 }];
++  FL.rebuild({ sync: true });
++  check("修改恒荷载（影响重力代表值）后反应谱状态变为 stale", FL.getSpectrumStatus().code === "stale");
++}
++
++console.log("\n## 4. 模型检查三阶段分组与指标报告第 11 章「结果合理性判断」");
++{
++  const st = make2DFrame();
++  FL.setAutoLoads({ wind: true, spectrum: true });
++  await FL.runFullDesignProcess({ silent: true, sync: true });
++
++  const chk = FL.runModelCheck({ silent: true });
++  const chkHtml = MC.buildCheckReportHTML(chk);
++  check("模型检查结果包含三阶段统计 byStage (data/param/model) 且不含 CODE-01/ABN-22",
++    !!(chk.byStage && typeof chk.byStage.data === "number" && typeof chk.byStage.param === "number" && typeof chk.byStage.model === "number") &&
++    !chk.issues.some((it) => it.code === "CODE-01" || it.code === "ABN-22") &&
++    chkHtml.includes("数据完整性") && chkHtml.includes("参数一致性") && chkHtml.includes("模型合理性"),
++    `byStage=${JSON.stringify(chk.byStage)}, hasData=${chkHtml.includes("数据完整性")}, hasParam=${chkHtml.includes("参数一致性")}, hasModel=${chkHtml.includes("模型合理性")}`);
++
++  const rep = FL.openOverallReport("detail");
++  const detailHtml = getEl("calcBody").innerHTML;
++  FL.openOverallReport("brief");
++  const briefHtml = getEl("calcBody").innerHTML;
++  check("指标报告 evaluate() 返回 sanityChecks 且详细版/简洁版均渲染「第 11 章 结果合理性判断」(#or-ch11)",
++    !!(rep && rep.sanityChecks && rep.sanityChecks.balance && rep.sanityChecks.shearWeight && rep.sanityChecks.overlimits) &&
++    detailHtml.includes('id="or-ch11"') && detailHtml.includes('data-or-jump="or-ch11"') && detailHtml.includes("11.合理性判断") && detailHtml.includes("综合指标11章") && detailHtml.includes("结果合理性判断") &&
++    briefHtml.includes("结果合理性判断"));
++}
++
++console.log("\n## 5. 旧版工程文件向后兼容测试 (example/framelab-2026-12-10T08-33-47.json)");
++{
++  const legacyPath = path.join(ROOT, "example", "framelab-2026-12-10T08-33-47.json");
++  const snap = JSON.parse(readFileSync(legacyPath, "utf8"));
++  FL.openDoc("旧版示例", snap);
++  const st = FL.state();
++  check("载入旧版工程文件后自动推断 D.autoLoads 结构",
++    !!(st.D.autoLoads && typeof st.D.autoLoads.wind === "boolean" && typeof st.D.autoLoads.spectrum === "boolean"),
++    JSON.stringify(st.D.autoLoads));
++
++  const res = await FL.runFullDesignProcess({ silent: true, sync: true });
++  check("旧版工程文件执行全过程设计并生成含第 11 章的指标报告",
++    !!(res && FL.designResult() && FL.overallReport() && FL.overallReport().sanityChecks));
++}
++
++console.log("\n## 6. 总信息弹窗入口验证（openOverallModal 跳转设计页）");
++{
++  FL.setMenu("model");
++  check("建模菜单下左侧 #modelOverallBar 可见，切至荷载菜单自动隐藏",
++    !getEl("modelOverallBar").classList.contains("hidden") && (FL.setMenu("load"), getEl("modelOverallBar").classList.contains("hidden")));
++  FL.setMenu("model");
++  getEl("overallModal").classList.add("hidden");
++  getEl("btn-model-overall-cfg").click();
++  check("点击建模左侧面板 #btn-model-overall-cfg 正常打开总信息弹窗",
++    !getEl("overallModal").classList.contains("hidden"));
++  FL.openOverallModal("design");
++  check("openOverallModal('design') 正常打开总信息弹窗",
++    !getEl("overallModal").classList.contains("hidden"));
++}
++
++console.log("\n## 7. headless.js 新 API 与 runPipeline 向后兼容");
++{
++  const HL = require(path.join(ROOT, "headless.js"));
++  const legacyPath = path.join(ROOT, "example", "framelab-2026-12-10T08-33-47.json");
++  const proj = HL.loadSnapshotFile(legacyPath);
++  HL.setAutoLoads(proj, { wind: true, spectrum: true });
++  const full = HL.runFullProcess(proj);
++  const rep = HL.getOverallReport(full);
++  const pipe = HL.runPipeline(proj);
++  check("headless.js setAutoLoads / runFullProcess / getOverallReport / runPipeline 全部正常",
++    !!(full && full.design && full.spectrum && full.spectrum.ok && rep && rep.sanityChecks && pipe && pipe.design));
++}
++
++console.log("\n========================================");
++console.log(`结果：${nPass} PASS / ${nFail} FAIL`);
++if (nFail > 0) process.exit(1);
+diff --git a/tests/verify_design_full_process.mjs b/tests/verify_design_full_process.mjs
+index 261b934..ce0e642 100644
+--- a/tests/verify_design_full_process.mjs
++++ b/tests/verify_design_full_process.mjs
+@@ -212,14 +212,7 @@ getEl("overallModal").classList.add("hidden");
+ getEl("comboModal").classList.add("hidden");
+ 
+ getEl("ml-type").value = "udl";
+-getEl("ds-steel").value = "GB50017-2017";
+-getEl("ds-conc").value = "GB50010-2010";
+-getEl("ds-loadcode").value = "GB55001";
+-getEl("ds-env").value = "1";
+-getEl("ds-seismic").value = "none";
+-getEl("wind-w0").value = "0.45";
+-getEl("wind-rough").value = "B";
+-getEl("wind-mus").value = "1.3";
++getEl("staleSpectrumModal").classList.add("hidden");
+ 
+ const alerts = [];
+ globalThis.window = globalThis;
+@@ -247,7 +240,7 @@ console.log("## 1. 界面元素与 i18n 静态检查");
+ check("设计工具条包含 data-rclick=\"btn-design-full\" 紧邻开始设计",
+   html.includes('data-rclick="btn-design-run"') &&
+   html.includes('data-rclick="btn-design-full"') &&
+-  html.indexOf('data-rclick="btn-design-run"') < html.indexOf('data-rclick="btn-design-full"'));
++  html.indexOf('data-rclick="btn-design-run"') < html.lastIndexOf('data-rclick="btn-design-full"'));
+ check("左侧设计面板包含 #btn-design-full 紧邻 #btn-design-run",
+   html.includes('id="btn-design-run"') &&
+   html.includes('id="btn-design-full"') &&
+@@ -304,41 +297,37 @@ function setup2DFrame() {
+ const sbStatus = getEl("sb-design-status");
+ const sbNoticeBtn = getEl("sb-notice-btn");
+ 
+-console.log("\n## 2. 点击「开始设计」：只检查是否有自动风荷载与反应谱，缺失仍继续设计并在状态栏提示");
++console.log("\n## 2. 点击「开始设计」：反应谱未算/过期时弹出非阻塞确认窗，并支持继续设计或重算");
+ setup2DFrame();
+ getEl("btn-design-run").click();
+ await new Promise((r) => setTimeout(r, 10));
+-check("无风荷载与反应谱时点击「开始设计」仍正常完成设计",
+-  !!FL.designResult() && Object.keys(FL.designResult().members).length === 6);
+-check("状态栏提示缺少自动风荷载与反应谱计算",
++check("反应谱未计算时点击「开始设计」弹出非阻塞确认弹窗 #staleSpectrumModal",
++  !getEl("staleSpectrumModal").classList.contains("hidden"));
++
++// 点击「忽略直接设计」
++getEl("btnStaleSpecContinue").click();
++await new Promise((r) => setTimeout(r, 10));
++check("点击「忽略直接设计」后完成设计且弹窗关闭",
++  !!FL.designResult() && Object.keys(FL.designResult().members).length === 6 &&
++  getEl("staleSpectrumModal").classList.contains("hidden"));
++check("状态栏提示缺少反应谱计算且已继续设计",
+   !sbStatus.classList.contains("hidden") &&
+   sbStatus.classList.contains("warn") &&
+-  sbStatus.textContent.includes("自动风荷载") &&
+   sbStatus.textContent.includes("反应谱计算") &&
+   sbStatus.textContent.includes("已继续设计"),
+   sbStatus.textContent);
+-check("状态栏提示徽章亮起并可在浮窗查看详情",
+-  sbNoticeBtn.classList.contains("has-warn") && sbNoticeBtn.textContent.includes("提示 1"));
+ 
+-// 仅补充自动风荷载（用面板默认 w0=0.45），仍未算反应谱，再次点击「开始设计」
+-getEl("btn-gen-wind").click();
+-getEl("btn-design-run").click();
+-await new Promise((r) => setTimeout(r, 10));
+-check("仅缺反应谱时点击「开始设计」继续设计，状态栏仅提示缺少反应谱计算",
+-  !!FL.designResult() &&
+-  !sbStatus.classList.contains("hidden") &&
+-  !sbStatus.textContent.includes("自动风荷载") &&
+-  sbStatus.textContent.includes("反应谱计算"),
+-  sbStatus.textContent);
+-
+-// 再补充反应谱计算，再次点击「开始设计」-> 两样都有，状态栏告警消失
++// 启用自动风荷载并计算反应谱后，再次点击「开始设计」-> 不弹窗，直接完成设计，状态栏告警消失
++FL.setAutoLoads({ wind: true, spectrum: true });
+ FL.runResponseSpectrum({ silent: true, keepView: true });
+ getEl("btn-design-run").click();
+ await new Promise((r) => setTimeout(r, 10));
+-check("两项均有后点击「开始设计」正常完成设计且状态栏告警清除",
+-  !!FL.designResult() && sbStatus.classList.contains("hidden") && !sbNoticeBtn.classList.contains("has-warn"));
++check("自动风荷载与反应谱均有效时点击「开始设计」直接完成设计且无弹窗/无告警",
++  !!FL.designResult() &&
++  getEl("staleSpectrumModal").classList.contains("hidden") &&
++  sbStatus.classList.contains("hidden") && !sbNoticeBtn.classList.contains("has-warn"));
+ 
+-console.log("\n## 3. 点击「全过程」：均缺失 -> 自动按总信息补齐并设计");
++console.log("\n## 3. 点击「全过程」：均未算/过期 -> 自动按总信息补齐并设计");
+ {
+   const st = setup2DFrame();
+   st.overallCfg.windW0 = 0.55;
+@@ -347,87 +336,63 @@ console.log("\n## 3. 点击「全过程」：均缺失 -> 自动按总信息补
+   st.overallCfg.seismicIntensity = "8";
+   st.overallCfg.tg = 0.45;
+   st.overallCfg.spectrumMethod = "SRSS";
++  FL.setAutoLoads({ wind: true, spectrum: true });
+ 
+   await FL.runFullDesignProcess({ silent: true, sync: true });
+-  const prereq = FL.checkDesignPrereqs();
+   const rs = FL.getResponseSpectrum();
+-  check("全过程自动按总信息添加风荷载 (w0=0.55, C类, μs=1.40)",
+-    prereq.wind.present && prereq.wind.consistent &&
++  check("全过程按总信息生成自动风荷载 (w0=0.55, C类, μs=1.40)",
+     globalThis.FrameLoadCases.hasCaseLoads(st.loadCaseStore.Wx) &&
+-    st.D.autoWindMeta.w0 === 0.55 && st.D.autoWindMeta.roughness === "C" && st.D.autoWindMeta.muS === 1.40);
+-  check("全过程自动补充反应谱计算 (8度, Tg=0.45s, SRSS)",
+-    prereq.spectrum.present && prereq.spectrum.consistent &&
+-    rs && rs.ok && rs.method === "SRSS" && rs.spectrum.intensity === "8" && Math.abs(rs.spectrum.tg - 0.45) < 1e-6);
+-  check("全过程自动补齐后完成设计且无不一致记录",
+-    !!FL.designResult() &&
+-    sbStatus.classList.contains("ok") &&
+-    sbStatus.textContent.includes("补充") &&
+-    FL.getDesignStatus().records.length === 0,
++    st.D.autoWindMeta && st.D.autoWindMeta.w0 === 0.55 &&
++    st.D.autoWindMeta.roughness === "C" && st.D.autoWindMeta.muS === 1.40);
++  check("全过程按总信息自动计算反应谱 (8度, Tg=0.45s, SRSS) 且状态为有效",
++    rs && rs.ok && rs.method === "SRSS" && rs.spectrum.intensity === "8" &&
++    Math.abs(rs.spectrum.tg - 0.45) < 1e-6 &&
++    FL.getSpectrumStatus().code === "valid");
++  check("全过程自动补齐后完成设计且状态栏显示成功",
++    !!FL.designResult() && sbStatus.classList.contains("ok"),
+     sbStatus.textContent);
+ }
+ 
+-console.log("\n## 4. 点击「全过程」：均已有且与总信息一致 -> 直接继续设计");
++console.log("\n## 4. 点击「全过程」：均有效 -> 直接继续设计");
+ {
+   await FL.runFullDesignProcess({ silent: true, sync: true });
+-  check("一致时直接继续完成设计，状态栏提示校验一致且无不一致记录",
++  check("有效时直接继续完成设计，状态栏提示完成且反应谱保持有效",
+     !!FL.designResult() &&
+     sbStatus.classList.contains("ok") &&
+-    sbStatus.textContent.includes("校验一致") &&
+-    FL.getDesignStatus().records.length === 0,
++    FL.getSpectrumStatus().code === "valid",
+     sbStatus.textContent);
+ }
+ 
+-console.log("\n## 5. 点击「全过程」：已有风荷载与总信息不一致 -> 按总信息重算并记录");
++console.log("\n## 5. 修改总信息风荷载参数 -> 自动风荷载实时同步更新（单一参数源）");
+ {
+   const st = FL.state();
+-  // 通过荷载面板把风载改为与总信息不一致的值 (w0=0.30, A类, μs=1.2)
+-  getEl("wind-w0").value = "0.30";
+-  getEl("wind-rough").value = "A";
+-  getEl("wind-mus").value = "1.2";
+-  getEl("btn-gen-wind").click();
+   const fxBefore = st.loadCaseStore.Wx.nodeLoads[3].fx;
+-
+-  await FL.runFullDesignProcess({ silent: true, sync: true });
++  st.overallCfg.windW0 = 0.30;
++  st.overallCfg.windRoughness = "A";
++  st.overallCfg.windShapeCoef = 1.2;
++  FL.refreshAutoWindFromOverall();
+   const fxAfter = st.loadCaseStore.Wx.nodeLoads[3].fx;
+-  const ds = FL.getDesignStatus();
+-  check("风荷载与总信息不一致时已按总信息(w0=0.55, C类, μs=1.4)重算覆盖",
++  check("修改总信息风压后自动风荷载即时更新为 w0=0.30, A类, μs=1.2",
+     Math.abs(fxAfter - fxBefore) > 1e-3 &&
+-    st.D.autoWindMeta.w0 === 0.55 && st.D.autoWindMeta.roughness === "C" && st.D.autoWindMeta.muS === 1.40,
+-    `fx: ${fxBefore} -> ${fxAfter}`);
+-  check("状态栏提示不一致并记录按总信息值计算的明细",
+-    sbStatus.classList.contains("warn") &&
+-    sbStatus.textContent.includes("不一致") &&
+-    sbStatus.textContent.includes("基本风压") &&
+-    ds.records.length === 1 &&
+-    ds.records[0].items.some((it) => it.item === "自动风荷载"),
+-    sbStatus.textContent);
++    st.D.autoWindMeta.w0 === 0.30 && st.D.autoWindMeta.roughness === "A" && st.D.autoWindMeta.muS === 1.2,
++    `fx: ${fxBefore.toFixed(3)} -> ${fxAfter.toFixed(3)}`);
+ }
+ 
+-console.log("\n## 6. 点击「全过程」：已有反应谱与总信息不一致 -> 按总信息重算并记录");
++console.log("\n## 6. 修改总信息地震参数 -> 反应谱标记为已过期，全过程自动重算恢复有效");
+ {
+   const st = FL.state();
+-  // 直接修改总信息中的地震水准/Tg/组合方法（模拟总信息与已算反应谱不一致）
+   st.overallCfg.seismicIntensity = "7.5";
+   st.overallCfg.tg = 0.55;
+   st.overallCfg.spectrumMethod = "CQC";
++  check("修改总信息地震参数后反应谱状态自动变为 stale (已过期)",
++    FL.getSpectrumStatus().code === "stale");
+ 
+   await FL.runFullDesignProcess({ silent: true, sync: true });
+   const rs = FL.getResponseSpectrum();
+-  const ds = FL.getDesignStatus();
+-  check("反应谱与总信息不一致时已按总信息重算 (7.5度, Tg=0.55s, CQC)",
+-    rs && rs.ok && rs.method === "CQC" && rs.spectrum.intensity === "7.5" && Math.abs(rs.spectrum.tg - 0.55) < 1e-6);
+-  check("状态栏提示反应谱不一致且记录列表新增第 2 条记录，并在浮窗展示",
+-    sbStatus.classList.contains("warn") &&
+-    sbStatus.textContent.includes("反应谱计算") &&
+-    ds.records.length === 2,
+-    sbStatus.textContent);
+-
+-  sbStatus.click();
+-  check("点击状态栏设计提示可打开详情浮窗并展示重算记录",
+-    !getEl("noticePopover").classList.contains("hidden") &&
+-    getEl("noticePopBody").children.length >= 2 &&
+-    getEl("noticePopover").querySelectorAll(".notice-card").length >= 2);
+-  getEl("noticePopClose").click();
++  check("全过程自动重算反应谱 (7.5度, Tg=0.55s, CQC) 并恢复为 valid",
++    rs && rs.ok && rs.method === "CQC" && rs.spectrum.intensity === "7.5" &&
++    Math.abs(rs.spectrum.tg - 0.55) < 1e-6 &&
++    FL.getSpectrumStatus().code === "valid");
+ }
+ 
+ console.log("\n## 7. 3D 模式 + 工具条「⚡ 全过程」按钮联合测试");
+@@ -460,32 +425,22 @@ console.log("\n## 7. 3D 模式 + 工具条「⚡ 全过程」按钮联合测试"
+   st.loadCaseStore.D.memLoads[6] = [{ type: "udl", q: -18 }];
+   FL.rebuild({ sync: true });
+ 
+-  // 先用面板生成风载(0.45, B类, 1.3)与反应谱，然后改总信息使两者同时不一致
+-  getEl("wind-w0").value = "0.45";
+-  getEl("wind-rough").value = "B";
+-  getEl("wind-mus").value = "1.3";
+-  getEl("btn-gen-wind").click();
+-  FL.runResponseSpectrum({ silent: true, keepView: true });
+   const ovNow = FL.state().overallCfg;
+   ovNow.windW0 = 0.60;
+   ovNow.seismicIntensity = "8";
++  FL.setAutoLoads({ wind: true, spectrum: true });
+ 
+-  // 通过工具条按钮触发 click
+   ribDesignFull.click();
+-  await new Promise((r) => setTimeout(r, 20));
++  await new Promise((r) => setTimeout(r, 30));
+   const rs3 = FL.getResponseSpectrum();
+-  check("3D 模式下工具条「全过程」自动重算 Wx/Wy 与 3D 反应谱并完成设计",
++  check("3D 模式下工具条「全过程」自动生成 3D Wx/Wy 与 3D 反应谱并完成设计",
+     !!FL.designResult() &&
+     globalThis.FrameLoadCases.hasCaseLoads(st.loadCaseStore.Wx) &&
+     globalThis.FrameLoadCases.hasCaseLoads(st.loadCaseStore.Wy) &&
+     st.D.autoWindMeta.w0 === 0.60 &&
+     rs3 && rs3.ok && rs3.is3D && rs3.spectrum.intensity === "8");
+-  check("3D 模式下两者同时不一致时状态栏清晰提示风载与反应谱均已重算",
+-    !sbStatus.classList.contains("hidden") &&
+-    sbStatus.classList.contains("warn") &&
+-    sbStatus.textContent.includes("自动风荷载") &&
+-    sbStatus.textContent.includes("反应谱计算"),
+-    sbStatus.textContent);
++  check("3D 模式全过程完成后指标报告包含第 11 章 sanityChecks 合理性判断",
++    !!(FL.overallReport() && FL.overallReport().sanityChecks && FL.overallReport().sanityChecks.balance));
+ }
+ 
+ console.log("\n========================================");
+diff --git a/tests/verify_model_check.mjs b/tests/verify_model_check.mjs
+index 9129336..0d323bf 100644
+--- a/tests/verify_model_check.mjs
++++ b/tests/verify_model_check.mjs
+@@ -476,11 +476,13 @@ console.log("\n## 4. 界面联动、静力平衡校核、宽松守门与「⚡ 
+     getEl("sb-design-status").textContent);
+ }
+ 
+-console.log("\n## 5. 超常规预警（ABN-01~ABN-22）、规则勾选/取消与自然语言(LLM)规则扩展接口");
++console.log("\n## 5. 超常规预警（ABN-01~ABN-21）、三阶段分类、规则勾选/取消与自然语言(LLM)规则扩展接口");
+ {
+-  check("RULE_CATALOG 包含 ≥ 50 项内置规则且含 22 项超常规预警 (ABN-01~ABN-22)",
++  check("RULE_CATALOG 包含 ≥ 50 项内置规则、21 项超常规预警 (ABN-01~ABN-21)，且已移除 CODE-01/ABN-22 并完成三阶段分类",
+     MC.RULE_CATALOG.length >= 50 &&
+-    MC.RULE_CATALOG.filter((r) => r.category === "abnormal").length === 22,
++    MC.RULE_CATALOG.filter((r) => r.category === "abnormal").length === 21 &&
++    !MC.RULE_CATALOG.some((r) => r.id === "CODE-01" || r.id === "ABN-22") &&
++    MC.RULE_CATALOG.every((r) => r.stage === "data" || r.stage === "param" || r.stage === "model"),
+     `total=${MC.RULE_CATALOG.length}, abnormal=${MC.RULE_CATALOG.filter((r) => r.category === "abnormal").length}`);
+ 
+   check("界面包含检查项配置弹窗 #checkRulesModal、规则清单与 LLM 接口控件",
+diff --git a/tests/verify_project_io.mjs b/tests/verify_project_io.mjs
+index d70ca5c..3ce8a6d 100644
+--- a/tests/verify_project_io.mjs
++++ b/tests/verify_project_io.mjs
+@@ -186,10 +186,10 @@ const sampleSnap = JSON.parse(fs.readFileSync(samplePath, "utf8"));
+ FL.openDoc("办公楼A", sampleSnap);
+ check("成功载入 4 层 YJK 示例工程", FL.yjk.isActive() && FL.state().model.nodes.length === 51);
+ 
+-getEl("wind-w0").value = "0.50";
+-getEl("wind-rough").value = "C";
+-getEl("wind-mus").value = "1.4";
+-getEl("btn-gen-wind").click();
++FL.state().overallCfg.windW0 = 0.50;
++FL.state().overallCfg.windRoughness = "C";
++FL.state().overallCfg.windShapeCoef = 1.4;
++FL.setAutoLoads({ wind: true });
+ 
+ let st1 = FL.state();
+ const wxBefore = Object.keys(st1.loadCaseStore.Wx.nodeLoads || {}).length;
+@@ -282,12 +282,14 @@ const ov2 = FL.overallReport();
+ const dispMid2 = globalThis.FrameSolver.evalElemDisp(st2.ana, st2.ana.elems[0], st2.ana.elems[0].Lsub * 0.5);
+ const dispErr = Math.hypot(dispMid2[0] - origDispMid[0], dispMid2[1] - origDispMid[1], dispMid2[2] - origDispMid[2]);
+ 
+-check("恢复后风荷载工况 Wx/Wy 及 UI 风载输入框完整还原",
++check("恢复后风荷载工况 Wx/Wy 及总信息风载参数/自动风荷载开关完整还原",
+   Object.keys(st2.loadCaseStore.Wx.nodeLoads).length === 12 &&
+   Object.keys(st2.loadCaseStore.Wy.nodeLoads).length === 13 &&
+-  getEl("wind-w0").value === "0.5" &&
+-  getEl("wind-rough").value === "C" &&
+-  getEl("wind-mus").value === "1.4"
++  Math.abs(Number(st2.overallCfg.windW0) - 0.5) < 1e-6 &&
++  st2.overallCfg.windRoughness === "C" &&
++  Math.abs(Number(st2.overallCfg.windShapeCoef) - 1.4) < 1e-6 &&
++  st2.D.autoLoads && st2.D.autoLoads.wind === true &&
++  getEl("chk-auto-wind").checked === true
+ );
+ check("恢复后静力位移解析插值 evalElemDisp 与原结果误差 < 1e-12 且 byMember 已重建",
+   dispErr < 1e-12 && st2.ana.byMember && Object.keys(st2.ana.byMember).length === st2.model.members.length,
+diff --git a/tests/verify_response_spectrum.mjs b/tests/verify_response_spectrum.mjs
+index 618e65e..9e0e367 100644
+--- a/tests/verify_response_spectrum.mjs
++++ b/tests/verify_response_spectrum.mjs
+@@ -277,8 +277,8 @@ console.log("## 5. index.html 端到端集成（界面按钮 + 工况/振型切
+ {
+   const html = readFileSync(path.join(ROOT, "index.html"), "utf8");
+   check("index.html 引入独立模块 response_spectrum.js", html.includes('<script src="response_spectrum.js"></script>'));
+-  check("分析命令条与左侧分析面板包含 CQC/SRSS 选择器与反应谱按钮",
+-    html.includes('id="rib-rs-method"') && html.includes('id="rs-method"') &&
++  check("分析面板包含反应谱计算与报告按钮，且已移除重复的 CQC/SRSS 下拉框（统一归口总信息）",
++    !html.includes('id="rib-rs-method"') && !html.includes('id="rs-method"') &&
+     html.includes('id="btn-rs-run"') && html.includes('id="btn-rs-report"'));
+ 
+   // 搭建仿真 DOM 环境运行 index.html 脚本
+@@ -359,8 +359,8 @@ console.log("## 5. index.html 端到端集成（界面按钮 + 工况/振型切
+     getEl("rs-summary-box").textContent.includes("CQC"));
+ 
+   const rSRSS = FL.runResponseSpectrum({ method: "SRSS", silent: true });
+-  check("一键切换 SRSS 法成功并同步更新下拉框与报告",
+-    rSRSS && rSRSS.ok && rSRSS.method === "SRSS" && getEl("rs-method").value === "SRSS" && getEl("rib-rs-method").value === "SRSS");
++  check("切换 SRSS 法成功并同步更新总信息 overallCfg.spectrumMethod 与报告",
++    rSRSS && rSRSS.ok && rSRSS.method === "SRSS" && FL.state().overallCfg.spectrumMethod === "SRSS");
+ 
+   FL.previewMode(1);
+   check("previewMode(1) 将主画布切换为第 1 阶振型形态 ana",
+-- 
+2.39.5
+

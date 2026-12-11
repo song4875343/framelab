@@ -1,0 +1,55 @@
+{
+  "app": "FrameLabResults",
+  "ver": 1,
+  "projectName": "framelab-2026-12-10T08-33-47 · 模型模式",
+  "projectFile": "framelab-2026-12-10T08-33-47 · 模型模式.json",
+  "savedAt": "2026-12-11T06:45:52.128Z",
+  "hashes": {
+    "model": "33c8e7cefb060baa",
+    "load": "2fda1e29ff489591",
+    "spectrumCfg": "8a7338ad8899b953",
+    "designCfg": "f6800c8449d6bff6"
+  },
+  "dirtyFlags": {
+    "static": false,
+    "spectrum": false,
+    "design": false
+  },
+  "lastComputeMeta": {
+    "text": "设计 87ms",
+    "ms": 87
+  },
+  "anaSource": "builtin",
+  "viewCase": "COMBO:U31",
+  "modules": {
+    "static": {
+      "cases": [
+        "D",
+        "L",
+        "Wx",
+        "Wy"
+      ],
+      "files": {
+        "D": "static/D.json",
+        "L": "static/L.json",
+        "Wx": "static/Wx.json",
+        "Wy": "static/Wy.json"
+      },
+      "hasXara": false
+    },
+    "spectrum": {
+      "file": "spectrum.json",
+      "ok": true,
+      "method": "CQC",
+      "nModes": 15
+    },
+    "design": {
+      "file": "design.json",
+      "ok": true
+    },
+    "overall": {
+      "file": "overall.json",
+      "ok": true
+    }
+  }
+}

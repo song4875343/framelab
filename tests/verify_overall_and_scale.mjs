@@ -343,5 +343,101 @@ window.FrameLab.clearModalSpectrum();
 const repCleared = app.getOverallRes();
 check("清空反应谱数据后平滑回退为 13 项静力/瑞利模式", repCleared && !repCleared.modal.connected && repCleared.items.length === 13);
 
+console.log("\n## 8. 3D 偶然偏心 Ey+/Ey- 扭转位移比轴向与工况过滤回归验证");
+{
+  // 构造 3D 2 层收进偏心框架（1F 4柱、2F 仅单侧2柱），并注入 Ey+/Ey- 与 ULS 组合，验证不会误按 X 向求位移比或受 D/ULS 污染
+  const m3 = {
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+      { id: 2, x: 6, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+      { id: 3, x: 0, y: 5, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+      { id: 4, x: 6, y: 5, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+      { id: 5, x: 0, y: 0, z: 4, bc: {} }, { id: 6, x: 6, y: 0, z: 4, bc: {} },
+      { id: 7, x: 0, y: 5, z: 4, bc: {} }, { id: 8, x: 6, y: 5, z: 4, bc: {} },
+      { id: 9, x: 0, y: 0, z: 7.6, bc: {} }, { id: 10, x: 6, y: 0, z: 7.6, bc: {} }
+    ],
+    members: [
+      { id: 1, a: 1, b: 5, type: "col" }, { id: 2, a: 2, b: 6, type: "col" },
+      { id: 3, a: 3, b: 7, type: "col" }, { id: 4, a: 4, b: 8, type: "col" },
+      { id: 5, a: 5, b: 9, type: "col" }, { id: 6, a: 6, b: 10, type: "col" },
+      { id: 7, a: 5, b: 6, type: "beam" }, { id: 8, a: 7, b: 8, type: "beam" },
+      { id: 9, a: 5, b: 7, type: "beam" }, { id: 10, a: 6, b: 8, type: "beam" },
+      { id: 11, a: 9, b: 10, type: "beam" }
+    ],
+    areas: []
+  };
+  const idx3 = {};
+  m3.nodes.forEach((n, i) => { idx3[n.id] = i; });
+  const all3 = m3.nodes.map(n => [n.x, n.y, n.z]);
+  function makeAna3(dispFn) {
+    const u = new Float64Array(m3.nodes.length * 6);
+    m3.nodes.forEach((n, i) => {
+      const d = dispFn(n);
+      u[6 * i] = d[0] || 0; u[6 * i + 1] = d[1] || 0; u[6 * i + 2] = d[2] || 0;
+    });
+    return { ok: true, all: all3, idx: idx3, u };
+  }
+  // Ey+ 为纯 Y 向地震 + 轻微扭转：X 向正负对称抵消（均值≈0），Y 向平均位移 3.5mm / 7.0mm
+  const anaD3 = makeAna3(n => n.z === 0 ? [0, 0, 0] : [n.x === 0 ? 0.0001 : 0.00004, 0, -0.001]);
+  const anaEyPlus = makeAna3(n => {
+    if (n.z === 0) return [0, 0, 0];
+    if (n.z < 5) return [n.y === 0 ? 0.0012 : -0.00118, n.x === 0 ? -0.0042 : -0.0028, 0];
+    return [n.x === 0 ? 0.0021 : -0.00209, n.x === 0 ? -0.0082 : -0.0062, 0];
+  });
+  const lc3 = window.FrameLoadCases.createEmptyStore();
+  lc3.D.memLoads[7] = [{ type: "udl", q: -15 }];
+  const mm3 = {}, ms3 = {};
+  m3.members.forEach(m => { mm3[m.id] = { label: "C30", E: 3e7, nu: 0.2 }; ms3[m.id] = { type: "rect", b: 0.4, h: 0.4 }; });
+  const combos3 = [
+    { id: "U32", name: "基本32: 1.3D +0.65L -1.4Ey+", category: "ULS", enabled: true, seismic: true, factors: { D: 1.3, "Ey+": -1.4 }, formula: "1.3D -1.4Ey+" },
+    { id: "K1", name: "标准1: 1.0D", category: "SLS-k", enabled: true, seismic: false, factors: { D: 1.0 }, formula: "1.0D" }
+  ];
+  const rep3 = OR.evaluate({
+    model: m3, dim: "3d", ana: anaEyPlus,
+    caseAnas: { D: anaD3, "Ey+": anaEyPlus },
+    loadCaseStore: lc3, combos: combos3,
+    memMat: mm3, memSec: ms3, overallCfg: OR.defaultConfig()
+  });
+  check("3D Ey+ 不会误按 X 向求位移比（不出现 100+ 爆炸值），且不被 D / ULS 基本组合污染",
+    rep3 && rep3.keyMetrics.maxDispRatio > 1.05 && rep3.keyMetrics.maxDispRatio < 1.35 &&
+    !String(rep3.items[2].calcText).includes("基本32") && !String(rep3.items[0].calcText).includes("基本32"),
+    `maxDispRatio=${rep3.keyMetrics.maxDispRatio.toFixed(3)}, item3=${rep3.items[2].calcText}`);
+  const html3 = OR.renderHtml(rep3, { reportMode: "detail", isLight: true, forPrint: false });
+  check("第5章逐层包络表标明扭转位移比算法及控制工况且纯竖向工况不误报扭转位移比",
+    html3.includes("最大扭转位移比（规定水平力法") && html3.includes("不计扭转位移比"),
+    `stories=${rep3.stories.map(s => s.story + "F:" + s.dispRatio.toFixed(2) + "(" + s.dispRatioCase + ")").join(",")}`);
+
+  // 检验总信息 dispRatioMethod 在 prescribed (规定水平力法默认) 与 cqc (CQC直接位移法) 间无缝切换
+  const mockDualSpec = {
+    source: "MockDual", method: "CQC", dispRatioMethod: "prescribed",
+    modes: [{ mode: 1, T: 0.45, uxFactor: 0.02, uyFactor: 0.93, rzFactor: 0.05, massPartX: 2, massPartY: 92, massPartRz: 5 }],
+    directions: {
+      "Ey+": {
+        label: "Ey+ (偶然偏心+5%)", angleDeg: 90, eccSign: 1, baseShear: 380, overturnM: 3500, effMassRatio: 92,
+        stories: [
+          { story: 1, shear: 380, shearRaw: 380, overturnM: 3500, maxDispMm: 3.5, avgDispMm: 2.45, dispNodeId: 8, driftMm: 3.5, avgDriftMm: 2.45, driftNodeId: 8, dispRatio: 1.348, driftRatio: 1.348, dispRatioPrescribed: 1.348, driftRatioPrescribed: 1.348, dispRatioCQC: 1.436, driftRatioCQC: 1.436 },
+          { story: 2, shear: 320, shearRaw: 320, overturnM: 2000, maxDispMm: 7.2, avgDispMm: 6.0, dispNodeId: 10, driftMm: 3.7, avgDriftMm: 3.2, driftNodeId: 10, dispRatio: 1.144, driftRatio: 1.089, dispRatioPrescribed: 1.144, driftRatioPrescribed: 1.089, dispRatioCQC: 1.204, driftRatioCQC: 1.155 }
+        ]
+      }
+    }
+  };
+  const repPres = OR.evaluate({
+    model: m3, dim: "3d", ana: anaEyPlus, caseAnas: { D: anaD3 },
+    loadCaseStore: lc3, combos: combos3, memMat: mm3, memSec: ms3,
+    modalSpectrum: mockDualSpec, overallCfg: OR.defaultConfig({ dispRatioMethod: "prescribed" })
+  });
+  const repCqc = OR.evaluate({
+    model: m3, dim: "3d", ana: anaEyPlus, caseAnas: { D: anaD3 },
+    loadCaseStore: lc3, combos: combos3, memMat: mm3, memSec: ms3,
+    modalSpectrum: mockDualSpec, overallCfg: OR.defaultConfig({ dispRatioMethod: "cqc" })
+  });
+  check("总信息默认启用规定水平力法 (1.348) 且可即时切换 CQC 直接位移法 (1.436)",
+    OR.defaultConfig().dispRatioMethod === "prescribed" &&
+    Math.abs(repPres.keyMetrics.maxDispRatio - 1.348) < 1e-4 &&
+    Math.abs(repCqc.keyMetrics.maxDispRatio - 1.436) < 1e-4 &&
+    repPres.items[2].note.includes("规定水平力法") && repCqc.items[2].note.includes("CQC/SRSS直接位移法"),
+    `pres=${repPres.keyMetrics.maxDispRatio.toFixed(3)}, cqc=${repCqc.keyMetrics.maxDispRatio.toFixed(3)}`);
+}
+
 console.log("\nRESULT: " + (nFail === 0 ? "ALL PASS" : nFail + " FAILED"));
 if (nFail > 0) { process.exit(1); }

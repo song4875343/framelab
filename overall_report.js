@@ -231,6 +231,12 @@
         { key: "spectrumMethod", label: "振型组合方法 (CQC/SRSS)", type: "select",
           options: [["CQC", "CQC 法（完全二次型，考虑扭转耦联 · YJK推荐）"], ["SRSS", "SRSS 法（平方和开平方 · GB 50011 §5.2.2）"]],
           help: "GB 50011 §5.2.2~5.2.3：空间耦联及密频振型应采用 CQC 法（含耦联相关系数 ρjk）；平面无耦联结构可用 SRSS 法对照。" },
+        { key: "dispRatioMethod", label: "规定水平力与位移比算法", type: "select",
+          options: [
+            ["prescribed", "规定水平力法（楼层剪力差静力法 · 高规§3.4.5默认）"],
+            ["cqc", "振型组合直接位移法（CQC/SRSS 节点位移直接比）"]
+          ],
+          help: "JGJ 3 §3.4.5 & 条文说明（YJK / PKPM 默认）：楼层剪力差法由振型组合后的层剪力反算各层水平力 Fi=Vi-Vi+1，施加于楼层质心并叠加 ±5% 偶然偏心扭矩静力求解位移比，消除 CQC 直接组合丢失正负号与动力扭转放大失真；可随时切换 CQC 直接法对照。" },
         { key: "seismicLevel", label: "反应谱地震水准", type: "select",
           options: [["frequent", "多遇地震（小震 · 常规承载力/位移设计）"], ["moderate", "设防地震（中震 · 性能化复核）"], ["rare", "罕遇地震（大震 · Tg自动+0.05s）"]],
           help: "GB 50011 表5.1.4-1：不同地震水准自动查表切换 αmax（罕遇地震特征周期自动增加 0.05s）。" },
@@ -380,7 +386,7 @@
       seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
       tg: 0.40, dampingRatio: 0.05, periodFactor: 0.70, eccentricity: true,
       biSeismic: false, vertSeismic: false,
-      spectrumMethod: "CQC", seismicLevel: "frequent", spectrumAutoInject: true,
+      spectrumMethod: "CQC", dispRatioMethod: "prescribed", seismicLevel: "frequent", spectrumAutoInject: true,
       liveCombPsiC: 0.70, liveCombPsiQ: 0.50, gravityDeadCoef: 1.00,
       livePattern: false, liveColReduce: true, liveBeamReduce: false,
       beamStiffAmp: 2.00, beamTorReduce: 0.40, cbStiffReduce: 0.70, beamEndMReduce: 0.85,
@@ -531,6 +537,7 @@
           method: d.method || raw.method || cfg.spectrumMethod || "CQC",
           angleDeg: isFinite(d.angleDeg) ? Number(d.angleDeg) : ((dk.indexOf("y") >= 0 || dk.indexOf("Y") >= 0) ? 90 : 0),
           eccSign: d.eccSign || 0,
+          isVertical: !!d.isVertical || dk === "Ez",
           baseShear: isFinite(d.baseShear) ? Number(d.baseShear) : 0,
           baseShearCQC: isFinite(d.baseShearCQC) ? Number(d.baseShearCQC) : null,
           baseShearSRSS: isFinite(d.baseShearSRSS) ? Number(d.baseShearSRSS) : null,
@@ -545,6 +552,7 @@
       connected: modes.length > 0 || Object.keys(directions).length > 0,
       source: raw.source || "response_spectrum",
       method: raw.method || cfg.spectrumMethod || "CQC",
+      dispRatioMethod: raw.dispRatioMethod || cfg.dispRatioMethod || "prescribed",
       modes: modes,
       directions: directions,
       spectrumCurve: baseSpec,
@@ -978,6 +986,7 @@
     var specStoryMo = levels.map(function () { return 0; });
     Object.keys(modal.directions).forEach(function (dk) {
       var d = modal.directions[dk];
+      if (!d || d.isVertical) { return; }
       (d.stories || []).forEach(function (sr) {
         var si = sr.story;
         if (si >= 1 && si <= nStories) {
@@ -995,11 +1004,15 @@
       var mm = members[mi];
       var nAm = nodesMap[mm.a], nBm = nodesMap[mm.b];
       if (!nAm || !nBm) { continue; }
-      var lAm = nearestLevelIdx(nodeZ(nAm, hasZ)), lBm = nearestLevelIdx(nodeZ(nBm, hasZ));
+      var zAm = nodeZ(nAm, hasZ), zBm = nodeZ(nBm, hasZ);
+      var lAm = nearestLevelIdx(zAm), lBm = nearestLevelIdx(zBm);
+      var dxyM = Math.hypot((nBm.x || 0) - (nAm.x || 0), nodeY(nBm, hasZ) - nodeY(nAm, hasZ));
+      var dzM = Math.abs(zBm - zAm);
+      var isBraceM = (mm.type === "brace") || (dzM > 1e-6 && dxyM > 0.25 * dzM);
       if (lAm >= 1 && lAm <= nStories && lBm === lAm - 1) {
-        storyInterMems[lAm].push({ a: mm.a, b: mm.b, topId: mm.a });
+        storyInterMems[lAm].push({ a: mm.a, b: mm.b, topId: mm.a, botId: mm.b, isBrace: isBraceM });
       } else if (lBm >= 1 && lBm <= nStories && lAm === lBm - 1) {
-        storyInterMems[lBm].push({ a: mm.a, b: mm.b, topId: mm.b });
+        storyInterMems[lBm].push({ a: mm.a, b: mm.b, topId: mm.b, botId: mm.a, isBrace: isBraceM });
       }
     }
     function evalDispForAna(oneAna, name, axis, caseKey) {
@@ -1020,22 +1033,28 @@
           if (av > maxA) { maxA = av; maxNid = nids[k]; }
         }
         var avg = sum / vals.length, absAvg = absSum / vals.length;
-        var ratio = (is3D && vals.length >= 2 && absAvg > 1e-9) ? (maxA / absAvg) : 1.0;
+        var ratio = (is3D && vals.length >= 2 && absAvg > 1e-5) ? (maxA / absAvg) : 1.0;
         return { avg: absAvg, signedAvg: avg, maxAbs: Math.max(0, maxA), dispRatio: ratio, maxNodeId: maxNid };
       });
       var stArr = [];
       for (var i = 1; i <= nStories; i++) {
         var dh = Math.max(1e-6, levels[i].z - levels[i - 1].z);
-        var avgDrift = Math.abs(lvlStats[i].signedAvg - lvlStats[i - 1].signedAvg);
-        var maxDrift = avgDrift;
+        var lvlAvgDrift = Math.abs(lvlStats[i].signedAvg - lvlStats[i - 1].signedAvg);
+        var maxDrift = 0;
+        var driftAbsSum = 0, driftCnt = 0;
         var driftNid = lvlStats[i].maxNodeId;
-        var interList = storyInterMems[i];
-        if (levels[i].nodeIds.length >= 1 && interList && interList.length) {
-          for (var im = 0; im < interList.length; im++) {
-            var it = interList[im];
-            var gA = oneAna.idx[it.a], gB = oneAna.idx[it.b];
-            if (gA !== undefined && gB !== undefined) {
-              var du = Math.abs((oneAna.u[st * gA + comp] || 0) - (oneAna.u[st * gB + comp] || 0));
+        var interAll = storyInterMems[i] || [];
+        var hasVertCol = false;
+        for (var vc = 0; vc < interAll.length; vc++) { if (!interAll[vc].isBrace) { hasVertCol = true; break; } }
+        if (levels[i].nodeIds.length >= 1 && interAll.length) {
+          for (var im = 0; im < interAll.length; im++) {
+            var it = interAll[im];
+            if (hasVertCol && it.isBrace) { continue; }
+            var gTop = oneAna.idx[it.topId], gBot = oneAna.idx[it.botId];
+            if (gTop !== undefined && gBot !== undefined) {
+              var du = Math.abs((oneAna.u[st * gTop + comp] || 0) - (oneAna.u[st * gBot + comp] || 0));
+              driftAbsSum += du;
+              driftCnt++;
               if (du > maxDrift + 1e-12) {
                 maxDrift = du;
                 driftNid = it.topId;
@@ -1043,7 +1062,11 @@
             }
           }
         }
-        var driftRatio = (is3D && avgDrift > 1e-9) ? (maxDrift / avgDrift) : lvlStats[i].dispRatio;
+        // 以本层实际竖向构件层间位移均值作为 avgDrift（与 response_spectrum.js 一致，避免收进层节点数不一致或正负抵消导致比值发散）
+        var avgDrift = driftCnt > 0 ? (driftAbsSum / driftCnt) : lvlAvgDrift;
+        if (driftCnt === 0) { maxDrift = lvlAvgDrift; }
+        var driftRatio = (is3D && (driftCnt >= 2 || (driftCnt === 0 && levels[i].nodeIds.length >= 2)) && avgDrift > 1e-5)
+          ? (maxDrift / avgDrift) : lvlStats[i].dispRatio;
         var th = maxDrift / dh;
         stArr.push({
           story: i, h: dh, z0: levels[i - 1].z, z1: levels[i].z,
@@ -1061,7 +1084,7 @@
       var maxTh = 0, maxThSt = 0, maxDR = 1.0, maxDRSt = 0;
       stArr.forEach(function (sr) {
         if (sr.theta > maxTh) { maxTh = sr.theta; maxThSt = sr.story; }
-        if (sr.dispRatio > maxDR && sr.dispMm > 0.05) { maxDR = sr.dispRatio; maxDRSt = sr.story; }
+        if (sr.dispRatio > maxDR && sr.dispMm > 0.05 && sr.avgDispMm > 0.01) { maxDR = sr.dispRatio; maxDRSt = sr.story; }
       });
       return {
         key: caseKey || name, name: name, axis: axis,
@@ -1071,16 +1094,36 @@
       };
     }
 
+    function isYLatCaseId(cid) {
+      return cid === "Wy" || cid === "Ey" || cid === "Ey+" || cid === "Ey-";
+    }
+    function isPureLatCaseId(cid) {
+      return cid === "Wx" || cid === "Wy" || cid === "Ex" || cid === "Ey" ||
+             cid === "Ex+" || cid === "Ex-" || cid === "Ey+" || cid === "Ey-";
+    }
+    var usePrescribedDR = (cfg.dispRatioMethod || "prescribed") !== "cqc";
+    var drMethodName = usePrescribedDR ? "规定水平力法·楼层剪力差" : "CQC/SRSS直接位移法";
     var dispCandidates = [];
     var dispByCase = [];
-    ["Wx", "Wy", "Ex", "Ey", "D", "L"].forEach(function (cid) {
-      if (caseAnas[cid]) {
-        var ax = (cid === "Wy" || cid === "Ey") ? "y" : "x";
-        var lbl = (CASE_LABELS[cid] || cid) + (is3D ? (" (" + ax.toUpperCase() + "向)") : "");
-        dispCandidates.push({ ana: caseAnas[cid], name: cid, label: lbl, axis: ax, isPrimaryCase: true });
-        if (is3D && (cid === "D" || cid === "L")) {
-          dispCandidates.push({ ana: caseAnas[cid], name: cid + "(Y)", label: (CASE_LABELS[cid] || cid) + " (Y向)", axis: "y", isPrimaryCase: false });
-        }
+    ["Wx", "Wy", "Ex", "Ey", "Ex+", "Ex-", "Ey+", "Ey-", "D", "L"].forEach(function (cid) {
+      if (!caseAnas[cid]) { return; }
+      var isSeisCase = (cid === "Ex" || cid === "Ey" || cid === "Ex+" || cid === "Ex-" || cid === "Ey+" || cid === "Ey-");
+      var hasSpecDir = isSeisCase && !!(modal.directions && modal.directions[cid] && modal.directions[cid].stories && modal.directions[cid].stories.length);
+      if (hasSpecDir) {
+        return; // 反应谱方向已包含精确地震位移及规定水平力/CQC位移比，避免与注入工况重复且口径不一
+      }
+      var ax = isYLatCaseId(cid) ? "y" : "x";
+      var lbl = (CASE_LABELS[cid] || cid) + (is3D ? (" (" + ax.toUpperCase() + "向)") : "");
+      var isLat = isPureLatCaseId(cid) || (cid === "D" && latD.hasAny);
+      dispCandidates.push({
+        ana: caseAnas[cid], name: cid, label: lbl, axis: ax,
+        isPrimaryCase: true, isLateral: isLat, forDispRatio: isPureLatCaseId(cid)
+      });
+      if (is3D && (cid === "D" || cid === "L")) {
+        dispCandidates.push({
+          ana: caseAnas[cid], name: cid + "(Y)", label: (CASE_LABELS[cid] || cid) + " (Y向)", axis: "y",
+          isPrimaryCase: false, isLateral: (cid === "D" && latD.hasAny), forDispRatio: false
+        });
       }
     });
 
@@ -1093,30 +1136,46 @@
       ev.label = cand.label || cand.name;
       ev.isPrimaryCase = !!cand.isPrimaryCase;
       ev.isCombo = false;
+      ev.isLateral = !!cand.isLateral;
+      ev.forDispRatio = !!cand.forDispRatio;
       evalCache.push(ev);
       if (cand.isPrimaryCase) { dispByCase.push(ev); }
     });
 
     // 组合工况逐个轻量叠加节点位移并即时求值，仅驻留统计摘要，杜绝同时滞留 30+ 份完整 combineAnas 爆内存
+    // 按 GB 50011 §5.5.1 / JGJ 3 §3.7.3：弹性层间位移角与侧移验算采用荷载标准值/标准组合（SLS-k），不计入含分项系数的承载力基本组合（ULS）
     if (lcMod && combos && combos.length && Object.keys(caseAnas).length) {
       var combineDispFn = lcMod.combineDisplacements || lcMod.combineAnas;
       var comboUBuf = (ana && ana.u) ? new Float64Array(ana.u.length) : null;
       for (var cbi = 0; cbi < combos.length; cbi++) {
         var cb = combos[cbi];
-        if (!cb || cb.enabled === false || (cb.category !== "SLS-k" && !cb.seismic)) { continue; }
+        if (!cb || cb.enabled === false || cb.category !== "SLS-k") { continue; }
         var cAna = combineDispFn(caseAnas, cb.factors, ana, comboUBuf);
         if (!cAna) { continue; }
-        var isY = !!(cb.factors && (Math.abs(cb.factors.Wy || 0) > 0 || Math.abs(cb.factors.Ey || 0) > 0) &&
-                     Math.abs(cb.factors.Wx || 0) === 0 && Math.abs(cb.factors.Ex || 0) === 0);
+        var cf = cb.factors || {};
+        var hasLatX = Math.abs(cf.Wx || 0) > 0 || Math.abs(cf.Ex || 0) > 0 ||
+                      Math.abs(cf["Ex+"] || 0) > 0 || Math.abs(cf["Ex-"] || 0) > 0;
+        var hasLatY = Math.abs(cf.Wy || 0) > 0 || Math.abs(cf.Ey || 0) > 0 ||
+                      Math.abs(cf["Ey+"] || 0) > 0 || Math.abs(cf["Ey-"] || 0) > 0;
+        var hasGrav = Math.abs(cf.D || 0) > 0 || Math.abs(cf.L || 0) > 0 ||
+                      Math.abs(cf.L_A || 0) > 0 || Math.abs(cf.L_B || 0) > 0;
+        var axesToEval = (hasLatX && hasLatY) ? ["x", "y"] : (hasLatY ? ["y"] : ["x"]);
         var cName = cb.name || cb.id;
-        var evC = evalDispForAna(cAna, cName, isY ? "y" : "x", cName);
-        if (!evC) { continue; }
-        evC.label = "组合 " + cName;
-        evC.isPrimaryCase = false;
-        evC.isCombo = true;
-        evalCache.push(evC);
-        comboDispEvals.push(evC);
-        if (!bestComboEv || evC.maxTheta > bestComboEv.maxTheta) { bestComboEv = evC; }
+        for (var ai = 0; ai < axesToEval.length; ai++) {
+          var axC = axesToEval[ai];
+          var evName = axesToEval.length > 1 ? (cName + " (" + axC.toUpperCase() + "向)") : cName;
+          var evC = evalDispForAna(cAna, evName, axC, evName);
+          if (!evC) { continue; }
+          evC.label = "组合 " + evName;
+          evC.isPrimaryCase = false;
+          evC.isCombo = true;
+          evC.isLateral = (hasLatX || hasLatY);
+          // 扭转位移比仅在纯水平荷载下计算，避免竖向重力荷载叠加扭曲比值
+          evC.forDispRatio = (hasLatX || hasLatY) && !hasGrav;
+          evalCache.push(evC);
+          comboDispEvals.push(evC);
+          if (!bestComboEv || evC.maxTheta > bestComboEv.maxTheta) { bestComboEv = evC; }
+        }
       }
       comboUBuf = null;
     }
@@ -1130,19 +1189,21 @@
         ev.label = cand.label || cand.name;
         ev.isPrimaryCase = true;
         ev.isCombo = false;
+        ev.isLateral = true;
+        ev.forDispRatio = true;
         evalCache.push(ev);
         dispByCase.push(ev);
       });
     }
     if (bestComboEv && bestComboEv.maxTheta > 1e-9) {
-      bestComboEv.label = "最不利控制组合：" + bestComboEv.name;
+      bestComboEv.label = "最不利标准组合：" + bestComboEv.name;
       dispByCase.push(bestComboEv);
     }
 
-    // 若已接入反应谱方向位移结果，一并加入 dispByCase 并在包络统计中参与对比
+    // 若已接入反应谱方向位移结果，一并加入 dispByCase 并在包络统计中参与对比（跳过竖向地震 Ez）
     Object.keys(modal.directions).forEach(function (dk) {
       var d = modal.directions[dk];
-      if (!d.stories || !d.stories.length) { return; }
+      if (!d || d.isVertical || !d.stories || !d.stories.length) { return; }
       var stMapped = [];
       var maxTh = 0, maxThSt = 0, maxDR = 1.0, maxDRSt = 0, topD = 0;
       for (var si = 1; si <= nStories; si++) {
@@ -1153,11 +1214,20 @@
         var drMm = found ? Number(found.driftMm || 0) : 0;
         var adrMm = found ? Number(found.avgDriftMm != null ? found.avgDriftMm : drMm) : 0;
         var th = (found && isFinite(found.theta)) ? Number(found.theta) : (drMm / 1000 / dh);
-        var dRat = (found && isFinite(found.dispRatio)) ? Number(found.dispRatio) : (aMm > 1e-6 ? dMm / aMm : 1.0);
-        var drRat = (found && isFinite(found.driftRatio)) ? Number(found.driftRatio) : (adrMm > 1e-6 ? drMm / adrMm : dRat);
+        var dRat, drRat;
+        if (usePrescribedDR && found && isFinite(found.dispRatioPrescribed)) {
+          dRat = Number(found.dispRatioPrescribed);
+          drRat = isFinite(found.driftRatioPrescribed) ? Number(found.driftRatioPrescribed) : dRat;
+        } else if (!usePrescribedDR && found && isFinite(found.dispRatioCQC)) {
+          dRat = Number(found.dispRatioCQC);
+          drRat = isFinite(found.driftRatioCQC) ? Number(found.driftRatioCQC) : dRat;
+        } else {
+          dRat = (found && isFinite(found.dispRatio)) ? Number(found.dispRatio) : (aMm > 1e-2 ? dMm / aMm : 1.0);
+          drRat = (found && isFinite(found.driftRatio)) ? Number(found.driftRatio) : (adrMm > 1e-2 ? drMm / adrMm : dRat);
+        }
         var mRat = Math.max(dRat, drRat);
         if (th > maxTh) { maxTh = th; maxThSt = si; }
-        if (mRat > maxDR && dMm > 0.05) { maxDR = mRat; maxDRSt = si; }
+        if (mRat > maxDR && dMm > 0.05 && aMm > 0.01) { maxDR = mRat; maxDRSt = si; }
         if (si === nStories) { topD = dMm; }
         stMapped.push({
           story: si, h: dh, z0: levels[si - 1].z, z1: levels[si].z,
@@ -1175,12 +1245,21 @@
       var specEv = {
         key: "SPEC_" + dk, name: d.label, label: specLabel,
         axis: (Math.abs(d.angleDeg - 90) < 45) ? "y" : "x", isSpectrum: true,
+        isLateral: true, forDispRatio: true,
+        dispRatioMethod: usePrescribedDR ? "prescribed" : "cqc",
         stories: stMapped, topDispMm: topD, maxTheta: maxTh, maxThetaStory: maxThSt,
         maxDispRatio: maxDR, maxDispRatioStory: maxDRSt
       };
       evalCache.push(specEv);
       dispByCase.push(specEv);
     });
+
+    // 若全模型无独立水平风/震工况（例如用户仅在恒载 D 中施加了水平荷载），允许含水平力的 D 工况兜底参与扭转位移比
+    if (!evalCache.some(function (ev) { return ev.forDispRatio; })) {
+      evalCache.forEach(function (ev) {
+        if (ev.isLateral && !ev.isCombo) { ev.forDispRatio = true; }
+      });
+    }
 
     // 5.5 逐层柱抗侧 D 值刚度(X/Y双向)、刚心 (Xr, Yr)、受剪承载力 Vu 与柱框架剪力分担 Vf (0.2V0)
     var storyColKx = levels.map(function () { return 0; });
@@ -1263,7 +1342,7 @@
     for (var sIdx = 1; sIdx <= nStories; sIdx++) {
       var bestTheta = 0, bestDriftMm = 0, bestCase = "—", bestDispMm = 0, bestAvgDispMm = 0;
       var bestDispNode = null, bestDriftNode = null;
-      var bestDR = 1.0, bestDRCase = "—";
+      var bestDR = 1.0, bestDRCase = "—", hasDR = false;
       evalCache.forEach(function (ev) {
         if (!ev || !ev.stories[sIdx - 1]) { return; }
         var sr = ev.stories[sIdx - 1];
@@ -1272,8 +1351,8 @@
           bestDispMm = sr.dispMm; bestAvgDispMm = sr.avgDispMm;
           bestDispNode = sr.dispNodeId; bestDriftNode = sr.driftNodeId;
         }
-        if (sr.dispRatio > bestDR && sr.dispMm > 0.05) {
-          bestDR = sr.dispRatio; bestDRCase = sr.caseName;
+        if (ev.forDispRatio && sr.dispMm > 0.05 && sr.avgDispMm > 0.01 && (!hasDR || sr.dispRatio > bestDR)) {
+          hasDR = true; bestDR = sr.dispRatio; bestDRCase = sr.caseName;
         }
         if (sIdx === nStories && ev.topDispMm >= maxTopDispMm) {
           maxTopDispMm = ev.topDispMm; maxTopDispCase = ev.name;
@@ -1342,7 +1421,9 @@
       });
 
       if (bestTheta > maxTheta) { maxTheta = bestTheta; maxThetaStory = sIdx; maxThetaCase = bestCase; }
-      if (bestDR > maxDispRatio) { maxDispRatio = bestDR; maxDispRatioStory = sIdx; maxDispRatioCase = bestDRCase; }
+      if (hasDR && (maxDispRatioStory === 0 || bestDR > maxDispRatio)) {
+        maxDispRatio = bestDR; maxDispRatioStory = sIdx; maxDispRatioCase = bestDRCase;
+      }
     }
 
     var baseVref = storyRows.length ? Math.max(storyRows[0].Vref || 0, storyRows[0].Vq || 0) : 0;
@@ -1761,14 +1842,21 @@
       (!hbOk ? "高宽比偏大，需加强基础埋深与抗倾覆；" : "") + (topOk ? "顶点位移满足控制" : "顶点总侧移超限"));
 
     // 3. 位移比（七大比 #3）
-    if (is3D && nStories > 0 && maxTopDispMm > 0.05) {
+    if (is3D && nStories > 0 && maxTopDispMm > 0.05 && maxDispRatioStory > 0) {
       var drOk = maxDispRatio <= (cfg.dispRatioLim || 1.20) + 1e-6;
+      var drStrictLim = (cfg.dispRatioStrict || sys.dispRatioStrict || 1.40);
+      var drStrictOk = maxDispRatio <= drStrictLim + 1e-6;
+      var drNote = drOk
+        ? ("平面抗扭分布均匀，无扭转不规则（算法：" + drMethodName + "）")
+        : (drStrictOk
+          ? ("存在一般扭转不规则（>" + fx(cfg.dispRatioLim, 2) + " 且 ≤" + fx(drStrictLim, 2) + "，算法：" + drMethodName + "）：建议将抗侧构件外移或减小质心刚心偏心")
+          : ("存在严重扭转不规则（>" + fx(drStrictLim, 2) + "，算法：" + drMethodName + "）：必须调整结构平面布置或加强外围抗扭刚度"));
       pushItem("平面规则性", "楼层最大位移比 δmax/δavg", "位移比", "JGJ 3 §3.4.5 / GB 50011 §3.4.3",
         fx(maxDispRatio, 3) + "（第" + maxDispRatioStory + "层，" + maxDispRatioCase + "）",
-        "≤ " + fx(cfg.dispRatioLim, 2) + "（严控1.40）",
+        "≤ " + fx(cfg.dispRatioLim, 2) + "（严控" + fx(drStrictLim, 2) + "）",
         fx(maxDispRatio / (cfg.dispRatioLim || 1.20), 3),
         drOk ? "pass" : "fail",
-        drOk ? "平面抗扭分布均匀，无扭转不规则" : "存在扭转不规则：建议将抗侧构件外移或减小质心刚心偏心");
+        drNote);
     } else {
       pushItem("平面规则性", "楼层最大位移比 δmax/δavg", "位移比", "JGJ 3 §3.4.5",
         is3D ? "1.000（无显著水平侧移）" : "1.000（2D 平面模型）",
@@ -1961,6 +2049,31 @@
 
     // 第 11 章：结果合理性判断（静力外载-反力平衡、剪重比初筛、整体指标与构件超限汇总）
     var sanityBalance = (function () {
+      // 优先复用第 8 章实算的各静力工况精确平衡数据（确保第 8 章与第 11 章完全一致，不受当前视图切换为反应谱/组合预览影响）
+      if (equilibrium && equilibrium.length) {
+        var pickEq = equilibrium.filter(function (e) { return e.caseId === "D"; })[0] || equilibrium[0];
+        var worstEq = equilibrium[0];
+        equilibrium.forEach(function (e) { if ((e.errPct || 0) > (worstEq.errPct || 0)) { worstEq = e; } });
+        var repEq = (worstEq.errPct > 1.0) ? worstEq : pickEq;
+        var errP = Number(repEq.errPct || 0);
+        var stEq = errP > 5 ? "fail" : (errP > 1 ? "warn" : "ok");
+        return {
+          available: true,
+          caseId: repEq.caseId,
+          sumFx: Math.round((repEq.extFx || 0) * 100) / 100,
+          sumFy: Math.round((repEq.extFy || 0) * 100) / 100,
+          sumFz: Math.round((repEq.extFz || 0) * 100) / 100,
+          rx: Math.round((repEq.rx || 0) * 100) / 100,
+          ry: Math.round((repEq.ry || 0) * 100) / 100,
+          rz: Math.round((repEq.rz || 0) * 100) / 100,
+          errPct: Math.round(errP * 1000) / 1000,
+          ok: stEq === "ok",
+          status: stEq,
+          note: stEq === "ok"
+            ? ("各静力工况外载合力与支座总反力最大相对误差 " + fx(worstEq.errPct, 3) + "% ≤ 1.0%（" + repEq.label + "：Fz=" + fx(repEq.extFz, 1) + ", Rz=" + fx(repEq.rz, 1) + " kN），静力平衡良好")
+            : ("外载合力与支座总反力偏差 " + fx(errP, 2) + "%（" + repEq.label + "，> 1%），请核查求解更新或数值奇异")
+        };
+      }
       if (args.loadBalance && args.loadBalance.available) {
         var lb = args.loadBalance;
         var stB = lb.errPct > 5 ? "fail" : (lb.errPct > 1 ? "warn" : "ok");
@@ -1978,29 +2091,43 @@
       }
       var refAna = (caseAnas && caseAnas.D && caseAnas.D.ok) ? caseAnas.D : (ana && ana.ok ? ana : null);
       if (refAna && refAna.reactions && typeof refAna.reactions === "object") {
-        var rx = 0, ry = 0, rz = 0;
-        Object.keys(refAna.reactions).forEach(function (k) {
-          var r = refAna.reactions[k];
-          if (!r) { return; }
-          rx += Number(r.rx || r.fx || 0);
-          ry += Number(r.ry || r.fy || 0);
-          rz += Number(r.rz || r.fz || (hasZ ? 0 : (r.ry || r.fy || 0)));
-        });
-        var refFz = (refAna === (caseAnas && caseAnas.D)) ? (-totalD) : (-(totalD + totalL));
-        var denom = Math.max(1, Math.abs(refFz), Math.abs(rz));
-        var errPct = Math.abs(refFz + rz) / denom * 100;
-        var stB2 = errPct > 5 ? "fail" : (errPct > 1 ? "warn" : "ok");
-        return {
-          available: true,
-          sumFx: 0, sumFy: 0, sumFz: Math.round(refFz * 100) / 100,
-          rx: Math.round(rx * 100) / 100, ry: Math.round(ry * 100) / 100, rz: Math.round(rz * 100) / 100,
-          errPct: Math.round(errPct * 100) / 100,
-          ok: stB2 === "ok",
-          status: stB2,
-          note: stB2 === "ok"
-            ? ("竖向外载与基底总反力相对误差 " + fx(errPct, 2) + "% ≤ 1.0%，静力平衡良好")
-            : ("竖向外载与基底总反力偏差 " + fx(errPct, 2) + "%（> 1%），请核查支座反力或模型收敛性")
-        };
+        var rcObj = refAna.reactions;
+        var rx = 0, ry = 0, rz = 0, fxSum = 0, fySum = 0, fzSum = 0, hasRc = false;
+        if (rcObj.rx != null || rcObj.ry != null || rcObj.rz != null || rcObj.extFz != null) {
+          hasRc = true;
+          rx = Number(rcObj.rx || 0); ry = Number(rcObj.ry || 0); rz = Number(rcObj.rz || 0);
+          fxSum = Number(rcObj.extFx || 0); fySum = Number(rcObj.extFy || 0); fzSum = Number(rcObj.extFz || 0);
+        } else {
+          var byNd = rcObj.byNode || rcObj;
+          Object.keys(byNd).forEach(function (k) {
+            var r = byNd[k];
+            if (!r || typeof r !== "object") { return; }
+            if (r.rx == null && r.ry == null && r.rz == null && r.fx == null && r.fy == null && r.fz == null) { return; }
+            hasRc = true;
+            rx += Number(r.rx != null ? r.rx : (r.fx || 0));
+            ry += Number(r.ry != null ? r.ry : (r.fy || 0));
+            rz += Number(r.rz != null ? r.rz : (r.fz != null ? r.fz : (hasZ ? 0 : (r.ry || r.fy || 0))));
+          });
+          fzSum = (refAna === (caseAnas && caseAnas.D)) ? (-totalD) : (-(totalD + totalL));
+        }
+        if (hasRc) {
+          var fN = Math.hypot(fxSum, fySum, fzSum), rN = Math.hypot(rx, ry, rz);
+          var resN = Math.hypot(fxSum + rx, fySum + ry, fzSum + rz);
+          var denom = Math.max(1, fN, rN);
+          var errPct = resN / denom * 100;
+          var stB2 = errPct > 5 ? "fail" : (errPct > 1 ? "warn" : "ok");
+          return {
+            available: true,
+            sumFx: Math.round(fxSum * 100) / 100, sumFy: Math.round(fySum * 100) / 100, sumFz: Math.round(fzSum * 100) / 100,
+            rx: Math.round(rx * 100) / 100, ry: Math.round(ry * 100) / 100, rz: Math.round(rz * 100) / 100,
+            errPct: Math.round(errPct * 1000) / 1000,
+            ok: stB2 === "ok",
+            status: stB2,
+            note: stB2 === "ok"
+              ? ("竖向外载与基底总反力相对误差 " + fx(errPct, 2) + "% ≤ 1.0%，静力平衡良好")
+              : ("竖向外载与基底总反力偏差 " + fx(errPct, 2) + "%（> 1%），请核查支座反力或模型收敛性")
+          };
+        }
       }
       return {
         available: false, sumFx: 0, sumFy: 0, sumFz: 0, rx: 0, ry: 0, rz: 0,
@@ -2017,10 +2144,11 @@
         for (var i = 0; i < (arr || []).length; i++) { s += arr[i] || 0; }
         return Math.abs(s);
       }
+      var mDirs = (modal && modal.directions) || {};
       var vWx = sumAbsArr(latWx && latWx.fx);
       var vWy = sumAbsArr(latWy && latWy.fy);
-      var vEx = Math.max(sumAbsArr(latEx && latEx.fx), Math.abs((modal && modal.dirs && modal.dirs.Ex && modal.dirs.Ex.baseShear) || 0));
-      var vEy = Math.max(sumAbsArr(latEy && latEy.fy), Math.abs((modal && modal.dirs && modal.dirs.Ey && modal.dirs.Ey.baseShear) || 0));
+      var vEx = Math.max(sumAbsArr(latEx && latEx.fx), Math.abs((mDirs.Ex && mDirs.Ex.baseShear) || 0));
+      var vEy = Math.max(sumAbsArr(latEy && latEy.fy), Math.abs((mDirs.Ey && mDirs.Ey.baseShear) || 0));
       var cands = [
         { k: "Wx", v: vWx },
         { k: "Wy", v: vWy },
@@ -2397,8 +2525,9 @@
   /* ==================== 8. 新版「综合指标」双模式 HTML 报表渲染器 ==================== */
 
   function statusBadge(st) {
-    if (st === "pass") { return '<span class="cb-badge ok">✔ 满足</span>'; }
+    if (st === "pass" || st === "ok") { return '<span class="cb-badge ok">✔ 满足</span>'; }
     if (st === "fail") { return '<span class="cb-badge fail">✘ 超限</span>'; }
+    if (st === "warn") { return '<span class="cb-badge warn">⚠ 警告</span>'; }
     return '<span class="cb-badge or-badge-info">ℹ 提示</span>';
   }
 
@@ -2686,24 +2815,35 @@
       h.push('</div>');
 
       // 第 5 章：分工况逐层位移、层间位移角与扭转位移比
+      var drModeLbl5 = (rep.cfg && rep.cfg.dispRatioMethod === "cqc") ? "CQC/SRSS直接位移法" : "规定水平力法·楼层剪力差";
       h.push('<div class="cb-sec" id="or-ch5"><h3>第 5 章 分工况逐层位移、层间位移角与扭转位移比</h3>');
       if (rep.stories && rep.stories.length) {
         var dLim = 1 / Math.max(10, km.driftLimDen || 550);
+        var drLim5 = (rep.cfg && rep.cfg.dispRatioLim) || 1.20;
         h.push('<div class="cb-pmm-grid" style="margin-bottom:8px"><div>' + drawStoryDriftSVG(rep, isLight) + '</div><div>');
-        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>层号</th><th>最大位移(mm)</th><th>控制节点</th><th>最大层间位移</th><th>层间位移角</th><th>控制工况</th><th>位移比</th><th>判别</th></tr></thead><tbody>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>层号</th><th>最大位移(mm)</th><th>控制节点</th><th>最大层间位移</th><th>层间位移角</th><th>层间控制工况</th><th>最大扭转位移比（' + drModeLbl5 + '）</th><th>判别</th></tr></thead><tbody>');
         for (var e5 = rep.stories.length - 1; e5 >= 0; e5--) {
-          var s5 = rep.stories[e5], ok5 = s5.theta <= dLim + 1e-9;
+          var s5 = rep.stories[e5];
+          var okDrift5 = s5.theta <= dLim + 1e-9;
+          var hasDR5 = rep.dim === "3D" && s5.dispRatioCase && s5.dispRatioCase !== "—";
+          var okDR5 = !hasDR5 || s5.dispRatio <= drLim5 + 1e-6;
+          var ok5 = okDrift5 && okDR5;
+          var drCell5 = hasDR5
+            ? ('<b' + (!okDR5 ? ' class="or-txt-fail"' : '') + '>' + fx(s5.dispRatio, 2) + '</b><div class="cb-subcell">' + esc(s5.dispRatioCase) + '</div>')
+            : fx(s5.dispRatio, 2);
           h.push('<tr' + (!ok5 ? ' class="or-row-fail"' : '') + '>');
           h.push('<td style="text-align:center"><b>' + s5.story + 'F</b></td><td>' + fx(s5.dispMm, 2) + '</td><td style="text-align:center">' + (s5.dispNodeId != null ? ('N' + s5.dispNodeId) : '—') + '</td>');
-          h.push('<td>' + fx(s5.driftMm, 2) + '</td><td><b>' + (s5.thetaDen ? ('1/' + s5.thetaDen) : '≈0') + '</b></td><td style="text-align:center">' + esc(s5.thetaCase) + '</td><td>' + fx(s5.dispRatio, 2) + '</td><td style="text-align:center">' + (ok5 ? '✔' : '✘') + '</td></tr>');
+          h.push('<td>' + fx(s5.driftMm, 2) + '</td><td><b' + (!okDrift5 ? ' class="or-txt-fail"' : '') + '>' + (s5.thetaDen ? ('1/' + s5.thetaDen) : '≈0') + '</b></td><td style="text-align:center">' + esc(s5.thetaCase) + '</td><td style="text-align:center">' + drCell5 + '</td><td style="text-align:center">' + (ok5 ? '✔' : '✘') + '</td></tr>');
         }
         h.push('</tbody></table></div></div></div>');
 
         // 分工况/分组合/分反应谱方向逐层明细表
         (rep.dispByCase || []).forEach(function (ev, idx) {
           var openCase = forPrint || idx < 2 || ev.isSpectrum;
+          var drTag = ev.isSpectrum ? (ev.dispRatioMethod === "cqc" ? "（CQC直接）" : "（规定水平力）") : "";
+          var drSummary = ev.forDispRatio ? ('最大位移比 ' + fx(ev.maxDispRatio, 3) + drTag) : '不计扭转位移比（含重力/竖向工况）';
           h.push('<details class="cb-details"' + (openCase ? ' open' : '') + '>');
-          h.push('<summary>分工况位移表 · ' + esc(ev.label || ev.name) + '（顶点 ' + fx(ev.topDispMm, 2) + ' mm · 最大层间角 ' + (ev.maxTheta > 1e-9 ? ('1/' + Math.round(1 / ev.maxTheta) + ' [' + ev.maxThetaStory + 'F]') : '≈0') + ' · 最大位移比 ' + fx(ev.maxDispRatio, 3) + '）</summary>');
+          h.push('<summary>分工况位移表 · ' + esc(ev.label || ev.name) + '（顶点 ' + fx(ev.topDispMm, 2) + ' mm · 最大层间角 ' + (ev.maxTheta > 1e-9 ? ('1/' + Math.round(1 / ev.maxTheta) + ' [' + ev.maxThetaStory + 'F]') : '≈0') + ' · ' + drSummary + '）</summary>');
           h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
           h.push('<th>层号</th><th>最大位移 Dmax(mm)</th><th>平均位移 Dave(mm)</th><th>位移控制节点</th><th>位移比 Dmax/Dave</th><th>最大层间位移 Δmax(mm)</th><th>平均层间 Δave(mm)</th><th>层间控制节点</th><th>层间位移比</th><th>层间位移角 θ</th><th>判别</th>');
           h.push('</tr></thead><tbody>');
@@ -3023,7 +3163,7 @@
       '.or-row-fail td{background:#fef2f2;color:#991b1b}',
       '.or-txt-fail{color:#dc2626;font-weight:700}',
       '.cb-badge{display:inline-block;padding:1px 6px;border-radius:10px;font-size:10.5px;font-weight:700}',
-      '.cb-badge.ok{background:#dcfce7;color:#166534}.cb-badge.fail{background:#fee2e2;color:#b91c1c}.or-badge-info{background:#e2e8f0;color:#475569}',
+      '.cb-badge.ok{background:#dcfce7;color:#166534}.cb-badge.fail{background:#fee2e2;color:#b91c1c}.cb-badge.warn{background:#fef3c7;color:#b45309}.or-badge-info{background:#e2e8f0;color:#475569}',
       '.or-seven-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}',
       '.or-seven-card{border:1px solid #cbd5e6;border-radius:5px;padding:6px 8px;background:#f8fafc}',
       '.or-seven-card.ok{border-top:2px solid #16a34a}.or-seven-card.fail{border-top:2px solid #dc2626;background:#fef2f2}',

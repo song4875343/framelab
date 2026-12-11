@@ -1349,7 +1349,9 @@
     if (ana && ana.ok && ana.reactions && typeof ana.reactions === "object") {
       var rObj = ana.reactions;
       var rx = 0, ry = 0, rz = 0, fx = 0, fy = 0, fz = 0;
-      if (rObj.rx != null || rObj.rz != null || rObj.extFz != null) {
+      var hasReactionData = false;
+      if (rObj.rx != null || rObj.ry != null || rObj.rz != null || rObj.extFz != null) {
+        hasReactionData = true;
         rx = num(rObj.rx, 0);
         ry = num(rObj.ry, 0);
         rz = num(rObj.rz, 0);
@@ -1361,24 +1363,28 @@
         Object.keys(byN).forEach(function (nid) {
           var r = byN[nid];
           if (!r || typeof r !== "object") { return; }
+          if (r.rx == null && r.ry == null && r.rz == null && r.fx == null && r.fy == null && r.fz == null && r.Fx == null && r.Fy == null && r.Fz == null) { return; }
+          hasReactionData = true;
           rx += num(r.rx != null ? r.rx : (r.Fx != null ? r.Fx : r.fx), 0);
           ry += num(r.ry != null ? r.ry : (r.Fy != null ? r.Fy : r.fy), 0);
           rz += num(r.rz != null ? r.rz : (r.Fz != null ? r.Fz : r.fz), 0);
         });
         var vc = (ctx.D && ctx.D.viewCase) || "D";
-        if (caseSummary[vc]) {
+        if (hasReactionData && caseSummary[vc]) {
           fx = caseSummary[vc].fx; fy = caseSummary[vc].fy; fz = caseSummary[vc].fz;
         }
       }
-      var fNorm = Math.hypot(fx, fy, fz);
-      var rNorm = Math.hypot(rx, ry, rz);
-      var resNorm = Math.hypot(fx + rx, fy + ry, fz + rz);
-      var denom = Math.max(fNorm, rNorm, 1e-6);
-      balance.available = (fNorm > 1e-3 || rNorm > 1e-3);
-      balance.sumFx = round2(fx); balance.sumFy = round2(fy); balance.sumFz = round2(fz);
-      balance.rx = round2(rx); balance.ry = round2(ry); balance.rz = round2(rz);
-      balance.errPct = balance.available ? round3((resNorm / denom) * 100) : 0;
-      balance.ok = !balance.available || balance.errPct <= 1.0;
+      if (hasReactionData) {
+        var fNorm = Math.hypot(fx, fy, fz);
+        var rNorm = Math.hypot(rx, ry, rz);
+        var resNorm = Math.hypot(fx + rx, fy + ry, fz + rz);
+        var denom = Math.max(fNorm, rNorm, 1e-6);
+        balance.available = (fNorm > 1e-3 || rNorm > 1e-3);
+        balance.sumFx = round2(fx); balance.sumFy = round2(fy); balance.sumFz = round2(fz);
+        balance.rx = round2(rx); balance.ry = round2(ry); balance.rz = round2(rz);
+        balance.errPct = balance.available ? round3((resNorm / denom) * 100) : 0;
+        balance.ok = !balance.available || balance.errPct <= 1.0;
+      }
     }
 
     return {

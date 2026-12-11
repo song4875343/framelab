@@ -12380,15 +12380,36 @@
     }
     return JSON.stringify(snapshotRsCfg(ensureOverallCfg()));
   }
+  function rsHasPrescribedDispRatio(res) {
+    if (!res || !res.ok || !res.directions) { return false; }
+    var dKeys = ["Ex", "Ey", "Ex+", "Ex-", "Ey+", "Ey-"];
+    var foundAnyStory = false;
+    for (var i = 0; i < dKeys.length; i++) {
+      var d = res.directions[dKeys[i]];
+      if (d && Array.isArray(d.stories) && d.stories.length) {
+        foundAnyStory = true;
+        if (d.stories[0].dispRatioPrescribed != null && isFinite(d.stories[0].dispRatioPrescribed)) {
+          return true;
+        }
+      }
+    }
+    return !foundAnyStory;
+  }
   function getSpectrumStatus() {
     if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
     if (!D.autoLoads.spectrum) { return { code: "disabled", label: "未启用", cls: "none", valid: false, stale: false, present: !!(rsRes && rsRes.ok) }; }
     if (!rsRes || !rsRes.ok) { return { code: "uncomputed", label: "未计算", cls: "none", valid: false, stale: false, present: false }; }
+    var cfgNow = ensureOverallCfg() || {};
     var curSig = computeSpectrumInputSig();
     var recSig = (rsRunMeta && rsRunMeta.inputSig) ? rsRunMeta.inputSig : null;
-    var cfgCheck = checkRsAgainstOverall(ensureOverallCfg());
+    var cfgCheck = checkRsAgainstOverall(cfgNow);
     var isStale = recSig ? (recSig !== curSig) : !cfgCheck.consistent;
-    if (isStale) { return { code: "stale", label: "已过期", cls: "stale", valid: false, stale: true, present: true, diffs: cfgCheck.diffs || [] }; }
+    var needPrescribed = (D.dim === "3d") && ((cfgNow.dispRatioMethod || "prescribed") !== "cqc") && !rsHasPrescribedDispRatio(rsRes);
+    if (isStale || needPrescribed) {
+      var diffsOut = (cfgCheck.diffs || []).slice();
+      if (needPrescribed) { diffsOut.push("当前反应谱缓存缺少「规定水平力法」位移比，需重算更新"); }
+      return { code: "stale", label: "已过期", cls: "stale", valid: false, stale: true, present: true, diffs: diffsOut };
+    }
     return { code: "valid", label: "有效", cls: "ok", valid: true, stale: false, present: true };
   }
   function updateAutoLoadsUI() {
@@ -12694,8 +12715,10 @@
     var lbInfo = null;
     if (window.FrameModelCheck && typeof FrameModelCheck.buildLoadStats === "function") {
       try {
-        var lsTmp = FrameModelCheck.buildLoadStats({ model: model, memMat: memMat, memSec: memSec, areaMat: areaMat, areaSec: areaSec, loadCaseStore: loadCaseStore, ana: ana, autoSelfWeight: !!D.autoSelfWeight, yjkProject: yjkProject, dim: D.dim || "2d" });
-        if (lsTmp && lsTmp.balance) { lbInfo = lsTmp.balance; }
+        var staticAnaForLb = (useCaseAnas.D && useCaseAnas.D.ok && useCaseAnas.D.reactions &&
+          (useCaseAnas.D.reactions.rz != null || useCaseAnas.D.reactions.rx != null)) ? useCaseAnas.D : ana;
+        var lsTmp = FrameModelCheck.buildLoadStats({ model: model, memMat: memMat, memSec: memSec, areaMat: areaMat, areaSec: areaSec, loadCaseStore: loadCaseStore, ana: staticAnaForLb, autoSelfWeight: !!D.autoSelfWeight, yjkProject: yjkProject, dim: D.dim || "2d" });
+        if (lsTmp && lsTmp.balance && lsTmp.balance.available) { lbInfo = lsTmp.balance; }
       } catch (eLb) {}
     }
     overallRes = FrameOverallReport.evaluate({
