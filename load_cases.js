@@ -45,6 +45,9 @@
           nodeLoads: b.nodeLoads ? JSON.parse(JSON.stringify(b.nodeLoads)) : {},
           areaLoads: b.areaLoads ? JSON.parse(JSON.stringify(b.areaLoads)) : {}
         };
+        if (b._autoWind && typeof b._autoWind === "object") {
+          store[id]._autoWind = JSON.parse(JSON.stringify(b._autoWind));
+        }
       }
     });
     return store;
@@ -127,10 +130,94 @@
   }
 
   function cloneBucket(bucket) {
-    return {
+    var out = {
       memLoads: JSON.parse(JSON.stringify((bucket && bucket.memLoads) || {})),
       nodeLoads: JSON.parse(JSON.stringify((bucket && bucket.nodeLoads) || {})),
       areaLoads: JSON.parse(JSON.stringify((bucket && bucket.areaLoads) || {}))
+    };
+    if (bucket && bucket._autoWind && typeof bucket._autoWind === "object") {
+      out._autoWind = JSON.parse(JSON.stringify(bucket._autoWind));
+    }
+    return out;
+  }
+
+  // 在不破坏手动风载的前提下，替换或清除某风工况桶中的自动风荷载分量
+  function setAutoWindBucket(bucket, autoBucket) {
+    var target = bucket || emptyBucket();
+    if (!target.nodeLoads) { target.nodeLoads = {}; }
+    if (!target.memLoads) { target.memLoads = {}; }
+    if (!target.areaLoads) { target.areaLoads = {}; }
+    var prevAuto = (target._autoWind && target._autoWind.nodeLoads) || {};
+    var compKeys = ["fx", "fy", "fz", "mx", "my", "mz"];
+    Object.keys(prevAuto).forEach(function (nid) {
+      var cur = target.nodeLoads[nid];
+      var pa = prevAuto[nid];
+      if (!cur || !pa) { return; }
+      compKeys.forEach(function (k) {
+        var v = (cur[k] || 0) - (pa[k] || 0);
+        cur[k] = Math.abs(v) < 1e-9 ? 0 : Math.round(v * 1e4) / 1e4;
+      });
+      if (!hasNonZeroNodeLoad(cur)) {
+        delete target.nodeLoads[nid];
+      }
+    });
+    var nextAuto = (autoBucket && autoBucket.nodeLoads) ? JSON.parse(JSON.stringify(autoBucket.nodeLoads)) : {};
+    var hasNext = false;
+    Object.keys(nextAuto).forEach(function (nid) {
+      var na = nextAuto[nid];
+      if (!hasNonZeroNodeLoad(na)) { delete nextAuto[nid]; return; }
+      hasNext = true;
+      var cur = target.nodeLoads[nid] || (target.nodeLoads[nid] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+      compKeys.forEach(function (k) {
+        var v = (cur[k] || 0) + (na[k] || 0);
+        cur[k] = Math.abs(v) < 1e-9 ? 0 : Math.round(v * 1e4) / 1e4;
+      });
+    });
+    if (hasNext) {
+      target._autoWind = { nodeLoads: nextAuto };
+    } else {
+      delete target._autoWind;
+    }
+    return target;
+  }
+
+  function clearAutoWindBucket(bucket) {
+    if (!bucket) { return emptyBucket(); }
+    return setAutoWindBucket(bucket, emptyBucket());
+  }
+
+  // 检查风荷载桶中是否包含自动风载与手动风载（用于 LOAD-06 同向重复检测）
+  function inspectWindSources(bucket) {
+    if (!bucket) { return { hasAuto: false, hasManual: false, autoCount: 0, manualCount: 0 }; }
+    var autoNodes = (bucket._autoWind && bucket._autoWind.nodeLoads) || {};
+    var autoCount = 0;
+    Object.keys(autoNodes).forEach(function (nid) {
+      if (hasNonZeroNodeLoad(autoNodes[nid])) { autoCount++; }
+    });
+    var manualCount = 0;
+    var compKeys = ["fx", "fy", "fz", "mx", "my", "mz"];
+    Object.keys(bucket.nodeLoads || {}).forEach(function (nid) {
+      var cur = bucket.nodeLoads[nid];
+      if (!hasNonZeroNodeLoad(cur)) { return; }
+      var pa = autoNodes[nid];
+      if (!pa) { manualCount++; return; }
+      var diff = compKeys.some(function (k) { return Math.abs((cur[k] || 0) - (pa[k] || 0)) > 1e-6; });
+      if (diff) { manualCount++; }
+    });
+    Object.keys(bucket.memLoads || {}).forEach(function (mid) {
+      var arr = bucket.memLoads[mid];
+      if (Array.isArray(arr)) {
+        arr.forEach(function (ld) { if (hasNonZeroMemLoad([ld])) { manualCount++; } });
+      }
+    });
+    Object.keys(bucket.areaLoads || {}).forEach(function (aid) {
+      if (hasNonZeroAreaLoad(bucket.areaLoads[aid])) { manualCount++; }
+    });
+    return {
+      hasAuto: autoCount > 0,
+      hasManual: manualCount > 0,
+      autoCount: autoCount,
+      manualCount: manualCount
     };
   }
 
@@ -1599,6 +1686,9 @@
     applySelfWeightToBucket: applySelfWeightToBucket,
     windHeightFactor: windHeightFactor,
     generateWindLoads: generateWindLoads,
+    setAutoWindBucket: setAutoWindBucket,
+    clearAutoWindBucket: clearAutoWindBucket,
+    inspectWindSources: inspectWindSources,
     buildLiveLoadPatterns: buildLiveLoadPatterns,
     solveConstructionStages: solveConstructionStages,
     formatComboFormula: formatComboFormula,

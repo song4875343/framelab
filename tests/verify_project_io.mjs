@@ -186,10 +186,10 @@ const sampleSnap = JSON.parse(fs.readFileSync(samplePath, "utf8"));
 FL.openDoc("办公楼A", sampleSnap);
 check("成功载入 4 层 YJK 示例工程", FL.yjk.isActive() && FL.state().model.nodes.length === 51);
 
-getEl("wind-w0").value = "0.50";
-getEl("wind-rough").value = "C";
-getEl("wind-mus").value = "1.4";
-getEl("btn-gen-wind").click();
+FL.state().overallCfg.windW0 = 0.50;
+FL.state().overallCfg.windRoughness = "C";
+FL.state().overallCfg.windShapeCoef = 1.4;
+FL.setAutoLoads({ wind: true });
 
 let st1 = FL.state();
 const wxBefore = Object.keys(st1.loadCaseStore.Wx.nodeLoads || {}).length;
@@ -282,12 +282,14 @@ const ov2 = FL.overallReport();
 const dispMid2 = globalThis.FrameSolver.evalElemDisp(st2.ana, st2.ana.elems[0], st2.ana.elems[0].Lsub * 0.5);
 const dispErr = Math.hypot(dispMid2[0] - origDispMid[0], dispMid2[1] - origDispMid[1], dispMid2[2] - origDispMid[2]);
 
-check("恢复后风荷载工况 Wx/Wy 及 UI 风载输入框完整还原",
+check("恢复后风荷载工况 Wx/Wy 及总信息风载参数/自动风荷载开关完整还原",
   Object.keys(st2.loadCaseStore.Wx.nodeLoads).length === 12 &&
   Object.keys(st2.loadCaseStore.Wy.nodeLoads).length === 13 &&
-  getEl("wind-w0").value === "0.5" &&
-  getEl("wind-rough").value === "C" &&
-  getEl("wind-mus").value === "1.4"
+  Math.abs(Number(st2.overallCfg.windW0) - 0.5) < 1e-6 &&
+  st2.overallCfg.windRoughness === "C" &&
+  Math.abs(Number(st2.overallCfg.windShapeCoef) - 1.4) < 1e-6 &&
+  st2.D.autoLoads && st2.D.autoLoads.wind === true &&
+  getEl("chk-auto-wind").checked === true
 );
 check("恢复后静力位移解析插值 evalElemDisp 与原结果误差 < 1e-12 且 byMember 已重建",
   dispErr < 1e-12 && st2.ana.byMember && Object.keys(st2.ana.byMember).length === st2.model.members.length,

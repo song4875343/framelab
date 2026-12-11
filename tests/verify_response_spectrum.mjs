@@ -277,8 +277,8 @@ console.log("## 5. index.html 端到端集成（界面按钮 + 工况/振型切�
 {
   const html = readFileSync(path.join(ROOT, "index.html"), "utf8");
   check("index.html 引入独立模块 response_spectrum.js", html.includes('<script src="response_spectrum.js"></script>'));
-  check("分析命令条与左侧分析面板包含 CQC/SRSS 选择器与反应谱按钮",
-    html.includes('id="rib-rs-method"') && html.includes('id="rs-method"') &&
+  check("分析面板包含反应谱计算与报告按钮，且已移除重复的 CQC/SRSS 下拉框（统一归口总信息）",
+    !html.includes('id="rib-rs-method"') && !html.includes('id="rs-method"') &&
     html.includes('id="btn-rs-run"') && html.includes('id="btn-rs-report"'));
 
   // 搭建仿真 DOM 环境运行 index.html 脚本
@@ -359,8 +359,8 @@ console.log("## 5. index.html 端到端集成（界面按钮 + 工况/振型切�
     getEl("rs-summary-box").textContent.includes("CQC"));
 
   const rSRSS = FL.runResponseSpectrum({ method: "SRSS", silent: true });
-  check("一键切换 SRSS 法成功并同步更新下拉框与报告",
-    rSRSS && rSRSS.ok && rSRSS.method === "SRSS" && getEl("rs-method").value === "SRSS" && getEl("rib-rs-method").value === "SRSS");
+  check("切换 SRSS 法成功并同步更新总信息 overallCfg.spectrumMethod 与报告",
+    rSRSS && rSRSS.ok && rSRSS.method === "SRSS" && FL.state().overallCfg.spectrumMethod === "SRSS");
 
   FL.previewMode(1);
   check("previewMode(1) 将主画布切换为第 1 阶振型形态 ana",

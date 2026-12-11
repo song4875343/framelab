@@ -7,7 +7,7 @@ description: >-
 
 # FrameLab 无头建模与计算 Skill（`headless.js`）
 
-FrameLab 的全部核心引擎（YJK 标准层建模、53 项自动体检、荷载工况与组合、稀疏静力求解、振型分解反应谱、规范配筋设计、10 章总体指标、平面配筋简图 SVG）均为**零 DOM 纯 JS**，通过根目录 [headless.js](../../../headless.js) 即可在 Node.js 中直接编排并导出浏览器完全兼容的 `.framelab.json` 工程文件。
+FrameLab 的全部核心引擎（YJK 标准层建模、51 项三阶段自动体检、荷载工况与组合、稀疏静力求解、振型分解反应谱、规范配筋设计、11 章总体指标（含第 11 章结果合理性判断）、平面配筋简图 SVG）均为**零 DOM 纯 JS**，通过根目录 [headless.js](../../../headless.js) 即可在 Node.js 中直接编排并导出浏览器完全兼容的 `.framelab.json` 工程文件。
 
 ## 1. 核心单位、坐标与正负号约定（务必遵守）
 
@@ -27,7 +27,7 @@ FrameLab 的全部核心引擎（YJK 标准层建模、53 项自动体检、荷�
    - **多层建筑（框架 / 框剪 / 剪力墙 / 空间屋盖）** → 优先使用 **YJK 模式** + `headless.js` 轴号寻址辅助（`addColAtAxis` / `addBeamByAxis` / `addWallByAxis` / `autoDetectSlabs`），自动处理梁墙交点打断、闭合找板、45° 双向导荷与底层自动固接，几乎零拓扑错误。
    - **非建筑杆壳（桁架 / 桥梁 / 刚架 / 异形壳）** → 构造自由模型 `{ model: { nodes, members, areas }, memMat, memSec, loadCaseStore, D: { dim: "2d"|"3d" } }`。
 3. **一行运行全流程**：调用 `FL.runPipeline(input, opts)`，自动完成：
-   `编译 → 53项自动体检(+自动修复) → 自动风载 → CQC/SRSS反应谱 → 多工况静力求解 → 规范配筋 → 10章总体指标 → 静力平衡复核`。
+   `编译 → 51项三阶段自动体检(+自动修复) → 自动风载 → CQC/SRSS反应谱 → 多工况静力求解 → 规范配筋 → 11章总体指标（含结果合理性判断） → 静力平衡复核`。
 4. **读取紧凑结果并自检迭代**：
    - 检查 `res.summary`（含 `check.score / issues`、`spectrum` 周期与剪重比、`overall.checks`、`design.overLimitMembers`）。
    - 如存在致命错误、超常规预警或超限构件（位移角/轴压比/超筋），调整截面/布置后重跑。
@@ -130,6 +130,7 @@ res.saveSnapshot("out/frame2d.framelab.json");
   - `FL.addBeamByAxis(proj, sf, x1, y1, x2, y2, { sec, mat, releaseA?, releaseB?, loads? })`
   - `FL.addWallByAxis(proj, sf, x1, y1, x2, y2, { t, mat, openings? })`
 - **全流程执行**：
+  - `FL.setAutoLoads(proj, { wind, spectrum })` / `FL.runSpectrum(proj, opts)` / `FL.getOverallReport(res)` / `FL.runFullProcess(input, opts)` — 与重构后 UI 自动荷载/全过程体系对齐的快捷编排接口
   - `FL.runPipeline(input, opts)` — `opts`: `{ overallCfg, autoFix=true, autoWind=true, runSpectrum=true, runDesign=true, runOverall=true, ignoreCheckErrors=false, ruleConfig }`
   - 返回 `res`：`{ ok, blockedByCheck, summary, preCheck, postCheck, digest, ana, caseAnas, combos, spectrum, design, overall, snapshot, saveSnapshot(fp), renderRebarSVG(storyIdx, mode), exportCheckReportHTML(), exportOverallReportHTML() }`
 - **文件读写**：

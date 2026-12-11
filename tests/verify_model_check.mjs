@@ -476,11 +476,13 @@ console.log("\n## 4. 界面联动、静力平衡校核、宽松守门与「⚡ �
     getEl("sb-design-status").textContent);
 }
 
-console.log("\n## 5. 超常规预警（ABN-01~ABN-22）、规则勾选/取消与自然语言(LLM)规则扩展接口");
+console.log("\n## 5. 超常规预警（ABN-01~ABN-21）、三阶段分类、规则勾选/取消与自然语言(LLM)规则扩展接口");
 {
-  check("RULE_CATALOG 包含 ≥ 50 项内置规则且含 22 项超常规预警 (ABN-01~ABN-22)",
+  check("RULE_CATALOG 包含 ≥ 50 项内置规则、21 项超常规预警 (ABN-01~ABN-21)，且已移除 CODE-01/ABN-22 并完成三阶段分类",
     MC.RULE_CATALOG.length >= 50 &&
-    MC.RULE_CATALOG.filter((r) => r.category === "abnormal").length === 22,
+    MC.RULE_CATALOG.filter((r) => r.category === "abnormal").length === 21 &&
+    !MC.RULE_CATALOG.some((r) => r.id === "CODE-01" || r.id === "ABN-22") &&
+    MC.RULE_CATALOG.every((r) => r.stage === "data" || r.stage === "param" || r.stage === "model"),
     `total=${MC.RULE_CATALOG.length}, abnormal=${MC.RULE_CATALOG.filter((r) => r.category === "abnormal").length}`);
 
   check("界面包含检查项配置弹窗 #checkRulesModal、规则清单与 LLM 接口控件",

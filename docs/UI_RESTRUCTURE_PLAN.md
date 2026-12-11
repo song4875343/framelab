@@ -1,6 +1,6 @@
 # FrameLab UI 重组方案：总信息前移 · 自动荷载 · 检查/分析报告分工
 
-> 状态：待实施　|　提出日期：2026-12-11　|　适用分支：main（基线提交 `7150b4e`）
+> 状态：已完成（2026-12-11，基于 `main` 最新提交 `27990f8` 实施）　|　验收：`tests/verify_auto_loads.mjs` 及全量回归通过
 > 实施前请先阅读 [AGENTS.md](../AGENTS.md) 与 [.agents/skills/framelab-headless/SKILL.md](../.agents/skills/framelab-headless/SKILL.md)。
 
 ---
@@ -192,3 +192,15 @@ node tests/verify_button_states.mjs
 3. 任务 7、6（检查归类、分析报告）
 4. 任务 5、8（分析菜单、全过程）
 5. 任务 10（headless 与文档）→ 全量回归 → 提交
+
+---
+
+## 实施修订与最终落地说明（2026-12-11）
+
+按最终确认意见，本方案已全部落地并作如下精准收敛：
+1. **不新增独立「分析报告」**：保持分析菜单简洁（`▶ 计算反应谱`、`📊 反应谱报告`、`⚡ 全过程`、OpenSees），改为在既有**综合指标报告**（`overall_report.js`）中新增**「第 11 章 结果合理性判断」**（`#or-ch11`，汇总反力平衡 `CODE-01`、剪重比初判 `ABN-22` 与超限指标/构件统计），详细版与简洁版均可见。
+2. **建模与 YJK 双模式总信息入口统一**：普通建模 ribbon（`#rib-overall-cfg`）与 YJK 建模 ribbon（`#yjk-rib-overall-cfg`）首位均为 `⚙ 总信息`，打开同一 `#overallModal` 对话框。
+3. **设计面板彻底去双轨**：移除 `#designPanel` 中重复的 5 项设计规范下拉框（`#ds-steel`、`#ds-conc`、`#ds-loadcode`、`#ds-seismic`、`#ds-env`），全部从 `overallCfg`（第 7 页「设计信息」）单一读取；设计工具条 `⚙ 设计参数`（`#rib-design-cfg`）与 `#btn-overall-cfg` 直达总信息第 7 页。
+4. **自动风载与手动风载隔离**：在 `load_cases.js` 的 `Wx`/`Wy` 桶内通过 `_autoWind` 增量隔离自动风载（`setAutoWindBucket` / `clearAutoWindBucket` / `inspectWindSources`），勾选/取消自动风载不误删手动风载，同向共存时 `LOAD-06` 准确发出告警。
+5. **模型检查三阶段化（51 项内置规则）**：`model_check.js` 移出 `CODE-01` 与 `ABN-22` 至指标报告第 11 章，剩余 51 项（含 21 项超常规预警 `ABN-01~21`）按「数据完整性 / 参数一致性 / 模型合理性」三阶段分组展示。
+6. **非阻塞过期提示与工程指纹对齐**：复用 `FrameProjectIO.computeInputHashes()` 判定反应谱过期状态（`未计算 / 有效 / 已过期`）；开始设计遇到过期/未计算反应谱时弹出非阻塞 `#staleSpectrumModal`（支持「重算并设计 / 忽略直接设计 / 取消」）。

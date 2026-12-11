@@ -221,6 +221,7 @@ function defaultD(overrides) {
     designEnv: "1", designSeismic: "none", calcDetailMode: "detail",
     overallReportMode: "detail",
     overallCfg: cfg,
+    autoLoads: { wind: false, spectrum: true },
     autoWindMeta: null,
     acknowledgedNotices: {},
     dispCurveSegs: 0
@@ -720,7 +721,96 @@ const api = {
     if (!FrameProjectIO) throw new Error("project_io.js 未加载");
     return FrameProjectIO.loadBundleFromNodeFs(jsonFilePath);
   },
-  runPipeline
+  runPipeline,
+  /**
+   * 切换自动荷载开关（自动风荷载实时生成/清除，保留手动风载；反应谱地震控制 Ex/Ey 并入组合）
+   */
+  setAutoLoads(state, patch) {
+    if (!state || !state.model) throw new Error("setAutoLoads 需要包含 model 的状态对象");
+    state.D = Object.assign(defaultD(), state.D || {});
+    state.D.overallCfg = FrameOverallReport.defaultConfig(state.D.overallCfg);
+    state.D.autoLoads = Object.assign({ wind: false, spectrum: true }, state.D.autoLoads || {});
+    state.loadCaseStore = FrameLoadCases.normalizeStore(state.loadCaseStore);
+    if (patch && patch.wind !== undefined) {
+      state.D.autoLoads.wind = !!patch.wind;
+      if (state.D.autoLoads.wind) {
+        const cfg = state.D.overallCfg;
+        const wRes = FrameLoadCases.generateWindLoads(state.model, {
+          w0: cfg.windW0 != null ? cfg.windW0 : 0.40,
+          roughness: cfg.windRoughness || "B",
+          muS: cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30,
+          betaZ: 1.0,
+          dir: "both"
+        });
+        state.loadCaseStore.Wx = FrameLoadCases.setAutoWindBucket(state.loadCaseStore.Wx, wRes.Wx);
+        state.loadCaseStore.Wy = FrameLoadCases.setAutoWindBucket(state.loadCaseStore.Wy, wRes.Wy);
+        state.D.autoWindMeta = {
+          source: "auto",
+          w0: cfg.windW0 != null ? cfg.windW0 : 0.40,
+          roughness: cfg.windRoughness || "B",
+          muS: cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30,
+          betaZ: 1.0,
+          at: Date.now()
+        };
+      } else {
+        state.loadCaseStore.Wx = FrameLoadCases.clearAutoWindBucket(state.loadCaseStore.Wx);
+        state.loadCaseStore.Wy = FrameLoadCases.clearAutoWindBucket(state.loadCaseStore.Wy);
+        state.D.autoWindMeta = null;
+      }
+    }
+    if (patch && patch.spectrum !== undefined) {
+      state.D.autoLoads.spectrum = !!patch.spectrum;
+      state.D.overallCfg.spectrumAutoInject = !!state.D.autoLoads.spectrum;
+    }
+    return Object.assign({}, state.D.autoLoads);
+  },
+  /**
+   * 单独执行振型分解反应谱分析（参数取自 overallCfg）
+   */
+  runSpectrum(state, opts) {
+    opts = opts || {};
+    if (!state || !state.model) throw new Error("runSpectrum 需要包含 model 的状态对象");
+    const D = Object.assign(defaultD(), state.D || {});
+    const cfg = FrameOverallReport.defaultConfig(D.overallCfg);
+    const rs = FrameResponseSpectrum.run({
+      solver: FrameSolver,
+      model: state.model,
+      memMat: state.memMat || {},
+      memSec: state.memSec || {},
+      memStiff: state.memStiff || {},
+      areaMat: state.areaMat || {},
+      areaSec: state.areaSec || {},
+      memDiv: state.memDiv || {},
+      areaDiv: state.areaDiv || {},
+      loadCaseStore: FrameLoadCases.normalizeStore(state.loadCaseStore),
+      overallCfg: cfg,
+      method: opts.method || cfg.spectrumMethod || "CQC",
+      seismicLevel: opts.seismicLevel || cfg.seismicLevel || "frequent",
+      numModes: opts.numModes || cfg.eigenCount || 15,
+      NSUB: D.NSUB, AMESH: D.AMESH, HMAX: D.HMAX != null ? D.HMAX : 1.0
+    });
+    state.rsRes = rs;
+    return rs;
+  },
+  /**
+   * 获取综合指标报告（含第 11 章结果合理性判断）
+   */
+  getOverallReport(resOrState) {
+    return (resOrState && resOrState.overall) || null;
+  },
+  /**
+   * 按重构后全过程流程执行：检查 → 自动风载 → 按需反应谱 → 设计 → 指标报表（含合理性判断）
+   */
+  runFullProcess(input, opts) {
+    opts = opts || {};
+    const autoLoads = opts.autoLoads || (input && input.D && input.D.autoLoads) || null;
+    const mergedOpts = Object.assign({}, opts);
+    if (autoLoads) {
+      if (mergedOpts.autoWind === undefined) mergedOpts.autoWind = !!autoLoads.wind;
+      if (mergedOpts.runSpectrum === undefined) mergedOpts.runSpectrum = !!autoLoads.spectrum;
+    }
+    return runPipeline(input, mergedOpts);
+  }
 };
 
 globalThis.FrameHeadless = api;

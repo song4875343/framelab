@@ -102,6 +102,10 @@
       eigenCount: cfg.eigenCount,
       accEccRatio: cfg.accEccRatio,
       considerAccEcc: cfg.considerAccEcc,
+      eccentricity: cfg.eccentricity,
+      biSeismic: cfg.biSeismic,
+      horizAngle: cfg.horizAngle,
+      effMassLim: cfg.effMassLim,
       vertSeismic: cfg.vertSeismic,
       gravityDeadCoef: cfg.gravityDeadCoef,
       liveCombPsiQ: cfg.liveCombPsiQ,
@@ -150,6 +154,7 @@
       loadCode: D.loadCode || "GB55001",
       autoSelfWeight: !!D.autoSelfWeight,
       livePatterning: !!D.livePatterning,
+      autoLoads: D.autoLoads ? { wind: !!D.autoLoads.wind, spectrum: !!D.autoLoads.spectrum } : null,
       autoWindMeta: D.autoWindMeta ? {
         source: D.autoWindMeta.source,
         w0: D.autoWindMeta.w0,
@@ -160,6 +165,7 @@
     };
     var spectrumCfgInput = {
       dim: D.dim || "2d",
+      autoSpectrum: D.autoLoads ? !!D.autoLoads.spectrum : true,
       spectrum: pickOverallSpectrumFields(D.overallCfg)
     };
     var designCfgInput = {

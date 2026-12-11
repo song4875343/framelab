@@ -1959,6 +1959,120 @@
     var rebarWt = (designRes && designRes.rebarWt) || storyMatBuckets.reduce(function (a, b) { return a + b.rebarKg; }, 0);
     var steelWt = (designRes && designRes.steelWt) || storyMatBuckets.reduce(function (a, b) { return a + b.steelKg; }, 0);
 
+    // 第 11 章：结果合理性判断（静力外载-反力平衡、剪重比初筛、整体指标与构件超限汇总）
+    var sanityBalance = (function () {
+      if (args.loadBalance && args.loadBalance.available) {
+        var lb = args.loadBalance;
+        var stB = lb.errPct > 5 ? "fail" : (lb.errPct > 1 ? "warn" : "ok");
+        return {
+          available: true,
+          sumFx: lb.sumFx, sumFy: lb.sumFy, sumFz: lb.sumFz,
+          rx: lb.rx, ry: lb.ry, rz: lb.rz,
+          errPct: lb.errPct,
+          ok: stB === "ok",
+          status: stB,
+          note: stB === "ok"
+            ? ("外载合力与支座总反力相对误差 " + fx(lb.errPct, 2) + "% ≤ 1.0%，静力平衡良好")
+            : ("外载合力与支座总反力偏差 " + fx(lb.errPct, 2) + "%（> 1%），请核查求解更新或数值奇异")
+        };
+      }
+      var refAna = (caseAnas && caseAnas.D && caseAnas.D.ok) ? caseAnas.D : (ana && ana.ok ? ana : null);
+      if (refAna && refAna.reactions && typeof refAna.reactions === "object") {
+        var rx = 0, ry = 0, rz = 0;
+        Object.keys(refAna.reactions).forEach(function (k) {
+          var r = refAna.reactions[k];
+          if (!r) { return; }
+          rx += Number(r.rx || r.fx || 0);
+          ry += Number(r.ry || r.fy || 0);
+          rz += Number(r.rz || r.fz || (hasZ ? 0 : (r.ry || r.fy || 0)));
+        });
+        var refFz = (refAna === (caseAnas && caseAnas.D)) ? (-totalD) : (-(totalD + totalL));
+        var denom = Math.max(1, Math.abs(refFz), Math.abs(rz));
+        var errPct = Math.abs(refFz + rz) / denom * 100;
+        var stB2 = errPct > 5 ? "fail" : (errPct > 1 ? "warn" : "ok");
+        return {
+          available: true,
+          sumFx: 0, sumFy: 0, sumFz: Math.round(refFz * 100) / 100,
+          rx: Math.round(rx * 100) / 100, ry: Math.round(ry * 100) / 100, rz: Math.round(rz * 100) / 100,
+          errPct: Math.round(errPct * 100) / 100,
+          ok: stB2 === "ok",
+          status: stB2,
+          note: stB2 === "ok"
+            ? ("竖向外载与基底总反力相对误差 " + fx(errPct, 2) + "% ≤ 1.0%，静力平衡良好")
+            : ("竖向外载与基底总反力偏差 " + fx(errPct, 2) + "%（> 1%），请核查支座反力或模型收敛性")
+        };
+      }
+      return {
+        available: false, sumFx: 0, sumFy: 0, sumFz: 0, rx: 0, ry: 0, rz: 0,
+        errPct: null, ok: true, status: "info",
+        note: "当前尚未获取静力求解支座反力，求解后自动核验外载与反力平衡"
+      };
+    })();
+
+    var sanityShearWeight = (function () {
+      var totG = Math.abs(totalG || (totalD + 0.5 * totalL));
+      var latV = 0, latSrc = "—";
+      function sumAbsArr(arr) {
+        var s = 0;
+        for (var i = 0; i < (arr || []).length; i++) { s += arr[i] || 0; }
+        return Math.abs(s);
+      }
+      var vWx = sumAbsArr(latWx && latWx.fx);
+      var vWy = sumAbsArr(latWy && latWy.fy);
+      var vEx = Math.max(sumAbsArr(latEx && latEx.fx), Math.abs((modal && modal.dirs && modal.dirs.Ex && modal.dirs.Ex.baseShear) || 0));
+      var vEy = Math.max(sumAbsArr(latEy && latEy.fy), Math.abs((modal && modal.dirs && modal.dirs.Ey && modal.dirs.Ey.baseShear) || 0));
+      var cands = [
+        { k: "Wx", v: vWx },
+        { k: "Wy", v: vWy },
+        { k: "Ex", v: vEx },
+        { k: "Ey", v: vEy }
+      ];
+      cands.forEach(function (c) { if (c.v > latV) { latV = c.v; latSrc = c.k; } });
+      if (totG <= 10 || latV <= 1e-6) {
+        return {
+          available: false, totGrav: Math.round(totG * 100) / 100, latV: Math.round(latV * 100) / 100,
+          latSrc: latSrc, ratioPct: null, ok: true, status: "info",
+          note: "尚无水平风/地震剪力或重力代表值过小，未执行剪重比常规区间初筛"
+        };
+      }
+      var pct = (latV / totG) * 100;
+      var okSW = (pct >= 0.2 && pct <= 40.0);
+      return {
+        available: true,
+        totGrav: Math.round(totG * 100) / 100,
+        latV: Math.round(latV * 100) / 100,
+        latSrc: latSrc,
+        ratioPct: Math.round(pct * 100) / 100,
+        ok: okSW,
+        status: okSW ? "ok" : "warn",
+        note: okSW
+          ? ("最大基底水平剪力(" + latSrc + "=" + fx(latV, 1) + " kN) 与重力代表值(" + fx(totG, 1) + " kN) 之比为 " + fx(pct, 2) + "%，位于 0.2%~40% 常规合理区间")
+          : ("最大基底水平剪力(" + latSrc + "=" + fx(latV, 1) + " kN) 与重力代表值(" + fx(totG, 1) + " kN) 之比为 " + fx(pct, 2) + "%，超出 0.2%~40% 常规区间，请核查风/地震参数或荷载单位")
+      };
+    })();
+
+    var sanityOverlimits = (function () {
+      var failItemsList = items.filter(function (it) { return it.status === "fail"; });
+      var okOL = failItemsList.length === 0 && failedCount === 0;
+      return {
+        failItemCount: failItemsList.length,
+        failMemberCount: failedCount,
+        failItems: failItemsList.map(function (it) { return { name: it.name, calcText: it.calcText, limitText: it.limitText, clause: it.clause }; }),
+        ok: okOL,
+        status: okOL ? "ok" : "fail",
+        note: okOL
+          ? "全部已校核整体控制指标及构件配筋均无超限项"
+          : ("检出 " + failItemsList.length + " 项整体指标超限、" + failedCount + " 根构件设计超限，需结合前序章节定位调整")
+      };
+    })();
+
+    var sanityChecks = {
+      balance: sanityBalance,
+      shearWeight: sanityShearWeight,
+      overlimits: sanityOverlimits,
+      ok: sanityBalance.ok && sanityShearWeight.ok && sanityOverlimits.ok
+    };
+
     return {
       cfg: cfg, sys: sys, safety: safety, seismicIntensity: seiInfo,
       seismicGrade: (designRes && designRes.seismicId) || cfg.frameSeismicGrade || "none",
@@ -2031,6 +2145,7 @@
       sevenRatios: sevenRatios,
       itemStats: { total: items.length, checked: passItems + failItems, pass: passItems, fail: failItems, info: infoItems },
       failedMembers: failedList,
+      sanityChecks: sanityChecks,
       overallOk: overallOk,
       hasLateral: hasAnyLateral,
       autoSelfWeight: autoSelfWeight,
@@ -2045,7 +2160,7 @@
   function toYjkPlainText(rep) {
     var L = [], c = rep.cfg, g = rep.geometry, ms = rep.memberStats, st = rep.itemStats, km = rep.keyMetrics;
     L.push("================================================================================");
-    L.push("  FrameLab 结构综合指标评判报告（对标 YJK 新版综合指标 10 章体系）");
+    L.push("  FrameLab 结构综合指标评判报告（综合指标 11 章体系 · 含结果合理性判断）");
     L.push("================================================================================");
     L.push("【第 1 章 工程概况与主要计算参数】");
     L.push("  结构体系        : " + rep.sys.label + " (" + rep.dim + ")   安全等级: " + rep.safety.label);
@@ -2103,6 +2218,14 @@
       rep.failedMembers.forEach(function (fm) {
         L.push("    - M" + fm.mid + " (" + fm.kindLabel + ", " + fm.mat + ", " + fm.secText + "): " + fm.reasons);
       });
+    }
+    if (rep.sanityChecks) {
+      var scT = rep.sanityChecks;
+      L.push("");
+      L.push("【第 11 章 结果合理性判断】");
+      L.push("  反力平衡: " + scT.balance.note);
+      L.push("  剪重比初筛: " + scT.shearWeight.note);
+      L.push("  超限汇总: " + scT.overlimits.note);
     }
     return L.join("\n");
   }
@@ -2374,7 +2497,7 @@
       h.push('<button type="button" class="cb-btn-reset" data-or-act="copyTxt">📋 复制摘要</button>');
       h.push('<div class="cb-seg">');
       h.push('<button type="button" data-or-mode="brief" class="' + (mode === "brief" ? "active" : "") + '">简洁版（审图速查）</button>');
-      h.push('<button type="button" data-or-mode="detail" class="' + (mode === "detail" ? "active" : "") + '">详细版（综合指标10章）</button>');
+      h.push('<button type="button" data-or-mode="detail" class="' + (mode === "detail" ? "active" : "") + '">详细版（综合指标11章）</button>');
       h.push('</div></div>');
     }
 
@@ -2383,7 +2506,7 @@
       var chLinks = [
         ["or-ch1", "1.概况参数"], ["or-ch2", "2.综合指标"], ["or-ch3", "3.质心刚心"],
         ["or-ch4", "4.动力反应谱"], ["or-ch5", "5.分工况位移"], ["or-ch6", "6.刚度薄弱层"],
-        ["or-ch7", "7.剪重倾覆"], ["or-ch8", "8.静力平衡"], ["or-ch9", "9.构件台账"], ["or-ch10", "10.工程量"]
+        ["or-ch7", "7.剪重倾覆"], ["or-ch8", "8.静力平衡"], ["or-ch9", "9.构件台账"], ["or-ch10", "10.工程量"], ["or-ch11", "11.合理性判断"]
       ];
       h.push('<div class="or-chnav">');
       chLinks.forEach(function (c) {
@@ -2395,7 +2518,7 @@
     // 顶部总评头卡片
     h.push('<div class="cb-header-card ' + (rep.overallOk ? 'ok' : 'fail') + '">');
     h.push('<div class="cb-hc-top">');
-    h.push('<div><div class="cb-hc-title">' + (mode === "brief" ? '结构综合指标汇总表（简洁版 · 审图速查）' : '结构综合指标详细计算书（对标 YJK 新版综合指标 10 章）') + '</div>');
+    h.push('<div><div class="cb-hc-title">' + (mode === "brief" ? '结构综合指标汇总表（简洁版 · 审图速查）' : '结构综合指标详细计算书（综合指标 11 章 · 含结果合理性判断）') + '</div>');
     h.push('<div class="cb-hc-sub">' + esc(rep.sys.label) + ' · ' + esc(rep.dim) + ' · ' + esc(rep.codeConc) + ' / ' + esc(rep.codeSteel) + ' · ' + esc(rep.seismicIntensity.label) + ' · ' + esc(rep.seismicGradeLabel) + ' · Tg=' + fx(rep.cfg.tg, 2) + 's</div></div>');
     h.push(rep.overallOk ? '<span class="cb-badge ok">✔ 整体评判通过</span>' : '<span class="cb-badge fail">✘ 存在超限指标</span>');
     h.push('</div>');
@@ -2831,12 +2954,45 @@
         h.push('</tbody></table></div>');
       }
       h.push('</div>');
+
+      // 第 11 章：结果合理性判断（反力平衡、剪重比初筛、指标超限汇总）
+      if (rep.sanityChecks) {
+        var sc = rep.sanityChecks;
+        h.push('<div class="cb-sec" id="or-ch11"><h3>第 11 章 结果合理性判断</h3>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th style="width:160px">合理性核查项</th><th style="width:160px">计算值</th><th style="width:130px">合理区间 / 限值</th><th style="width:68px">判定</th><th>说明与建议</th>');
+        h.push('</tr></thead><tbody>');
+        var sb = sc.balance;
+        h.push('<tr' + (sb.status === 'fail' ? ' class="or-row-fail"' : '') + '><td><b>静力外载与支座反力平衡</b></td>');
+        h.push('<td>' + (sb.available ? ('偏差 ' + fx(sb.errPct, 2) + '%（Fz=' + fx(sb.sumFz, 1) + ', Rz=' + fx(sb.rz, 1) + ' kN）') : '—') + '</td>');
+        h.push('<td>≤ 1.0%（>5% 异常）</td><td style="text-align:center">' + statusBadge(sb.status) + '</td><td>' + esc(sb.note) + '</td></tr>');
+        var sw = sc.shearWeight;
+        h.push('<tr' + (sw.status === 'warn' ? ' class="or-row-warn"' : '') + '><td><b>水平风/地震剪重比初筛</b></td>');
+        h.push('<td>' + (sw.available ? (fx(sw.ratioPct, 2) + '%（' + esc(sw.latSrc) + '）') : '—') + '</td>');
+        h.push('<td>0.2% ~ 40.0%</td><td style="text-align:center">' + statusBadge(sw.status) + '</td><td>' + esc(sw.note) + '</td></tr>');
+        var ol = sc.overlimits;
+        h.push('<tr' + (ol.status === 'fail' ? ' class="or-row-fail"' : '') + '><td><b>整体指标与构件超限汇总</b></td>');
+        h.push('<td>指标 ' + ol.failItemCount + ' 项 / 构件 ' + ol.failMemberCount + ' 根</td>');
+        h.push('<td>0 项超限</td><td style="text-align:center">' + statusBadge(ol.status) + '</td><td>' + esc(ol.note) + '</td></tr>');
+        h.push('</tbody></table></div></div>');
+      }
+    }
+
+    // 简洁版同样展示结果合理性判断摘要
+    if (mode === "brief" && rep.sanityChecks) {
+      var scB = rep.sanityChecks;
+      h.push('<div class="cb-sec" id="or-ch11"><h3>结果合理性判断</h3>');
+      h.push('<div class="cb-subcell">' +
+        '<b>反力平衡</b>：' + esc(scB.balance.note) + '<br/>' +
+        '<b>剪重比初筛</b>：' + esc(scB.shearWeight.note) + '<br/>' +
+        '<b>超限汇总</b>：' + esc(scB.overlimits.note) +
+      '</div></div>');
     }
 
     // 底部结论卡片
     h.push('<div class="cb-conclusion ' + (rep.overallOk ? 'ok' : 'fail') + '">');
     h.push('<div class="cb-con-t">' + (rep.overallOk ? '✔ 总体评判结论：全部已校核整体控制指标（七大比与全楼控制项）与构件设计均满足规范要求。' : '✘ 总体评判结论：共检出 ' + st.fail + ' 项整体控制指标超限、' + ms.failed + ' 根构件设计超限，请按清单调整方案后复算。') + '</div>');
-    h.push('<div class="cb-sign-row"><span>报表模式：' + (mode === "brief" ? "简洁版（审图速查）" : "详细版（新版综合指标 10 章）") + '</span><span>校核：' + st.total + ' 项整体指标 / ' + ms.designed + ' 构件</span></div>');
+    h.push('<div class="cb-sign-row"><span>报表模式：' + (mode === "brief" ? "简洁版（审图速查）" : "详细版（综合指标 11 章，含结果合理性判断）") + '</span><span>校核：' + st.total + ' 项整体指标 / ' + ms.designed + ' 构件</span></div>');
     h.push('</div></div>');
     return h.join("");
   }
@@ -2848,7 +3004,7 @@
     var asWord = !!opts.asWord;
     var mode = opts.reportMode === "brief" ? "brief" : "detail";
     var bodyHtml = renderHtml(rep, { isLight: true, forPrint: true, reportMode: mode });
-    var title = "FrameLab 结构综合指标计算书（" + (mode === "brief" ? "简洁版" : "详细版10章") + "）";
+    var title = "FrameLab 结构综合指标计算书（" + (mode === "brief" ? "简洁版" : "详细版11章") + "）";
     var nsAttr = asWord ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"' : '';
     var css = [
       'body{margin:18px auto;max-width:1020px;padding:0 16px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;font-size:12px;color:#1e293b;background:#fff;line-height:1.55}',

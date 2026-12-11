@@ -36,68 +36,75 @@
     custom:   { id: "custom",   name: "自定义/AI",  order: 7 }
   };
 
+  var STAGE_META = {
+    data:  { id: "data",  name: "数据完整性", order: 1 },
+    param: { id: "param", name: "参数一致性", order: 2 },
+    model: { id: "model", name: "模型合理性", order: 3 }
+  };
+
   /* ==================== 内置规则注册表（支持逐项勾选/取消） ==================== */
   var RULE_CATALOG = [
     // 1. 几何与拓扑
-    { code: "GEO-01",  category: "geo", severity: "error",   name: "重合节点 / 过近节点",       desc: "间距 ≤ 消重容差或 < 50mm 的节点", defaultEnabled: true },
-    { code: "GEO-02",  category: "geo", severity: "error",   name: "零长度 / 极短杆件",         desc: "长度 < 0.05m 或起终点相同的无效杆", defaultEnabled: true },
-    { code: "GEO-03",  category: "geo", severity: "error",   name: "重合重复杆件",             desc: "同起终点重复布置杆件导致刚度/自重双倍", defaultEnabled: true },
-    { code: "GEO-04",  category: "geo", severity: "warning", name: "孤立游离节点",             desc: "未连接任何杆件或面单元的节点", defaultEnabled: true },
-    { code: "GEO-05",  category: "geo", severity: "error",   name: "T 形未打断连接",           desc: "节点落在杆件内部未打断连接", defaultEnabled: true },
-    { code: "GEO-05B", category: "geo", severity: "warning", name: "同层梁无交点平面交叉",     desc: "同标高水平梁相交但缺少公共节点", defaultEnabled: true },
-    { code: "GEO-06",  category: "geo", severity: "error",   name: "退化/凹形/翘曲面单元",     desc: "面面积过小、凹四边形、严重翘曲或长宽比 > 5", defaultEnabled: true },
-    { code: "GEO-07",  category: "geo", severity: "warning", name: "YJK 上下层柱位错位/悬空",  desc: "上层柱底在下层无承托或出现微量偏移", defaultEnabled: true },
-    { code: "GEO-08",  category: "geo", severity: "error",   name: "YJK 空间层锚定引用失效",   desc: "空间层构件锚定的楼层节点已不存在", defaultEnabled: true },
+    { code: "GEO-01",  category: "geo", stage: "data",  severity: "error",   name: "重合节点 / 过近节点",       desc: "间距 ≤ 消重容差或 < 50mm 的节点", defaultEnabled: true },
+    { code: "GEO-02",  category: "geo", stage: "data",  severity: "error",   name: "零长度 / 极短杆件",         desc: "长度 < 0.05m 或起终点相同的无效杆", defaultEnabled: true },
+    { code: "GEO-03",  category: "geo", stage: "data",  severity: "error",   name: "重合重复杆件",             desc: "同起终点重复布置杆件导致刚度/自重双倍", defaultEnabled: true },
+    { code: "GEO-04",  category: "geo", stage: "data",  severity: "warning", name: "孤立游离节点",             desc: "未连接任何杆件或面单元的节点", defaultEnabled: true },
+    { code: "GEO-05",  category: "geo", stage: "data",  severity: "error",   name: "T 形未打断连接",           desc: "节点落在杆件内部未打断连接", defaultEnabled: true },
+    { code: "GEO-05B", category: "geo", stage: "data",  severity: "warning", name: "同层梁无交点平面交叉",     desc: "同标高水平梁相交但缺少公共节点", defaultEnabled: true },
+    { code: "GEO-06",  category: "geo", stage: "data",  severity: "error",   name: "退化/凹形/翘曲面单元",     desc: "面面积过小、凹四边形、严重翘曲或长宽比 > 5", defaultEnabled: true },
+    { code: "GEO-07",  category: "geo", stage: "model", severity: "warning", name: "YJK 上下层柱位错位/悬空",  desc: "上层柱底在下层无承托或出现微量偏移", defaultEnabled: true },
+    { code: "GEO-08",  category: "geo", stage: "data",  severity: "error",   name: "YJK 空间层锚定引用失效",   desc: "空间层构件锚定的楼层节点已不存在", defaultEnabled: true },
     // 2. 边界与稳定
-    { code: "BC-01",   category: "bc",  severity: "error",   name: "缺失支座 / 整体约束不足",   desc: "无支座、自由度不足或 3D 铰支座共线失稳", defaultEnabled: true },
-    { code: "BC-02",   category: "bc",  severity: "warning", name: "基础/支座不在同一标高",     desc: "支座分布于多个标高，核实是否为分台阶基础", defaultEnabled: true },
-    { code: "BC-03",   category: "bc",  severity: "error",   name: "局部机构 / 铰接超释放",     desc: "节点全铰释放无转动约束或悬臂根部铰接", defaultEnabled: true },
-    { code: "BC-04",   category: "bc",  severity: "error",   name: "孤立子结构检查",           desc: "与主结构断开且无支座的独立子块", defaultEnabled: true },
-    { code: "BC-05",   category: "bc",  severity: "error",   name: "静力求解奇异 / 极大位移",   desc: "刚度矩阵奇异或最大位移超结构尺寸 1/20", defaultEnabled: true },
+    { code: "BC-01",   category: "bc",  stage: "data",  severity: "error",   name: "缺失支座 / 整体约束不足",   desc: "无支座、自由度不足或 3D 铰支座共线失稳", defaultEnabled: true },
+    { code: "BC-02",   category: "bc",  stage: "model", severity: "warning", name: "基础/支座不在同一标高",     desc: "支座分布于多个标高，核实是否为分台阶基础", defaultEnabled: true },
+    { code: "BC-03",   category: "bc",  stage: "data",  severity: "error",   name: "局部机构 / 铰接超释放",     desc: "节点全铰释放无转动约束或悬臂根部铰接", defaultEnabled: true },
+    { code: "BC-04",   category: "bc",  stage: "data",  severity: "error",   name: "孤立子结构检查",           desc: "与主结构断开且无支座的独立子块", defaultEnabled: true },
+    { code: "BC-05",   category: "bc",  stage: "model", severity: "error",   name: "静力求解奇异 / 极大位移",   desc: "刚度矩阵奇异或最大位移超结构尺寸 1/20", defaultEnabled: true },
     // 3. 截面与属性
-    { code: "PROP-01", category: "prop", severity: "error",   name: "非法截面尺寸或材料参数",   desc: "尺寸/厚度/E ≤ 0、工字钢越界或泊松比非法", defaultEnabled: true },
-    { code: "PROP-02", category: "prop", severity: "warning", name: "极端高跨比/细长比/墙厚比", desc: "梁 h/L < 1/24 或 > 1/2.5、柱 H/b > 25 等极端值", defaultEnabled: true },
-    { code: "PROP-03", category: "prop", severity: "warning", name: "杆件刚性偏心量过大",       desc: "偏心 > 0.5m 或超过截面最大尺寸 60%", defaultEnabled: true },
-    { code: "PROP-04", category: "prop", severity: "warning", name: "上下层柱截面/标号倒置",    desc: "上层柱截面面积或混凝土标号大于下层柱", defaultEnabled: true },
+    { code: "PROP-01", category: "prop", stage: "data",  severity: "error",   name: "非法截面尺寸或材料参数",   desc: "尺寸/厚度/E ≤ 0、工字钢越界或泊松比非法", defaultEnabled: true },
+    { code: "PROP-02", category: "prop", stage: "model", severity: "warning", name: "极端高跨比/细长比/墙厚比", desc: "梁 h/L < 1/24 或 > 1/2.5、柱 H/b > 25 等极端值", defaultEnabled: true },
+    { code: "PROP-03", category: "prop", stage: "model", severity: "warning", name: "杆件刚性偏心量过大",       desc: "偏心 > 0.5m 或超过截面最大尺寸 60%", defaultEnabled: true },
+    { code: "PROP-04", category: "prop", stage: "model", severity: "warning", name: "上下层柱截面/标号倒置",    desc: "上层柱截面面积或混凝土标号大于下层柱", defaultEnabled: true },
     // 4. 荷载与导荷
-    { code: "LOAD-01", category: "load", severity: "error",   name: "全模型零荷载 / 恒载缺失",   desc: "未开启自重且恒载/全工况无输入", defaultEnabled: true },
-    { code: "LOAD-02", category: "load", severity: "warning", name: "活载工况 (L) 为空",         desc: "有楼层/楼板但活载工况无任何输入", defaultEnabled: true },
-    { code: "LOAD-03", category: "load", severity: "warning", name: "YJK 楼板全零荷载",         desc: "标准层楼板恒载与活载均为 0 kN/m²", defaultEnabled: true },
-    { code: "LOAD-03B",category: "load", severity: "warning", name: "楼板导荷不守恒 / 落空边",   desc: "楼板边缘缺少承托梁导致导荷折损 > 8%", defaultEnabled: true },
-    { code: "LOAD-04", category: "load", severity: "warning", name: "重力荷载方向疑似反向",     desc: "恒/活工况下水平梁荷载为正值（向上）", defaultEnabled: true },
-    { code: "LOAD-04B",category: "load", severity: "warning", name: "荷载量级极端超大",         desc: "线载 > 300 kN/m 或节点力 > 50,000 kN", defaultEnabled: true },
-    { code: "LOAD-05", category: "load", severity: "warning", name: "楼层单位面积质量极端异常", desc: "楼层等效恒+活面载 < 2 或 > 30 kN/m²", defaultEnabled: true },
-    { code: "LOAD-06", category: "load", severity: "warning", name: "自动风荷载与总信息一致",   desc: "风荷载未生成或与总信息参数不一致", defaultEnabled: true },
-    { code: "LOAD-06B",category: "load", severity: "warning", name: "反应谱结果与总信息一致",   desc: "反应谱未计算或与总信息/模型不一致", defaultEnabled: true },
-    { code: "LOAD-07", category: "load", severity: "warning", name: "荷载组合覆盖完整性",       desc: "存在活跃工况未被规范荷载组合覆盖", defaultEnabled: true },
-    // 5. 规范与平衡
-    { code: "CODE-01", category: "code", severity: "warning", name: "静力外载与支座反力平衡",   desc: "外载合力与支座总反力偏差 > 1%", defaultEnabled: true },
-    { code: "CODE-02", category: "code", severity: "info",    name: "倾斜杆件自动归类提醒",     desc: "25°~65° 斜杆自动归为斜撑，提请确认", defaultEnabled: true },
-    { code: "CODE-02B",category: "code", severity: "warning", name: "地下室层数与总信息一致",   desc: "YJK 地下室层数与总信息嵌固设置不一致", defaultEnabled: true },
+    { code: "LOAD-01", category: "load", stage: "data",  severity: "error",   name: "全模型零荷载 / 恒载缺失",   desc: "未开启自重且恒载/全工况无输入", defaultEnabled: true },
+    { code: "LOAD-02", category: "load", stage: "data",  severity: "warning", name: "活载工况 (L) 为空",         desc: "有楼层/楼板但活载工况无任何输入", defaultEnabled: true },
+    { code: "LOAD-03", category: "load", stage: "data",  severity: "warning", name: "YJK 楼板全零荷载",         desc: "标准层楼板恒载与活载均为 0 kN/m²", defaultEnabled: true },
+    { code: "LOAD-03B",category: "load", stage: "data",  severity: "warning", name: "楼板导荷不守恒 / 落空边",   desc: "楼板边缘缺少承托梁导致导荷折损 > 8%", defaultEnabled: true },
+    { code: "LOAD-04", category: "load", stage: "data",  severity: "warning", name: "重力荷载方向疑似反向",     desc: "恒/活工况下水平梁荷载为正值（向上）", defaultEnabled: true },
+    { code: "LOAD-04B",category: "load", stage: "data",  severity: "warning", name: "荷载量级极端超大",         desc: "线载 > 300 kN/m 或节点力 > 50,000 kN", defaultEnabled: true },
+    { code: "LOAD-05", category: "load", stage: "model", severity: "warning", name: "楼层单位面积质量极端异常", desc: "楼层等效恒+活面载 < 2 或 > 30 kN/m²", defaultEnabled: true },
+    { code: "LOAD-06", category: "load", stage: "param", severity: "warning", name: "同向自动与手动风载重复",   desc: "同一方向同时存在自动风荷载与手动风荷载，可能重复计入", defaultEnabled: true },
+    { code: "LOAD-06B",category: "load", stage: "param", severity: "info",    name: "反应谱地震状态提示",       desc: "已启用反应谱地震但尚未计算或结果已过期", defaultEnabled: true },
+    { code: "LOAD-07", category: "load", stage: "param", severity: "warning", name: "荷载组合覆盖完整性",       desc: "存在活跃工况未被规范荷载组合覆盖", defaultEnabled: true },
+    // 5. 规范参数
+    { code: "CODE-02", category: "code", stage: "param", severity: "info",    name: "倾斜杆件自动归类提醒",     desc: "25°~65° 斜杆自动归为斜撑，提请确认", defaultEnabled: true },
+    { code: "CODE-02B",category: "code", stage: "param", severity: "warning", name: "地下室层数与总信息一致",   desc: "YJK 地下室层数与总信息嵌固设置不一致", defaultEnabled: true },
     // 6. 超常规预警（不一定是错的，提请设计人员重点核实）
-    { code: "ABN-01",  category: "abnormal", severity: "warning", name: "梁跨高比过大（过柔梁）",     desc: "RC 梁 L/h > 18 或钢梁 L/h > 25，关注挠度裂缝与舒适度", defaultEnabled: true },
-    { code: "ABN-02",  category: "abnormal", severity: "warning", name: "梁跨高比过小（深梁/短梁）",   desc: "L/h < 4.0 (L ≥ 1m)，平截面假定偏差大，需按深梁构造", defaultEnabled: true },
-    { code: "ABN-03",  category: "abnormal", severity: "warning", name: "梁高宽比超常规",             desc: "RC 梁 h/b > 4.0（过窄高）或 h/b < 1.0（宽扁梁）", defaultEnabled: true },
-    { code: "ABN-04",  category: "abnormal", severity: "warning", name: "特大跨度梁预警",             desc: "RC 梁跨度 > 12m 或钢梁 > 18m，关注起拱与竖向地震", defaultEnabled: true },
-    { code: "ABN-05",  category: "abnormal", severity: "warning", name: "大悬挑构件预警",             desc: "悬挑长度 > 2.5m，关注倾覆抗拔、竖向地震与抗裂", defaultEnabled: true },
-    { code: "ABN-06",  category: "abnormal", severity: "warning", name: "柱截面过小或细长柱预警",     desc: "RC 柱最小边 < 300mm 或柱细长比 H/b > 18", defaultEnabled: true },
-    { code: "ABN-07",  category: "abnormal", severity: "warning", name: "短柱 / 超短柱剪跨比风险",    desc: "RC 柱净高比 H/hc < 4.0（剪跨比 < 2），抗震易脆性剪切", defaultEnabled: true },
-    { code: "ABN-08",  category: "abnormal", severity: "warning", name: "柱截面扁平比过大",           desc: "矩形柱长宽比 max/min > 3.0，接近异形柱/短肢墙", defaultEnabled: true },
-    { code: "ABN-09",  category: "abnormal", severity: "warning", name: "剪力墙过薄或超厚预警",       desc: "墙厚 < 160mm 或 > 600mm，提请核查规范限值与自重", defaultEnabled: true },
-    { code: "ABN-10",  category: "abnormal", severity: "warning", name: "楼板厚度过薄或过厚",         desc: "现浇楼板厚度 < 100mm 或 > 250mm（厚板/转换板）", defaultEnabled: true },
-    { code: "ABN-11",  category: "abnormal", severity: "warning", name: "楼板大跨度或跨厚比过大",     desc: "楼板短跨 > 6m 或跨厚比 > 40（双向）/ > 32（单向）", defaultEnabled: true },
-    { code: "ABN-12",  category: "abnormal", severity: "warning", name: "楼面单项漏输恒载或活载",     desc: "YJK 楼板仅输恒载缺活载（或仅输活载缺恒载）", defaultEnabled: true },
-    { code: "ABN-13",  category: "abnormal", severity: "warning", name: "楼面恒/活载异常偏大或偏小",  desc: "板恒载 < 2 或 > 15 kN/m²；板活载 < 0.5 或 > 12 kN/m²", defaultEnabled: true },
-    { code: "ABN-14",  category: "abnormal", severity: "warning", name: "梁上线荷载异常偏大或极小",   desc: "手动线载 > 80 kN/m 或非零但极小 < 0.2 kN/m", defaultEnabled: true },
-    { code: "ABN-15",  category: "abnormal", severity: "warning", name: "节点集中荷载异常偏大或极小", desc: "节点集中力 > 2000 kN 或非零但极小 < 0.1 kN", defaultEnabled: true },
-    { code: "ABN-16",  category: "abnormal", severity: "warning", name: "楼层层高超常规",             desc: "层高 > 6.0m（高大空间）或 < 2.4m（极矮夹层）", defaultEnabled: true },
-    { code: "ABN-17",  category: "abnormal", severity: "warning", name: "相邻楼层层高突变",           desc: "相邻楼层层高比 > 1.5，关注软弱层与刚度突变", defaultEnabled: true },
-    { code: "ABN-18",  category: "abnormal", severity: "warning", name: "楼层等效面载偏轻或偏重",     desc: "含楼板模型楼层等效恒+活面载 < 6 或 > 22 kN/m²", defaultEnabled: true },
-    { code: "ABN-19",  category: "abnormal", severity: "warning", name: "混凝土标号偏低或超高强",     desc: "混凝土强度等级 < C25 或 > C60，提请核查抗震与延性", defaultEnabled: true },
-    { code: "ABN-20",  category: "abnormal", severity: "warning", name: "节点区梁柱截面悬殊",         desc: "梁宽 > 柱宽 + 50mm 或梁高 > 1.8×柱宽，关注锚固与偏心", defaultEnabled: true },
-    { code: "ABN-21",  category: "abnormal", severity: "warning", name: "平面荷载重心显著偏心",       desc: "3D 多跨结构荷载重心偏离几何形心 > 15%，关注扭转不规则", defaultEnabled: true },
-    { code: "ABN-22",  category: "abnormal", severity: "warning", name: "水平风/地震剪重比初筛异常",  desc: "基底水平总剪力与总重力比 < 0.2% 或 > 40%", defaultEnabled: true }
+    { code: "ABN-01",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过大（过柔梁）",     desc: "RC 梁 L/h > 18 或钢梁 L/h > 25，关注挠度裂缝与舒适度", defaultEnabled: true },
+    { code: "ABN-02",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过小（深梁/短梁）",   desc: "L/h < 4.0 (L ≥ 1m)，平截面假定偏差大，需按深梁构造", defaultEnabled: true },
+    { code: "ABN-03",  category: "abnormal", stage: "model", severity: "warning", name: "梁高宽比超常规",             desc: "RC 梁 h/b > 4.0（过窄高）或 h/b < 1.0（宽扁梁）", defaultEnabled: true },
+    { code: "ABN-04",  category: "abnormal", stage: "model", severity: "warning", name: "特大跨度梁预警",             desc: "RC 梁跨度 > 12m 或钢梁 > 18m，关注起拱与竖向地震", defaultEnabled: true },
+    { code: "ABN-05",  category: "abnormal", stage: "model", severity: "warning", name: "大悬挑构件预警",             desc: "悬挑长度 > 2.5m，关注倾覆抗拔、竖向地震与抗裂", defaultEnabled: true },
+    { code: "ABN-06",  category: "abnormal", stage: "model", severity: "warning", name: "柱截面过小或细长柱预警",     desc: "RC 柱最小边 < 300mm 或柱细长比 H/b > 18", defaultEnabled: true },
+    { code: "ABN-07",  category: "abnormal", stage: "model", severity: "warning", name: "短柱 / 超短柱剪跨比风险",    desc: "RC 柱净高比 H/hc < 4.0（剪跨比 < 2），抗震易脆性剪切", defaultEnabled: true },
+    { code: "ABN-08",  category: "abnormal", stage: "model", severity: "warning", name: "柱截面扁平比过大",           desc: "矩形柱长宽比 max/min > 3.0，接近异形柱/短肢墙", defaultEnabled: true },
+    { code: "ABN-09",  category: "abnormal", stage: "model", severity: "warning", name: "剪力墙过薄或超厚预警",       desc: "墙厚 < 160mm 或 > 600mm，提请核查规范限值与自重", defaultEnabled: true },
+    { code: "ABN-10",  category: "abnormal", stage: "model", severity: "warning", name: "楼板厚度过薄或过厚",         desc: "现浇楼板厚度 < 100mm 或 > 250mm（厚板/转换板）", defaultEnabled: true },
+    { code: "ABN-11",  category: "abnormal", stage: "model", severity: "warning", name: "楼板大跨度或跨厚比过大",     desc: "楼板短跨 > 6m 或跨厚比 > 40（双向）/ > 32（单向）", defaultEnabled: true },
+    { code: "ABN-12",  category: "abnormal", stage: "model", severity: "warning", name: "楼面单项漏输恒载或活载",     desc: "YJK 楼板仅输恒载缺活载（或仅输活载缺恒载）", defaultEnabled: true },
+    { code: "ABN-13",  category: "abnormal", stage: "model", severity: "warning", name: "楼面恒/活载异常偏大或偏小",  desc: "板恒载 < 2 或 > 15 kN/m²；板活载 < 0.5 或 > 12 kN/m²", defaultEnabled: true },
+    { code: "ABN-14",  category: "abnormal", stage: "model", severity: "warning", name: "梁上线荷载异常偏大或极小",   desc: "手动线载 > 80 kN/m 或非零但极小 < 0.2 kN/m", defaultEnabled: true },
+    { code: "ABN-15",  category: "abnormal", stage: "model", severity: "warning", name: "节点集中荷载异常偏大或极小", desc: "节点集中力 > 2000 kN 或非零但极小 < 0.1 kN", defaultEnabled: true },
+    { code: "ABN-16",  category: "abnormal", stage: "model", severity: "warning", name: "楼层层高超常规",             desc: "层高 > 6.0m（高大空间）或 < 2.4m（极矮夹层）", defaultEnabled: true },
+    { code: "ABN-17",  category: "abnormal", stage: "model", severity: "warning", name: "相邻楼层层高突变",           desc: "相邻楼层层高比 > 1.5，关注软弱层与刚度突变", defaultEnabled: true },
+    { code: "ABN-18",  category: "abnormal", stage: "model", severity: "warning", name: "楼层等效面载偏轻或偏重",     desc: "含楼板模型楼层等效恒+活面载 < 6 或 > 22 kN/m²", defaultEnabled: true },
+    { code: "ABN-19",  category: "abnormal", stage: "model", severity: "warning", name: "混凝土标号偏低或超高强",     desc: "混凝土强度等级 < C25 或 > C60，提请核查抗震与延性", defaultEnabled: true },
+    { code: "ABN-20",  category: "abnormal", stage: "model", severity: "warning", name: "节点区梁柱截面悬殊",         desc: "梁宽 > 柱宽 + 50mm 或梁高 > 1.8×柱宽，关注锚固与偏心", defaultEnabled: true },
+    { code: "ABN-21",  category: "abnormal", stage: "model", severity: "warning", name: "平面荷载重心显著偏心",       desc: "3D 多跨结构荷载重心偏离几何形心 > 15%，关注扭转不规则", defaultEnabled: true }
   ];
+
+  var RULE_STAGE_MAP = {};
+  RULE_CATALOG.forEach(function (r) { RULE_STAGE_MAP[r.code] = r.stage || "model"; });
 
   /* ==================== 自定义规则 & LLM 双路径扩展接口 ==================== */
   var customRulesRegistry = [];
@@ -1422,6 +1429,7 @@
         id: id,
         code: spec.code,
         category: spec.category,
+        stage: spec.stage || RULE_STAGE_MAP[spec.code] || "model",
         severity: spec.severity, // "error" | "warning" | "info"
         title: spec.title,
         summary: spec.summary,
@@ -2147,45 +2155,75 @@
       }
     }
 
-    // LOAD-06: 风荷载 & 反应谱与总信息一致性（整合外部 windCheck / rsCheck）
-    if (ctx.windCheck) {
-      var wc = ctx.windCheck;
-      if (!wc.present) {
-        pushIssue({
-          id: "check_wind_missing",
-          code: "LOAD-06", category: "load", severity: "info",
-          title: wc.hasAnyWind ? "自动风荷载未按总信息生成（当前为手动/示例风载）" : "尚未生成自动风荷载 (Wx/Wy)",
-          summary: "可在荷载面板按总信息 (w₀=" + wc.target.w0 + "kN/m², " + wc.target.roughness + "类, μs=" + wc.target.muS + ") 一键补齐，或点击设计「⚡ 全过程」自动补齐。",
-          fixAction: "recalc_wind", fixLabel: "按总信息生成风载"
+    // LOAD-06: 同方向自动风荷载与手动风荷载同时存在（可能重复计入）
+    (function () {
+      function inspectBucketWind(b) {
+        if (global.FrameLoadCases && typeof global.FrameLoadCases.inspectWindSources === "function") {
+          return global.FrameLoadCases.inspectWindSources(b);
+        }
+        if (!b) { return { hasAuto: false, hasManual: false, autoCount: 0, manualCount: 0 }; }
+        var autoNodes = (b._autoWind && b._autoWind.nodeLoads) || {};
+        var autoCnt = 0, manCnt = 0;
+        var cks = ["fx", "fy", "fz", "mx", "my", "mz"];
+        Object.keys(autoNodes).forEach(function (nid) {
+          var na = autoNodes[nid];
+          if (na && cks.some(function (k) { return Math.abs(na[k] || 0) > 1e-12; })) { autoCnt++; }
         });
-      } else if (!wc.consistent) {
+        Object.keys(b.nodeLoads || {}).forEach(function (nid) {
+          var cur = b.nodeLoads[nid];
+          if (!cur || !cks.some(function (k) { return Math.abs(cur[k] || 0) > 1e-12; })) { return; }
+          var pa = autoNodes[nid];
+          if (!pa || cks.some(function (k) { return Math.abs((cur[k] || 0) - (pa[k] || 0)) > 1e-6; })) { manCnt++; }
+        });
+        Object.keys(b.memLoads || {}).forEach(function (mid) {
+          var arr = b.memLoads[mid];
+          if (Array.isArray(arr) && arr.length) { manCnt += arr.length; }
+        });
+        Object.keys(b.areaLoads || {}).forEach(function (aid) {
+          var al = b.areaLoads[aid];
+          if (al && (Math.abs(al.qx || 0) > 1e-12 || Math.abs(al.qz != null ? al.qz : (al.qy || 0)) > 1e-12)) { manCnt++; }
+        });
+        return { hasAuto: autoCnt > 0, hasManual: manCnt > 0, autoCount: autoCnt, manualCount: manCnt };
+      }
+      var dupDirs = [];
+      ["Wx", "Wy"].forEach(function (cid) {
+        var st = inspectBucketWind(store && store[cid]);
+        if (st.hasAuto && st.hasManual) {
+          dupDirs.push(cid + "(自动" + st.autoCount + "项 + 手动" + st.manualCount + "项)");
+        }
+      });
+      if (dupDirs.length) {
         pushIssue({
-          id: "check_wind_stale",
-          code: "LOAD-06", category: "load", severity: "warning",
-          title: "自动风荷载与总信息不一致",
-          summary: "差异项：" + (wc.diffs || []).join("；") + "。建议按最新总信息重新生成。",
-          fixAction: "recalc_wind", fixLabel: "按总信息重算风载"
+          id: "check_wind_dup_auto_manual",
+          code: "LOAD-06", category: "load", stage: "param", severity: "warning",
+          title: "同方向同时存在自动风荷载与手动风荷载，可能重复计入",
+          summary: "检测到 " + dupDirs.join("、") + " 同时包含自动生成风荷载与手动输入风荷载；如非有意叠加，请取消勾选「自动风荷载」或清空手动风载。"
         });
       }
-    }
+    })();
+
+    // LOAD-06B: 反应谱地震状态提示（已启用但未计算或已过期时仅报 info，不阻断）
     if (ctx.rsCheck) {
       var rc = ctx.rsCheck;
-      if (!rc.present) {
-        pushIssue({
-          id: "check_rs_missing",
-          code: "LOAD-06B", category: "load", severity: "info",
-          title: "尚未运行振型分解反应谱分析 (Ex/Ey)",
-          summary: "抗震设计前需运行反应谱计算生成地震工况 Ex/Ey，可点击下方一键计算或使用设计「⚡ 全过程」。",
-          fixAction: "recalc_rs", fixLabel: "立即计算反应谱"
-        });
-      } else if (!rc.consistent) {
-        pushIssue({
-          id: "check_rs_stale",
-          code: "LOAD-06B", category: "load", severity: "warning",
-          title: "反应谱结果与当前总信息/模型不一致",
-          summary: "差异项：" + (rc.diffs || []).join("；") + "。建议按最新总信息重算反应谱。",
-          fixAction: "recalc_rs", fixLabel: "按总信息重算反应谱"
-        });
+      var specEnabled = (rc.enabled !== false) && (!ctx.autoLoads || ctx.autoLoads.spectrum !== false);
+      if (specEnabled) {
+        if (!rc.present) {
+          pushIssue({
+            id: "check_rs_missing",
+            code: "LOAD-06B", category: "load", stage: "param", severity: "info",
+            title: "已启用反应谱地震，但尚未运行反应谱计算 (Ex/Ey)",
+            summary: "可在分析面板点击「计算反应谱」，或直接点击设计「⚡ 全过程」自动完成反应谱求解。",
+            fixAction: "recalc_rs", fixLabel: "立即计算反应谱"
+          });
+        } else if (!rc.consistent) {
+          pushIssue({
+            id: "check_rs_stale",
+            code: "LOAD-06B", category: "load", stage: "param", severity: "info",
+            title: "反应谱结果已过期（模型或总信息地震参数已变更）",
+            summary: (rc.diffs && rc.diffs.length ? ("差异项：" + rc.diffs.join("；") + "。") : "当前模型或地震参数与上次反应谱计算签名不一致。") + "可在分析面板重算或使用「⚡ 全过程」自动刷新。",
+            fixAction: "recalc_rs", fixLabel: "重算反应谱"
+          });
+        }
       }
     }
 
@@ -2213,15 +2251,7 @@
 
     /* ---------- 5. 规范参数与平衡 (CODE-01 ~ CODE-02) ---------- */
 
-    // CODE-01: 静力平衡校验
-    if (loadStats.balance.available && !loadStats.balance.ok) {
-      pushIssue({
-        code: "CODE-01", category: "code", severity: loadStats.balance.errPct > 5 ? "error" : "warning",
-        title: "静力外载与支座反力不平衡（偏差 " + loadStats.balance.errPct + "%）",
-        summary: "外载合力=(" + loadStats.balance.sumFx + ", " + loadStats.balance.sumFy + ", " + loadStats.balance.sumFz + ") kN，支座反力=(" +
-          loadStats.balance.rx + ", " + loadStats.balance.ry + ", " + loadStats.balance.rz + ") kN。请核查是否存在未求解更新或数值奇异。"
-      });
-    }
+    // CODE-01 已移入指标报告「合理性判断」章节（纯输入侧检查不再包含结果反力平衡）
 
     // CODE-02: 斜杆分类提醒 & 地下室参数一致性
     var inclinedAutoMems = [];
@@ -2737,24 +2767,7 @@
       }
     }
 
-    // ABN-22: 水平风/地震剪重比初筛异常
-    var totGrav = Math.abs(loadStats.caseSummary.D.fz) + 0.5 * Math.abs(loadStats.caseSummary.L.fz);
-    if (totGrav > 10) {
-      var latV = Math.max(
-        Math.abs(loadStats.caseSummary.Wx.fx), Math.abs(loadStats.caseSummary.Wy.fy),
-        Math.abs(loadStats.caseSummary.Ex.fx), Math.abs(loadStats.caseSummary.Ey.fy)
-      );
-      if (latV > 1e-6) {
-        var swRatioPct = (latV / totGrav) * 100;
-        if (swRatioPct < 0.2 || swRatioPct > 40.0) {
-          pushIssue({
-            code: "ABN-22", category: "abnormal", severity: "warning",
-            title: "超常规预警：水平剪力与总重力比异常（" + round2(swRatioPct) + "%）",
-            summary: "最大水平风/地震剪力 " + round2(latV) + " kN 与总重力 " + round2(totGrav) + " kN 之比超出 0.2%~40% 常规区间，提请核查参数或单位。"
-          });
-        }
-      }
-    }
+    // ABN-22 已移入指标报告「合理性判断」章节
 
     /* ---------- 7. 自定义 / LLM 自然语言声明式规则评估 ---------- */
     var activeCustomRules = customRulesRegistry.slice();
@@ -2893,10 +2906,17 @@
 
     var counts = { error: 0, warning: 0, info: 0, fixable: 0, total: issues.length };
     var byCategory = { geo: 0, bc: 0, prop: 0, load: 0, code: 0, abnormal: 0, custom: 0 };
+    var byStage = { data: 0, param: 0, model: 0 };
+    var issuesByStage = { data: [], param: [], model: [] };
     issues.forEach(function (it) {
       counts[it.severity]++;
       if (it.fixAction) { counts.fixable++; }
       if (byCategory[it.category] != null) { byCategory[it.category]++; }
+      var sg = it.stage || RULE_STAGE_MAP[it.code] || "model";
+      it.stage = sg;
+      if (byStage[sg] == null) { byStage[sg] = 0; issuesByStage[sg] = []; }
+      byStage[sg]++;
+      issuesByStage[sg].push(it);
     });
 
     var allRulesSnapshot = listAllRules(ruleConfig);
@@ -2910,6 +2930,8 @@
       checkedAt: new Date().toISOString(),
       counts: counts,
       byCategory: byCategory,
+      byStage: byStage,
+      issuesByStage: issuesByStage,
       ruleSummary: {
         total: allRulesSnapshot.length,
         enabled: enabledCnt,
@@ -3204,7 +3226,16 @@
         '<div class="kpi warn"><b>' + (c.warning || 0) + '</b>警告待核</div>' +
         '<div class="kpi"><b>' + (c.info || 0) + '</b>常规提示</div>' +
       '</div>' +
-      '<h2>一、自动数检问题明细</h2><table><thead><tr><th style="width:36px">#</th><th style="width:56px">级别</th><th style="width:80px">规则号</th><th>问题描述</th></tr></thead><tbody>' + issueRows + '</tbody></table>' +
+      '<h2>一、自动数检问题明细（按三阶段分组）</h2>' +
+      ["data", "param", "model"].map(function (stKey) {
+        var stMeta = STAGE_META[stKey];
+        var stIssues = (report.issues || []).filter(function (x) { return (x.stage || RULE_STAGE_MAP[x.code] || "model") === stKey; });
+        var rowsHtml = stIssues.length ? stIssues.map(function (it, idx) {
+          var badge = it.severity === "error" ? '<span class="bd err">错误</span>' : (it.severity === "warning" ? '<span class="bd warn">警告</span>' : '<span class="bd info">提示</span>');
+          return '<tr><td>' + (idx + 1) + '</td><td>' + badge + '</td><td><code>' + escHtml(it.code) + '</code></td><td><b>' + escHtml(it.title) + '</b><div class="sub">' + escHtml(it.summary || "") + '</div></td></tr>';
+        }).join("") : '<tr><td colspan="4" style="color:#16a34a">✓ 本阶段未发现问题</td></tr>';
+        return '<h3>' + escHtml(stMeta.name) + '（' + stIssues.length + ' 项）</h3><table><thead><tr><th style="width:36px">#</th><th style="width:56px">级别</th><th style="width:80px">规则号</th><th>问题描述</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>';
+      }).join("") +
       '<h2>二、构件截面归类统计</h2><table><thead><tr><th>截面规格</th><th class="r">数量</th><th class="r">总长度</th><th class="r">总面积</th></tr></thead><tbody>' + (secRows || '<tr><td colspan="4">无构件</td></tr>') + '</tbody></table>' +
       '<h2>三、楼层荷载与单位面积质量核查</h2><table><thead><tr><th>楼层</th><th class="r">顶标高(m)</th><th class="r">面积(m²)</th><th class="r">恒载D(kN)</th><th class="r">活载L(kN)</th><th class="r">均布(kN/m²)</th><th class="r">重力代表值GE(kN)</th><th class="r">风载Vx/Vy(kN)</th></tr></thead><tbody>' + (storyRows || '<tr><td colspan="8">无楼层数据</td></tr>') + '</tbody></table>' +
       '<h2>四、静力平衡与导荷守恒核验</h2><div class="box">' + balHtml +
@@ -3220,6 +3251,7 @@
     PALETTE: PALETTE,
     ROLE_META: ROLE_META,
     CATEGORY_META: CATEGORY_META,
+    STAGE_META: STAGE_META,
     RULE_CATALOG: RULE_CATALOG,
     CUSTOM_RULE_SCHEMA: CUSTOM_RULE_SCHEMA,
     checkAll: checkAll,

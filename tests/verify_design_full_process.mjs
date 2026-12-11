@@ -212,14 +212,7 @@ getEl("overallModal").classList.add("hidden");
 getEl("comboModal").classList.add("hidden");
 
 getEl("ml-type").value = "udl";
-getEl("ds-steel").value = "GB50017-2017";
-getEl("ds-conc").value = "GB50010-2010";
-getEl("ds-loadcode").value = "GB55001";
-getEl("ds-env").value = "1";
-getEl("ds-seismic").value = "none";
-getEl("wind-w0").value = "0.45";
-getEl("wind-rough").value = "B";
-getEl("wind-mus").value = "1.3";
+getEl("staleSpectrumModal").classList.add("hidden");
 
 const alerts = [];
 globalThis.window = globalThis;
@@ -247,7 +240,7 @@ console.log("## 1. 界面元素与 i18n 静态检查");
 check("设计工具条包含 data-rclick=\"btn-design-full\" 紧邻开始设计",
   html.includes('data-rclick="btn-design-run"') &&
   html.includes('data-rclick="btn-design-full"') &&
-  html.indexOf('data-rclick="btn-design-run"') < html.indexOf('data-rclick="btn-design-full"'));
+  html.indexOf('data-rclick="btn-design-run"') < html.lastIndexOf('data-rclick="btn-design-full"'));
 check("左侧设计面板包含 #btn-design-full 紧邻 #btn-design-run",
   html.includes('id="btn-design-run"') &&
   html.includes('id="btn-design-full"') &&
@@ -304,41 +297,37 @@ function setup2DFrame() {
 const sbStatus = getEl("sb-design-status");
 const sbNoticeBtn = getEl("sb-notice-btn");
 
-console.log("\n## 2. 点击「开始设计」：只检查是否有自动风荷载与反应谱，缺失仍继续设计并在状态栏提示");
+console.log("\n## 2. 点击「开始设计」：反应谱未算/过期时弹出非阻塞确认窗，并支持继续设计或重算");
 setup2DFrame();
 getEl("btn-design-run").click();
 await new Promise((r) => setTimeout(r, 10));
-check("无风荷载与反应谱时点击「开始设计」仍正常完成设计",
-  !!FL.designResult() && Object.keys(FL.designResult().members).length === 6);
-check("状态栏提示缺少自动风荷载与反应谱计算",
+check("反应谱未计算时点击「开始设计」弹出非阻塞确认弹窗 #staleSpectrumModal",
+  !getEl("staleSpectrumModal").classList.contains("hidden"));
+
+// 点击「忽略直接设计」
+getEl("btnStaleSpecContinue").click();
+await new Promise((r) => setTimeout(r, 10));
+check("点击「忽略直接设计」后完成设计且弹窗关闭",
+  !!FL.designResult() && Object.keys(FL.designResult().members).length === 6 &&
+  getEl("staleSpectrumModal").classList.contains("hidden"));
+check("状态栏提示缺少反应谱计算且已继续设计",
   !sbStatus.classList.contains("hidden") &&
   sbStatus.classList.contains("warn") &&
-  sbStatus.textContent.includes("自动风荷载") &&
   sbStatus.textContent.includes("反应谱计算") &&
   sbStatus.textContent.includes("已继续设计"),
   sbStatus.textContent);
-check("状态栏提示徽章亮起并可在浮窗查看详情",
-  sbNoticeBtn.classList.contains("has-warn") && sbNoticeBtn.textContent.includes("提示 1"));
 
-// 仅补充自动风荷载（用面板默认 w0=0.45），仍未算反应谱，再次点击「开始设计」
-getEl("btn-gen-wind").click();
-getEl("btn-design-run").click();
-await new Promise((r) => setTimeout(r, 10));
-check("仅缺反应谱时点击「开始设计」继续设计，状态栏仅提示缺少反应谱计算",
-  !!FL.designResult() &&
-  !sbStatus.classList.contains("hidden") &&
-  !sbStatus.textContent.includes("自动风荷载") &&
-  sbStatus.textContent.includes("反应谱计算"),
-  sbStatus.textContent);
-
-// 再补充反应谱计算，再次点击「开始设计」-> 两样都有，状态栏告警消失
+// 启用自动风荷载并计算反应谱后，再次点击「开始设计」-> 不弹窗，直接完成设计，状态栏告警消失
+FL.setAutoLoads({ wind: true, spectrum: true });
 FL.runResponseSpectrum({ silent: true, keepView: true });
 getEl("btn-design-run").click();
 await new Promise((r) => setTimeout(r, 10));
-check("两项均有后点击「开始设计」正常完成设计且状态栏告警清除",
-  !!FL.designResult() && sbStatus.classList.contains("hidden") && !sbNoticeBtn.classList.contains("has-warn"));
+check("自动风荷载与反应谱均有效时点击「开始设计」直接完成设计且无弹窗/无告警",
+  !!FL.designResult() &&
+  getEl("staleSpectrumModal").classList.contains("hidden") &&
+  sbStatus.classList.contains("hidden") && !sbNoticeBtn.classList.contains("has-warn"));
 
-console.log("\n## 3. 点击「全过程」：均缺失 -> 自动按总信息补齐并设计");
+console.log("\n## 3. 点击「全过程」：均未算/过期 -> 自动按总信息补齐并设计");
 {
   const st = setup2DFrame();
   st.overallCfg.windW0 = 0.55;
@@ -347,87 +336,63 @@ console.log("\n## 3. 点击「全过程」：均缺失 -> 自动按总信息补�
   st.overallCfg.seismicIntensity = "8";
   st.overallCfg.tg = 0.45;
   st.overallCfg.spectrumMethod = "SRSS";
+  FL.setAutoLoads({ wind: true, spectrum: true });
 
   await FL.runFullDesignProcess({ silent: true, sync: true });
-  const prereq = FL.checkDesignPrereqs();
   const rs = FL.getResponseSpectrum();
-  check("全过程自动按总信息添加风荷载 (w0=0.55, C类, μs=1.40)",
-    prereq.wind.present && prereq.wind.consistent &&
+  check("全过程按总信息生成自动风荷载 (w0=0.55, C类, μs=1.40)",
     globalThis.FrameLoadCases.hasCaseLoads(st.loadCaseStore.Wx) &&
-    st.D.autoWindMeta.w0 === 0.55 && st.D.autoWindMeta.roughness === "C" && st.D.autoWindMeta.muS === 1.40);
-  check("全过程自动补充反应谱计算 (8度, Tg=0.45s, SRSS)",
-    prereq.spectrum.present && prereq.spectrum.consistent &&
-    rs && rs.ok && rs.method === "SRSS" && rs.spectrum.intensity === "8" && Math.abs(rs.spectrum.tg - 0.45) < 1e-6);
-  check("全过程自动补齐后完成设计且无不一致记录",
-    !!FL.designResult() &&
-    sbStatus.classList.contains("ok") &&
-    sbStatus.textContent.includes("补充") &&
-    FL.getDesignStatus().records.length === 0,
+    st.D.autoWindMeta && st.D.autoWindMeta.w0 === 0.55 &&
+    st.D.autoWindMeta.roughness === "C" && st.D.autoWindMeta.muS === 1.40);
+  check("全过程按总信息自动计算反应谱 (8度, Tg=0.45s, SRSS) 且状态为有效",
+    rs && rs.ok && rs.method === "SRSS" && rs.spectrum.intensity === "8" &&
+    Math.abs(rs.spectrum.tg - 0.45) < 1e-6 &&
+    FL.getSpectrumStatus().code === "valid");
+  check("全过程自动补齐后完成设计且状态栏显示成功",
+    !!FL.designResult() && sbStatus.classList.contains("ok"),
     sbStatus.textContent);
 }
 
-console.log("\n## 4. 点击「全过程」：均已有且与总信息一致 -> 直接继续设计");
+console.log("\n## 4. 点击「全过程」：均有效 -> 直接继续设计");
 {
   await FL.runFullDesignProcess({ silent: true, sync: true });
-  check("一致时直接继续完成设计，状态栏提示校验一致且无不一致记录",
+  check("有效时直接继续完成设计，状态栏提示完成且反应谱保持有效",
     !!FL.designResult() &&
     sbStatus.classList.contains("ok") &&
-    sbStatus.textContent.includes("校验一致") &&
-    FL.getDesignStatus().records.length === 0,
+    FL.getSpectrumStatus().code === "valid",
     sbStatus.textContent);
 }
 
-console.log("\n## 5. 点击「全过程」：已有风荷载与总信息不一致 -> 按总信息重算并记录");
+console.log("\n## 5. 修改总信息风荷载参数 -> 自动风荷载实时同步更新（单一参数源）");
 {
   const st = FL.state();
-  // 通过荷载面板把风载改为与总信息不一致的值 (w0=0.30, A类, μs=1.2)
-  getEl("wind-w0").value = "0.30";
-  getEl("wind-rough").value = "A";
-  getEl("wind-mus").value = "1.2";
-  getEl("btn-gen-wind").click();
   const fxBefore = st.loadCaseStore.Wx.nodeLoads[3].fx;
-
-  await FL.runFullDesignProcess({ silent: true, sync: true });
+  st.overallCfg.windW0 = 0.30;
+  st.overallCfg.windRoughness = "A";
+  st.overallCfg.windShapeCoef = 1.2;
+  FL.refreshAutoWindFromOverall();
   const fxAfter = st.loadCaseStore.Wx.nodeLoads[3].fx;
-  const ds = FL.getDesignStatus();
-  check("风荷载与总信息不一致时已按总信息(w0=0.55, C类, μs=1.4)重算覆盖",
+  check("修改总信息风压后自动风荷载即时更新为 w0=0.30, A类, μs=1.2",
     Math.abs(fxAfter - fxBefore) > 1e-3 &&
-    st.D.autoWindMeta.w0 === 0.55 && st.D.autoWindMeta.roughness === "C" && st.D.autoWindMeta.muS === 1.40,
-    `fx: ${fxBefore} -> ${fxAfter}`);
-  check("状态栏提示不一致并记录按总信息值计算的明细",
-    sbStatus.classList.contains("warn") &&
-    sbStatus.textContent.includes("不一致") &&
-    sbStatus.textContent.includes("基本风压") &&
-    ds.records.length === 1 &&
-    ds.records[0].items.some((it) => it.item === "自动风荷载"),
-    sbStatus.textContent);
+    st.D.autoWindMeta.w0 === 0.30 && st.D.autoWindMeta.roughness === "A" && st.D.autoWindMeta.muS === 1.2,
+    `fx: ${fxBefore.toFixed(3)} -> ${fxAfter.toFixed(3)}`);
 }
 
-console.log("\n## 6. 点击「全过程」：已有反应谱与总信息不一致 -> 按总信息重算并记录");
+console.log("\n## 6. 修改总信息地震参数 -> 反应谱标记为已过期，全过程自动重算恢复有效");
 {
   const st = FL.state();
-  // 直接修改总信息中的地震水准/Tg/组合方法（模拟总信息与已算反应谱不一致）
   st.overallCfg.seismicIntensity = "7.5";
   st.overallCfg.tg = 0.55;
   st.overallCfg.spectrumMethod = "CQC";
+  check("修改总信息地震参数后反应谱状态自动变为 stale (已过期)",
+    FL.getSpectrumStatus().code === "stale");
 
   await FL.runFullDesignProcess({ silent: true, sync: true });
   const rs = FL.getResponseSpectrum();
-  const ds = FL.getDesignStatus();
-  check("反应谱与总信息不一致时已按总信息重算 (7.5度, Tg=0.55s, CQC)",
-    rs && rs.ok && rs.method === "CQC" && rs.spectrum.intensity === "7.5" && Math.abs(rs.spectrum.tg - 0.55) < 1e-6);
-  check("状态栏提示反应谱不一致且记录列表新增第 2 条记录，并在浮窗展示",
-    sbStatus.classList.contains("warn") &&
-    sbStatus.textContent.includes("反应谱计算") &&
-    ds.records.length === 2,
-    sbStatus.textContent);
-
-  sbStatus.click();
-  check("点击状态栏设计提示可打开详情浮窗并展示重算记录",
-    !getEl("noticePopover").classList.contains("hidden") &&
-    getEl("noticePopBody").children.length >= 2 &&
-    getEl("noticePopover").querySelectorAll(".notice-card").length >= 2);
-  getEl("noticePopClose").click();
+  check("全过程自动重算反应谱 (7.5度, Tg=0.55s, CQC) 并恢复为 valid",
+    rs && rs.ok && rs.method === "CQC" && rs.spectrum.intensity === "7.5" &&
+    Math.abs(rs.spectrum.tg - 0.55) < 1e-6 &&
+    FL.getSpectrumStatus().code === "valid");
 }
 
 console.log("\n## 7. 3D 模式 + 工具条「⚡ 全过程」按钮联合测试");
@@ -460,32 +425,22 @@ console.log("\n## 7. 3D 模式 + 工具条「⚡ 全过程」按钮联合测试"
   st.loadCaseStore.D.memLoads[6] = [{ type: "udl", q: -18 }];
   FL.rebuild({ sync: true });
 
-  // 先用面板生成风载(0.45, B类, 1.3)与反应谱，然后改总信息使两者同时不一致
-  getEl("wind-w0").value = "0.45";
-  getEl("wind-rough").value = "B";
-  getEl("wind-mus").value = "1.3";
-  getEl("btn-gen-wind").click();
-  FL.runResponseSpectrum({ silent: true, keepView: true });
   const ovNow = FL.state().overallCfg;
   ovNow.windW0 = 0.60;
   ovNow.seismicIntensity = "8";
+  FL.setAutoLoads({ wind: true, spectrum: true });
 
-  // 通过工具条按钮触发 click
   ribDesignFull.click();
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 30));
   const rs3 = FL.getResponseSpectrum();
-  check("3D 模式下工具条「全过程」自动重算 Wx/Wy 与 3D 反应谱并完成设计",
+  check("3D 模式下工具条「全过程」自动生成 3D Wx/Wy 与 3D 反应谱并完成设计",
     !!FL.designResult() &&
     globalThis.FrameLoadCases.hasCaseLoads(st.loadCaseStore.Wx) &&
     globalThis.FrameLoadCases.hasCaseLoads(st.loadCaseStore.Wy) &&
     st.D.autoWindMeta.w0 === 0.60 &&
     rs3 && rs3.ok && rs3.is3D && rs3.spectrum.intensity === "8");
-  check("3D 模式下两者同时不一致时状态栏清晰提示风载与反应谱均已重算",
-    !sbStatus.classList.contains("hidden") &&
-    sbStatus.classList.contains("warn") &&
-    sbStatus.textContent.includes("自动风荷载") &&
-    sbStatus.textContent.includes("反应谱计算"),
-    sbStatus.textContent);
+  check("3D 模式全过程完成后指标报告包含第 11 章 sanityChecks 合理性判断",
+    !!(FL.overallReport() && FL.overallReport().sanityChecks && FL.overallReport().sanityChecks.balance));
 }
 
 console.log("\n========================================");
