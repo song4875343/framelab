@@ -1823,7 +1823,7 @@
               <div class="sec-head"><span class="sec-ttl">位移云图与变形控制</span></div>
               <div class="sec-body" id="res-disp-ctrl">
                 <div class="inline-row" style="margin-top:4px;margin-bottom:5px">
-                  <span class="row-lab" title="仅控制变形渲染光滑分段数，不改变计算网格 NSUB">曲线分段</span>
+                  <span class="row-lab" title="自动光滑使用连续渐变；手动分段按分段代表位移逐段单色显示。仅控制渲染，不改变计算网格 NSUB">曲线分段</span>
                   <select id="disp-curve-segs">
                     <option value="0" selected>自动光滑 (推荐)</option>
                     <option value="5">5 段</option>
@@ -5010,7 +5010,7 @@
           if (m && selMembers[m.id]) { selSegs3.push({ dot: 1, x: (sA[0] + sB[0]) / 2, y: (sA[1] + sB[1]) / 2 }); }
           return;
         }
-        // 解析 Hermite 弯曲变形曲线 + 逐段位移云图着色（即使 NSUB=1 也精准平滑弯曲与渐变着色；支持自动曲率加密或面板自定义段数）
+        // 解析 Hermite 弯曲变形曲线：自动光滑采用连续渐变，手动分段采用逐段单色以清楚显示分段边界
         var mLen3 = (m && m.L > 1e-6) ? m.L : (el.Lsub || 1);
         var wantCurve3 = hasAnalyticDisp3 && (D.view === "disp" || (D.view === "force" && Math.abs(defAmpB) > 1e-12));
         var userSegs3 = parseInt(D.dispCurveSegs, 10) || 0;
@@ -5033,7 +5033,7 @@
               var curVal3 = dispCompMm3(FrameSolver.evalElemDisp(ana, el, t1c));
               var tMid = el.Lsub * ((cs - 0.5) / nVis3);
               cSegCol = cloudColor(dispCompMm3(FrameSolver.evalElemDisp(ana, el, tMid)));
-              if (typeof ctx.createLinearGradient === "function" && Math.hypot(curS[0] - prevS[0], curS[1] - prevS[1]) > 1) {
+              if (userSegs3 <= 0 && typeof ctx.createLinearGradient === "function" && Math.hypot(curS[0] - prevS[0], curS[1] - prevS[1]) > 1) {
                 var lgLine = ctx.createLinearGradient(prevS[0], prevS[1], curS[0], curS[1]);
                 if (lgLine && typeof lgLine.addColorStop === "function") {
                   lgLine.addColorStop(0, cloudColor(prevVal3));
@@ -5346,7 +5346,7 @@
           return null;
         }
         var faces = [];
-        // 杆件实体：采用 Hermite 解析曲线 + Bishop 平行输运连续断面扫掠 + 逐段沿轴线性渐变着色；
+        // 杆件实体：Hermite 解析曲线 + Bishop 平行输运连续断面扫掠；自动光滑沿轴渐变，手动分段逐段单色；
         // 修复原 segsX 中间点 ia/ib=-1 导致全杆回退单一纯色的问题，同时取消中间环向断缝线，使弯曲与云图连续光滑。
         var hasAnalyticExt = !!(hasAna3 && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function");
         var userExtSegs = parseInt(D.dispCurveSegs, 10) || 0;
@@ -5423,7 +5423,7 @@
             d /= pts.length;
             var fillMid = sel ? shadeAny("#f5d08a", f) : shadeAny(colA, f);
             var gradObj = null;
-            if (!sel && colB && colB !== colA && pGradA && pGradB) {
+            if (!sel && userExtSegs <= 0 && colB && colB !== colA && pGradA && pGradB) {
               gradObj = { pA: pGradA, pB: pGradB, colA: shadeAny(colA, f), colB: shadeAny(colB, f) };
             }
             faces.push({
@@ -5454,6 +5454,10 @@
             if (isDispCloud && isFinite(Vlist[ks]) && isFinite(Vlist[ks + 1])) {
               colA = cloudColor(Vlist[ks]);
               colB = cloudColor(Vlist[ks + 1]);
+              if (userExtSegs > 0) {
+                colA = cloudColor((Vlist[ks] + Vlist[ks + 1]) * 0.5);
+                colB = colA;
+              }
             }
             for (var i = 0; i < out.length; i++) {
               var j = (i + 1) % out.length;
@@ -8701,7 +8705,8 @@
     var els = ana.byMember[mid];
     var L = m.L || els.reduce(function (s, e) { return s + (e.Lsub || 0); }, 0);
     if (L <= 1e-9) { return null; }
-    var nSamples = 40;
+    var userDispSegs = parseInt(D.dispCurveSegs, 10) || 0;
+    var nSamples = userDispSegs > 0 ? clamp(userDispSegs, 1, 40) : 40;
     var pts = [];
     var hasAnalytic = !!(window.FrameSolver && typeof FrameSolver.evalElemDisp === "function");
     var st = (ana.all && ana.all.length && ana.u.length >= ana.all.length * 6 - 1e-9) ? 6 : 3;
@@ -14709,6 +14714,7 @@
   if ($("disp-curve-segs")) {
     $("disp-curve-segs").addEventListener("change", function () {
       D.dispCurveSegs = parseInt($("disp-curve-segs").value, 10) || 0;
+      updateDispPanel();
       draw();
     });
   }

@@ -191,6 +191,23 @@ const { FrameYJK } = globalThis;
   resEx.checked = true;
   resEx.dispatchEvent(new Event("change"));
   check("结果面板勾选「拉伸截面(3D)」立即同步 D.showExtrude === true", st.D.showExtrude === true && getEl("showExtrude").checked === true);
+
+  // 曲线分段同时控制杆件沿跨位移图，且切换选项后立即刷新图表
+  FL.selectMember(1);
+  FL.rebuild();
+  const chartSegSel = getEl("disp-curve-segs");
+  function chartCurvePointsAfter(seg) {
+    chartSegSel.value = String(seg);
+    drawOps.length = 0;
+    chartSegSel.dispatchEvent(new Event("change"));
+    const paths = drawOps.filter((o) => o.el === "dchart" && o.op === "stroke").map((o) => o.path.length);
+    return paths.length ? Math.max.apply(null, paths) : 0;
+  }
+  const chartN5 = chartCurvePointsAfter(5), chartN16 = chartCurvePointsAfter(16);
+  check("「曲线分段」切换后立即重绘杆件沿跨位移图 (5段=6点, 16段=17点)",
+    chartN5 === 6 && chartN16 === 17,
+    `curvePoints(5)=${chartN5}, curvePoints(16)=${chartN16}`);
+  FL.selectNode(1); // 清除杆件选中，避免后续拉伸渐变测试走选中色分支
 }
 
 // ==================== 2. 拉伸 3D 位移云图渐变 + 平滑扫掠 + 可调分段 ====================
@@ -205,26 +222,41 @@ console.log("\n## 2. 拉伸实体 3D 位移云图多色渐变、无缝扫掠与�
   FL.draw();
 
   const gradFills = drawOps.filter((o) => o.el === "cv" && o.op === "fill" && o.style && o.style._grad);
+  const gradStrokes = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.style && o.style._grad);
   const distinctCols = new Set();
   gradFills.forEach((f) => f.style.stops.forEach((s) => distinctCols.add(s[1])));
-  check("NSUB=1 拉伸实体不再是单一纯色，生成多段线性渐变填充且云图色阶 ≥ 4 色",
-    gradFills.length >= 8 && distinctCols.size >= 4,
-    `gradQuads=${gradFills.length}, distinctColors=${distinctCols.size}`);
+  check("自动光滑保留线框与拉伸实体连续渐变，且云图色阶 ≥ 4 色",
+    gradFills.length >= 8 && gradStrokes.length >= 6 && distinctCols.size >= 4,
+    `gradQuads=${gradFills.length}, gradLines=${gradStrokes.length}, distinctColors=${distinctCols.size}`);
 
-  // 测试手动调节曲线分段数（5段 vs 16段）
+  // 手动分段应使用逐段单色，才能直观看清分段数量与边界（5段 vs 16段）
   const segSel = getEl("disp-curve-segs");
-  segSel.value = "5";
-  segSel.dispatchEvent(new Event("change"));
-  drawOps.length = 0; FL.draw();
-  const n5 = drawOps.filter((o) => o.el === "cv" && o.op === "fill" && o.style && o.style._grad).length;
+  function solidQuadStats(seg) {
+    segSel.value = String(seg);
+    segSel.dispatchEvent(new Event("change"));
+    drawOps.length = 0; FL.draw();
+    const quads = drawOps.filter((o) => o.el === "cv" && o.op === "fill" && o.path.length === 4);
+    return {
+      n: quads.length,
+      grads: quads.filter((o) => o.style && o.style._grad).length,
+      colors: new Set(quads.filter((o) => typeof o.style === "string").map((o) => o.style)).size
+    };
+  }
+  const ext5 = solidQuadStats(5), ext16 = solidQuadStats(16);
+  check("手动曲线分段调节拉伸实体密度，且每段单色、不使用渐变 (16段 > 5段)",
+    ext16.n > ext5.n && ext5.n >= 4 && ext16.n >= 12 && ext5.grads === 0 && ext16.grads === 0 && ext16.colors >= 4,
+    `quads(5)=${ext5.n}, quads(16)=${ext16.n}, grads=${ext5.grads}/${ext16.grads}, colors(16)=${ext16.colors}`);
 
-  segSel.value = "16";
+  st.D.showExtrude = false;
+  segSel.value = "8";
   segSel.dispatchEvent(new Event("change"));
   drawOps.length = 0; FL.draw();
-  const n16 = drawOps.filter((o) => o.el === "cv" && o.op === "fill" && o.style && o.style._grad).length;
-  check("结果位移面板「曲线分段」可自由调节拉伸实体渲染密度 (16段 > 5段)",
-    n16 > n5 && n5 >= 4 && n16 >= 12,
-    `quads(5)=${n5}, quads(16)=${n16}`);
+  const wireGrads = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.style && o.style._grad);
+  const wireSolid = drawOps.filter((o) => o.el === "cv" && o.op === "stroke" && o.path.length === 2 && /^rgb\(/.test(o.style || ""));
+  check("手动曲线分段的线框变形图同样逐段单色，不创建渐变色",
+    wireSolid.length >= 8 && wireGrads.length === 0 && new Set(wireSolid.map((o) => o.style)).size >= 3,
+    `solidLines=${wireSolid.length}, gradLines=${wireGrads.length}, colors=${new Set(wireSolid.map((o) => o.style)).size}`);
+  st.D.showExtrude = true;
 }
 
 // ==================== 3. YJK 多层支座修复 + 分台阶判定 + 状态栏已知晓 ====================
