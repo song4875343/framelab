@@ -1,0 +1,679 @@
+diff --git a/index.html b/index.html
+index d75d05f..90b6c24 100644
+--- a/index.html
++++ b/index.html
+@@ -4636,6 +4636,15 @@
+       var f = 0.86;
+       return [c[0] + (p3[0] - c[0]) * f, c[1] + (p3[1] - c[1]) * f, c[2] + (p3[2] - c[2]) * f];
+     }
++    // YJK 空间层编辑模式：主体楼层降透明度锁定淡显，凸显空间层构件（类 CAD 锁定图层）
++    var spaceLock3 = !!(window.FrameYJKUI && FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive() && yjkCompileMap);
++    var SPACE_DIM_AREA = 0.12;
++    var SPACE_DIM_MEM = 0.25;
++    var SPACE_DIM_NODE = 0.42;
++    function isSpaceArea3(aid) { return !!(spaceLock3 && yjkCompileMap.areas && yjkCompileMap.areas[aid] && yjkCompileMap.areas[aid].source === "space"); }
++    function isSpaceMem3(mid) { return !!(spaceLock3 && yjkCompileMap.members && yjkCompileMap.members[mid] && yjkCompileMap.members[mid].source === "space"); }
++    function isSpaceNode3(nid) { return !!(spaceLock3 && yjkCompileMap.nodes && yjkCompileMap.nodes[nid] && yjkCompileMap.nodes[nid].source === "space"); }
++
+     // 面（切片可见性过滤；无分析结果时按母单元绘制，支持母单元收缩）
+     (model.areas || []).forEach(function (a) {
+       var idxs = a.nodes.map(function (nid) { return id2i[nid]; }).filter(function (v) { return v !== undefined; });
+@@ -4664,12 +4673,15 @@
+         if (k === 0) { ctx.moveTo(qp[0], qp[1]); } else { ctx.lineTo(qp[0], qp[1]); }
+       });
+       ctx.closePath();
++      var dimA0 = spaceLock3 && !isSpaceArea3(a.id);
++      if (dimA0) { ctx.save(); ctx.globalAlpha = SPACE_DIM_AREA; }
+       ctx.fillStyle = onPlane ? TH().modelArea : "rgba(120,140,180,0.12)";
+       ctx.fill();
+       ctx.strokeStyle = onPlane ? TH().modelAreaEdge : "rgba(120,140,180,0.35)";
+       ctx.lineWidth = onPlane ? 1.4 : 0.7;
+       ctx.stroke();
+       if (selAreas[a.id]) { ctx.fillStyle = "rgba(4,7,16,0.18)"; ctx.fill(); }
++      if (dimA0) { ctx.restore(); }
+     });
+     // 面细分网格（与 2D 同逻辑：model 蓝/红 / disp 位移云图 / force 应力云图 + 母单元收缩 + 细分显示开关）
+     if (hasAna3) {
+@@ -4698,14 +4710,16 @@
+         ctx.beginPath();
+         sp.forEach(function (q, k2) { if (k2 === 0) { ctx.moveTo(q[0], q[1]); } else { ctx.lineTo(q[0], q[1]); } });
+         ctx.closePath();
+-        ctx.fillStyle = col; ctx.globalAlpha = 0.85; ctx.fill();
+-        ctx.globalAlpha = 1;
++        var dimAC = spaceLock3 && !isSpaceArea3(aid);
++        ctx.fillStyle = col; ctx.globalAlpha = dimAC ? (0.85 * SPACE_DIM_AREA) : 0.85; ctx.fill();
++        ctx.globalAlpha = dimAC ? SPACE_DIM_AREA : 1;
+         if (selAreas[aid]) { ctx.fillStyle = "rgba(4,7,16,0.18)"; ctx.fill(); }
+         if (D.showAreaMesh !== false) {
+           ctx.strokeStyle = view === "model" ? TH().modelAreaEdge : (view === "disp" ? TH().meshDisp : TH().mesh);
+           ctx.lineWidth = view === "model" ? 1.4 : 1;
+           ctx.stroke();
+         }
++        ctx.globalAlpha = 1;
+       }
+       var singleParentArea3 = (D.showAreaMesh === false) && (D.view === "model" || D.view === "design");
+       if (!singleParentArea3) {
+@@ -4767,11 +4781,14 @@
+                   colO = a.etype === "shell" ? TH().areaS : TH().areaP;
+                 }
+               }
+-              ctx.fillStyle = colO; ctx.globalAlpha = 0.85; ctx.fill();
+-              ctx.globalAlpha = 1;
++              var dimAO = spaceLock3 && !isSpaceArea3(a.id);
++              ctx.fillStyle = colO; ctx.globalAlpha = dimAO ? (0.85 * SPACE_DIM_AREA) : 0.85; ctx.fill();
++              ctx.globalAlpha = dimAO ? SPACE_DIM_AREA : 1;
+               if (selAreas[a.id]) { ctx.fillStyle = "rgba(4,7,16,0.18)"; ctx.fill(); }
+             }
++            if (spaceLock3 && !isSpaceArea3(a.id)) { ctx.globalAlpha = SPACE_DIM_AREA; }
+             ctx.stroke();
++            ctx.globalAlpha = 1;
+           }
+         });
+       }
+@@ -4977,6 +4994,9 @@
+         if (!AU || !BU) { return; }
+         var vis = m ? visMember3(m) : 2;
+         if (!vis) { return; }
++        var dimM3 = spaceLock3 && m && !isSpaceMem3(m.id);
++        if (dimM3) { ctx.save(); ctx.globalAlpha = SPACE_DIM_MEM; }
++        try {
+         if (isSlice3 && vis === 1) {
+           // 切片窗：穿过/点触切片的杆只画变形后交点，不画整杆——否则后面/下面杆件会以变形短线显露
+           var pv1 = kind === "plan" ? (D.planeZ || 0) : kind === "secX" ? (D.secY0 || 0) : (D.secX0 || 0);
+@@ -5128,6 +5148,7 @@
+           var an = Math.abs(el.axial || 0);
+           if (!peakN3 || an > peakN3.v) { var mid = chord[Math.floor(chord.length / 2)]; peakN3 = { v: an, x: mid[0], y: mid[1] }; }
+         }
++        } finally { if (dimM3) { ctx.restore(); } }
+       });
+       // 内力数值（主窗，SAP2000 式：标在各杆峰值图位置，沿杆法向偏置 + 碰撞避让；字号与间距随全局显示比例缩放）
+       if (isMain && isForce3 && D.showForceVals && ana.byMember) {
+@@ -5223,6 +5244,9 @@
+         if (ia === undefined || ib === undefined) { return; }
+         var v0 = visMember3(m);
+         if (!v0) { return; }
++        var dimMU = spaceLock3 && !isSpaceMem3(m.id);
++        if (dimMU) { ctx.save(); ctx.globalAlpha = SPACE_DIM_MEM; }
++        try {
+         var mx1 = PX(ia), my1 = PY(ia), mx2 = PX(ib), my2 = PY(ib);
+         if (isSlice3 && v0 === 1) {
+           // 无分析结果：用未变形坐标求切片交点画点，不画整杆
+@@ -5262,6 +5286,7 @@
+         ctx.lineWidth = isMain ? 2.4 : 1.2;
+         ctx.stroke();
+         if (selMembers[m.id]) { selSegs3.push({ x1: sx1, y1: sy1, x2: sx2, y2: sy2 }); }
++        } finally { if (dimMU) { ctx.restore(); } }
+       });
+     }
+     // —— 拉伸截面 3D 实体显示（SAP2000 风格，2D 立面与 3D 四窗统一）：杆件按真实截面拉伸成实体，壳按真实厚度显示 ——
+@@ -5431,7 +5456,8 @@
+               stroke: capStroke || null,
+               longEdges: longEdges || null,
+               edgeCol: edgeCol,
+-              seamSeal: !capStroke
++              seamSeal: !capStroke,
++              alpha: (spaceLock3 && !isSpaceMem3(m.id)) ? SPACE_DIM_MEM : 1
+             });
+           }
+ 
+@@ -5567,14 +5593,14 @@
+           var k = Math.round(pu[0] * 1e6) + "," + Math.round(pu[1] * 1e6) + "," + Math.round((pu[2] || 0) * 1e6);
+           return snapX[k] || null;
+         }
+-        function pushShell(pts, nOut, baseCol) {
++        function pushShell(pts, nOut, baseCol, alpha) {
+           var nn2 = vNorm(nOut);
+           if (vDot(nn2, viewDir) <= 1e-6) { return; }
+           var f = 0.62 + 0.48 * Math.max(0, vDot(nn2, lightDir));
+           var d = 0, xi;
+           for (xi = 0; xi < pts.length; xi++) { d += closeOf(pts[xi]); }
+           d /= pts.length;
+-          faces.push({ pts: pts, d: d, fill: shadeAny(baseCol, f), stroke: (D.showAreaMesh !== false) ? "rgba(46,52,72,0.55)" : null });
++          faces.push({ pts: pts, d: d, fill: shadeAny(baseCol, f), stroke: (D.showAreaMesh !== false) ? "rgba(46,52,72,0.55)" : null, alpha: alpha != null ? alpha : 1 });
+         }
+         function cellBaseX(vals, sObj, etype, aid) {
+           try {
+@@ -5616,15 +5642,16 @@
+           var Top = P.map(function (p) { return [p[0] + n[0] * t / 2, p[1] + n[1] * t / 2, p[2] + n[2] * t / 2]; });
+           var Bot = P.map(function (p) { return [p[0] - n[0] * t / 2, p[1] - n[1] * t / 2, p[2] - n[2] * t / 2]; });
+           var base = cellBaseX(V, sObj, etype, aid);
+-          pushShell(Top.slice(), n, base);
+-          pushShell(Bot.slice().reverse(), [-n[0], -n[1], -n[2]], base);
++          var shAlpha = (spaceLock3 && !isSpaceArea3(aid)) ? SPACE_DIM_AREA : 1;
++          pushShell(Top.slice(), n, base, shAlpha);
++          pushShell(Bot.slice().reverse(), [-n[0], -n[1], -n[2]], base, shAlpha);
+           for (var e = 0; e < P.length; e++) {
+             var f2 = (e + 1) % P.length;
+             var quad2 = [Top[e], Top[f2], Bot[f2], Bot[e]];
+             var se = vSub(Top[f2], Top[e]), ve = vSub(Bot[e], Top[e]);
+             var nn3 = vCross(se, ve);
+             if (vLen(nn3) < 1e-12) { continue; }
+-            pushShell(quad2, nn3, base);
++            pushShell(quad2, nn3, base, shAlpha);
+           }
+         }
+         try {
+@@ -5702,6 +5729,8 @@
+         } catch (eCX) {}
+         faces.sort(function (p, q) { return p.d - q.d; });
+         faces.forEach(function (f) {
++          var dimF = (f.alpha != null && f.alpha < 1);
++          if (dimF) { ctx.save(); ctx.globalAlpha = f.alpha; }
+           try {
+             ctx.beginPath();
+             for (var i = 0; i < f.pts.length; i++) {
+@@ -5746,6 +5775,7 @@
+               ctx.stroke();
+             }
+           } catch (eD) {}
++          finally { if (dimF) { ctx.restore(); } }
+         });
+       } catch (eX) {}
+     })();
+@@ -5759,7 +5789,10 @@
+         if (isSlice3 && !nodeVis3(n.x, n.y, nz(n))) { return; }
+         var ii = id2i[n.id];
+         if (ii === undefined) { return; }
++        var dimSup = spaceLock3 && !isSpaceNode3(n.id);
++        if (dimSup) { ctx.save(); ctx.globalAlpha = SPACE_DIM_MEM; }
+         drawSupport(ctx, PX(ii), PY(ii), bc, wdt);
++        if (dimSup) { ctx.restore(); }
+       });
+     })();
+     // 荷载（3D 投影简化版，与 2D 同开关 showLoads / showLoadVals、适配浅/深色主题高对比配色；按查看/编辑工况联动）
+@@ -5971,6 +6004,8 @@
+       var on = nodeVis3(n.x, n.y, nz(n));
+       if (!on && isSlice3) { return; }
+       var sel = !!selNodes[n.id];
++      var dimN3 = spaceLock3 && !isSpaceNode3(n.id);
++      if (dimN3) { ctx.save(); ctx.globalAlpha = SPACE_DIM_NODE; }
+       ctx.beginPath(); ctx.arc(PX(i), PY(i), on ? 3 : 2, 0, Math.PI * 2);
+       ctx.fillStyle = sel ? "#f5d08a" : (on ? "#ffffff" : "rgba(200,212,238,0.5)");
+       ctx.fill();
+@@ -5981,10 +6016,11 @@
+         ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 1.5;
+         ctx.beginPath(); ctx.arc(PX(i), PY(i), isMain ? 6 : 5, 0, Math.PI * 2); ctx.stroke();
+       }
+-      if (D.showIds) {
++      if (D.showIds && !dimN3) {
+         ctx.fillStyle = TH().idText; ctx.font = idFont3 + "px Segoe UI"; ctx.textAlign = "left";
+         ctx.fillText("N" + n.id, PX(i) + 4, PY(i) - 4);
+       }
++      if (dimN3) { ctx.restore(); }
+     });
+     // 待创建杆件起点 / 待创建面多边形预览（2D 与 3D 统一）
+     if (pendingMember !== null && id2i[pendingMember] !== undefined) {
+@@ -6013,6 +6049,7 @@
+     if (D.showIds) {
+       ctx.fillStyle = TH().memId || TH().idText; ctx.font = idFont3 + "px Segoe UI"; ctx.textAlign = "center";
+       (model.members || []).forEach(function (m) {
++        if (spaceLock3 && !isSpaceMem3(m.id)) { return; }
+         var ia = id2i[m.a], ib = id2i[m.b];
+         if (ia === undefined || ib === undefined) { return; }
+         var lx = (PX(ia) + PX(ib)) / 2, ly = (PY(ia) + PY(ib)) / 2 - 4;
+@@ -9170,6 +9207,15 @@
+       try { draw(); } catch (e) {}
+     });
+   }
++  function updateSpaceHoverSnap3D(cvId, px, py) {
++    if (!window.FrameYJKUI || !FrameYJKUI.setSpaceHoverNode) { return; }
++    if (FrameYJKUI.isSpaceNodeSnapActive && FrameYJKUI.isSpaceNodeSnapActive()) {
++      var spH = pickInView3(cvId, px, py);
++      FrameYJKUI.setSpaceHoverNode(spH ? spH.node : null);
++    } else {
++      FrameYJKUI.setSpaceHoverNode(null);
++    }
++  }
+   function onCanvasMove3D(cvId, ev) {
+     if (!ana) { return; }
+     var q = canvasPosIn(cvId, ev);
+@@ -9179,12 +9225,14 @@
+       updateStatusCoord(mc[0], mc[1], mc[2]);
+       hover3 = { m: [mc[0], mc[1], mc[2]], src: cvId };
+     }
++    updateSpaceHoverSnap3D(cvId, q.x, q.y);
+     var box = $("hoverbox");
+     if (box) { box.style.display = "none"; }
+     queueHover3Draw();
+   }
+   function onCanvasLeave3D() {
+     hover3 = null;
++    if (window.FrameYJKUI && FrameYJKUI.setSpaceHoverNode) { FrameYJKUI.setSpaceHoverNode(null); }
+     var box = $("hoverbox");
+     if (box) { box.style.display = "none"; }
+     updateStatusCoord(null, null);
+@@ -9201,6 +9249,7 @@
+         updateStatusCoord(mc0[0], mc0[1], mc0[2]);
+         hover3 = { m: [mc0[0], mc0[1], mc0[2]], src: "cv" };
+       }
++      updateSpaceHoverSnap3D("cv", p.x, p.y);
+       queueHover3Draw();
+     } else if (mc0) {
+       updateStatusCoord(mc0[0], mc0[2]);
+@@ -9222,7 +9271,7 @@
+     box.style.top = Math.max(4, ly) + "px";
+   }
+ 
+-  function onCanvasLeave() { $("hoverbox").style.display = "none"; updateStatusCoord(null, null); hover3 = null; if ((D.dim || "2d") === "3d") { try { draw(); } catch (e) {} } }
++  function onCanvasLeave() { $("hoverbox").style.display = "none"; updateStatusCoord(null, null); hover3 = null; if (window.FrameYJKUI && FrameYJKUI.setSpaceHoverNode) { FrameYJKUI.setSpaceHoverNode(null); } if ((D.dim || "2d") === "3d") { try { draw(); } catch (e) {} } }
+ 
+   /* ================= 底部状态栏 ================= */
+ 
+@@ -11055,8 +11104,14 @@
+       if (da * db < 0 || Math.abs(da) <= epsV || Math.abs(db) <= epsV) { return 1; }
+       return 0;
+     }
++    var spaceLockPick = !!(window.FrameYJKUI && FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive() && yjkCompileMap);
++    var spaceSnapAllNodes = !!(spaceLockPick && FrameYJKUI.isSpaceNodeSnapActive && FrameYJKUI.isSpaceNodeSnapActive());
+     model.nodes.forEach(function (n) {
+       if (!nodeOnSliceV(n)) { return; }
++      if (spaceLockPick && !spaceSnapAllNodes) {
++        var cnP = yjkCompileMap.nodes && yjkCompileMap.nodes[n.id];
++        if (!cnP || cnP.source !== "space") { return; }
++      }
+       var p3 = nodePosV(n);
+       var pr = proj3(v.kind, p3[0], p3[1], p3[2]);
+       var d = Math.hypot(px - SX(pr[0]), py - SY(pr[1]));
+@@ -11065,6 +11120,10 @@
+     var bm = null, bmd = 8;
+     (model.members || []).forEach(function (m) {
+       if (memberVisV(m) === 0) { return; }
++      if (spaceLockPick) {
++        var cmP = yjkCompileMap.members && yjkCompileMap.members[m.id];
++        if (!cmP || cmP.source !== "space") { return; }
++      }
+       var A = nodeById(m.a), B = nodeById(m.b);
+       if (!A || !B) { return; }
+       var pA = nodePosV(A), pB = nodePosV(B);
+@@ -11079,6 +11138,10 @@
+     var ba = null, epsP3 = 2e-3;
+     try { epsP3 = Math.max(nodeTol(), 1e-6) + 1e-9; } catch (eEp) {}
+     (model.areas || []).forEach(function (a) {
++      if (spaceLockPick) {
++        var caP = yjkCompileMap.areas && yjkCompileMap.areas[a.id];
++        if (!caP || caP.source !== "space") { return; }
++      }
+       if (isSliceV) {
+         var pvA = v.kind === "plan" ? (D.planeZ || 0) : v.kind === "secX" ? (D.secY0 || 0) : (D.secX0 || 0);
+         var allPos = true, allNeg = true;
+@@ -11108,11 +11171,11 @@
+     } finally { _mb3Cached = prevMb; }
+   }
+   function handleLeftClick3D(cvId, p) {
+-    // YJK 空间层 3D 编辑模式：优先交由 FrameYJKUI 处理空间节点/锚定杆件捕捉
++    // YJK 空间层 3D 编辑模式：主体楼层构件锁定不可选，仅空间层可选且绘制时可捕捉主体节点
+     if (window.FrameYJKUI && FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive()) {
+       var spHit = pickInView3(cvId, p.x, p.y);
+       var spPt = screenToModel3In(cvId, p.x, p.y);
+-      if (FrameYJKUI.handleSpaceClick3D(cvId, spHit ? spHit.node : null, spPt)) {
++      if (FrameYJKUI.handleSpaceClick3D(cvId, spHit, spPt)) {
+         return;
+       }
+     }
+@@ -17217,6 +17280,13 @@
+           loadCaseStore: loadCaseStore, memLoads: memLoads, nodeLoads: nodeLoads, areaLoads: areaLoads
+         };
+       },
++      setCompiledSelection: function (hit) {
++        selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
++        if (hit && hit.node != null) { selNodes[hit.node] = true; }
++        else if (hit && hit.member != null) { selMembers[hit.member] = true; }
++        else if (hit && hit.area != null) { selAreas[hit.area] = true; }
++        try { updatePopup(); } catch (e) {}
++      },
+       getSelectedCompiledMember: function () {
+         var ids = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; });
+         if (ids.length !== 1 || !yjkCompileMap || !yjkCompileMap.members) { return null; }
+diff --git a/yjk_ui.js b/yjk_ui.js
+index e013436..16e3120 100644
+--- a/yjk_ui.js
++++ b/yjk_ui.js
+@@ -15,6 +15,7 @@
+     panelTab: "floors",       // "floors" | "layout" | "edit"
+     spaceSubTab: "nodes",     // "nodes" | "members" | "areas"
+     selSpace: null,           // { kind: "node"|"member"|"area", id }
++    spaceHoverNid: null,      // 空间层 3D 捕捉悬停的编译节点 ID
+     sel: null,                // 兼容单选焦点 { kind, id, sfId }
+     selSet: emptySelSet(),    // 多选/框选集合
+     boxSel: null,             // 左键框选 { sx, sy, cx, cy, wx0, wy0, wx1, wy1, mode }
+@@ -252,6 +253,21 @@
+     return tgt.kind === "space" && (D.menu === "model" || D.menu === "load");
+   }
+ 
++  function isSpaceNodeSnapActive() {
++    return isSpaceEditActive() && (ui.tool === "spaceMember" || ui.tool === "spaceNode");
++  }
++
++  function getSpaceTool() {
++    return ui.tool;
++  }
++
++  function setSpaceHoverNode(nid) {
++    var next = (nid === undefined || nid === null) ? null : nid;
++    if (ui.spaceHoverNid === next) { return false; }
++    ui.spaceHoverNid = next;
++    return true;
++  }
++
+   function matFromKey(key) {
+     var mats = (host && host.getMaterials && host.getMaterials()) || {};
+     var m = mats[key];
+@@ -405,6 +421,7 @@
+     ui.tool = tool || "select";
+     ui.pendingPt = null;
+     ui.boxSel = null;
++    ui.spaceHoverNid = null;
+     // 上下文自动切页：点绘建工具自动切到「布置」页，点移动/拷贝/镜像自动切到「编辑」页
+     if (["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad", "spaceNode", "spaceMember"].indexOf(ui.tool) >= 0) {
+       ui.panelTab = "layout";
+@@ -429,9 +446,10 @@
+     } else if (kind === "space") {
+       proj.activeViewTarget = { kind: "space", id: "space" };
+       if (ui.tool !== "select" && ui.tool.indexOf("space") !== 0) { ui.tool = "select"; }
+-      // 切到空间层时把 0号主窗设为 persp 便于 3D 捕捉
++      // 切到空间层时把 0号主窗设为 persp 便于 3D 捕捉，并清空主体楼层残留选择
+       var D = host.getD();
+       D.winAssign = ["persp", "plan", "secX", "secY"];
++      if (host && host.setCompiledSelection) { host.setCompiledSelection(null); }
+     } else {
+       proj.activeViewTarget = { kind: "assembly3d", id: "all" };
+       ui.tool = "select";
+@@ -440,6 +458,7 @@
+     }
+     ui.pendingPt = null;
+     ui.boxSel = null;
++    ui.spaceHoverNid = null;
+     clearSelSet();
+     if (kind === "std") {
+       // 标准层平面编辑：0号大窗为 2D 平面，1号小窗为全楼 3D 透视联动，2/3号为立面
+@@ -533,10 +552,14 @@
+       move: "移动选中对象：在画布点击基点→目标点（或在左侧「编辑」页输入 Δx, Δy 精确移动）",
+       copy: "拷贝/阵列选中对象：在画布点击基点→目标点（可在左侧设置份数 N 连续阵列）",
+       mirror: "镜像拷贝选中对象：在画布点击两点定义对称轴（或在左侧点水平/竖直镜像）",
+-      spaceNode: "空间层节点：在 3D 视图点击放置空间节点（标高取下方空间标高 Z）",
+-      spaceMember: "空间层杆件：点击任意楼层节点（自动建立 AnchorRef 随层高联动）或空间节点连杆"
++      spaceNode: "空间层节点：在 3D 视图点击放置空间节点（可捕捉主体节点对齐 X/Y，标高取空间标高 Z）",
++      spaceMember: "空间层杆件：点击主体楼层节点（自动建立 AnchorRef 随层高联动）或空间节点连杆"
+     };
+-    el.textContent = tips[ui.tool] || tips.select;
++    if (isSpaceEditActive() && ui.tool === "select") {
++      el.textContent = "空间层选择：主体楼层已锁定淡显（构件不可选），仅空间层节点/杆件/面可选，按 Delete 删除";
++    } else {
++      el.textContent = tips[ui.tool] || tips.select;
++    }
+   }
+ 
+   /* ==================== 2. 左侧停靠面板：楼层与空间管理器 ==================== */
+@@ -3124,21 +3147,40 @@
+ 
+   /* ==================== 5. 空间层 3D 点击捕捉（支持 AnchorRef 自动锚定） ==================== */
+ 
+-  function handleSpaceClick3D(cvId, hitNodeId, worldPt) {
++  function syncSpaceCompiledSelection(hit) {
++    if (!host || !host.setCompiledSelection) { return; }
++    if (!hit) { host.setCompiledSelection(null); return; }
++    host.setCompiledSelection(hit);
++  }
++
++  function handleSpaceClick3D(cvId, hitArg, worldPt) {
+     if (!isSpaceEditActive()) { return false; }
+     var proj = getProj();
+     if (!proj) { return false; }
+     var cmap = host.getCompileMap && host.getCompileMap();
++    var hit = (hitArg && typeof hitArg === "object") ? hitArg : { node: hitArg, member: null, area: null };
++    var hitNodeId = hit.node != null ? hit.node : null;
+ 
+-    if (ui.tool === "spaceNode" && worldPt) {
++    if (ui.tool === "spaceNode") {
++      var pt = worldPt;
++      if (hitNodeId != null && host && host.getFreeState) {
++        var fs = host.getFreeState();
++        var ndSnap = fs && fs.model && fs.model.nodes && fs.model.nodes.filter(function (x) { return x.id === hitNodeId; })[0];
++        if (ndSnap) { pt = [ndSnap.x, ndSnap.y, ui.defaults.spaceZ]; }
++      }
++      if (!pt) { return true; }
+       pushUndo();
+-      var spn = FrameYJK.addSpaceNode(proj, Math.round(worldPt[0] * 10) / 10, Math.round(worldPt[1] * 10) / 10, ui.defaults.spaceZ, null);
+-      if (spn) { ui.selSpace = { kind: "node", id: spn.id }; }
++      var spn = FrameYJK.addSpaceNode(proj, Math.round(pt[0] * 10) / 10, Math.round(pt[1] * 10) / 10, ui.defaults.spaceZ, null);
++      if (spn) {
++        ui.selSpace = { kind: "node", id: spn.id };
++        ui.spaceSubTab = "nodes";
++      }
+       recompileAndSync();
+       return true;
+     }
+ 
+-    if (ui.tool === "spaceMember" && hitNodeId != null) {
++    if (ui.tool === "spaceMember") {
++      if (hitNodeId == null) { return true; }
+       var nMeta = cmap && cmap.nodes && cmap.nodes[hitNodeId];
+       var ref = null;
+       if (nMeta && (nMeta.source === "story" || nMeta.source === "storyBase")) {
+@@ -3146,13 +3188,14 @@
+       } else if (nMeta && nMeta.source === "space" && nMeta.spaceNodeId) {
+         ref = { kind: "space", nodeId: nMeta.spaceNodeId };
+       }
+-      if (!ref) { return false; }
++      if (!ref) { return true; }
+       if (!ui.pendingPt) {
+         ui.pendingPt = { ref: ref, nid: hitNodeId };
+         var el = $("status-help");
+         if (el) {
+           el.textContent = "空间杆起点已选 (" + (ref.kind === "story" ? ("锚定 " + ref.storyId + "." + ref.stdNodeId) : ref.nodeId) + ")，请点击终点节点…";
+         }
++        if (host && host.draw) { host.draw(); }
+         return true;
+       }
+       if (ui.pendingPt.nid !== hitNodeId) {
+@@ -3160,13 +3203,39 @@
+         var spm = FrameYJK.addSpaceMember(proj, ui.pendingPt.ref, ref, {
+           kind: "brace", mat: matFromKey("Q345"), sec: FrameYJK.DEFAULT_BRACE_SEC
+         });
+-        if (spm) { ui.selSpace = { kind: "member", id: spm.id }; }
++        if (spm) {
++          ui.selSpace = { kind: "member", id: spm.id };
++          ui.spaceSubTab = "members";
++        }
+         ui.pendingPt = null;
+         recompileAndSync();
+       }
+       return true;
+     }
+-    return false;
++
++    // 空间层选择态（类 CAD 锁定图层）：仅空间层节点/杆件/面可选，主体楼层构件不可选
++    var nMetaSel = (hitNodeId != null && cmap && cmap.nodes) ? cmap.nodes[hitNodeId] : null;
++    var mMetaSel = (hit.member != null && cmap && cmap.members) ? cmap.members[hit.member] : null;
++    var aMetaSel = (hit.area != null && cmap && cmap.areas) ? cmap.areas[hit.area] : null;
++    if (nMetaSel && nMetaSel.source === "space" && nMetaSel.spaceNodeId) {
++      ui.selSpace = { kind: "node", id: nMetaSel.spaceNodeId };
++      ui.spaceSubTab = "nodes";
++      syncSpaceCompiledSelection({ node: hitNodeId });
++    } else if (mMetaSel && mMetaSel.source === "space" && mMetaSel.spaceMemberId) {
++      ui.selSpace = { kind: "member", id: mMetaSel.spaceMemberId };
++      ui.spaceSubTab = "members";
++      syncSpaceCompiledSelection({ member: hit.member });
++    } else if (aMetaSel && aMetaSel.source === "space" && aMetaSel.spaceAreaId) {
++      ui.selSpace = { kind: "area", id: aMetaSel.spaceAreaId };
++      ui.spaceSubTab = "areas";
++      syncSpaceCompiledSelection({ area: hit.area });
++    } else {
++      ui.selSpace = null;
++      syncSpaceCompiledSelection(null);
++    }
++    renderManagerPanel();
++    if (host && host.draw) { host.draw(); }
++    return true;
+   }
+ 
+   /* ==================== 6. 3D 小窗联动高亮叠层 ==================== */
+@@ -3197,9 +3266,33 @@
+       ctx.restore();
+     }
+ 
+-    // 空间层编辑模式：空间层杆件亮琥珀色高亮；已选中的空间节点/杆件红色加粗高亮
++    // 空间层编辑模式：凸显空间层面/杆件/节点；捕捉态绘制类 CAD OSNAP 靶心与锚定提示
+     if (tgt.kind === "space" || ui.selSpace) {
+       ctx.save();
++      // 空间层面轮廓高亮
++      (info.model.areas || []).forEach(function (a) {
++        var ca = cmap.areas && cmap.areas[a.id];
++        if (!ca || ca.source !== "space") { return; }
++        var isSelA = ui.selSpace && ui.selSpace.kind === "area" && ca.spaceAreaId === ui.selSpace.id;
++        if (tgt.kind !== "space" && !isSelA) { return; }
++        var ptsA = [];
++        for (var ai = 0; ai < (a.nodes || []).length; ai++) {
++          var pa = info.nodeScreen(a.nodes[ai]);
++          if (pa) { ptsA.push(pa); }
++        }
++        if (ptsA.length < 3) { return; }
++        ctx.beginPath();
++        for (var pi = 0; pi < ptsA.length; pi++) {
++          if (pi === 0) { ctx.moveTo(ptsA[pi][0], ptsA[pi][1]); } else { ctx.lineTo(ptsA[pi][0], ptsA[pi][1]); }
++        }
++        ctx.closePath();
++        ctx.fillStyle = isSelA ? "rgba(239,68,68,0.22)" : "rgba(245,158,11,0.16)";
++        ctx.strokeStyle = isSelA ? "#ef4444" : "#f59e0b";
++        ctx.lineWidth = isSelA ? 2.6 : 1.6;
++        ctx.fill();
++        ctx.stroke();
++      });
++      // 空间层杆件高亮
+       (info.model.members || []).forEach(function (m) {
+         var cm = cmap.members[m.id];
+         if (!cm || cm.source !== "space") { return; }
+@@ -3211,17 +3304,81 @@
+         ctx.lineWidth = isSelM ? 5 : 3.4;
+         ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.lineTo(pB[0], pB[1]); ctx.stroke();
+       });
+-      if (ui.selSpace && ui.selSpace.kind === "node") {
+-        (info.model.nodes || []).forEach(function (n) {
+-          var cn = cmap.nodes && cmap.nodes[n.id];
+-          if (!cn || cn.source !== "space" || cn.spaceNodeId !== ui.selSpace.id) { return; }
+-          var pN = info.nodeScreen(n.id);
+-          if (!pN) { return; }
+-          ctx.fillStyle = "#ef4444";
+-          ctx.strokeStyle = "#fef08a";
++      // 空间层节点高亮（在空间模式下全部空间节点凸显，选中节点红圈加大）
++      (info.model.nodes || []).forEach(function (n) {
++        var cn = cmap.nodes && cmap.nodes[n.id];
++        if (!cn || cn.source !== "space") { return; }
++        var isSelN = ui.selSpace && ui.selSpace.kind === "node" && cn.spaceNodeId === ui.selSpace.id;
++        if (tgt.kind !== "space" && !isSelN) { return; }
++        var pN = info.nodeScreen(n.id);
++        if (!pN) { return; }
++        ctx.fillStyle = isSelN ? "#ef4444" : "#f59e0b";
++        ctx.strokeStyle = isSelN ? "#fef08a" : "#ffffff";
++        ctx.lineWidth = isSelN ? 2.2 : 1.5;
++        ctx.beginPath(); ctx.arc(pN[0], pN[1], isSelN ? 6.5 : 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
++      });
++      // 空间杆起点标记与橡皮筋预览
++      if (tgt.kind === "space" && ui.tool === "spaceMember" && ui.pendingPt && ui.pendingPt.nid != null) {
++        var pStart = info.nodeScreen(ui.pendingPt.nid);
++        if (pStart) {
++          ctx.strokeStyle = "#f59e0b";
++          ctx.lineWidth = 2.2;
++          ctx.beginPath(); ctx.arc(pStart[0], pStart[1], 7.5, 0, Math.PI * 2); ctx.stroke();
++          if (ui.spaceHoverNid != null && ui.spaceHoverNid !== ui.pendingPt.nid) {
++            var pEnd = info.nodeScreen(ui.spaceHoverNid);
++            if (pEnd) {
++              ctx.save();
++              ctx.strokeStyle = "#f59e0b";
++              ctx.lineWidth = 2.2;
++              ctx.setLineDash([6, 4]);
++              ctx.beginPath(); ctx.moveTo(pStart[0], pStart[1]); ctx.lineTo(pEnd[0], pEnd[1]); ctx.stroke();
++              ctx.restore();
++            }
++          }
++        }
++      }
++      // 类 CAD OSNAP 节点捕捉靶心（空间点/空间杆绘制时，对锁定的主体节点也提供清晰捕捉反馈）
++      if (isSpaceNodeSnapActive() && ui.spaceHoverNid != null) {
++        var pH = info.nodeScreen(ui.spaceHoverNid);
++        if (pH) {
++          var hMeta = cmap.nodes && cmap.nodes[ui.spaceHoverNid];
++          var isSpH = !!(hMeta && hMeta.source === "space");
++          var snapCol = isSpH ? "#f59e0b" : "#06b6d4";
++          var rSq = 6;
++          ctx.strokeStyle = snapCol;
+           ctx.lineWidth = 2;
+-          ctx.beginPath(); ctx.arc(pN[0], pN[1], 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+-        });
++          ctx.strokeRect(pH[0] - rSq, pH[1] - rSq, rSq * 2, rSq * 2);
++          ctx.beginPath();
++          ctx.moveTo(pH[0] - rSq - 4, pH[1]); ctx.lineTo(pH[0] - rSq, pH[1]);
++          ctx.moveTo(pH[0] + rSq, pH[1]); ctx.lineTo(pH[0] + rSq + 4, pH[1]);
++          ctx.moveTo(pH[0], pH[1] - rSq - 4); ctx.lineTo(pH[0], pH[1] - rSq);
++          ctx.moveTo(pH[0], pH[1] + rSq); ctx.lineTo(pH[0], pH[1] + rSq + 4);
++          ctx.stroke();
++          if (info.isMain) {
++            var snapTxt = "";
++            if (isSpH && hMeta.spaceNodeId) {
++              snapTxt = "捕捉空间点 " + hMeta.spaceNodeId;
++            } else if (hMeta && (hMeta.source === "story" || hMeta.source === "storyBase")) {
++              var stObj = (proj.storyAssembly || []).filter(function (s) { return s.id === hMeta.storyId; })[0];
++              var stLab = stObj ? stObj.name : hMeta.storyId;
++              snapTxt = "锚定 " + stLab + "·" + hMeta.stdNodeId + (hMeta.zEnd === "bot" ? "(底)" : "(顶)");
++            }
++            if (snapTxt) {
++              ctx.font = "600 10.5px Segoe UI, Microsoft YaHei";
++              var twS = ctx.measureText(snapTxt).width + 12, thS = 20;
++              var bxS = pH[0] + 10, byS = pH[1] - thS - 6;
++              ctx.fillStyle = "rgba(15,23,42,0.86)";
++              ctx.strokeStyle = snapCol;
++              ctx.lineWidth = 1.1;
++              ctx.beginPath();
++              if (ctx.roundRect) { ctx.roundRect(bxS, byS, twS, thS, 5); } else { ctx.rect(bxS, byS, twS, thS); }
++              ctx.fill(); ctx.stroke();
++              ctx.fillStyle = "#f8fafc";
++              ctx.textAlign = "left"; ctx.textBaseline = "middle";
++              ctx.fillText(snapTxt, bxS + 6, byS + thS / 2);
++            }
++          }
++        }
+       }
+       ctx.restore();
+     }
+@@ -3610,8 +3767,9 @@
+       var inInput = /INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "");
+       if (ev.key === "Escape") {
+         if (ui.boxSel) { ui.boxSel = null; host.draw(); }
+-        else if (ui.pendingPt) { ui.pendingPt = null; host.draw(); }
++        else if (ui.pendingPt) { ui.pendingPt = null; updateStatusTip(); host.draw(); }
+         else if (ui.tool !== "select") { setTool("select"); }
++        else if (isSpaceEditActive() && ui.selSpace) { ui.selSpace = null; syncSpaceCompiledSelection(null); renderManagerPanel(); host.draw(); }
+         else if (hasAnySel()) { clearSelSet(); renderManagerPanel(); host.draw(); }
+         return;
+       }
+@@ -3621,6 +3779,20 @@
+         if (lk === "z" && !ev.shiftKey) { ev.preventDefault(); performUndo(); return; }
+         if (lk === "y" || (lk === "z" && ev.shiftKey)) { ev.preventDefault(); performRedo(); return; }
+       }
++      if ((ev.key === "Delete" || ev.key === "Backspace") && isSpaceEditActive() && ui.selSpace) {
++        var projDelSp = getProj();
++        if (projDelSp) {
++          ev.preventDefault();
++          pushUndo();
++          if (ui.selSpace.kind === "node") { FrameYJK.deleteSpaceNode(projDelSp, ui.selSpace.id); }
++          else if (ui.selSpace.kind === "member") { FrameYJK.deleteSpaceMember(projDelSp, ui.selSpace.id); }
++          else if (ui.selSpace.kind === "area") { FrameYJK.deleteSpaceArea(projDelSp, ui.selSpace.id); }
++          ui.selSpace = null;
++          syncSpaceCompiledSelection(null);
++          recompileAndSync();
++          return;
++        }
++      }
+       if ((ev.key === "Delete" || ev.key === "Backspace") && isPlan2DActive() && hasAnySel()) {
+         ev.preventDefault();
+         deleteSelectedPlanItem();
+@@ -3722,6 +3894,9 @@
+     isPlan2DActive: isPlan2DActive,
+     isDesignPlanActive: isDesignPlanActive,
+     isSpaceEditActive: isSpaceEditActive,
++    isSpaceNodeSnapActive: isSpaceNodeSnapActive,
++    getSpaceTool: getSpaceTool,
++    setSpaceHoverNode: setSpaceHoverNode,
+     syncChrome: syncYJKChrome,
+     refreshRibbonState: refreshYjkRibbonState,
+     renderManagerPanel: renderManagerPanel,
