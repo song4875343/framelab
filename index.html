@@ -1481,10 +1481,10 @@
 
         <!-- 2.5 检查常用命令（YJK / PKPM 模型核查 · 荷载校核 · 自动数检） -->
         <div class="rib-strip" data-rib="check">
-          <button type="button" class="rbtn primary" id="rib-chk-run" data-i18n="rib.chkRun" title="运行全部 6 大类模型与荷载自动体检（含超常规预警与自定义规则）">▶ 全面体检</button>
-          <button type="button" class="rbtn" id="rib-chk-fixall" data-i18n="rib.chkFixAll" title="批量安全修复重合节点、零长杆、重复杆、孤立点与 T 形未打断连接">🔧 批量修复</button>
-          <button type="button" class="rbtn" id="rib-chk-rules" data-i18n="rib.chkRules" title="勾选/取消自动检查项，或通过自然语言(LLM)接口扩展自定义规则">⚙ 检查项</button>
-          <button type="button" class="rbtn" id="rib-chk-report" data-i18n="rib.chkReport" title="导出/打印《模型与荷载数检报告》">📄 数检报告</button>
+          <button type="button" class="rbtn primary" id="rib-chk-run" data-i18n="rib.chkRun" title="运行全部 6 大类模型与荷载自动体检（含超常规预警与自定义规则）">体检</button>
+          <button type="button" class="rbtn" id="rib-chk-fixall" data-i18n="rib.chkFixAll" title="批量安全修复重合节点、零长杆、重复杆、孤立点与 T 形未打断连接">修复</button>
+          <button type="button" class="rbtn" id="rib-chk-rules" data-i18n="rib.chkRules" title="勾选/取消自动检查项，或通过自然语言(LLM)接口扩展自定义规则">检查</button>
+          <button type="button" class="rbtn" id="rib-chk-report" data-i18n="rib.chkReport" title="导出/打印《模型与荷载数检报告》">报告</button>
           <span class="rib-sep"></span>
           <div class="rib-seg" id="rib-chk-viz" title="切换手动核查图面着色/透视模式">
             <button type="button" data-cviz="issues" class="active" data-i18n="rib.chkVizIssues">问题</button>
@@ -1496,7 +1496,7 @@
           </div>
           <span class="rib-sep"></span>
           <select class="rib-select" id="chk-lc-rib" title="荷载校核工况/组合切换"></select>
-          <button type="button" class="rbtn toggle" id="rib-chk-isolate" data-i18n="rib.chkIsolate" title="仅高亮显示当前检查问题或选中的归类构件，其余半透明灰化">⌖ 聚焦高亮</button>
+          <button type="button" class="rbtn toggle" id="rib-chk-isolate" data-i18n="rib.chkIsolate" title="仅高亮显示当前检查问题或选中的归类构件，其余半透明灰化">聚焦</button>
           <span class="rib-spacer"></span>
           <button type="button" class="rbtn toggle" data-rchk="showIds" data-i18n="rib.ids">编号</button>
           <button type="button" class="rbtn toggle" data-rchk="showLoads" data-i18n="rib.loadSym">符号</button>
@@ -9986,7 +9986,7 @@
       return it.fixAction && it.fixAction !== "recalc_wind" && it.fixAction !== "recalc_rs";
     }).length;
     if ($("rib-chk-fixall")) {
-      $("rib-chk-fixall").textContent = fixableSafe > 0 ? ("🔧 批量修复 (" + fixableSafe + ")") : "🔧 批量修复";
+      $("rib-chk-fixall").textContent = fixableSafe > 0 ? ("修复 (" + fixableSafe + ")") : "修复";
     }
 
     var listEl = $("chk-issue-list");
