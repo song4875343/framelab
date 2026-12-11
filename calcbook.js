@@ -498,13 +498,13 @@
       h.push('</div>');
 
       h.push('<div class="cb-sec"><h3>2. 三区段内力与配筋结果总览</h3>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制区段</th><th>上拉 Md⁻ / 实配</th><th>下拉 Md⁺ / 实配</th><th>剪力 Vd / 箍筋</th><th>裂缝 wmax</th><th>状态</th></tr></thead><tbody>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制区段</th><th>上拉 Md⁻ / 实配</th><th>下拉 Md⁺ / 实配</th><th>剪力 Vd / 箍筋</th><th>裂缝 wmax</th><th>状态</th></tr></thead><tbody>');
       r.zones.forEach(function (z) {
         h.push('<tr>'
           + '<td><b>' + esc(z.name) + '</b><div class="cb-subcell">' + esc(z.rangeText) + '</div></td>'
-          + '<td><b>' + esc(z.top.bar.text) + '</b> (η=' + fx(z.top.etaM, 2) + ')<div class="cb-subcell">Md⁻=' + fx(z.top.Md, 1) + ' kN·m · 需' + fx(z.top.asNeed, 0) + '</div></td>'
-          + '<td><b>' + esc(z.bot.bar.text) + '</b> (η=' + fx(z.bot.etaM, 2) + ')<div class="cb-subcell">Md⁺=' + fx(z.bot.Md, 1) + ' kN·m · 需' + fx(z.bot.asNeed, 0) + '</div></td>'
-          + '<td><b>' + esc(z.shear.stir.text) + '</b> (η=' + fx(z.shear.etaV, 2) + ')<div class="cb-subcell">Vd=' + fx(z.shear.Vd, 1) + ' kN / Vu=' + fx(z.shear.Vu, 1) + '</div></td>'
+          + '<td><b>' + esc(z.top.bar.text) + '</b> (η=' + fx(z.top.etaM, 2) + ')<div class="cb-subcell">Md⁻ ' + fx(z.top.Md, 1) + ' / As ' + fx(z.top.asNeed, 0) + '</div></td>'
+          + '<td><b>' + esc(z.bot.bar.text) + '</b> (η=' + fx(z.bot.etaM, 2) + ')<div class="cb-subcell">Md⁺ ' + fx(z.bot.Md, 1) + ' / As ' + fx(z.bot.asNeed, 0) + '</div></td>'
+          + '<td><b>' + esc(z.shear.stir.text) + '</b> (η=' + fx(z.shear.etaV, 2) + ')<div class="cb-subcell">Vd ' + fx(z.shear.Vd, 1) + ' / Vu ' + fx(z.shear.Vu, 1) + '</div></td>'
           + '<td>' + fx(z.crack.wmax, 3) + ' mm<div class="cb-subcell">≤' + fx(z.crack.wLim, 2) + ' mm</div></td>'
           + '<td style="text-align:center">' + badge(z.ok, "✔", "✘") + '</td></tr>');
       });
@@ -548,7 +548,7 @@
     // 1. 三截面结果总览表（紧凑 7 列，避免窄分栏挤字）
     h.push('<div class="cb-sec"><h3>一、三区段配筋结果总览与控制内力包络</h3>');
     h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
-    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制区段</th><th>上拉 Md⁻ / 实配</th><th>下拉 Md⁺ / 实配</th><th>剪力 Vd / 箍筋</th><th>裂缝 wmax</th><th>状态</th></tr></thead><tbody>');
+    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制区段</th><th>上拉 Md⁻ / 实配</th><th>下拉 Md⁺ / 实配</th><th>剪力 Vd / 箍筋</th><th>裂缝 wmax</th><th>状态</th></tr></thead><tbody>');
     r.zones.forEach(function (z) {
       h.push('<tr>'
         + '<td><b>' + esc(z.name) + '</b><div class="cb-subcell">' + esc(z.rangeText) + ' · ' + z.sampleCount + '点</div></td>'
@@ -687,7 +687,7 @@
       h.push('</div>');
 
       h.push('<div class="cb-sec"><h3>2. 三区段内力与双向配筋方案总览</h3>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制区段</th><th>区间范围</th><th>轴力 Nd (kN)</th><th>弯矩 Mx (kN·m)</th><th>弯矩 My (kN·m)</th><th>轴压比 μN</th><th>PMM η</th><th>抗剪 ηV</th><th>状态</th></tr></thead><tbody>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制区段</th><th>区间范围</th><th>轴力 Nd (kN)</th><th>弯矩 Mx (kN·m)</th><th>弯矩 My (kN·m)</th><th>轴压比 μN</th><th>PMM η</th><th>抗剪 ηV</th><th>状态</th></tr></thead><tbody>');
       r.zones.forEach(function (z) {
         h.push('<tr><td><b>' + esc(z.name) + '</b></td><td>' + esc(z.rangeText) + '</td>'
           + '<td>' + fx(z.Nd, 1) + '</td><td>' + fx(z.Mx, 2) + '</td><td>' + fx(z.My, 2) + '</td>'
@@ -735,7 +735,7 @@
     h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
     h.push(renderColTuner(r));
 
-    h.push('<table class="cb-tbl"><thead><tr><th>控制区段</th><th>区间范围</th><th>轴力 Nd (kN)</th><th>弯矩 Mx (kN·m)</th><th>弯矩 My (kN·m)</th><th>控制组合</th><th>轴压比 μN</th><th>PMM 利用比 η</th><th>抗剪 ηV</th><th>状态</th></tr></thead><tbody>');
+    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制区段</th><th>区间范围</th><th>轴力 Nd (kN)</th><th>弯矩 Mx (kN·m)</th><th>弯矩 My (kN·m)</th><th>控制组合</th><th>轴压比 μN</th><th>PMM 利用比 η</th><th>抗剪 ηV</th><th>状态</th></tr></thead><tbody>');
     r.zones.forEach(function (z) {
       h.push('<tr><td><b>' + esc(z.name) + '</b></td><td>' + esc(z.rangeText) + '</td>'
         + '<td>' + fx(z.Nd, 1) + '</td><td>' + fx(z.Mx, 2) + '</td><td>' + fx(z.My, 2) + '</td>'
@@ -745,7 +745,7 @@
         + '<td>' + fx(z.shear.etaBiShear, 3) + '</td>'
         + '<td>' + badge(z.ok, "✔", "✘") + '</td></tr>');
     });
-    h.push('</tbody></table></div>');
+    h.push('</tbody></table></div></div>');
 
     // PMM 专业矢量图组（最不利控制截面）
     var pmmDetHtml = colPmmSvgsHtml();
@@ -875,11 +875,11 @@
       h.push('</div>');
 
       h.push('<div class="cb-sec"><h3>2. 三区段内力与应力比汇总</h3>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制区段</th><th>区间范围</th><th>M (kN·m)</th><th>N (kN)</th><th>V (kN)</th><th>控制组合</th><th>σ (MPa)</th><th>τ (MPa)</th><th>综合应力比 η</th><th>状态</th></tr></thead><tbody>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制区段</th><th>区间范围</th><th>M (kN·m)</th><th>N (kN)</th><th>V (kN)</th><th>控制组合</th><th>σ (MPa)</th><th>τ (MPa)</th><th>综合应力比 η</th><th>状态</th></tr></thead><tbody>');
       zones.forEach(function (z) {
         h.push('<tr><td><b>' + esc(z.name) + '</b></td><td>' + esc(z.rangeText) + '</td>'
           + '<td>' + fx(z.M, 2) + '</td><td>' + fx(z.N, 2) + '</td><td>' + fx(z.V, 2) + '</td>'
-          + '<td>' + esc(z.comboM) + '</td><td>' + fx(z.sigma, 1) + '</td><td>' + fx(z.tau, 1) + '</td>'
+          + '<td class="cb-cell-wrap">' + esc(z.comboM) + '</td><td>' + fx(z.sigma, 1) + '</td><td>' + fx(z.tau, 1) + '</td>'
           + '<td><b>' + fx(z.ratio, 3) + '</b></td><td style="text-align:center">' + badge(z.ok, "✔", "✘") + '</td></tr>');
       });
       h.push('</tbody></table></div></div>');
@@ -910,14 +910,14 @@
 
     h.push('<div class="cb-sec"><h3>一、全杆件内力包络与三区段应力比汇总</h3>');
     h.push(steelDiagramsHtml());
-    h.push('<table class="cb-tbl"><thead><tr><th>控制区段</th><th>区间范围</th><th>M (kN·m)</th><th>N (kN)</th><th>V (kN)</th><th>控制组合</th><th>σ (MPa)</th><th>τ (MPa)</th><th>综合应力比 η</th><th>状态</th></tr></thead><tbody>');
+    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制区段</th><th>区间范围</th><th>M (kN·m)</th><th>N (kN)</th><th>V (kN)</th><th>控制组合</th><th>σ (MPa)</th><th>τ (MPa)</th><th>综合应力比 η</th><th>状态</th></tr></thead><tbody>');
     zones.forEach(function (z) {
       h.push('<tr><td><b>' + esc(z.name) + '</b></td><td>' + esc(z.rangeText) + '</td>'
         + '<td>' + fx(z.M, 2) + '</td><td>' + fx(z.N, 2) + '</td><td>' + fx(z.V, 2) + '</td>'
-        + '<td>' + esc(z.comboM) + '</td><td>' + fx(z.sigma, 1) + '</td><td>' + fx(z.tau, 1) + '</td>'
+        + '<td class="cb-cell-wrap">' + esc(z.comboM) + '</td><td>' + fx(z.sigma, 1) + '</td><td>' + fx(z.tau, 1) + '</td>'
         + '<td><b>' + fx(z.ratio, 3) + '</b></td><td>' + badge(z.ok, "✔", "✘") + '</td></tr>');
     });
-    h.push('</tbody></table></div>');
+    h.push('</tbody></table></div></div>');
 
     h.push('<div class="cb-sec"><h3>二、三区段逐一验算明细（' + esc(r.codeSteel) + '）</h3>');
     zones.forEach(function (z, idx) {
@@ -1246,7 +1246,7 @@
           + '<div><span>Wood-Armer 设计峰值</span><b>Mx*=' + fx(fmS.mxMax, 2) + ' / My*=' + fx(fmS.myMax, 2) + ' kN·m/m</b></div>'
           + '</div>');
       }
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制截面</th><th>h0 (mm)</th><th>弯矩 Md (kN·m/m)</th><th>需求 As,need (mm²/m)</th><th>实配钢筋</th><th>实配 As,real (mm²/m)</th><th>抗弯 Mu (kN·m/m)</th><th>利用比 ηM</th><th>状态</th></tr></thead><tbody>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制截面</th><th>h0 (mm)</th><th>弯矩 Md (kN·m/m)</th><th>需求 As,need (mm²/m)</th><th>实配钢筋</th><th>实配 As,real (mm²/m)</th><th>抗弯 Mu (kN·m/m)</th><th>利用比 ηM</th><th>状态</th></tr></thead><tbody>');
       sections.forEach(function (sec) {
         h.push('<tr><td><b>' + esc(sec.name) + '</b></td>'
           + '<td>' + fx(sec.h0, 0) + '</td>'
@@ -1303,7 +1303,7 @@
     h.push('<div class="cb-svg-wrap">' + drawSlabSectionDiagramSVG(sl, r, isLight) + '</div>');
     h.push('</div>');
     h.push(renderSlabBarTuner(sections));
-    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>控制截面</th><th>h0 (mm)</th><th>弯矩 Md (kN·m/m)</th><th>需求 As,need (mm²/m)</th><th>实配钢筋</th><th>实配 As,real (mm²/m)</th><th>抗弯 Mu (kN·m/m)</th><th>利用比 ηM</th><th>状态</th></tr></thead><tbody>');
+    h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制截面</th><th>h0 (mm)</th><th>弯矩 Md (kN·m/m)</th><th>需求 As,need (mm²/m)</th><th>实配钢筋</th><th>实配 As,real (mm²/m)</th><th>抗弯 Mu (kN·m/m)</th><th>利用比 ηM</th><th>状态</th></tr></thead><tbody>');
     sections.forEach(function (sec) {
       h.push('<tr><td><b>' + esc(sec.name) + '</b></td>'
         + '<td>' + fx(sec.h0, 0) + '</td>'

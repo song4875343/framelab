@@ -795,9 +795,14 @@
   .cb-svg { width: 100%; height: auto; display: block; }
   .cb-sec-svg { max-width: 244px; }
   .cb-tbl { border-collapse: collapse; width: 100%; font-size: 11px; }
-  .cb-tbl th, .cb-tbl td { border: 1px solid var(--bd-ctrl); padding: 4px 6px; text-align: right; font-variant-numeric: tabular-nums; }
-  .cb-tbl th { text-align: center; background: var(--bg-sec-head); color: var(--tx-1); font-weight: 600; white-space: nowrap; }
+  .cb-tbl th, .cb-tbl td { border: 1px solid var(--bd-ctrl); padding: 4px 6px; text-align: right; font-variant-numeric: tabular-nums; vertical-align: middle; }
+  /* 表头允许换行：避免长表头（如“需求 As,need (mm²/m)”）把窄数据列撑宽，导致整表横向溢出 */
+  .cb-tbl th { text-align: center; background: var(--bg-sec-head); color: var(--tx-1); font-weight: 600; white-space: normal; line-height: 1.28; word-break: break-word; }
   .cb-tbl td:first-child { text-align: left; }
+  /* 数值型汇总表：主数据行强制单行，按内容分配列宽；仅补充说明（subcell/长组合号）允许换行 */
+  .cb-tbl.cb-tbl-nowrap td { white-space: nowrap; word-break: normal; }
+  .cb-tbl.cb-tbl-nowrap .cb-subcell { white-space: normal; word-break: break-word; }
+  .cb-tbl.cb-tbl-nowrap td.cb-cell-wrap { white-space: normal; word-break: break-word; }
   .cb-tbl-compact th, .cb-tbl-compact td { padding: 2px 5px; font-size: 10.5px; }
   .cb-subcell { font-size: 9.8px; color: var(--tx-3); line-height: 1.25; }
   .cb-details { border: 1px solid var(--bd-hair); border-radius: 4px; padding: 5px 8px; background: var(--bg-input); }
