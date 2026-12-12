@@ -1,5 +1,5 @@
 diff --git a/index.html b/index.html
-index d75d05f..28b3b09 100644
+index d75d05f..ee63593 100644
 --- a/index.html
 +++ b/index.html
 @@ -4636,6 +4636,15 @@
@@ -334,6 +334,15 @@ index d75d05f..28b3b09 100644
          return;
        }
      }
+@@ -11819,7 +11885,7 @@
+   $("pp-close").addEventListener("click", clearSel);
+   $("pp-close2").addEventListener("click", clearSel);
+   $("pp-clear").addEventListener("click", clearSel);
+-  function clearSel() { selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; draw(); updatePopup(); updateCutPanel(false); }
++  function clearSel() { selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; if (window.FrameYJKUI && FrameYJKUI.clearSelSet && D.modelMode === "yjk") { FrameYJKUI.clearSelSet(); FrameYJKUI.renderManagerPanel && FrameYJKUI.renderManagerPanel(); } draw(); updatePopup(); updateCutPanel(false); }
+ 
+   // 单元操作
+   $("nd-coord").addEventListener("click", function () {
 @@ -17217,6 +17283,13 @@
            loadCaseStore: loadCaseStore, memLoads: memLoads, nodeLoads: nodeLoads, areaLoads: areaLoads
          };
@@ -349,7 +358,7 @@ index d75d05f..28b3b09 100644
          var ids = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; });
          if (ids.length !== 1 || !yjkCompileMap || !yjkCompileMap.members) { return null; }
 diff --git a/yjk_ui.js b/yjk_ui.js
-index e013436..16e3120 100644
+index e013436..90ce6fd 100644
 --- a/yjk_ui.js
 +++ b/yjk_ui.js
 @@ -15,6 +15,7 @@
@@ -360,7 +369,16 @@ index e013436..16e3120 100644
      sel: null,                // 兼容单选焦点 { kind, id, sfId }
      selSet: emptySelSet(),    // 多选/框选集合
      boxSel: null,             // 左键框选 { sx, sy, cx, cy, wx0, wy0, wx1, wy1, mode }
-@@ -252,6 +253,21 @@
+@@ -80,6 +81,8 @@
+   function clearSelSet() {
+     ui.selSet = emptySelSet();
+     ui.sel = null;
++    ui.selSpace = null;
++    ui.pendingPt = null;
+     syncSelBar();
+   }
+ 
+@@ -252,6 +255,21 @@
      return tgt.kind === "space" && (D.menu === "model" || D.menu === "load");
    }
  
@@ -382,15 +400,17 @@ index e013436..16e3120 100644
    function matFromKey(key) {
      var mats = (host && host.getMaterials && host.getMaterials()) || {};
      var m = mats[key];
-@@ -405,6 +421,7 @@
+@@ -405,6 +423,9 @@
      ui.tool = tool || "select";
      ui.pendingPt = null;
      ui.boxSel = null;
 +    ui.spaceHoverNid = null;
++    ui.selSpace = null;
++    if (isSpaceEditActive()) { syncSpaceCompiledSelection(null); }
      // 上下文自动切页：点绘建工具自动切到「布置」页，点移动/拷贝/镜像自动切到「编辑」页
      if (["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad", "spaceNode", "spaceMember"].indexOf(ui.tool) >= 0) {
        ui.panelTab = "layout";
-@@ -429,9 +446,10 @@
+@@ -429,9 +450,10 @@
      } else if (kind === "space") {
        proj.activeViewTarget = { kind: "space", id: "space" };
        if (ui.tool !== "select" && ui.tool.indexOf("space") !== 0) { ui.tool = "select"; }
@@ -402,7 +422,7 @@ index e013436..16e3120 100644
      } else {
        proj.activeViewTarget = { kind: "assembly3d", id: "all" };
        ui.tool = "select";
-@@ -440,6 +458,7 @@
+@@ -440,6 +462,7 @@
      }
      ui.pendingPt = null;
      ui.boxSel = null;
@@ -410,7 +430,7 @@ index e013436..16e3120 100644
      clearSelSet();
      if (kind === "std") {
        // 标准层平面编辑：0号大窗为 2D 平面，1号小窗为全楼 3D 透视联动，2/3号为立面
-@@ -533,10 +552,14 @@
+@@ -533,10 +556,14 @@
        move: "移动选中对象：在画布点击基点→目标点（或在左侧「编辑」页输入 Δx, Δy 精确移动）",
        copy: "拷贝/阵列选中对象：在画布点击基点→目标点（可在左侧设置份数 N 连续阵列）",
        mirror: "镜像拷贝选中对象：在画布点击两点定义对称轴（或在左侧点水平/竖直镜像）",
@@ -428,7 +448,7 @@ index e013436..16e3120 100644
    }
  
    /* ==================== 2. 左侧停靠面板：楼层与空间管理器 ==================== */
-@@ -3124,21 +3147,40 @@
+@@ -3124,21 +3151,40 @@
  
    /* ==================== 5. 空间层 3D 点击捕捉（支持 AnchorRef 自动锚定） ==================== */
  
@@ -461,7 +481,7 @@ index e013436..16e3120 100644
 -      if (spn) { ui.selSpace = { kind: "node", id: spn.id }; }
 +      var spn = FrameYJK.addSpaceNode(proj, Math.round(pt[0] * 10) / 10, Math.round(pt[1] * 10) / 10, ui.defaults.spaceZ, null);
 +      if (spn) {
-+        ui.selSpace = { kind: "node", id: spn.id };
++        ui.selSpace = null;
 +        ui.spaceSubTab = "nodes";
 +      }
        recompileAndSync();
@@ -474,7 +494,7 @@ index e013436..16e3120 100644
        var nMeta = cmap && cmap.nodes && cmap.nodes[hitNodeId];
        var ref = null;
        if (nMeta && (nMeta.source === "story" || nMeta.source === "storyBase")) {
-@@ -3146,13 +3188,14 @@
+@@ -3146,13 +3192,14 @@
        } else if (nMeta && nMeta.source === "space" && nMeta.spaceNodeId) {
          ref = { kind: "space", nodeId: nMeta.spaceNodeId };
        }
@@ -490,13 +510,13 @@ index e013436..16e3120 100644
          return true;
        }
        if (ui.pendingPt.nid !== hitNodeId) {
-@@ -3160,13 +3203,39 @@
+@@ -3160,13 +3207,39 @@
          var spm = FrameYJK.addSpaceMember(proj, ui.pendingPt.ref, ref, {
            kind: "brace", mat: matFromKey("Q345"), sec: FrameYJK.DEFAULT_BRACE_SEC
          });
 -        if (spm) { ui.selSpace = { kind: "member", id: spm.id }; }
 +        if (spm) {
-+          ui.selSpace = { kind: "member", id: spm.id };
++          ui.selSpace = null;
 +          ui.spaceSubTab = "members";
 +        }
          ui.pendingPt = null;
@@ -532,7 +552,7 @@ index e013436..16e3120 100644
    }
  
    /* ==================== 6. 3D 小窗联动高亮叠层 ==================== */
-@@ -3197,9 +3266,33 @@
+@@ -3197,9 +3270,33 @@
        ctx.restore();
      }
  
@@ -567,7 +587,7 @@ index e013436..16e3120 100644
        (info.model.members || []).forEach(function (m) {
          var cm = cmap.members[m.id];
          if (!cm || cm.source !== "space") { return; }
-@@ -3211,17 +3304,81 @@
+@@ -3211,17 +3308,81 @@
          ctx.lineWidth = isSelM ? 5 : 3.4;
          ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.lineTo(pB[0], pB[1]); ctx.stroke();
        });
@@ -659,7 +679,7 @@ index e013436..16e3120 100644
        }
        ctx.restore();
      }
-@@ -3610,8 +3767,9 @@
+@@ -3610,8 +3771,9 @@
        var inInput = /INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "");
        if (ev.key === "Escape") {
          if (ui.boxSel) { ui.boxSel = null; host.draw(); }
@@ -670,7 +690,7 @@ index e013436..16e3120 100644
          else if (hasAnySel()) { clearSelSet(); renderManagerPanel(); host.draw(); }
          return;
        }
-@@ -3621,6 +3779,20 @@
+@@ -3621,6 +3783,20 @@
          if (lk === "z" && !ev.shiftKey) { ev.preventDefault(); performUndo(); return; }
          if (lk === "y" || (lk === "z" && ev.shiftKey)) { ev.preventDefault(); performRedo(); return; }
        }
@@ -691,7 +711,7 @@ index e013436..16e3120 100644
        if ((ev.key === "Delete" || ev.key === "Backspace") && isPlan2DActive() && hasAnySel()) {
          ev.preventDefault();
          deleteSelectedPlanItem();
-@@ -3722,6 +3894,9 @@
+@@ -3722,6 +3898,9 @@
      isPlan2DActive: isPlan2DActive,
      isDesignPlanActive: isDesignPlanActive,
      isSpaceEditActive: isSpaceEditActive,
