@@ -1,5 +1,5 @@
 diff --git a/index.html b/index.html
-index d75d05f..90b6c24 100644
+index d75d05f..28b3b09 100644
 --- a/index.html
 +++ b/index.html
 @@ -4636,6 +4636,15 @@
@@ -181,7 +181,31 @@ index d75d05f..90b6c24 100644
        });
      })();
      // 荷载（3D 投影简化版，与 2D 同开关 showLoads / showLoadVals、适配浅/深色主题高对比配色；按查看/编辑工况联动）
-@@ -5971,6 +6004,8 @@
+@@ -5791,6 +5824,7 @@
+       }
+       // 节点荷载：Fx/Fy/Fz 沿投影轴向画箭头（由节点向外为正，与 2D 一致）
+       (model.nodes || []).forEach(function (n) {
++        if (spaceLock3 && !isSpaceNode3(n.id)) { return; }
+         var nl = nodeLoads3[n.id];
+         if (!nl) { return; }
+         if (isSlice3 && !nodeVis3(n.x, n.y, nz(n))) { return; }
+@@ -5841,6 +5875,7 @@
+       });
+       // 杆件荷载：集中力单箭头；均布/梯形/三角形叠加后绘包络填充 + 外轮廓 + 箭头 + 峰值/区间标注
+       (model.members || []).forEach(function (m) {
++        if (spaceLock3 && !isSpaceMem3(m.id)) { return; }
+         var loads = memLoads3[m.id];
+         if (!loads || !loads.length) { return; }
+         var A = nodeById(m.a), B = nodeById(m.b);
+@@ -5933,6 +5968,7 @@
+       });
+       // 面荷载：形心三向箭头 (qx, qy, qz)
+       (model.areas || []).forEach(function (a) {
++        if (spaceLock3 && !isSpaceArea3(a.id)) { return; }
+         var ld = areaLoads3[a.id];
+         if (!ld || (!ld.qx && !ld.qy && !ld.qz)) { return; }
+         if (hiddenAid3[a.id]) { return; }
+@@ -5971,6 +6007,8 @@
        var on = nodeVis3(n.x, n.y, nz(n));
        if (!on && isSlice3) { return; }
        var sel = !!selNodes[n.id];
@@ -190,7 +214,7 @@ index d75d05f..90b6c24 100644
        ctx.beginPath(); ctx.arc(PX(i), PY(i), on ? 3 : 2, 0, Math.PI * 2);
        ctx.fillStyle = sel ? "#f5d08a" : (on ? "#ffffff" : "rgba(200,212,238,0.5)");
        ctx.fill();
-@@ -5981,10 +6016,11 @@
+@@ -5981,10 +6019,11 @@
          ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 1.5;
          ctx.beginPath(); ctx.arc(PX(i), PY(i), isMain ? 6 : 5, 0, Math.PI * 2); ctx.stroke();
        }
@@ -203,7 +227,7 @@ index d75d05f..90b6c24 100644
      });
      // 待创建杆件起点 / 待创建面多边形预览（2D 与 3D 统一）
      if (pendingMember !== null && id2i[pendingMember] !== undefined) {
-@@ -6013,6 +6049,7 @@
+@@ -6013,6 +6052,7 @@
      if (D.showIds) {
        ctx.fillStyle = TH().memId || TH().idText; ctx.font = idFont3 + "px Segoe UI"; ctx.textAlign = "center";
        (model.members || []).forEach(function (m) {
@@ -211,7 +235,7 @@ index d75d05f..90b6c24 100644
          var ia = id2i[m.a], ib = id2i[m.b];
          if (ia === undefined || ib === undefined) { return; }
          var lx = (PX(ia) + PX(ib)) / 2, ly = (PY(ia) + PY(ib)) / 2 - 4;
-@@ -9170,6 +9207,15 @@
+@@ -9170,6 +9210,15 @@
        try { draw(); } catch (e) {}
      });
    }
@@ -227,7 +251,7 @@ index d75d05f..90b6c24 100644
    function onCanvasMove3D(cvId, ev) {
      if (!ana) { return; }
      var q = canvasPosIn(cvId, ev);
-@@ -9179,12 +9225,14 @@
+@@ -9179,12 +9228,14 @@
        updateStatusCoord(mc[0], mc[1], mc[2]);
        hover3 = { m: [mc[0], mc[1], mc[2]], src: cvId };
      }
@@ -242,7 +266,7 @@ index d75d05f..90b6c24 100644
      var box = $("hoverbox");
      if (box) { box.style.display = "none"; }
      updateStatusCoord(null, null);
-@@ -9201,6 +9249,7 @@
+@@ -9201,6 +9252,7 @@
          updateStatusCoord(mc0[0], mc0[1], mc0[2]);
          hover3 = { m: [mc0[0], mc0[1], mc0[2]], src: "cv" };
        }
@@ -250,7 +274,7 @@ index d75d05f..90b6c24 100644
        queueHover3Draw();
      } else if (mc0) {
        updateStatusCoord(mc0[0], mc0[2]);
-@@ -9222,7 +9271,7 @@
+@@ -9222,7 +9274,7 @@
      box.style.top = Math.max(4, ly) + "px";
    }
  
@@ -259,7 +283,7 @@ index d75d05f..90b6c24 100644
  
    /* ================= 底部状态栏 ================= */
  
-@@ -11055,8 +11104,14 @@
+@@ -11055,8 +11107,14 @@
        if (da * db < 0 || Math.abs(da) <= epsV || Math.abs(db) <= epsV) { return 1; }
        return 0;
      }
@@ -274,7 +298,7 @@ index d75d05f..90b6c24 100644
        var p3 = nodePosV(n);
        var pr = proj3(v.kind, p3[0], p3[1], p3[2]);
        var d = Math.hypot(px - SX(pr[0]), py - SY(pr[1]));
-@@ -11065,6 +11120,10 @@
+@@ -11065,6 +11123,10 @@
      var bm = null, bmd = 8;
      (model.members || []).forEach(function (m) {
        if (memberVisV(m) === 0) { return; }
@@ -285,7 +309,7 @@ index d75d05f..90b6c24 100644
        var A = nodeById(m.a), B = nodeById(m.b);
        if (!A || !B) { return; }
        var pA = nodePosV(A), pB = nodePosV(B);
-@@ -11079,6 +11138,10 @@
+@@ -11079,6 +11141,10 @@
      var ba = null, epsP3 = 2e-3;
      try { epsP3 = Math.max(nodeTol(), 1e-6) + 1e-9; } catch (eEp) {}
      (model.areas || []).forEach(function (a) {
@@ -296,7 +320,7 @@ index d75d05f..90b6c24 100644
        if (isSliceV) {
          var pvA = v.kind === "plan" ? (D.planeZ || 0) : v.kind === "secX" ? (D.secY0 || 0) : (D.secX0 || 0);
          var allPos = true, allNeg = true;
-@@ -11108,11 +11171,11 @@
+@@ -11108,11 +11174,11 @@
      } finally { _mb3Cached = prevMb; }
    }
    function handleLeftClick3D(cvId, p) {
@@ -310,7 +334,7 @@ index d75d05f..90b6c24 100644
          return;
        }
      }
-@@ -17217,6 +17280,13 @@
+@@ -17217,6 +17283,13 @@
            loadCaseStore: loadCaseStore, memLoads: memLoads, nodeLoads: nodeLoads, areaLoads: areaLoads
          };
        },
