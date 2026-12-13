@@ -1,0 +1,32 @@
+diff --git a/design.js b/design.js
+index 2ec0baa..bf3d797 100644
+--- a/design.js
++++ b/design.js
+@@ -1028,7 +1028,7 @@
+       cBeam: (opts.beamCover != null && opts.beamCover >= 15) ? Number(opts.beamCover) : envBase.cBeam,
+       cCol: (opts.colCover != null && opts.colCover >= 15) ? Number(opts.colCover) : envBase.cCol,
+       cSlab: envBase.cSlab,
+-      wlim: (opts.crackLim != null && opts.crackLim > 0) ? Number(opts.crackLim) : envBase.wlim
++      wLim: (opts.crackLim != null && opts.crackLim > 0) ? Number(opts.crackLim) : envBase.wLim
+     };
+     var seismic = seismicOf(opts.seismicId || "none");
+     var profile = opts.profile || null;
+@@ -2653,6 +2653,9 @@
+         member: m, nodesMap: nodesMap, manualKind: manualKind,
+         profile: adjRes.profile, elasticDeflK_mm: elDeflK,
+         envId: overrides.envId || args.envId || "1",
++        beamCover: args.beamCover,
++        colCover: args.colCover,
++        crackLim: args.crackLim,
+         seismicId: effSeismic,
+         l0Factor: overrides.l0Factor || 1.0,
+         overrides: overrides
+@@ -2874,7 +2877,7 @@
+     }
+ 
+     // 混凝土梁
+-    L.push("- 环境类别：" + (r.env ? r.env.label : "一类") + "（c=" + (r.geom ? r.geom.c : 20) + " mm，[w]=" + r.crackAllow.toFixed(2) + " mm）");
++    L.push("- 环境类别：" + (r.env ? r.env.label : "一类") + "（c=" + (r.geom ? r.geom.c : 20) + " mm，[w]=" + Number(r.crackAllow != null ? r.crackAllow : (r.env && r.env.wLim) || 0.30).toFixed(2) + " mm）");
+     L.push("- YJK 三段理论配筋：上部 **" + r.yjkTop + "** cm²，下部 **" + r.yjkBot + "** cm²，箍筋 **" + r.yjkG + "** cm²/100mm");
+     (r.zones || []).forEach(function (z, idx) {
+       L.push("");
