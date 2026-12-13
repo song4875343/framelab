@@ -1022,7 +1022,14 @@
       fy:  (rebar && rebar.fd > 0) ? rebar.fd : rbBase.fy,
       fyp: (rebar && rebar.fd > 0) ? Math.min(rebar.fd, rbBase.fyp) : rbBase.fyp
     };
-    var env = envOf(opts.envId || "1");
+    var envBase = envOf(opts.envId || "1");
+    var env = {
+      id: envBase.id, label: envBase.label,
+      cBeam: (opts.beamCover != null && opts.beamCover >= 15) ? Number(opts.beamCover) : envBase.cBeam,
+      cCol: (opts.colCover != null && opts.colCover >= 15) ? Number(opts.colCover) : envBase.cCol,
+      cSlab: envBase.cSlab,
+      wlim: (opts.crackLim != null && opts.crackLim > 0) ? Number(opts.crackLim) : envBase.wlim
+    };
     var seismic = seismicOf(opts.seismicId || "none");
     var profile = opts.profile || null;
     var ov = opts.overrides || {};

@@ -343,10 +343,15 @@
       freeLoadRib.classList.toggle("yjk-hidden", showYjkLoadRib);
     }
     var mgr = $("yjkManagerCard");
-    var showMgr = yjk && (D.menu === "model" || D.menu === "load");
+    var showMgr = yjk && (D.menu === "model" || (D.menu === "load" && plan2d));
     if (mgr) {
       mgr.classList.toggle("hidden", !showMgr);
       if (showMgr) { renderManagerPanel(); }
+    }
+    var hLoad = $("host-load");
+    if (hLoad && D.menu === "load") {
+      // YJK 标准层平面荷载下仅展示上方「YJK 楼面荷载」卡片，避免与下方 3D 荷载面板割裂
+      hLoad.classList.toggle("hidden", !!(yjk && plan2d));
     }
     // YJK 建模阶段统一显示 4 子页（定义 / 楼层 / 属性 / 编辑），隐藏自由模式子面板避免重叠
     var tgtCur = getActiveTarget();
@@ -685,8 +690,16 @@
           hl.push('</div>');
         }
       }
+      hl.push('<button type="button" class="ibtn" id="yjk-card-to3d" style="width:100%;margin-top:7px" title="切换到全楼 3D 视图以设置自动风/地震及节点/杆件荷载">↗ 全楼 3D 荷载（自动风/震·节点·杆件）</button>');
       hl.push('</div>');
       box.innerHTML = hl.join("");
+      var bCard3d = $("yjk-card-to3d");
+      if (bCard3d) {
+        bCard3d.addEventListener("click", function () {
+          if (host && host.ensureGravityEditCase) { host.ensureGravityEditCase({ onlyIfEmpty: true }); }
+          setViewTarget("assembly3d");
+        });
+      }
       var sfSel = $("yjk-load-sf");
       if (sfSel) {
         sfSel.addEventListener("change", function () { setViewTarget("std", this.value); });

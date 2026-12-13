@@ -535,8 +535,10 @@
     },
     {
       id: "basement", title: "9. 地下室与嵌固端", short: "地下室",
-      desc: "设置地下室回填土侧向刚度比、嵌固端刚度比判别限值及地下室外墙土压力参数。",
+      desc: "设置地下室土弹簧约束、嵌固端刚度比判别限值及地下室外墙土压力参数。",
       fields: [
+        { key: "soilM", label: "地下室侧向土弹簧 m 值", type: "number", unit: "kN/m⁴", min: 0, max: 100000, step: 1000,
+          help: "地下室侧向土弹簧刚度系数 m 值（0 表示不计土弹簧约束），直接传入有限元求解器。" },
         { key: "soilStiffRatio", label: "回填土对地下室约束相对刚度比", type: "number", unit: "", min: -1, max: 10, step: 0.5,
           help: "YJK 地下室参数：一般取 3.0；取 0 表示不考虑土约束，取 -1 表示地下室顶板完全侧向嵌固。" },
         { key: "baseEmbedRatioLim", label: "地下室与首层侧向刚度比限值", type: "number", unit: "", min: 1.0, max: 3.0, step: 0.5,
@@ -596,7 +598,7 @@
       wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelNetGross: 0.85,
       beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
       beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
-      soilStiffRatio: 3.0, baseEmbedRatioLim: 2.0, outdoorElev: -0.45, soilGamma: 18.0, soilK0: 0.50,
+      soilM: 0, soilStiffRatio: 3.0, baseEmbedRatioLim: 2.0, outdoorElev: -0.45, soilGamma: 18.0, soilK0: 0.50,
       loadCode: "GB55001", driftLimDen: 550, dispRatioLim: 1.20, stiffRatioLim: 0.70,
       massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
     };
@@ -3490,29 +3492,43 @@
       panes.push('<div class="yjk-pane' + (t.id === curTab ? ' active' : '') + '" data-yjk-pane="' + t.id + '">');
       panes.push('<div class="yjk-pane-head"><b>' + esc(t.title) + '</b><span>' + esc(t.desc) + '</span></div>');
       panes.push('<div class="yjk-grid">');
+      var UNIMPL_KEYS = {
+        designLife: 1, baseStories: 1, embedFloor: 1, podiumStories: 1, transferFloor: 1,
+        calcMemSecondOrder: 1, wallOutPlane: 1,
+        windW0_100: 1, windGust: 1, windCross: 1, windComfortLim: 1,
+        seismicCat: 1, liveCombPsiC: 1, liveColReduce: 1, liveBeamReduce: 1,
+        v02qAdj: 1, steelNetGross: 1, beamRhoMin: 1, beamMaxRho: 1, deflLimDen: 1,
+        soilStiffRatio: 1, baseEmbedRatioLim: 1, outdoorElev: 1, soilGamma: 1, soilK0: 1
+      };
       t.fields.forEach(function (f) {
         var val = c[f.key];
-        var helpAttr = esc(f.help || "");
-        var trigAttr = f.presetTrigger ? (' data-yjk-trig="' + f.presetTrigger + '"') : '';
+        var isUnimpl = !!UNIMPL_KEYS[f.key];
+        var helpTxt = isUnimpl ? ("【规划中 · 暂未接入求解/设计算法，后续版本补充】" + (f.help || "")) : (f.help || "");
+        var helpAttr = esc(helpTxt);
+        var trigAttr = (!isUnimpl && f.presetTrigger) ? (' data-yjk-trig="' + f.presetTrigger + '"') : '';
+        var disAttr = isUnimpl ? ' disabled' : '';
+        var unCls = isUnimpl ? ' yjk-unimpl' : '';
+        var wipBadge = isUnimpl ? '<i class="yjk-wip-tag">规划中</i>' : '';
+        var tipAttr = isUnimpl ? ' title="算法尚未实现，后续版本补充"' : '';
         if (f.type === "bool") {
-          panes.push('<label class="yjk-field yjk-bool" data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
-          panes.push('<input type="checkbox" data-yjk-key="' + f.key + '"' + (val ? ' checked' : '') + trigAttr + ' />');
-          panes.push('<span class="yjk-flbl">' + esc(f.label) + '</span></label>');
+          panes.push('<label class="yjk-field yjk-bool' + unCls + '"' + tipAttr + ' data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
+          panes.push('<input type="checkbox" data-yjk-key="' + f.key + '"' + (val ? ' checked' : '') + trigAttr + disAttr + ' />');
+          panes.push('<span class="yjk-flbl">' + esc(f.label) + wipBadge + '</span></label>');
         } else if (f.type === "select") {
-          panes.push('<label class="yjk-field" data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
-          panes.push('<span class="yjk-flbl">' + esc(f.label) + '</span>');
-          panes.push('<select data-yjk-key="' + f.key + '"' + trigAttr + '>');
+          panes.push('<label class="yjk-field' + unCls + '"' + tipAttr + ' data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
+          panes.push('<span class="yjk-flbl">' + esc(f.label) + wipBadge + '</span>');
+          panes.push('<select data-yjk-key="' + f.key + '"' + trigAttr + disAttr + '>');
           (f.options || []).forEach(function (opt) {
             panes.push('<option value="' + esc(opt[0]) + '"' + (String(val) === String(opt[0]) ? ' selected' : '') + '>' + esc(opt[1]) + '</option>');
           });
           panes.push('</select></label>');
         } else {
-          panes.push('<label class="yjk-field" data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
-          panes.push('<span class="yjk-flbl">' + esc(f.label) + (f.unit ? (' <em>(' + esc(f.unit) + ')</em>') : '') + '</span>');
+          panes.push('<label class="yjk-field' + unCls + '"' + tipAttr + ' data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
+          panes.push('<span class="yjk-flbl">' + esc(f.label) + (f.unit ? (' <em>(' + esc(f.unit) + ')</em>') : '') + wipBadge + '</span>');
           panes.push('<input type="number" data-yjk-key="' + f.key + '" value="' + esc(val) + '"' +
             (f.min != null ? (' min="' + f.min + '"') : '') +
             (f.max != null ? (' max="' + f.max + '"') : '') +
-            (f.step != null ? (' step="' + f.step + '"') : '') + trigAttr + ' />');
+            (f.step != null ? (' step="' + f.step + '"') : '') + trigAttr + disAttr + ' />');
           panes.push('</label>');
         }
       });
@@ -3528,7 +3544,7 @@
     var els = root.querySelectorAll("[data-yjk-key]");
     for (var i = 0; i < els.length; i++) {
       var el = els[i], k = el.getAttribute("data-yjk-key");
-      if (!k || !(k in c)) { continue; }
+      if (!k || !(k in c) || el.disabled) { continue; }
       if (el.type === "checkbox") { c[k] = !!el.checked; }
       else if (el.type === "number") { var v = parseFloat(el.value); if (isFinite(v)) { c[k] = v; } }
       else { c[k] = String(el.value); }
