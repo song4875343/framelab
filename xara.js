@@ -3292,6 +3292,76 @@
     probeServer();
   }
 
+
+  function buildBucklingScript(ctx) {
+    var base = isTrue3D(ctx) ? buildScriptTrue3D(ctx) : buildScript(ctx);
+    var extra = [
+      "",
+      "# === FrameLab 线性特征值屈曲分析（OpenSees / xara） ===",
+      "ops.wipeAnalysis()",
+      "ops.constraints('Transformation')",
+      "ops.numberer('RCM')",
+      "ops.system('FullGeneral')",
+      "ops.algorithm('Linear')",
+      "ops.integrator('LoadControl', 1.0)",
+      "ops.analysis('Static')",
+      "ops.analyze(1)",
+      "eig_vals = ops.eigen('-fullGenLapack', 4)",
+      "print('=== 特征值屈曲模态 (λ_cr) ===')",
+      "for idx, lam in enumerate(eig_vals or [], 1):",
+      "    print(f'Mode {idx}: lambda = {lam:.4f}')"
+    ].join("\n");
+    return base + extra + "\n";
+  }
+
+  function buildPushoverScript(ctx) {
+    var base = isTrue3D(ctx) ? buildScriptTrue3D(ctx) : buildScript(ctx);
+    var extra = [
+      "",
+      "# === FrameLab 静力弹塑性推覆分析 Pushover（OpenSees / xara） ===",
+      "ops.loadConst('-time', 0.0)",
+      "ops.timeSeries('Linear', 99)",
+      "ops.pattern('Plain', 99, 99)",
+      "# 沿水平 X 向施加倒三角侧向推覆荷载模式（可在上方节点列表按需调整控制节点）",
+      "all_tags = ops.getNodeTags()",
+      "ctrl_node = max(all_tags, key=lambda t: ops.nodeCoord(t)[-1]) if all_tags else 1",
+      "max_h = max([ops.nodeCoord(t)[-1] for t in all_tags]) if all_tags else 1.0",
+      "for t in all_tags:",
+      "    h = ops.nodeCoord(t)[-1]",
+      "    if h > 1e-3:",
+      "        ops.load(t, 10.0 * (h / max(max_h, 1e-3)), 0.0, 0.0, 0.0, 0.0, 0.0) if len(ops.nodeCoord(t)) == 3 else ops.load(t, 10.0 * (h / max(max_h, 1e-3)), 0.0, 0.0)",
+      "ops.wipeAnalysis()",
+      "ops.constraints('Transformation')",
+      "ops.numberer('RCM')",
+      "ops.system('BandGeneral')",
+      "ops.test('NormDispIncr', 1e-4, 30)",
+      "ops.algorithm('Newton')",
+      "ops.integrator('DisplacementControl', ctrl_node, 1, 0.002)",
+      "ops.analysis('Static')",
+      "print('Step,RoofDisp_mm,BaseShear_kN')",
+      "for step in range(1, 51):",
+      "    ok = ops.analyze(1)",
+      "    if ok != 0: break",
+      "    u_roof = ops.nodeDisp(ctrl_node, 1) * 1000.0",
+      "    ops.reactions()",
+      "    vb = sum(abs(ops.nodeReaction(t, 1)) for t in all_tags if ops.nodeCoord(t)[-1] <= 1e-3)",
+      "    print(f'{step},{u_roof:.3f},{vb:.2f}')"
+    ].join("\n");
+    return base + extra + "\n";
+  }
+
+  function copyAdvancedScript(kind) {
+    var ctx = (typeof window !== "undefined" && window.__getXaraCtx) ? window.__getXaraCtx() : null;
+    if (!ctx) { setStatus("未获取到当前模型上下文"); return; }
+    var code = (kind === "pushover") ? buildPushoverScript(ctx) : buildBucklingScript(ctx);
+    var lbl = (kind === "pushover") ? "Pushover 静力推覆" : "线性特征值屈曲";
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(function () { setStatus("已复制 OpenSees " + lbl + "脚本（" + code.length + " 字符）"); });
+    } else {
+      prompt("复制 OpenSees " + lbl + "脚本：", code);
+    }
+  }
+
   var apiXara = {
     version: VERSION, backend: function () { return backend; },
     exportMeta: exportMeta, buildScript: buildScript, importResults: importResults,
@@ -3301,7 +3371,7 @@
     runSpectrumFromUI: runSpectrumFromUI, copySpectrumScript: copySpectrumScript,
     runOnBridge: runOnBridge, checkBridge: checkBridge, bridgeUrl: bridgeUrl, probeServer: probeServer,
     runFromUI: runFromUI, backToBuiltin: backToBuiltin,
-    downloadScript: downloadScript, copyScript: copyScript, init: init
+    downloadScript: downloadScript, copyScript: copyScript, buildBucklingScript: buildBucklingScript, buildPushoverScript: buildPushoverScript, copyAdvancedScript: copyAdvancedScript, init: init
   };
   if (typeof module !== "undefined" && module.exports) { module.exports = apiXara; }
   global.FrameXara = apiXara;

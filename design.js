@@ -2606,6 +2606,65 @@
 
     var allMems = model.members || [];
     var totalMems = allMems.length;
+    // 楼层标高统计（供活载按层折减 GB 50009 §5.1.2 与 0.2V0 调整 JGJ 3 §8.1.4）
+    var storyZs = (function () {
+      var zs = [];
+      (model.nodes || []).forEach(function (nd) {
+        var z = (nd.z != null) ? Number(nd.z) : Number(nd.y || 0);
+        if (!zs.some(function (ez) { return Math.abs(ez - z) < 0.35; })) { zs.push(z); }
+      });
+      zs.sort(function (a, b) { return a - b; });
+      return zs;
+    })();
+    function liveColReduceFactor(nAbove) {
+      if (nAbove <= 1) { return 1.00; }
+      if (nAbove <= 3) { return 0.85; }
+      if (nAbove <= 5) { return 0.70; }
+      if (nAbove <= 8) { return 0.65; }
+      if (nAbove <= 20) { return 0.60; }
+      return 0.55;
+    }
+    function memberTopZ(m) {
+      var ni = nodesMap[m.i], nj = nodesMap[m.j];
+      if (!ni || !nj) { return 0; }
+      var zi = (ni.z != null) ? Number(ni.z) : Number(ni.y || 0);
+      var zj = (nj.z != null) ? Number(nj.z) : Number(nj.y || 0);
+      return Math.max(zi, zj);
+    }
+    var v02qSummary = { enabled: !!args.v02qAdj, appliedCount: 0, maxAmp: 1.0, byStory: [] };
+    var v02qStoryAmp = {};
+    if (args.v02qAdj && storyZs.length >= 2) {
+      var hasWallAreas = (model.areas || []).some(function (a) { return a && (a.role === "wall" || a.isWall); });
+      if (hasWallAreas || args.structSys === "frame_wall" || args.structSys === "frame_core") {
+        var storyVf = {}, maxVfAll = 0;
+        allMems.forEach(function (mm) {
+          if (mm.isWallEmbed) { return; }
+          var cls0 = classifyMember(mm, nodesMap, (args.memDesignKind || {})[mm.id] || "auto");
+          if (cls0.kind !== "col") { return; }
+          var tz = memberTopZ(mm);
+          var sIdx = 1;
+          for (var si = 1; si < storyZs.length; si++) { if (Math.abs(storyZs[si] - tz) < 0.5) { sIdx = si; break; } }
+          var fv = Math.abs((ctrls[mm.id] && ctrls[mm.id].V) || 0);
+          storyVf[sIdx] = (storyVf[sIdx] || 0) + fv;
+        });
+        Object.keys(storyVf).forEach(function (k) { if (storyVf[k] > maxVfAll) { maxVfAll = storyVf[k]; } });
+        var wallShareEst = hasWallAreas ? 3.5 : 0;
+        Object.keys(storyVf).forEach(function (k) {
+          var vf = storyVf[k] || 0;
+          var v0 = vf * (1 + wallShareEst);
+          if (vf > 1e-6 && v0 > 1e-6 && vf < 0.2 * v0) {
+            var target = Math.min(0.2 * v0, 1.5 * Math.max(vf, maxVfAll));
+            var amp = Math.max(1.0, Math.min(2.0, target / vf));
+            v02qStoryAmp[k] = amp;
+            if (amp > 1.01) {
+              v02qSummary.appliedCount++;
+              if (amp > v02qSummary.maxAmp) { v02qSummary.maxAmp = amp; }
+            }
+            v02qSummary.byStory.push({ story: +k, vf: vf, v0: v0, ratio: vf / v0, amp: amp });
+          }
+        });
+      }
+    }
     var onProgress = (typeof args.onProgress === "function") ? args.onProgress : null;
     allMems.forEach(function (m, mIdx) {
       if (onProgress && (mIdx === 0 || (mIdx + 1) % 16 === 0 || mIdx + 1 === totalMems)) {
@@ -2616,7 +2675,27 @@
       var sec = (args.memSec || {})[m.id] || { type: "rect", b: 0.3, h: 0.5 };
       var mat = ((args.memMat || {})[m.id] || {}).label || "C30";
       var rb = (args.memRebar || {})[m.id] || { grade: "HRB400" };
-      var f = ctrls[m.id] || { N: 0, V: 0, M: 0 };
+      var fRaw = ctrls[m.id] || { N: 0, V: 0, M: 0 };
+      var f = { N: fRaw.N || 0, V: fRaw.V || 0, M: fRaw.M || 0, T: fRaw.T || 0 };
+      var memLiveColFac = 1.0, memV02qAmp = 1.0;
+      if (args.liveColReduce && (m.type !== "beam")) {
+        var clsTmp = classifyMember(m, nodesMap, (args.memDesignKind || {})[m.id] || "auto");
+        if (clsTmp.kind === "col" || clsTmp.kind === "brace") {
+          var tzM = memberTopZ(m);
+          var nAbove = storyZs.filter(function (z) { return z >= tzM - 0.35; }).length;
+          memLiveColFac = liveColReduceFactor(nAbove);
+          if (memLiveColFac < 0.999) { f.N = f.N * (0.7 + 0.3 * memLiveColFac); }
+        }
+      }
+      if (args.v02qAdj && Object.keys(v02qStoryAmp).length) {
+        var clsTmp2 = classifyMember(m, nodesMap, (args.memDesignKind || {})[m.id] || "auto");
+        if (clsTmp2.kind === "col") {
+          var tz2 = memberTopZ(m), sIdx2 = 1;
+          for (var si2 = 1; si2 < storyZs.length; si2++) { if (Math.abs(storyZs[si2] - tz2) < 0.5) { sIdx2 = si2; break; } }
+          memV02qAmp = v02qStoryAmp[sIdx2] || 1.0;
+          if (memV02qAmp > 1.01) { f.V *= memV02qAmp; f.M *= memV02qAmp; }
+        }
+      }
       var sf = args.secForces ? args.secForces[m.id] : null;
       var suppliedProf = args.profiles ? args.profiles[m.id] : null;
       var manualKind = (args.memDesignKind || {})[m.id] || "auto";
@@ -2661,6 +2740,8 @@
         overrides: overrides
       });
       r.seismicAdj = adjRes.seismicAdj;
+      r.liveColFactor = memLiveColFac;
+      r.v02qFactor = memV02qAmp;
       // 1) 混凝土梁弯剪扭联合配筋（GB 50010 §6.4）— 直接读取紧凑包络 Tmax/Vmax（兼容旧式未压缩 profile）
       if (r.type === "conc" && r.kind === "beam") {
         var maxT = Math.abs((f && f.T) || 0), maxVforT = Math.abs((f && f.V) || 0);
@@ -2807,6 +2888,7 @@
       topDisp: topDisp, topRatio: topRatio, height: H,
       concVol: concVol, rebarWt: rebarWt, steelWt: steelWt,
       codeConc: codeConc, codeSteel: codeSteel,
+      v02qSummary: v02qSummary,
       combos: args.combos || null,
       envId: args.envId || "1", seismicId: args.seismicId || "none"
     };

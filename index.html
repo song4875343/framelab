@@ -1434,6 +1434,8 @@
             <input type="range" id="top-gscale" min="0.3" max="3" step="0.1" value="1" />
             <b id="v-gscale">1.0×</b>
           </div>
+          <button class="tb" id="top-table-editor" type="button" title="SAP2000 风格表格化批量编辑、Excel 粘贴与审图 CSV 导出 (Ctrl+T)">📊 数据表</button>
+          <button class="tb" id="top-snap-diff" type="button" title="保存当前指标快照并进行 A/B 方案对比">⚖ 方案对比</button>
           <button class="tb" id="top-overall-cfg" type="button" title="打开结构总信息（唯一参数源）">⚙ 总信息</button>
           <button class="tb tb-pri" id="top-full-process" type="button" title="一键全过程：数检 → 自动风载 → 按需反应谱 → 规范设计 → 指标报表">⚡ 全过程</button>
           <button class="tb" id="btnSave" type="button" data-i18n="top.save" title="保存工程（模型 JSON + 同名结果文件夹；Ctrl+S）">保存</button>
@@ -1514,6 +1516,8 @@
 
         <!-- 1. 建模常用命令 -->
         <div class="rib-strip" data-rib="model">
+          <button type="button" class="rbtn" id="rib-import-dxf" title="导入 CAD ASCII DXF 轴网/梁柱底图翻模">📥 导DXF</button>
+          <input type="file" id="dxfFileInput" accept=".dxf" style="display:none" />
           <button type="button" class="rbtn" data-rmode="node" data-i18n="rib.node">● 节点</button>
           <button type="button" class="rbtn" data-rmode="member" data-i18n="rib.member">╱ 杆件</button>
           <button type="button" class="rbtn" data-rmode="plane" data-i18n="rib.plane">▭ 平面</button>
@@ -1632,6 +1636,9 @@
           <button type="button" class="rbtn" data-rclick="btn-overall-report" data-i18n="rib.overallReport">指标报表</button>
           <button type="button" class="rbtn" data-rclick="btn-calcbook" data-i18n="rib.calcBook">计算书</button>
           <button type="button" class="rbtn" data-rclick="btn-design-toolbox" data-i18n="rib.toolbox">工具箱</button>
+          <button type="button" class="rbtn" id="rib-foundation" title="GB 50007 柱下独立基础自动选型与冲切/配筋验算">🏗 独基设计</button>
+          <button type="button" class="rbtn" id="rib-export-dxf" title="导出当前平面配筋简图为 AutoCAD ASCII DXF">📐 导DXF</button>
+          <button type="button" class="rbtn toggle" id="rib-isolate-toggle" title="仅显示当前选中的构件（再次点击恢复全楼显示）">👁 孤立视图</button>
           <span class="rib-spacer"></span>
           <span class="rib-badge" id="rib-code-badge">GB50017 / GB50010</span>
         </div>
@@ -2093,6 +2100,8 @@
                   <button id="btn-xara-copy" type="button" data-i18n="act.copyShort">复制脚本</button>
                   <button id="btn-os-demo-py" type="button" data-i18n="act.pyDemo">Py例</button>
                   <button id="btn-os-demo-tcl" type="button" data-i18n="act.tclDemo">Tcl例</button>
+                  <button id="btn-xara-buckling" type="button" title="复制 OpenSees 特征值屈曲分析脚本">屈曲脚本</button>
+                  <button id="btn-xara-pushover" type="button" title="复制 OpenSees 静力弹塑性推覆 (Pushover) 脚本">Pushover</button>
                 </div>
                 <div class="note" data-i18n="msg.xaraNote">支持通过上方工具栏执行 OpenSees 求解或导入 .py / .tcl 模型。</div>
                 <input type="file" id="osFileInput" accept=".py,.tcl,.txt" style="display:none" />
@@ -2111,6 +2120,7 @@
             <div class="sec-body">
               <div class="ov-brief-box" id="overallCfgBrief" style="margin-top:0">RC框架 · 7度 (0.10g) · II类2组(Tg=0.40s) · 位移角1/550</div>
               <div id="designSummary" style="margin-top:6px" data-i18n="msg.designEmpty">尚未设计，点击上方工具栏「▶ 开始设计」或「⚡ 全过程」按所选规范计算。</div>
+              <div id="designOverlimitList" style="margin-top:8px"></div>
             </div>
           </div>
 
@@ -2343,6 +2353,7 @@
                 <div class="lc-bar" id="lc-edit-bar"></div>
                 <label class="chk" style="margin:4px 0 2px"><input type="checkbox" id="chk-selfweight" /> 自动计入构件自重（归入 D 恒载）</label>
                 <label class="chk" style="margin:2px 0 4px"><input type="checkbox" id="chk-livepat" /> 活载棋盘不利布置（自动包络 L_A / L_B）</label>
+                <div class="inline-row" style="margin:4px 0 2px;gap:6px"><span class="row-lab" title="均匀温差 ΔT (°C)，正值升温、负值降温，自动按 αEAΔT 计入静力分析">均匀温度荷载 ΔT (°C)</span><input type="number" id="inp-temp-dt" value="0" step="5" min="-60" max="60" style="width:74px" /></div>
                 <div class="pp-sel" id="lc-edit-info" style="margin-top:2px;font-size:10.5px">当前编辑工况：D 恒载</div>
               </div>
             </div>
@@ -2984,6 +2995,8 @@
 <script src="yjk_model.js"></script>
 <script src="model_check.js"></script>
 <script src="rebar_plan.js"></script>
+<script src="dxf_io.js"></script>
+<script src="pro_tools.js"></script>
 <script src="yjk_ui.js"></script>
   <script src="model_ui.js"></script>
 <script>
@@ -8654,6 +8667,7 @@
     ctx.fillStyle = D.light ? "#1f3a6b" : "#ffffff";
     model.members.forEach(function (m) {
       if (m.L == null) { return; }
+      if (window.__isolatedMembers && !window.__isolatedMembers[m.id]) { return; }
       var parts = [];
       var mat = memMat[m.id], sec = memSec[m.id];
       if (D.showMat && mat) {
@@ -13054,6 +13068,7 @@
     var secForces = {};
     model.members.forEach(function (m) {
       if (m.L == null) { return; }
+      if (window.__isolatedMembers && !window.__isolatedMembers[m.id]) { return; }
       try {
         secForces[m.id] = [sampleMember(m.id, 0), sampleMember(m.id, m.L / 2), sampleMember(m.id, m.L)];
       } catch (e) { secForces[m.id] = null; }
@@ -13070,6 +13085,9 @@
       beamCover: (D.overallCfg && D.overallCfg.beamCover != null) ? Number(D.overallCfg.beamCover) : undefined,
       colCover: (D.overallCfg && D.overallCfg.colCover != null) ? Number(D.overallCfg.colCover) : undefined,
       crackLim: (D.overallCfg && D.overallCfg.crackLim != null) ? Number(D.overallCfg.crackLim) : undefined,
+      liveColReduce: !!(D.overallCfg && D.overallCfg.liveColReduce),
+      v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
+      structSys: (D.overallCfg && D.overallCfg.structSys) || "frame",
       secForces: secForces
     });
     dirtyFlags.design = false;
@@ -13125,6 +13143,9 @@
         beamCover: (D.overallCfg && D.overallCfg.beamCover != null) ? Number(D.overallCfg.beamCover) : undefined,
         colCover: (D.overallCfg && D.overallCfg.colCover != null) ? Number(D.overallCfg.colCover) : undefined,
         crackLim: (D.overallCfg && D.overallCfg.crackLim != null) ? Number(D.overallCfg.crackLim) : undefined,
+        liveColReduce: !!(D.overallCfg && D.overallCfg.liveColReduce),
+        v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
+        structSys: (D.overallCfg && D.overallCfg.structSys) || "frame",
         secForces: secForces
       };
       var overallArgs = window.FrameOverallReport ? {
@@ -13786,6 +13807,16 @@
     el.textContent = "已按 " + d.codeConc + " / " + d.codeSteel + "（" + (nCmb || 1) + "组组合包络）完成：\n" +
       "共" + d.total + "根构件，已设计" + designedCnt + "根，超限" + d.unsafe + "根；位移角 1/" + (d.maxDrift > 1e-7 ? Math.round(1 / d.maxDrift) : "∞") +
       ovLine + "\n混凝土 " + d.concVol.toFixed(2) + "m³，钢筋约 " + (d.rebarWt / 1000).toFixed(2) + "t，钢材约 " + (d.steelWt / 1000).toFixed(2) + "t";
+    if (window.FrameProTools && $("designOverlimitList")) {
+      FrameProTools.renderOverlimitList($("designOverlimitList"), designRes, model, function (mid) {
+        selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
+        selMembers[mid] = true;
+        draw(); updatePopup(); updateDesignBrief();
+        if (designRes && designRes.members && designRes.members[mid]) {
+          renderCalcBookForMember(mid, false);
+        }
+      });
+    }
   }
   // 设计视图绘制（YJK/PKPM 风格：骨架 + 杆件多行标注）
   function drawDesign(ctx, cw, ch, small, sx, sy, elems) {
@@ -13798,6 +13829,7 @@
     outlineForText(ctx);
     model.members.forEach(function (m) {
       if (m.L == null) { return; }
+      if (window.__isolatedMembers && !window.__isolatedMembers[m.id]) { return; }
       var mid = memScreenPoint(m, m.L / 2), nd = memDirNormal(m);
       // 视觉上侧：上部筋/箍筋始终画在杆件视觉上方，不随单元 a→b 方向翻转
       var up = (nd.y > 0) ? { x: -nd.x, y: -nd.y } : nd;
@@ -14834,6 +14866,121 @@
       if (btn) { btn.click(); }
     });
   }
+  function buildProToolsCtx() {
+    return {
+      model: model, ana: ana, memSec: memSec, memMat: memMat,
+      designRes: designRes, overallRes: overallRes,
+      onMutate: function () {
+        dirtyFlags.static = true; dirtyFlags.design = true; syncDirtyUI();
+        if (typeof rebuildAsync === "function" && window.FrameCompute) { rebuildAsync(); } else { rebuild(); }
+      },
+      onSelectMember: function (mid) {
+        selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
+        selMembers[mid] = true;
+        draw(); updatePopup(); updateDesignBrief();
+        if (designRes && designRes.members && designRes.members[mid]) {
+          renderCalcBookForMember(mid, false);
+        }
+      }
+    };
+  }
+  if ($("top-table-editor")) {
+    $("top-table-editor").addEventListener("click", function () {
+      if (window.FrameProTools) { FrameProTools.openTableEditor(buildProToolsCtx()); }
+    });
+  }
+  if ($("top-snap-diff")) {
+    $("top-snap-diff").addEventListener("click", function () {
+      if (window.FrameProTools) { FrameProTools.openSnapshotModal(buildProToolsCtx()); }
+    });
+  }
+  if ($("rib-foundation")) {
+    $("rib-foundation").addEventListener("click", function () {
+      if (window.FrameProTools) { FrameProTools.openFoundationModal(buildProToolsCtx()); }
+    });
+  }
+  if ($("rib-export-dxf")) {
+    $("rib-export-dxf").addEventListener("click", function () {
+      if (!window.FrameDXF) { alert("缺少 dxf_io.js"); return; }
+      var dxf = FrameDXF.exportRebarPlanDXF({ model: model, designRes: designRes, memSec: memSec });
+      FrameDXF.downloadTextFile("framelab_rebar_plan.dxf", dxf);
+    });
+  }
+  if ($("rib-import-dxf") && $("dxfFileInput")) {
+    $("rib-import-dxf").addEventListener("click", function () { $("dxfFileInput").click(); });
+    $("dxfFileInput").addEventListener("change", function (ev) {
+      var file = ev.target.files && ev.target.files[0];
+      if (!file || !window.FrameDXF) { return; }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var parsed = FrameDXF.parseDXF(reader.result, { elevZ: 0 });
+        if (!parsed.nodes.length || !parsed.members.length) {
+          alert("未在 DXF 中识别到有效的 LINE / LWPOLYLINE 图元。");
+          return;
+        }
+        var ok = confirm("已识别 DXF：" + parsed.nodes.length + " 节点，" + parsed.members.length + " 杆件（自动缩放系数 " + parsed.stats.scaleUsed + "）。是否导入并替换当前模型？");
+        if (!ok) { return; }
+        model.nodes = parsed.nodes.map(function (n) { return { id: n.id, x: n.x, y: n.y, z: n.z, sup: (n.z <= 0.01 ? "fix" : "free") }; });
+        model.members = parsed.members.map(function (m) {
+          var ni = parsed.nodes[m.i - 1], nj = parsed.nodes[m.j - 1];
+          var L = Math.hypot((nj.x - ni.x), (nj.y - ni.y), (nj.z - ni.z));
+          memSec[m.id] = { type: "rect", b: 0.3, h: 0.5 };
+          memMat[m.id] = { E: 3.0e7, G: 1.25e7, rho: 25, label: "C30" };
+          return { id: m.id, i: m.i, j: m.j, L: L };
+        });
+        model.areas = [];
+        selNodes = {}; selMembers = {}; selAreas = {};
+        rebuild(); fitAll();
+      };
+      reader.readAsText(file);
+      ev.target.value = "";
+    });
+  }
+  var isolatedMemberSet = null;
+  if ($("rib-isolate-toggle")) {
+    $("rib-isolate-toggle").addEventListener("click", function () {
+      if (isolatedMemberSet) {
+        isolatedMemberSet = null;
+        window.__isolatedMembers = null;
+        this.classList.remove("active");
+        this.textContent = "👁 孤立视图";
+      } else {
+        var selIds = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; });
+        if (!selIds.length) { alert("请先选中 1 根或多根构件，再点击孤立视图。"); return; }
+        isolatedMemberSet = {};
+        selIds.forEach(function (k) { isolatedMemberSet[+k] = true; });
+        window.__isolatedMembers = isolatedMemberSet;
+        this.classList.add("active");
+        this.textContent = "👁 恢复全显 (" + selIds.length + ")";
+      }
+      draw();
+    });
+  }
+  if ($("inp-temp-dt")) {
+    $("inp-temp-dt").addEventListener("change", function () {
+      D.tempDeltaT = Number(this.value) || 0;
+      dirtyFlags.static = true; dirtyFlags.design = true; syncDirtyUI();
+      if (typeof rebuildAsync === "function" && window.FrameCompute) { rebuildAsync(); } else { rebuild(); }
+    });
+  }
+  if ($("btn-xara-buckling")) {
+    $("btn-xara-buckling").addEventListener("click", function () {
+      if (window.FrameXara && FrameXara.copyAdvancedScript) { FrameXara.copyAdvancedScript("buckling"); }
+    });
+  }
+  if ($("btn-xara-pushover")) {
+    $("btn-xara-pushover").addEventListener("click", function () {
+      if (window.FrameXara && FrameXara.copyAdvancedScript) { FrameXara.copyAdvancedScript("pushover"); }
+    });
+  }
+  document.addEventListener("keydown", function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && (ev.key === "t" || ev.key === "T")) {
+      var tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { return; }
+      ev.preventDefault();
+      if (window.FrameProTools) { FrameProTools.openTableEditor(buildProToolsCtx()); }
+    }
+  });
   if ($("lnk-auto-wind-cfg")) {
     $("lnk-auto-wind-cfg").addEventListener("click", function () { openOverallModal("wind"); });
   }

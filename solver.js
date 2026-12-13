@@ -1988,7 +1988,7 @@
     });
     return cuts;
   }  /* ---------------- 主入口：线弹性分析 ---------------- */
-  function solve(ctx) {
+  function solveCore(ctx) {
     ctx = ctx || {};
     var model = ctx.model || { nodes: [], members: [], areas: [], cuts: [] };
     var C = {
@@ -3637,6 +3637,106 @@
       units: "m, kN, kN*m, kPa; roof/maxDisp in mm",
       limits: ["linear elastic", "no material nonlinearity"]
     };
+  }
+
+
+  function solve(ctx) {
+    if (!ctx || !ctx.model || !ctx.model.members) { return solveCore(ctx); }
+    var dT = Number((ctx.D && ctx.D.tempDeltaT) || ctx.tempDeltaT || 0);
+    var hasTemp = isFinite(dT) && Math.abs(dT) > 1e-6;
+    var toMems = ctx.model.members.filter(function (m) { return m && m.tensionOnly; });
+    if (!hasTemp && !toMems.length) {
+      return solveCore(ctx);
+    }
+
+    // 浅拷贝 ctx 避免污染调用方
+    var workCtx = Object.assign({}, ctx);
+    var nodesMap = {};
+    (ctx.model.nodes || []).forEach(function (n) { nodesMap[n.id] = n; });
+    var is3D = (ctx.model.nodes || []).some(function (n) { return n && n.z != null && Math.abs(n.z) > 1e-6; });
+    var tempPtByMid = {};
+
+    if (hasTemp) {
+      var nlCopy = (ctx.nodalLoads || []).map(function (l) { return Object.assign({}, l); });
+      ctx.model.members.forEach(function (m) {
+        var ni = nodesMap[m.i], nj = nodesMap[m.j];
+        if (!ni || !nj) { return; }
+        var dx = (nj.x || 0) - (ni.x || 0);
+        var dy = (nj.y || 0) - (ni.y || 0);
+        var dz = is3D ? ((nj.z || 0) - (ni.z || 0)) : 0;
+        var L = Math.hypot(dx, dy, dz);
+        if (L < 1e-6) { return; }
+        var sec = (ctx.memSec && ctx.memSec[m.id]) || { b: 0.3, h: 0.5 };
+        var mat = (ctx.memMat && ctx.memMat[m.id]) || { E: 3.0e7, label: "C30" };
+        var A = sec.A || ((sec.b || 0.3) * (sec.h || 0.5));
+        var E = mat.E || 3.0e7; // kPa
+        var isSteel = /Q\d|S\d|A36|A992/i.test(mat.label || "");
+        var alpha = isSteel ? 1.2e-5 : 1.0e-5;
+        var Pt = alpha * E * A * dT; // kN (受热膨胀产生压应力，等价节点外推力)
+        tempPtByMid[m.id] = Pt;
+        var ux = dx / L, uy = dy / L, uz = dz / L;
+        if (is3D) {
+          nlCopy.push({ node: m.i, fx: -Pt * ux, fy: -Pt * uy, fz: -Pt * uz });
+          nlCopy.push({ node: m.j, fx: Pt * ux, fy: Pt * uy, fz: Pt * uz });
+        } else {
+          nlCopy.push({ node: m.i, fx: -Pt * ux, fz: -Pt * uy });
+          nlCopy.push({ node: m.j, fx: Pt * ux, fz: Pt * uy });
+        }
+      });
+      workCtx.nodalLoads = nlCopy;
+    }
+
+    if (!toMems.length) {
+      var resT = solveCore(workCtx);
+      if (resT && resT.ok && hasTemp && resT.elems) {
+        resT.elems.forEach(function (el) {
+          var Pt = tempPtByMid[el.mid];
+          if (Pt && el.N != null) { el.N -= Pt; }
+        });
+        resT.tempDeltaT = dT;
+      }
+      return resT;
+    }
+
+    // 只拉杆迭代：将受压只拉杆刚度折减至 1e-5 直到拉压状态收敛
+    var deact = {};
+    var res = null;
+    var maxIter = 6;
+    for (var it = 0; it < maxIter; it++) {
+      var matCopy = Object.assign({}, ctx.memMat || {});
+      Object.keys(deact).forEach(function (mid) {
+        if (deact[mid]) {
+          var baseM = matCopy[mid] || { E: 2.06e8, G: 7.9e7, label: "Q355" };
+          matCopy[mid] = Object.assign({}, baseM, { E: (baseM.E || 2.06e8) * 1e-5, G: (baseM.G || 7.9e7) * 1e-5 });
+        }
+      });
+      workCtx.memMat = matCopy;
+      res = solveCore(workCtx);
+      if (!res || !res.ok) { break; }
+      var changed = false;
+      toMems.forEach(function (m) {
+        var el = (res.elems || []).filter(function (e) { return e && e.mid === m.id; })[0];
+        var Nval = el ? Number(el.N || 0) : 0;
+        if (hasTemp && tempPtByMid[m.id]) { Nval -= tempPtByMid[m.id]; }
+        var shouldDeact = (Nval < -1e-4);
+        if (!!deact[m.id] !== shouldDeact) {
+          deact[m.id] = shouldDeact;
+          changed = true;
+        }
+      });
+      if (!changed) { break; }
+    }
+    if (res && res.ok) {
+      if (hasTemp && res.elems) {
+        res.elems.forEach(function (el) {
+          var Pt = tempPtByMid[el.mid];
+          if (Pt && el.N != null) { el.N -= Pt; }
+        });
+        res.tempDeltaT = dT;
+      }
+      res.deactivatedTensionIds = Object.keys(deact).filter(function (k) { return deact[k]; }).map(Number);
+    }
+    return res;
   }
 
   var api = {

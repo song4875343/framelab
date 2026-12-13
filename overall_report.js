@@ -2404,8 +2404,38 @@
       ok: sanityBalance.ok && sanityShearWeight.ok && sanityOverlimits.ok
     };
 
+    // 顺风向风振舒适度估算（高规 JGJ 3 §3.7.6：按 10年/100年风压、基本周期 T1 与阻尼比估算顶点峰值加速度）
+    var windComfort = (function () {
+      var w100 = Number(cfg.windW0_100) || (Number(cfg.windW0) || 0.40) * 1.15;
+      var w10 = (Number(cfg.windW0) || 0.40) * 0.70;
+      var lim = Number(cfg.windComfortLim) || 0.25;
+      var T1c = Math.max(0.08, (modal && modal.T1red) || (modal && modal.T1) || (0.08 * Math.max(1, nStories)));
+      var damp = Math.max(0.01, Number(cfg.windDamping) || 0.05);
+      var massTotT = Math.max(10, (totalG || 100) / 9.81);
+      var areaWind = Math.max(10, Math.max(Bx || 6, By || 6) * Math.max(3, H || 3));
+      // 简化脉动风响应峰值加速度 (m/s^2)
+      var aMax = (0.35 * w10 * areaWind / (massTotT * Math.sqrt(damp))) * Math.min(2.5, Math.pow(T1c, 0.7));
+      var ok = aMax <= lim + 1e-9;
+      return { w10: w10, w100: w100, aMax: aMax, lim: lim, ok: ok, embedFloor: Math.max(1, Number(cfg.embedFloor) || 1) };
+    })();
+    if (H >= 10) {
+      items.push({
+        index: items.length + 1,
+        category: "风振舒适度",
+        name: "顶点顺风向风振峰值加速度 (10年重现期)",
+        calcText: "a_max = " + windComfort.aMax.toFixed(3) + " m/s² (w0,100=" + windComfort.w100.toFixed(2) + " kN/m²)",
+        limitText: "≤ " + windComfort.lim.toFixed(2) + " m/s²",
+        ratioText: (windComfort.aMax / windComfort.lim).toFixed(2),
+        status: windComfort.ok ? "ok" : "fail",
+        clause: "JGJ 3 §3.7.6"
+      });
+    }
+
     return {
       cfg: cfg, sys: sys, safety: safety, seismicIntensity: seiInfo,
+      windComfort: windComfort,
+      embedFloor: Math.max(1, Number(cfg.embedFloor) || 1),
+      v02qSummary: (designRes && designRes.v02qSummary) ? designRes.v02qSummary : null,
       seismicGrade: (designRes && designRes.seismicId) || cfg.frameSeismicGrade || "none",
       seismicGradeLabel: SEISMIC_LABELS[(designRes && designRes.seismicId) || cfg.frameSeismicGrade || "none"] || "非抗震",
       codeConc: (designRes && designRes.codeConc) || cfg.codeConc || "GB50010-2010",
@@ -2861,6 +2891,10 @@
     h.push('<div><span>总重力代表值 ΣG</span><b>' + fx(g.totalG, 1) + ' kN（恒 ' + fx(g.totalD, 0) + ' / 活 ' + fx(g.totalL, 0) + '）</b></div>');
     h.push('<div><span>最大位移角 / 基本周期</span><b>' + (km.maxThetaDen ? ('1/' + km.maxThetaDen) : '≈0') + ' / T1\'=' + fx(km.T1red, 3) + 's</b></div>');
     h.push('<div><span>技术经济指标（含钢量参考）</span><b>砼 ' + fx(m.concVol, 2) + 'm³ · 筋 ' + fx(m.rebarWt / 1000, 2) + 't (' + fx(m.rebarPerM2, 1) + 'kg/m²)</b></div>');
+    var v02Txt = (rep.v02qSummary && rep.v02qSummary.appliedCount > 0) ? ("已调整 " + rep.v02qSummary.appliedCount + " 层 (最大×" + fx(rep.v02qSummary.maxAmp, 2) + ")") : (rep.cfg.v02qAdj ? "开启(无需放大)" : "关");
+    var wcTxt = rep.windComfort ? ("a=" + fx(rep.windComfort.aMax, 3) + "/" + fx(rep.windComfort.lim, 2) + " m/s²") : "—";
+    h.push('<div><span>嵌固层 / 0.2V0 / 活载折减</span><b>第 ' + (rep.embedFloor || 1) + ' 层 · 0.2V0 ' + v02Txt + ' · 活载折减 ' + (rep.cfg.liveColReduce ? '开' : '关') + '</b></div>');
+    h.push('<div><span>风振舒适度 (高规 §3.7.6)</span><b>' + wcTxt + (rep.windComfort && rep.windComfort.ok ? ' ✔' : ' ✘') + '</b></div>');
     h.push('</div></div>');
 
     // 超限置顶预警条（两种模式均优先提示）
@@ -3493,11 +3527,11 @@
       panes.push('<div class="yjk-pane-head"><b>' + esc(t.title) + '</b><span>' + esc(t.desc) + '</span></div>');
       panes.push('<div class="yjk-grid">');
       var UNIMPL_KEYS = {
-        designLife: 1, baseStories: 1, embedFloor: 1, podiumStories: 1, transferFloor: 1,
+        designLife: 1, baseStories: 1, podiumStories: 1, transferFloor: 1,
         calcMemSecondOrder: 1, wallOutPlane: 1,
-        windW0_100: 1, windGust: 1, windCross: 1, windComfortLim: 1,
-        seismicCat: 1, liveCombPsiC: 1, liveColReduce: 1, liveBeamReduce: 1,
-        v02qAdj: 1, steelNetGross: 1, beamRhoMin: 1, beamMaxRho: 1, deflLimDen: 1,
+        windGust: 1, windCross: 1,
+        seismicCat: 1, liveCombPsiC: 1, liveBeamReduce: 1,
+        steelNetGross: 1, beamRhoMin: 1, beamMaxRho: 1, deflLimDen: 1,
         soilStiffRatio: 1, baseEmbedRatioLim: 1, outdoorElev: 1, soilGamma: 1, soilK0: 1
       };
       t.fields.forEach(function (f) {
