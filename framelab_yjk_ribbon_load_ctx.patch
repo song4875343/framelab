@@ -1,0 +1,365 @@
+diff --git a/index.html b/index.html
+index 7e6ec64..22adab5 100644
+--- a/index.html
++++ b/index.html
+@@ -1456,7 +1456,7 @@
+         </div>
+         <span class="rib-sep"></span>
+ 
+-        <!-- YJK 建模命令条（3 组直达：视角 | 轴线·节点·构件 | 移动·拷贝·镜像·撤销） -->
++        <!-- YJK 建模命令条（视角 | 平面构件 | 空间构件 | 移动·拷贝·镜像；撤销/重做使用 Ctrl+Z / Ctrl+Y） -->
+         <div id="yjkRibStrip" class="hidden">
+           <div class="rib-seg" id="yjkViewScope" title="切换当前标准层平面 / 空间层 / 全楼 3D 视图">
+             <button type="button" data-yscope="std" class="active">平面</button>
+@@ -1473,6 +1473,7 @@
+             <button type="button" class="rbtn" data-ytool="brace" title="布层内斜撑">╱ 撑</button>
+             <button type="button" class="rbtn" id="yjk-rib-autoslab" title="自动识别闭合梁格生成楼板">▣ 板</button>
+           </span>
++          <span class="rib-sep hidden" id="yjkPlanSpaceSep"></span>
+           <span id="yjkSpaceTools" class="hidden" style="display:inline-flex;align-items:center;gap:3px">
+             <button type="button" class="rbtn" data-ytool="spaceNode" title="放置空间层自由节点">● 空间点</button>
+             <button type="button" class="rbtn" data-ytool="spaceMember" title="点击楼层节点自动建立 AnchorRef 锚定">╱ 空间杆</button>
+@@ -1482,14 +1483,14 @@
+             <button type="button" class="rbtn" data-ytool="move" title="移动选中轴线/节点/构件（图面两点或左侧输入 Δx,Δy）[M]">✥ 移动</button>
+             <button type="button" class="rbtn" data-ytool="copy" title="拷贝/阵列选中轴线/节点/构件（图面两点或左侧输入 Δx,Δy,N）[C]">❐ 拷贝</button>
+             <button type="button" class="rbtn" data-ytool="mirror" title="镜像拷贝选中轴线/节点/构件（图面两点定义对称轴）">⇄ 镜像</button>
+-            <button type="button" class="rbtn" id="yjk-undo" title="撤销上一步 YJK 建模操作 [Ctrl+Z]">↶</button>
+-            <button type="button" class="rbtn" id="yjk-redo" title="重做 YJK 建模操作 [Ctrl+Y]">↷</button>
+           </span>
+           <span class="rib-spacer"></span>
+-          <button type="button" class="rbtn toggle" data-rchk="showIds">编号</button>
+-          <button type="button" class="rbtn toggle" data-rchk="showSec">截面</button>
++          <button type="button" class="rbtn toggle" data-rchk="showIds" data-i18n="rib.ids">编号</button>
++          <button type="button" class="rbtn toggle" data-rchk="showMat" data-i18n="rib.mat">材料</button>
++          <button type="button" class="rbtn toggle" data-rchk="showSec" data-i18n="rib.sec">截面</button>
+           <button type="button" class="rbtn toggle" data-rchk="showAreaMesh" data-i18n="rib.areaMesh" title="显示/隐藏杆件内部分段点与面/墙内部细分网格">细分显示</button>
+           <button type="button" class="rbtn toggle" data-rchk="areaShrink" data-i18n="rib.shrink" title="向母单元形心收缩显示杆件与面单元，便于检查端部节点连接（不收缩内部细分）">收缩</button>
++          <button type="button" class="rbtn toggle" data-rchk="showExtrude" data-i18n="rib.extrude">拉伸3D</button>
+           <span class="rib-sep"></span>
+           <button type="button" class="rbtn" id="yjk-rib-ai-skill" data-i18n="rib.aiSkill" title="本项目内置 LLM 无头建模 Skill（.agents/skills/framelab-headless/SKILL.md），点击查看安装与使用方式">🤖 AI Skill</button>
+         </div>
+@@ -2372,6 +2373,8 @@
+                 <div class="pp-sel" id="lc-edit-info" style="margin-top:2px;font-size:10.5px">当前编辑工况：D 恒载</div>
+               </div>
+             </div>
++            <div id="load-ctx-pills" class="mui-pill-bar hidden"></div>
++            <div id="load-ctx-banner" class="mui-ctx-banner hidden"></div>
+             <div class="prop-sec" id="load-card-auto">
+               <div class="sec-head">
+                 <span class="sec-ttl" data-i18n="sec.autoLoads">自动荷载（参数取自总信息）</span>
+@@ -2390,9 +2393,10 @@
+                   </span>
+                 </div>
+                 <div class="auto-load-meta" id="auto-spectrum-brief">7度 · 多遇 · 15阶 · CQC</div>
++                <div class="mui-hint" id="load-auto-hint" style="margin-top:6px;padding-top:5px;border-top:1px dashed var(--bd-ctrl)">点选或框选画布中的 <b>节点 / 杆件 / 面</b> 以施加对应荷载</div>
+               </div>
+             </div>
+-            <div class="prop-sec" id="load-card-node" data-ctx="node">
++            <div class="prop-sec hidden" id="load-card-node" data-ctx="node">
+               <div class="sec-head">
+                 <span class="sec-ttl" id="ttl-nodeload">节点荷载 (kN, kN·m)</span>
+                 <span class="sec-acts">
+@@ -2412,7 +2416,7 @@
+               </div>
+             </div>
+ 
+-            <div class="prop-sec" id="load-card-mem" data-ctx="member">
++            <div class="prop-sec hidden" id="load-card-mem" data-ctx="member">
+               <div class="sec-head">
+                 <span class="sec-ttl" data-i18n="sec.loadMem">杆件荷载 (局部+z)</span>
+                 <span class="sec-acts">
+@@ -2443,7 +2447,7 @@
+               </div>
+             </div>
+ 
+-            <div class="prop-sec" id="load-card-area" data-ctx="area">
++            <div class="prop-sec hidden" id="load-card-area" data-ctx="area">
+               <div class="sec-head">
+                 <span class="sec-ttl" id="ttl-areaload">面荷载 (kN/m²)</span>
+                 <span class="sec-acts">
+@@ -11272,7 +11276,7 @@
+   }
+   function handleLeftClick3D(cvId, p) {
+     // YJK 空间层 3D 编辑模式：主体楼层构件锁定不可选，仅空间层可选且绘制时可捕捉主体节点
+-    if (window.FrameYJKUI && FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive()) {
++    if (window.FrameYJKUI && ((FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive()) || (FrameYJKUI.isSpaceNodeSnapActive && FrameYJKUI.isSpaceNodeSnapActive()))) {
+       var spHit = pickInView3(cvId, p.x, p.y);
+       var spPt = screenToModel3In(cvId, p.x, p.y);
+       if (FrameYJKUI.handleSpaceClick3D(cvId, spHit, spPt)) {
+@@ -15039,15 +15043,100 @@
+     if (before && before.parentNode !== p) { before = null; }
+     if (el.parentNode !== p || el.nextSibling !== before) { p.insertBefore(el, before); }
+   }
++  var loadCtxFocus = "";
++  var loadForcedCtx = "";
++
++  function updateLoadContext(c) {
++    var cardAuto = $("load-card-auto");
++    var cardNode = $("load-card-node");
++    var cardMem = $("load-card-mem");
++    var cardArea = $("load-card-area");
++    var pillsEl = $("load-ctx-pills");
++    var bannerEl = $("load-ctx-banner");
++    if (!cardAuto || !cardNode || !cardMem || !cardArea) { return; }
++
++    var hasAny = (c.n + c.m + c.a) > 0;
++    if (hasAny) {
++      // 画布已有选中对象：优先按当前选择动态呈现，清除未选中时的临时强制展开
++      loadForcedCtx = "";
++      var typesPresent = [];
++      if (c.m > 0) { typesPresent.push({ k: "member", label: "杆件 " + c.m }); }
++      if (c.a > 0) { typesPresent.push({ k: "area", label: "面 " + c.a }); }
++      if (c.n > 0) { typesPresent.push({ k: "node", label: "节点 " + c.n }); }
++      var okFocus = typesPresent.some(function (t) { return t.k === loadCtxFocus; });
++      if (!okFocus) {
++        loadCtxFocus = c.m > 0 ? "member" : (c.a > 0 ? "area" : "node");
++      }
++      if (pillsEl) {
++        if (typesPresent.length > 1) {
++          pillsEl.innerHTML = typesPresent.map(function (t) {
++            return '<button type="button" class="mui-pill' + (loadCtxFocus === t.k ? " active" : "") + '" data-lctx="' + t.k + '">' + t.label + '</button>';
++          }).join("");
++          pillsEl.classList.remove("hidden");
++          var pbs = pillsEl.querySelectorAll("button[data-lctx]");
++          for (var pi = 0; pi < pbs.length; pi++) {
++            pbs[pi].onclick = function () {
++              loadCtxFocus = this.getAttribute("data-lctx") || "";
++              updateLoadContext(selCounts());
++            };
++          }
++        } else {
++          pillsEl.innerHTML = "";
++          pillsEl.classList.add("hidden");
++        }
++      }
++      if (bannerEl) { bannerEl.innerHTML = ""; bannerEl.classList.add("hidden"); }
++      cardAuto.classList.add("hidden");
++      cardNode.classList.toggle("hidden", loadCtxFocus !== "node");
++      cardMem.classList.toggle("hidden", loadCtxFocus !== "member");
++      cardArea.classList.toggle("hidden", loadCtxFocus !== "area");
++      return;
++    }
++
++    // 未选中任何对象
++    if (pillsEl) { pillsEl.innerHTML = ""; pillsEl.classList.add("hidden"); }
++    if (loadForcedCtx) {
++      var names = { node: "节点荷载 · 请先在画布点选/框选节点", member: "杆件荷载 · 请先在画布点选/框选杆件", area: "面荷载 · 请先在画布点选/框选面单元" };
++      if (bannerEl) {
++        bannerEl.innerHTML = '<span>✦ ' + (names[loadForcedCtx] || "请先选择对象") + '</span>' +
++          '<button type="button" class="ibtn ghost" id="load-ctx-back" title="返回自动荷载">返回</button>';
++        bannerEl.classList.remove("hidden");
++        var backBtn = $("load-ctx-back");
++        if (backBtn) {
++          backBtn.onclick = function () {
++            loadForcedCtx = "";
++            activeRibLoad = "";
++            syncPanelToggleButtons();
++            updateLoadContext(selCounts());
++          };
++        }
++      }
++      cardAuto.classList.add("hidden");
++      cardNode.classList.toggle("hidden", loadForcedCtx !== "node");
++      cardMem.classList.toggle("hidden", loadForcedCtx !== "member");
++      cardArea.classList.toggle("hidden", loadForcedCtx !== "area");
++      return;
++    }
++
++    // 默认空选态：仅展示自动荷载
++    if (bannerEl) { bannerEl.innerHTML = ""; bannerEl.classList.add("hidden"); }
++    cardAuto.classList.remove("hidden");
++    cardNode.classList.add("hidden");
++    cardMem.classList.add("hidden");
++    cardArea.classList.add("hidden");
++  }
++
+   function updateInspectorContext(c) {
+     var hasAny = (c.n + c.m + c.a) > 0;
+     var secs = qAll(".prop-sec[data-ctx]");
+     for (var i = 0; i < secs.length; i++) {
++      if (secs[i].closest && secs[i].closest("#tab-load")) { continue; }
+       var k = secs[i].getAttribute("data-ctx");
+       var match = (k === "node" && c.n > 0) || (k === "member" && c.m > 0) || (k === "area" && c.a > 0) || (k === "any" && hasAny);
+       secs[i].classList.toggle("ctx-on", hasAny && match);
+       secs[i].classList.toggle("ctx-dim", hasAny && !match);
+     }
++    updateLoadContext(c);
+     var delBtn = $("pp-del"), clrBtn = $("pp-clear");
+     if (delBtn) { delBtn.style.opacity = hasAny ? "1" : "0.4"; }
+     if (clrBtn) { clrBtn.style.opacity = hasAny ? "1" : "0.4"; }
+@@ -15709,9 +15798,10 @@
+         var rl = b.getAttribute("data-rload");
+         if (rl) {
+           activeRibLoad = rl;
++          var wantCtx = (rl === "node") ? "node" : (rl === "area" ? "area" : "member");
+           var targetCard = null;
+-          if (rl === "node") { targetCard = $("load-card-node"); }
+-          else if (rl === "area") { targetCard = $("load-card-area"); }
++          if (wantCtx === "node") { targetCard = $("load-card-node"); }
++          else if (wantCtx === "area") { targetCard = $("load-card-area"); }
+           else {
+             targetCard = $("load-card-mem");
+             if ($("ml-type")) {
+@@ -15719,6 +15809,11 @@
+               $("ml-type").dispatchEvent(new Event("change"));
+             }
+           }
++          var cNow = selCounts();
++          var hasMatch = (wantCtx === "node" && cNow.n > 0) || (wantCtx === "member" && cNow.m > 0) || (wantCtx === "area" && cNow.a > 0);
++          loadCtxFocus = wantCtx;
++          loadForcedCtx = hasMatch ? "" : wantCtx;
++          updateLoadContext(cNow);
+           syncPanelToggleButtons();
+           if (targetCard) {
+             targetCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+diff --git a/yjk_ui.js b/yjk_ui.js
+index fa7ae67..a689913 100644
+--- a/yjk_ui.js
++++ b/yjk_ui.js
+@@ -173,9 +173,7 @@
+   }
+ 
+   function syncUndoButtons() {
+-    var bU = $("yjk-undo"), bR = $("yjk-redo");
+-    if (bU) { bU.disabled = ui.undoStack.length === 0; bU.style.opacity = bU.disabled ? "0.4" : "1"; }
+-    if (bR) { bR.disabled = ui.redoStack.length === 0; bR.style.opacity = bR.disabled ? "0.4" : "1"; }
++    // 撤销/重做统一使用标准快捷键（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z），不占用工具条按钮位
+   }
+ 
+   function performUndo() {
+@@ -260,7 +258,11 @@
+   }
+ 
+   function isSpaceNodeSnapActive() {
+-    return isSpaceEditActive() && (ui.tool === "spaceMember" || ui.tool === "spaceNode");
++    if (!isYJK() || !host) { return false; }
++    var D = host.getD();
++    var tgt = getActiveTarget();
++    var in3d = (tgt.kind === "space" || tgt.kind === "assembly3d") && (D.menu === "model" || D.menu === "load");
++    return in3d && (ui.tool === "spaceMember" || ui.tool === "spaceNode");
+   }
+ 
+   function getSpaceTool() {
+@@ -372,7 +374,7 @@
+     // 顶部全局「选择」按钮同步高亮状态
+     var selBtn = document.querySelector('#ribbonBar button[data-rmode="select"]');
+     if (selBtn) {
+-      var yjkToolSel = yjk && ((D.menu === "model" && tgtCur.kind !== "assembly3d") || (D.menu === "load" && plan2d));
++      var yjkToolSel = yjk && ((D.menu === "model" && (tgtCur.kind !== "assembly3d" || ui.tool === "spaceNode" || ui.tool === "spaceMember")) || (D.menu === "load" && plan2d));
+       selBtn.classList.toggle("active", yjkToolSel ? (ui.tool === "select") : (D.mode === "select"));
+     }
+     // 将 0号窗 标牌准确同步为当前视图内容
+@@ -408,12 +410,15 @@
+     for (var i = 0; i < scopeBtns.length; i++) {
+       scopeBtns[i].classList.toggle("active", scopeBtns[i].getAttribute("data-yscope") === tgt.kind);
+     }
++    var isFull = tgt.kind === "assembly3d";
+     var planTools = $("yjkPlanTools");
+     var spaceTools = $("yjkSpaceTools");
++    var planSpaceSep = $("yjkPlanSpaceSep");
+     var editTools = $("yjkEditTools");
+-    if (planTools) { planTools.classList.toggle("hidden", tgt.kind !== "std"); }
+-    if (spaceTools) { spaceTools.classList.toggle("hidden", tgt.kind !== "space"); }
+-    if (editTools) { editTools.classList.toggle("hidden", tgt.kind !== "std" && tgt.kind !== "space"); }
++    if (planTools) { planTools.classList.toggle("hidden", tgt.kind !== "std" && !isFull); }
++    if (spaceTools) { spaceTools.classList.toggle("hidden", tgt.kind !== "space" && !isFull); }
++    if (planSpaceSep) { planSpaceSep.classList.toggle("hidden", !isFull); }
++    if (editTools) { editTools.classList.toggle("hidden", tgt.kind !== "std" && tgt.kind !== "space" && !isFull); }
+ 
+     var tBtns = document.querySelectorAll("#yjkRibStrip button[data-ytool], #yjkLoadStrip button[data-ytool], #yjkManagerCard button[data-ytool]");
+     for (var j = 0; j < tBtns.length; j++) {
+@@ -422,7 +427,7 @@
+     var selBtn = document.querySelector('#ribbonBar button[data-rmode="select"]');
+     if (selBtn && isYJK() && host && host.getD) {
+       var D2 = host.getD();
+-      var yjkToolSel2 = (D2.menu === "model" && tgt.kind !== "assembly3d") || (D2.menu === "load" && tgt.kind === "std");
++      var yjkToolSel2 = (D2.menu === "model" && (tgt.kind !== "assembly3d" || ui.tool === "spaceNode" || ui.tool === "spaceMember")) || (D2.menu === "load" && tgt.kind === "std");
+       selBtn.classList.toggle("active", yjkToolSel2 ? (ui.tool === "select") : (D2.mode === "select"));
+     }
+     syncUndoButtons();
+@@ -442,7 +447,35 @@
+   }
+ 
+   function setTool(tool) {
+-    ui.tool = tool || "select";
++    var nextTool = tool || "select";
++    var proj = getProj();
++    var tgt = getActiveTarget();
++    var planToolsList = ["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad"];
++    var editToolsList = ["move", "copy", "mirror"];
++    var spaceToolsList = ["spaceNode", "spaceMember"];
++
++    // 全楼模式下点击标准层平面工具或平面编辑工具：自动切至当前激活标准层平面并激活该工具
++    if (proj && tgt.kind === "assembly3d" && (planToolsList.indexOf(nextTool) >= 0 || editToolsList.indexOf(nextTool) >= 0)) {
++      var sfCur = getActiveStdFloor();
++      if (sfCur) {
++        proj.activeViewTarget = { kind: "std", id: sfCur.id };
++        if (host && host.getD) {
++          var Dp = host.getD();
++          Dp.winAssign = ["plan", "persp", "secX", "secY"];
++        }
++        fitPlanView();
++        ui.lastSummaryMsg = "已切至「" + sfCur.name + "」平面进行" + (editToolsList.indexOf(nextTool) >= 0 ? "编辑" : "绘建") + "（Ctrl+Z 撤销）。";
++      }
++    } else if (proj && tgt.kind === "std" && spaceToolsList.indexOf(nextTool) >= 0) {
++      // 从平面点空间工具时切到全楼 3D 直接绘制空间构件
++      proj.activeViewTarget = { kind: "assembly3d", id: "all" };
++      if (host && host.getD) {
++        var Ds = host.getD();
++        Ds.winAssign = ["persp", "plan", "secX", "secY"];
++      }
++    }
++
++    ui.tool = nextTool;
+     ui.pendingPt = null;
+     ui.boxSel = null;
+     ui.spaceHoverNid = null;
+@@ -3352,7 +3385,9 @@
+   }
+ 
+   function handleSpaceClick3D(cvId, hitArg, worldPt) {
+-    if (!isSpaceEditActive()) { return false; }
++    var inSpaceLayer = isSpaceEditActive();
++    var inSpaceDraw = isSpaceNodeSnapActive();
++    if (!inSpaceLayer && !inSpaceDraw) { return false; }
+     var proj = getProj();
+     if (!proj) { return false; }
+     var cmap = host.getCompileMap && host.getCompileMap();
+@@ -3411,6 +3446,7 @@
+       return true;
+     }
+ 
++    if (!inSpaceLayer) { return false; }
+     // 空间层选择态（类 CAD 锁定图层）：仅空间层节点/杆件/面可选，主体楼层构件不可选
+     var nMetaSel = (hitNodeId != null && cmap && cmap.nodes) ? cmap.nodes[hitNodeId] : null;
+     var mMetaSel = (hit.member != null && cmap && cmap.members) ? cmap.members[hit.member] : null;
+@@ -3465,7 +3501,7 @@
+     }
+ 
+     // 空间层编辑模式：凸显空间层面/杆件/节点；捕捉态绘制类 CAD OSNAP 靶心与锚定提示
+-    if (tgt.kind === "space" || ui.selSpace) {
++    if (tgt.kind === "space" || ui.selSpace || isSpaceNodeSnapActive()) {
+       ctx.save();
+       // 空间层面轮廓高亮
+       (info.model.areas || []).forEach(function (a) {
+@@ -3516,7 +3552,7 @@
+         ctx.beginPath(); ctx.arc(pN[0], pN[1], isSelN ? 6.5 : 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+       });
+       // 空间杆起点标记与橡皮筋预览
+-      if (tgt.kind === "space" && ui.tool === "spaceMember" && ui.pendingPt && ui.pendingPt.nid != null) {
++      if ((tgt.kind === "space" || tgt.kind === "assembly3d") && ui.tool === "spaceMember" && ui.pendingPt && ui.pendingPt.nid != null) {
+         var pStart = info.nodeScreen(ui.pendingPt.nid);
+         if (pStart) {
+           ctx.strokeStyle = "#f59e0b";
+@@ -3883,10 +3919,7 @@
+           recompileAndSync();
+         });
+       }
+-      var bUndo = $("yjk-undo");
+-      if (bUndo) { bUndo.addEventListener("click", performUndo); }
+-      var bRedo = $("yjk-redo");
+-      if (bRedo) { bRedo.addEventListener("click", performRedo); }
++      // 撤销/重做统一使用 Ctrl+Z / Ctrl+Y 快捷键，已移除工具条按钮
+     }
+ 
+     var loadRib = $("yjkLoadStrip");

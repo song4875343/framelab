@@ -173,9 +173,7 @@
   }
 
   function syncUndoButtons() {
-    var bU = $("yjk-undo"), bR = $("yjk-redo");
-    if (bU) { bU.disabled = ui.undoStack.length === 0; bU.style.opacity = bU.disabled ? "0.4" : "1"; }
-    if (bR) { bR.disabled = ui.redoStack.length === 0; bR.style.opacity = bR.disabled ? "0.4" : "1"; }
+    // 撤销/重做统一使用标准快捷键（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z），不占用工具条按钮位
   }
 
   function performUndo() {
@@ -260,7 +258,11 @@
   }
 
   function isSpaceNodeSnapActive() {
-    return isSpaceEditActive() && (ui.tool === "spaceMember" || ui.tool === "spaceNode");
+    if (!isYJK() || !host) { return false; }
+    var D = host.getD();
+    var tgt = getActiveTarget();
+    var in3d = (tgt.kind === "space" || tgt.kind === "assembly3d") && (D.menu === "model" || D.menu === "load");
+    return in3d && (ui.tool === "spaceMember" || ui.tool === "spaceNode");
   }
 
   function getSpaceTool() {
@@ -372,7 +374,7 @@
     // 顶部全局「选择」按钮同步高亮状态
     var selBtn = document.querySelector('#ribbonBar button[data-rmode="select"]');
     if (selBtn) {
-      var yjkToolSel = yjk && ((D.menu === "model" && tgtCur.kind !== "assembly3d") || (D.menu === "load" && plan2d));
+      var yjkToolSel = yjk && ((D.menu === "model" && (tgtCur.kind !== "assembly3d" || ui.tool === "spaceNode" || ui.tool === "spaceMember")) || (D.menu === "load" && plan2d));
       selBtn.classList.toggle("active", yjkToolSel ? (ui.tool === "select") : (D.mode === "select"));
     }
     // 将 0号窗 标牌准确同步为当前视图内容
@@ -408,12 +410,15 @@
     for (var i = 0; i < scopeBtns.length; i++) {
       scopeBtns[i].classList.toggle("active", scopeBtns[i].getAttribute("data-yscope") === tgt.kind);
     }
+    var isFull = tgt.kind === "assembly3d";
     var planTools = $("yjkPlanTools");
     var spaceTools = $("yjkSpaceTools");
+    var planSpaceSep = $("yjkPlanSpaceSep");
     var editTools = $("yjkEditTools");
-    if (planTools) { planTools.classList.toggle("hidden", tgt.kind !== "std"); }
-    if (spaceTools) { spaceTools.classList.toggle("hidden", tgt.kind !== "space"); }
-    if (editTools) { editTools.classList.toggle("hidden", tgt.kind !== "std" && tgt.kind !== "space"); }
+    if (planTools) { planTools.classList.toggle("hidden", tgt.kind !== "std" && !isFull); }
+    if (spaceTools) { spaceTools.classList.toggle("hidden", tgt.kind !== "space" && !isFull); }
+    if (planSpaceSep) { planSpaceSep.classList.toggle("hidden", !isFull); }
+    if (editTools) { editTools.classList.toggle("hidden", tgt.kind !== "std" && tgt.kind !== "space" && !isFull); }
 
     var tBtns = document.querySelectorAll("#yjkRibStrip button[data-ytool], #yjkLoadStrip button[data-ytool], #yjkManagerCard button[data-ytool]");
     for (var j = 0; j < tBtns.length; j++) {
@@ -422,7 +427,7 @@
     var selBtn = document.querySelector('#ribbonBar button[data-rmode="select"]');
     if (selBtn && isYJK() && host && host.getD) {
       var D2 = host.getD();
-      var yjkToolSel2 = (D2.menu === "model" && tgt.kind !== "assembly3d") || (D2.menu === "load" && tgt.kind === "std");
+      var yjkToolSel2 = (D2.menu === "model" && (tgt.kind !== "assembly3d" || ui.tool === "spaceNode" || ui.tool === "spaceMember")) || (D2.menu === "load" && tgt.kind === "std");
       selBtn.classList.toggle("active", yjkToolSel2 ? (ui.tool === "select") : (D2.mode === "select"));
     }
     syncUndoButtons();
@@ -442,7 +447,35 @@
   }
 
   function setTool(tool) {
-    ui.tool = tool || "select";
+    var nextTool = tool || "select";
+    var proj = getProj();
+    var tgt = getActiveTarget();
+    var planToolsList = ["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad"];
+    var editToolsList = ["move", "copy", "mirror"];
+    var spaceToolsList = ["spaceNode", "spaceMember"];
+
+    // 全楼模式下点击标准层平面工具或平面编辑工具：自动切至当前激活标准层平面并激活该工具
+    if (proj && tgt.kind === "assembly3d" && (planToolsList.indexOf(nextTool) >= 0 || editToolsList.indexOf(nextTool) >= 0)) {
+      var sfCur = getActiveStdFloor();
+      if (sfCur) {
+        proj.activeViewTarget = { kind: "std", id: sfCur.id };
+        if (host && host.getD) {
+          var Dp = host.getD();
+          Dp.winAssign = ["plan", "persp", "secX", "secY"];
+        }
+        fitPlanView();
+        ui.lastSummaryMsg = "已切至「" + sfCur.name + "」平面进行" + (editToolsList.indexOf(nextTool) >= 0 ? "编辑" : "绘建") + "（Ctrl+Z 撤销）。";
+      }
+    } else if (proj && tgt.kind === "std" && spaceToolsList.indexOf(nextTool) >= 0) {
+      // 从平面点空间工具时切到全楼 3D 直接绘制空间构件
+      proj.activeViewTarget = { kind: "assembly3d", id: "all" };
+      if (host && host.getD) {
+        var Ds = host.getD();
+        Ds.winAssign = ["persp", "plan", "secX", "secY"];
+      }
+    }
+
+    ui.tool = nextTool;
     ui.pendingPt = null;
     ui.boxSel = null;
     ui.spaceHoverNid = null;
@@ -3352,7 +3385,9 @@
   }
 
   function handleSpaceClick3D(cvId, hitArg, worldPt) {
-    if (!isSpaceEditActive()) { return false; }
+    var inSpaceLayer = isSpaceEditActive();
+    var inSpaceDraw = isSpaceNodeSnapActive();
+    if (!inSpaceLayer && !inSpaceDraw) { return false; }
     var proj = getProj();
     if (!proj) { return false; }
     var cmap = host.getCompileMap && host.getCompileMap();
@@ -3411,6 +3446,7 @@
       return true;
     }
 
+    if (!inSpaceLayer) { return false; }
     // 空间层选择态（类 CAD 锁定图层）：仅空间层节点/杆件/面可选，主体楼层构件不可选
     var nMetaSel = (hitNodeId != null && cmap && cmap.nodes) ? cmap.nodes[hitNodeId] : null;
     var mMetaSel = (hit.member != null && cmap && cmap.members) ? cmap.members[hit.member] : null;
@@ -3465,7 +3501,7 @@
     }
 
     // 空间层编辑模式：凸显空间层面/杆件/节点；捕捉态绘制类 CAD OSNAP 靶心与锚定提示
-    if (tgt.kind === "space" || ui.selSpace) {
+    if (tgt.kind === "space" || ui.selSpace || isSpaceNodeSnapActive()) {
       ctx.save();
       // 空间层面轮廓高亮
       (info.model.areas || []).forEach(function (a) {
@@ -3516,7 +3552,7 @@
         ctx.beginPath(); ctx.arc(pN[0], pN[1], isSelN ? 6.5 : 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       });
       // 空间杆起点标记与橡皮筋预览
-      if (tgt.kind === "space" && ui.tool === "spaceMember" && ui.pendingPt && ui.pendingPt.nid != null) {
+      if ((tgt.kind === "space" || tgt.kind === "assembly3d") && ui.tool === "spaceMember" && ui.pendingPt && ui.pendingPt.nid != null) {
         var pStart = info.nodeScreen(ui.pendingPt.nid);
         if (pStart) {
           ctx.strokeStyle = "#f59e0b";
@@ -3883,10 +3919,7 @@
           recompileAndSync();
         });
       }
-      var bUndo = $("yjk-undo");
-      if (bUndo) { bUndo.addEventListener("click", performUndo); }
-      var bRedo = $("yjk-redo");
-      if (bRedo) { bRedo.addEventListener("click", performRedo); }
+      // 撤销/重做统一使用 Ctrl+Z / Ctrl+Y 快捷键，已移除工具条按钮
     }
 
     var loadRib = $("yjkLoadStrip");
