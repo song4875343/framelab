@@ -12,7 +12,7 @@
 
   var ui = {
     tool: "select",           // "select" | "axis" | "node" | "col" | "beam" | "wall" | "brace" | "slab" | "slabLoad" | "move" | "copy" | "mirror" | "spaceNode" | "spaceMember"
-    panelTab: "floors",       // "floors" | "layout" | "edit"
+    panelTab: "floors",       // "define" | "floors" | "prop" | "edit"
     spaceSubTab: "nodes",     // "nodes" | "members" | "areas"
     selSpace: null,           // { kind: "node"|"member"|"area", id }
     spaceHoverNid: null,      // 空间层 3D 捕捉悬停的编译节点 ID
@@ -34,7 +34,11 @@
     redoStack: [],
     defaults: {
       colB: 0.5, colH: 0.5,
+      colSec: { type: "rect", b: 0.5, h: 0.5 },
       beamB: 0.3, beamH: 0.6,
+      beamSec: { type: "rect", b: 0.3, h: 0.6 },
+      braceSec: { type: "I", h: 0.30, b: 0.15, tw: 0.008, tf: 0.012 },
+      spaceSec: { type: "circle", d: 0.14 },
       subB: 0.25, subH: 0.45,
       wallT: 0.25,
       slabT: 0.12, slabD: -5.0, slabL: -2.0, slabMode: "twoWay",
@@ -270,7 +274,21 @@
     return true;
   }
 
+  function cloneSecObj(s, fbB, fbH) {
+    if (!s || typeof s !== "object") { return { type: "rect", b: fbB || 0.4, h: fbH || 0.4 }; }
+    var out = { type: s.type || "rect" };
+    if (out.type === "rect") { out.b = num(s.b, fbB || 0.4); out.h = num(s.h, fbH || 0.4); }
+    else if (out.type === "circle") { out.d = num(s.d, fbB || 0.4); }
+    else { out.h = num(s.h, 0.4); out.b = num(s.b, 0.2); out.tw = num(s.tw, 0.008); out.tf = num(s.tf, 0.012); }
+    if (s.libId) { out.libId = s.libId; }
+    return out;
+  }
+
   function matFromKey(key) {
+    if (global.FrameModelUI && typeof global.FrameModelUI.findMat === "function") {
+      var fm = global.FrameModelUI.findMat(key);
+      if (fm) { return { label: fm.name || fm.id || key, E: fm.E, nu: fm.nu }; }
+    }
     var mats = (host && host.getMaterials && host.getMaterials()) || {};
     var m = mats[key];
     if (m) { return { label: key, E: m.E, nu: m.nu }; }
@@ -328,9 +346,9 @@
       mgr.classList.toggle("hidden", !showMgr);
       if (showMgr) { renderManagerPanel(); }
     }
-    // YJK 标准层平面或空间层建模时，显示 YJK 专属 3 子页（楼层/布置/编辑）并隐藏底部冗余的自由模式面板
+    // YJK 建模阶段统一显示 4 子页（定义 / 楼层 / 属性 / 编辑），隐藏自由模式子面板避免重叠
     var tgtCur = getActiveTarget();
-    var showYjkTabs = yjk && D.menu === "model" && (tgtCur.kind === "std" || tgtCur.kind === "space");
+    var showYjkTabs = yjk && D.menu === "model";
     var ySub = $("yjkSubTabs");
     if (ySub) {
       ySub.classList.toggle("hidden", !showYjkTabs);
@@ -341,11 +359,14 @@
         }
       }
     }
-    var hideFreeModelPane = yjk && D.menu === "model" && tgtCur.kind === "std";
     var mSub = $("modelSubTabs");
-    if (mSub && D.menu === "model") { mSub.classList.toggle("hidden", showYjkTabs || hideFreeModelPane); }
+    if (mSub && D.menu === "model") { mSub.classList.toggle("hidden", showYjkTabs); }
     var pMod = $("pane-model");
-    if (pMod && D.menu === "model") { pMod.classList.toggle("hidden", hideFreeModelPane); }
+    if (pMod && D.menu === "model") { pMod.classList.toggle("hidden", showYjkTabs); }
+    if (!yjk && D.menu === "model" && global.FrameModelUI && typeof global.FrameModelUI.renderAll === "function") {
+      var hDef = $("host-model-define");
+      if (hDef && !hDef.innerHTML) { global.FrameModelUI.renderAll(); }
+    }
     syncSelBar();
     syncUndoButtons();
     // 顶部全局「选择」按钮同步高亮状态
@@ -408,7 +429,8 @@
   }
 
   function setPanelTab(tab) {
-    ui.panelTab = (tab === "layout" || tab === "edit") ? tab : "floors";
+    if (tab === "layout") { tab = "prop"; }
+    ui.panelTab = (tab === "define" || tab === "floors" || tab === "prop" || tab === "edit") ? tab : "floors";
     var ySub = $("yjkSubTabs");
     if (ySub) {
       var btns = ySub.querySelectorAll("button[data-ytab]");
@@ -426,9 +448,9 @@
     ui.spaceHoverNid = null;
     ui.selSpace = null;
     if (isSpaceEditActive()) { syncSpaceCompiledSelection(null); }
-    // 上下文自动切页：点绘建工具自动切到「布置」页，点移动/拷贝/镜像自动切到「编辑」页
+    // 上下文自动切页：点绘建工具自动切到「属性」页，点移动/拷贝/镜像自动切到「编辑」页
     if (["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad", "spaceNode", "spaceMember"].indexOf(ui.tool) >= 0) {
-      ui.panelTab = "layout";
+      ui.panelTab = "prop";
     } else if (["move", "copy", "mirror"].indexOf(ui.tool) >= 0) {
       ui.panelTab = "edit";
     }
@@ -648,8 +670,15 @@
     if (ui.lastSummaryMsg) {
       h.push('<div class="yjk-banner" style="margin:6px 8px 0">' + esc(ui.lastSummaryMsg) + '</div>');
     }
-    if (ui.panelTab === "layout") {
-      h.push(renderLayoutTabHTML(proj, tgt));
+    if (ui.panelTab === "define") {
+      h.push('<div id="yjkDefineHost"></div>');
+      box.innerHTML = h.join("");
+      if (global.FrameModelUI && typeof global.FrameModelUI.renderDefineInto === "function") {
+        global.FrameModelUI.renderDefineInto($("yjkDefineHost"));
+      }
+      return;
+    } else if (ui.panelTab === "prop" || ui.panelTab === "layout") {
+      h.push(renderPropTabHTML(proj, tgt));
     } else if (ui.panelTab === "edit") {
       h.push(renderEditTabHTML(proj, tgt));
     } else {
@@ -821,128 +850,145 @@
     return h.join("");
   }
 
-  function renderLayoutTabHTML(proj, tgt) {
+  function yjkCompactSecHTML(prefix, secObj, opts) {
+    if (global.FrameModelUI && typeof global.FrameModelUI.renderCompactSecHTML === "function") {
+      return global.FrameModelUI.renderCompactSecHTML(prefix, secObj, opts);
+    }
+    var s = secObj || { type: "rect", b: 0.4, h: 0.5 };
+    return '<div class="grid2"><label>b(m)<input type="number" step="0.05" id="' + prefix + '-sb" value="' + num(s.b, 0.4) + '"></label>' +
+      '<label>h(m)<input type="number" step="0.05" id="' + prefix + '-sh" value="' + num(s.h, 0.5) + '"></label></div>';
+  }
+
+  function renderPropTabHTML(proj, tgt) {
     var sf = getActiveStdFloor();
     var h = [];
-    if (tgt.kind === "space") {
-      h.push('<div class="sec-head"><span class="sec-ttl">空间层布置</span></div><div class="sec-body">');
-      h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">🌐 空间节点与连杆</div>');
-      h.push('<div class="grid2">');
-      h.push('<label>节点 X (m)<input type="number" step="0.5" id="ysp-x" value="6"></label>');
-      h.push('<label>节点 Y (m)<input type="number" step="0.5" id="ysp-y" value="6"></label>');
-      h.push('<label>节点 Z (m)<input type="number" step="0.5" id="ysp-z" value="' + ui.defaults.spaceZ + '"></label>');
-      h.push('<label>空间杆材料<select id="yd-mat">' + matOptionsHTML("Q345") + '</select></label>');
-      h.push('</div><div class="inline-row" style="margin-top:5px;gap:4px">');
-      h.push('<button type="button" class="ibtn pri" id="ysp-add-node" style="flex:1">+ 添加空间节点</button>');
-      h.push('<button type="button" class="ibtn" id="ysp-roof-demo" style="flex:1">▲ 顶层空间屋盖</button>');
-      h.push('</div></div></div>');
+
+    // ===== 分支 A：新建 / 布置工具激活 -> 仅显示当前工具的默认属性 =====
+    var createTools = ["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad", "spaceNode", "spaceMember"];
+    if (createTools.indexOf(ui.tool) >= 0) {
+      var toolNames = {
+        axis: "绘制辅助轴线", node: "标准层节点", col: "布柱", beam: "布梁",
+        wall: "布剪力墙", brace: "布层内斜撑", slab: "楼板生成", slabLoad: "楼面荷载",
+        spaceNode: "空间层节点", spaceMember: "空间层连杆"
+      };
+      h.push('<div class="mui-ctx-banner create"><span>✦ ' + esc(toolNames[ui.tool] || ui.tool) + ' · 默认属性</span>' +
+        '<button type="button" class="ibtn ghost" id="yjk-exit-create" title="返回选择模式">完成</button></div>');
+
+      if (ui.tool === "axis") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box">');
+        h.push('<div class="yjk-sub-seg">');
+        h.push('<button type="button" class="yax-mode' + (ui.axisMode === "twoPt" ? " active" : "") + '" data-axm="twoPt">两点绘轴</button>');
+        h.push('<button type="button" class="yax-mode' + (ui.axisMode === "offset" ? " active" : "") + '" data-axm="offset">平行偏移</button>');
+        h.push('</div>');
+        if (ui.axisMode === "offset") {
+          h.push('<div class="grid2">');
+          h.push('<label>偏移距 d(m,逗号分隔)<input type="text" id="yax-dists" value="' + esc(ui.axisOffsetDists) + '"></label>');
+          h.push('<label>重复份数 N<input type="number" min="1" max="20" id="yax-cnt" value="' + ui.axisOffsetCount + '"></label>');
+          h.push('</div>');
+          h.push('<label class="chk" style="margin-top:4px"><input type="checkbox" id="yax-both"' + (ui.axisOffsetBoth ? " checked" : "") + '> 两侧同时偏移 (±d)</label>');
+          h.push('<div class="yjk-ctx-sub" style="margin-top:4px">点击任意主轴线或辅助轴线，按点击一侧方向生成平行辅助轴线。</div>');
+        } else {
+          h.push('<div class="grid2">');
+          h.push('<label>X1 (m)<input type="number" step="0.5" id="yax-x1" value="0"></label>');
+          h.push('<label>Y1 (m)<input type="number" step="0.5" id="yax-y1" value="3"></label>');
+          h.push('<label>X2 (m)<input type="number" step="0.5" id="yax-x2" value="12"></label>');
+          h.push('<label>Y2 (m)<input type="number" step="0.5" id="yax-y2" value="3"></label>');
+          h.push('</div>');
+          h.push('<button type="button" class="ibtn pri" id="yax-add-num" style="width:100%;margin-top:5px">+ 按坐标添加辅助轴线</button>');
+        }
+        var auxList = proj.axisLines || [];
+        h.push('<div style="margin-top:7px;font-size:10.5px;color:var(--tx-2);display:flex;justify-content:space-between"><span>已建辅助轴线 (' + auxList.length + ')</span>' +
+          (auxList.length ? '<button type="button" class="yjk-icbtn del" id="yax-clr-all" title="清空全部辅助轴线">清空</button>' : '') + '</div>');
+        h.push('<div class="yjk-ent-list" style="margin-top:3px">');
+        if (!auxList.length) {
+          h.push('<div style="padding:6px;font-size:11px;color:var(--tx-3);text-align:center">暂无辅助轴线</div>');
+        } else {
+          auxList.forEach(function (a) {
+            var sel = isSelected("axes", a.id);
+            h.push('<div class="yjk-ent-row' + (sel ? ' active' : '') + '" data-axid="' + esc(a.id) + '">' +
+              '<span><b>' + esc(a.label || a.id) + '</b> (' + a.x1.toFixed(1) + ',' + a.y1.toFixed(1) + ')→(' + a.x2.toFixed(1) + ',' + a.y2.toFixed(1) + ')</span>' +
+              '<button type="button" class="yjk-icbtn del yax-del-one" data-axid="' + esc(a.id) + '" title="删除此辅助轴线">×</button></div>');
+          });
+        }
+        h.push('</div></div></div>');
+      } else if (ui.tool === "node") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">节点生成与清理</div>');
+        h.push('<div class="grid2">');
+        h.push('<label>X (m)<input type="number" step="0.5" id="ynd-x" value="3"></label>');
+        h.push('<label>Y (m)<input type="number" step="0.5" id="ynd-y" value="3"></label>');
+        h.push('</div>');
+        h.push('<button type="button" class="ibtn pri" id="ynd-add-num" style="width:100%;margin-top:5px">+ 按坐标放置节点</button>');
+        h.push('<div class="inline-row" style="margin-top:5px;gap:4px">');
+        h.push('<button type="button" class="ibtn" id="ynd-gen-grid" style="flex:1">⚡ 轴交点生点</button>');
+        h.push('<button type="button" class="ibtn" id="ynd-prune" style="flex:1">🧹 清理孤立点</button>');
+        h.push('</div></div></div>');
+      } else if (ui.tool === "col") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">布柱截面与材料</div>');
+        h.push(yjkCompactSecHTML("yd-col", ui.defaults.colSec, { label: "柱截面" }));
+        h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yd-mat">' + matOptionsHTML(ui.defaults.matKey) + '</select></label>');
+        h.push('<div class="yjk-ctx-sub" style="margin-top:5px">左键单击布柱，拖拉框选可在框内所有节点/轴交点批量布柱。</div>');
+        h.push('</div></div>');
+      } else if (ui.tool === "beam") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">布梁截面与材料</div>');
+        h.push(yjkCompactSecHTML("yd-beam", ui.defaults.beamSec, { label: "梁截面" }));
+        h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yd-mat">' + matOptionsHTML(ui.defaults.matKey) + '</select></label>');
+        h.push('<label class="chk" style="margin-top:5px"><input type="checkbox" id="yd-autosplit"' + (ui.autoSplit ? " checked" : "") + '> 遇中间节点自动打断</label>');
+        h.push('</div></div>');
+      } else if (ui.tool === "brace") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">层内斜撑截面与材料</div>');
+        h.push(yjkCompactSecHTML("yd-brace", ui.defaults.braceSec, { label: "斜撑截面" }));
+        h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yd-mat">' + matOptionsHTML(ui.defaults.matKey) + '</select></label>');
+        h.push('</div></div>');
+      } else if (ui.tool === "wall") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">剪力墙默认参数</div>');
+        h.push('<div class="grid2">');
+        h.push('<label>墙厚 t (m)<input type="number" step="0.05" id="yd-wallt" value="' + ui.defaults.wallT + '"></label>');
+        h.push('<label>材料<select id="yd-mat">' + matOptionsHTML(ui.defaults.matKey) + '</select></label>');
+        h.push('</div>');
+        h.push('<label class="chk" style="margin-top:5px"><input type="checkbox" id="yd-autosplit"' + (ui.autoSplit ? " checked" : "") + '> 遇中间节点自动打断</label>');
+        h.push('</div></div>');
+      } else if (ui.tool === "slab" || ui.tool === "slabLoad") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">楼板与导荷默认参数</div>');
+        h.push('<div class="grid2">');
+        h.push('<label>板厚 t (m)<input type="number" step="0.01" id="yd-slabt" value="' + ui.defaults.slabT + '"></label>');
+        h.push('<label>导荷模式<select id="yd-slabm">' +
+          '<option value="twoWay"' + (ui.defaults.slabMode === "twoWay" ? " selected" : "") + '>双向45°</option>' +
+          '<option value="oneWayX"' + (ui.defaults.slabMode === "oneWayX" ? " selected" : "") + '>单向X</option>' +
+          '<option value="oneWayY"' + (ui.defaults.slabMode === "oneWayY" ? " selected" : "") + '>单向Y</option>' +
+          '<option value="femShell"' + (ui.defaults.slabMode === "femShell" ? " selected" : "") + '>壳板</option>' +
+          '</select></label>');
+        h.push('<label>板恒 D(kN/m²)<input type="number" step="0.5" id="yd-slabd" value="' + ui.defaults.slabD + '"></label>');
+        h.push('<label>板活 L(kN/m²)<input type="number" step="0.5" id="yd-slabl" value="' + ui.defaults.slabL + '"></label>');
+        h.push('</div>');
+        h.push('<button type="button" class="ibtn pri" id="yl-autoslab" style="width:100%;margin-top:6px">▣ 自动识别闭合梁格生成楼板</button>');
+        h.push('</div></div>');
+      } else if (ui.tool === "spaceNode" || ui.tool === "spaceMember") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">🌐 空间层' + (ui.tool === "spaceNode" ? "节点" : "连杆") + '参数</div>');
+        if (ui.tool === "spaceNode") {
+          h.push('<div class="grid3" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px">');
+          h.push('<label>X(m)<input type="number" step="0.5" id="ysp-x" value="6"></label>');
+          h.push('<label>Y(m)<input type="number" step="0.5" id="ysp-y" value="6"></label>');
+          h.push('<label>Z(m)<input type="number" step="0.5" id="ysp-z" value="' + ui.defaults.spaceZ + '"></label>');
+          h.push('</div>');
+          h.push('<button type="button" class="ibtn pri" id="ysp-add-node" style="width:100%;margin-top:5px">+ 添加空间节点</button>');
+        } else {
+          h.push(yjkCompactSecHTML("yd-spmem", ui.defaults.spaceSec, { label: "空间杆截面" }));
+          h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yd-mat">' + matOptionsHTML("Q345") + '</select></label>');
+          h.push('<div class="yjk-ctx-sub" style="margin-top:4px">在 3D 空间层依次点击任意楼层节点（自动锚定 AnchorRef）或空间节点连杆。</div>');
+        }
+        h.push('<button type="button" class="ibtn" id="ysp-roof-demo" style="width:100%;margin-top:5px">▲ 生成顶层示例空间屋盖</button>');
+        h.push('</div></div>');
+      }
       return h.join("");
     }
 
-    var toolTitleMap = {
-      axis: "辅助轴线工具",
-      node: "标准层节点工具",
-      col: "布柱参数",
-      beam: "布梁参数",
-      wall: "布剪力墙参数",
-      brace: "层内斜撑参数",
-      slab: "楼板生成与导荷",
-      slabLoad: "楼面荷载布置",
-      select: "默认布置参数"
-    };
-    h.push('<div class="sec-head"><span class="sec-ttl">' + esc(toolTitleMap[ui.tool] || "布置参数") + '</span>');
-    if (sf) { h.push('<span class="yjk-fi-badge">' + esc(sf.name) + '</span>'); }
-    h.push('</div><div class="sec-body">');
-
-    if (ui.tool === "axis") {
-      h.push('<div class="yjk-ctx-box">');
-      h.push('<div class="yjk-sub-seg">');
-      h.push('<button type="button" class="yax-mode' + (ui.axisMode === "twoPt" ? " active" : "") + '" data-axm="twoPt">两点绘轴</button>');
-      h.push('<button type="button" class="yax-mode' + (ui.axisMode === "offset" ? " active" : "") + '" data-axm="offset">平行偏移</button>');
-      h.push('</div>');
-      if (ui.axisMode === "offset") {
-        h.push('<div class="grid2">');
-        h.push('<label>偏移距 d(m,逗号分隔)<input type="text" id="yax-dists" value="' + esc(ui.axisOffsetDists) + '"></label>');
-        h.push('<label>重复份数 N<input type="number" min="1" max="20" id="yax-cnt" value="' + ui.axisOffsetCount + '"></label>');
-        h.push('</div>');
-        h.push('<label class="chk" style="margin-top:4px"><input type="checkbox" id="yax-both"' + (ui.axisOffsetBoth ? " checked" : "") + '> 两侧同时偏移 (±d)</label>');
-        h.push('<div class="yjk-ctx-sub" style="margin-top:4px">提示：在 2D 平面点击任意主轴线或辅助轴线，按点击一侧方向生成平行辅助轴线。</div>');
-      } else {
-        h.push('<div class="grid2">');
-        h.push('<label>X1 (m)<input type="number" step="0.5" id="yax-x1" value="0"></label>');
-        h.push('<label>Y1 (m)<input type="number" step="0.5" id="yax-y1" value="3"></label>');
-        h.push('<label>X2 (m)<input type="number" step="0.5" id="yax-x2" value="12"></label>');
-        h.push('<label>Y2 (m)<input type="number" step="0.5" id="yax-y2" value="3"></label>');
-        h.push('</div>');
-        h.push('<button type="button" class="ibtn pri" id="yax-add-num" style="width:100%;margin-top:5px">+ 按坐标添加辅助轴线</button>');
-        h.push('<div class="yjk-ctx-sub" style="margin-top:4px">也可直接在画布依次点击两点绘制（按住 Shift 锁定正交）。</div>');
-      }
-      var auxList = proj.axisLines || [];
-      h.push('<div style="margin-top:7px;font-size:10.5px;color:var(--tx-2);display:flex;justify-content:space-between"><span>已建辅助轴线 (' + auxList.length + ')</span>' +
-        (auxList.length ? '<button type="button" class="yjk-icbtn del" id="yax-clr-all" title="清空全部辅助轴线">清空</button>' : '') + '</div>');
-      h.push('<div class="yjk-ent-list" style="margin-top:3px">');
-      if (!auxList.length) {
-        h.push('<div style="padding:6px;font-size:11px;color:var(--tx-3);text-align:center">暂无辅助轴线</div>');
-      } else {
-        auxList.forEach(function (a) {
-          var sel = isSelected("axes", a.id);
-          h.push('<div class="yjk-ent-row' + (sel ? ' active' : '') + '" data-axid="' + esc(a.id) + '">' +
-            '<span><b>' + esc(a.label || a.id) + '</b> (' + a.x1.toFixed(1) + ',' + a.y1.toFixed(1) + ')→(' + a.x2.toFixed(1) + ',' + a.y2.toFixed(1) + ')</span>' +
-            '<button type="button" class="yjk-icbtn del yax-del-one" data-axid="' + esc(a.id) + '" title="删除此辅助轴线">×</button></div>');
-        });
-      }
-      h.push('</div></div>');
-    } else if (ui.tool === "node") {
-      h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">节点生成与清理</div>');
-      h.push('<div class="grid2">');
-      h.push('<label>X (m)<input type="number" step="0.5" id="ynd-x" value="3"></label>');
-      h.push('<label>Y (m)<input type="number" step="0.5" id="ynd-y" value="3"></label>');
-      h.push('</div>');
-      h.push('<button type="button" class="ibtn pri" id="ynd-add-num" style="width:100%;margin-top:5px">+ 按坐标放置节点</button>');
-      h.push('<div class="inline-row" style="margin-top:5px;gap:4px">');
-      h.push('<button type="button" class="ibtn" id="ynd-gen-grid" style="flex:1" title="在所有主轴线与辅助轴线交点自动生成节点">⚡ 轴交点生点</button>');
-      h.push('<button type="button" class="ibtn" id="ynd-prune" style="flex:1" title="删除未连接任何柱/梁/墙/撑/板的孤立节点">🧹 清理孤立点</button>');
-      h.push('</div>');
-      h.push('<div class="yjk-ctx-sub" style="margin-top:4px">画布点击任意捕捉点（轴交点/轴线上/中点/网格）可直接生成节点；已有节点可直接在其上布柱或连梁。</div>');
-      h.push('</div>');
-    } else {
-      h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">构件默认截面与参数</div>');
-      h.push('<div class="grid2">');
-      h.push('<label>柱 b×h (m)<input type="text" id="yd-col" value="' + ui.defaults.colB + 'x' + ui.defaults.colH + '"></label>');
-      h.push('<label>梁 b×h (m)<input type="text" id="yd-beam" value="' + ui.defaults.beamB + 'x' + ui.defaults.beamH + '"></label>');
-      h.push('<label>墙厚 t (m)<input type="number" step="0.05" id="yd-wallt" value="' + ui.defaults.wallT + '"></label>');
-      h.push('<label>材料<select id="yd-mat">' + matOptionsHTML(ui.defaults.matKey) + '</select></label>');
-      h.push('<label>板厚 t (m)<input type="number" step="0.01" id="yd-slabt" value="' + ui.defaults.slabT + '"></label>');
-      h.push('<label>导荷模式<select id="yd-slabm">' +
-        '<option value="twoWay"' + (ui.defaults.slabMode === "twoWay" ? " selected" : "") + '>双向45°</option>' +
-        '<option value="oneWayX"' + (ui.defaults.slabMode === "oneWayX" ? " selected" : "") + '>单向X</option>' +
-        '<option value="oneWayY"' + (ui.defaults.slabMode === "oneWayY" ? " selected" : "") + '>单向Y</option>' +
-        '<option value="femShell"' + (ui.defaults.slabMode === "femShell" ? " selected" : "") + '>壳板</option>' +
-        '</select></label>');
-      h.push('<label>板恒 D(kN/m²)<input type="number" step="0.5" id="yd-slabd" value="' + ui.defaults.slabD + '"></label>');
-      h.push('<label>板活 L(kN/m²)<input type="number" step="0.5" id="yd-slabl" value="' + ui.defaults.slabL + '"></label>');
-      h.push('</div>');
-      h.push('<label class="chk" style="margin-top:5px"><input type="checkbox" id="yd-autosplit"' + (ui.autoSplit ? " checked" : "") + '> 布梁/墙遇中间节点自动打断</label>');
-      h.push('<div class="inline-row" style="margin-top:6px;gap:4px">');
-      h.push('<button type="button" class="ibtn" id="ynd-gen-grid" style="flex:1">⚡ 轴交点生点</button>');
-      h.push('<button type="button" class="ibtn" id="yl-autoslab" style="flex:1">▣ 识别楼板</button>');
-      h.push('</div>');
-      if (ui.tool === "col") {
-        h.push('<div class="yjk-ctx-sub" style="margin-top:4px">提示：左键单击单布柱；按住左键拉框可在框内所有节点/轴交点批量布柱。</div>');
-      }
-      h.push('</div>');
-    }
-
-    h.push('</div>');
-    return h.join("");
-  }
-
-  function renderEditTabHTML(proj, tgt) {
-    var h = [];
-    h.push('<div class="sec-head"><span class="sec-ttl">属性与变换编辑</span>');
+    // ===== 分支 B：选择模式 -> 随选中对象动态呈现对应属性 =====
+    h.push('<div class="sec-head"><span class="sec-ttl">属性检查器</span>');
     var nSel = totalSelCount();
     if (tgt.kind === "std" && nSel > 0) {
       h.push('<span class="yjk-fi-badge">已选 ' + nSel + ' 项</span>');
+    } else if (sf && tgt.kind === "std") {
+      h.push('<span class="yjk-fi-badge">' + esc(sf.name) + '</span>');
     }
     h.push('</div><div class="sec-body">');
 
@@ -958,35 +1004,79 @@
         var sfRef = FrameYJK.stdFloorById(proj, ci.stdFloorId);
         var usedStories = proj.storyAssembly.filter(function (s) { return s.stdFloorId === ci.stdFloorId; }).map(function (s) { return s.name; }).join(",");
         h.push('<div class="yjk-ctx-ttl">已选：[' + esc(sfRef ? sfRef.name : ci.stdFloorId) + ' · ' + esc(ci.itemId) + ']</div>');
-        h.push('<div class="yjk-ctx-sub">关联自然层：<b>' + esc(usedStories) + '</b>（修改标准层将同步更新）</div>');
+        h.push('<div class="yjk-ctx-sub">关联自然层：<b>' + esc(usedStories) + '</b></div>');
         h.push('<button type="button" class="ibtn" id="yjk-detach-mem" data-mid="' + sel3M.mid + '" style="width:100%;margin-top:5px">↗ 仅将此构件分离到空间层</button>');
       }
       h.push('</div>');
     }
 
-    if (tgt.kind !== "std") {
-      h.push('<div class="yjk-ctx-sub">当前处于' + (tgt.kind === "space" ? "空间层" : "全楼 3D") + '视图；可在「楼层」页点击空间层实体直接编辑或删除，或切换回标准层平面进行多选与变换。</div>');
+    // 2) 空间层选中空间节点或空间杆件
+    if (tgt.kind === "space") {
+      var sp = proj.spaceLayer || { nodes: [], members: [], areas: [] };
+      if (ui.selSpace && ui.selSpace.kind === "node") {
+        var sn = (sp.nodes || []).filter(function (n) { return n.id === ui.selSpace.id; })[0];
+        if (sn) {
+          h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">空间节点 · ' + esc(sn.id) + '</div>');
+          h.push('<div class="grid3" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px">');
+          h.push('<label>X<input type="number" step="0.2" id="ysp-ed-x" value="' + sn.x + '"></label>');
+          h.push('<label>Y<input type="number" step="0.2" id="ysp-ed-y" value="' + sn.y + '"></label>');
+          h.push('<label>Z<input type="number" step="0.2" id="ysp-ed-z" value="' + sn.z + '"></label>');
+          h.push('</div><div class="inline-row" style="margin-top:5px;gap:4px">');
+          h.push('<button type="button" class="ibtn pri" id="ysp-save-nd" style="flex:1">保存坐标</button>');
+          h.push('<button type="button" class="ibtn del" id="ysp-del-sel">删除</button>');
+          h.push('</div></div>');
+        }
+      } else if (ui.selSpace && ui.selSpace.kind === "member") {
+        var sm = (sp.members || []).filter(function (m) { return m.id === ui.selSpace.id; })[0];
+        if (sm) {
+          h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">空间杆件 · ' + esc(sm.id) + '</div>');
+          h.push(yjkCompactSecHTML("ysp-ed", sm.sec || ui.defaults.spaceSec, { label: "截面" }));
+          h.push('<div class="grid2" style="margin-top:4px">');
+          h.push('<label>材料<select id="ysp-ed-mat">' + matOptionsHTML(sm.mat && sm.mat.label) + '</select></label>');
+          h.push('<label>类型<select id="ysp-ed-kind">' +
+            '<option value="brace"' + (sm.kind === "brace" ? " selected" : "") + '>斜撑/网架</option>' +
+            '<option value="beam"' + (sm.kind === "beam" ? " selected" : "") + '>空间梁</option>' +
+            '<option value="column"' + (sm.kind === "column" ? " selected" : "") + '>斜柱</option>' +
+            '</select></label>');
+          h.push('</div><div class="inline-row" style="margin-top:5px;gap:4px">');
+          h.push('<button type="button" class="ibtn pri" id="ysp-save-mem" style="flex:1">应用修改</button>');
+          h.push('<button type="button" class="ibtn del" id="ysp-del-sel">删除</button>');
+          h.push('</div></div>');
+        }
+      } else {
+        h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">空间层 · 未选中对象</div>' +
+          '<div>• 点顶栏 <b>空间点 / 空间杆</b> 设置新建默认参数</div>' +
+          '<div>• 在「楼层」页列表点击空间实体或画布点选即可查看属性</div></div>');
+      }
       h.push('</div>');
       return h.join("");
     }
 
-    var sf = getActiveStdFloor();
-    if (!sf) { h.push('</div>'); return h.join(""); }
-
-    if (!nSel) {
-      h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">未选中对象</div>');
-      h.push('<div class="yjk-ctx-sub">在 2D 平面左键点选、Shift 加选或拖拉框选（右拉蓝框全包 / 左拉绿框碰触），即可在此批量修改属性、移动、拷贝阵列、镜像或删除。</div>');
-      h.push('<div class="yjk-pill-row" style="margin-top:7px">');
-      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="all">全选本层</button>');
-      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="cols">选全部柱</button>');
-      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="beams">选全部梁</button>');
-      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="nodes">选全部点</button>');
-      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="axes">选辅助轴</button>');
-      h.push('</div></div></div>');
+    if (tgt.kind !== "std" || !sf) {
+      if (!sel3M) {
+        h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">全楼 3D 视图</div>' +
+          '<div>• 点击任意 3D 构件可查看所属标准层或分离到空间层</div>' +
+          '<div>• 切换到「平面」或「空间」视图可进行精细属性编辑</div></div>');
+      }
+      h.push('</div>');
       return h.join("");
     }
 
-    // 2) 类型过滤胶囊
+    if (!nSel) {
+      h.push('<div class="mui-empty-box">' +
+        '<div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">未选中任何构件</div>' +
+        '<div>• 在平面点选或框选 <b>柱 / 梁 / 墙 / 撑 / 板 / 节点 / 轴线</b> 查看并修改属性</div>' +
+        '<div>• 点顶栏 <b>柱 / 梁 / 墙 / 撑 / 节点 / 轴线</b> 设新建默认参数</div>' +
+        '<div class="yjk-pill-row" style="margin-top:7px">' +
+          '<button type="button" class="yjk-pill ysel-quick" data-qsel="all">全选本层</button>' +
+          '<button type="button" class="yjk-pill ysel-quick" data-qsel="cols">选全部柱</button>' +
+          '<button type="button" class="yjk-pill ysel-quick" data-qsel="beams">选全部梁</button>' +
+          '<button type="button" class="yjk-pill ysel-quick" data-qsel="nodes">选全部点</button>' +
+        '</div></div></div>');
+      return h.join("");
+    }
+
+    // 类型过滤胶囊
     var s = ui.selSet;
     var pills = [
       ["axes", "轴"], ["nodes", "点"], ["cols", "柱"],
@@ -1002,48 +1092,109 @@
     });
     h.push('</div>');
 
-    // 3) 单选精细属性表单 或 同类批量属性表单
     if (nSel === 1 && ui.sel) {
       h.push(renderSingleItemInspectorHTML(proj, sf, ui.sel));
     } else if (s.cols.length > 0 && s.beams.length === 0 && s.walls.length === 0 && s.braces.length === 0) {
       var c0 = sf.columns.filter(function (c) { return c.id === s.cols[0]; })[0];
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">批量柱属性 (' + s.cols.length + ' 根)</div>');
-      h.push('<div class="grid2">');
-      h.push('<label>b (m)<input type="number" step="0.05" id="yp-bcol-b" value="' + num(c0 && c0.sec && c0.sec.b, ui.defaults.colB) + '"></label>');
-      h.push('<label>h (m)<input type="number" step="0.05" id="yp-bcol-h" value="' + num(c0 && c0.sec && c0.sec.h, ui.defaults.colH) + '"></label>');
-      h.push('<label>材料<select id="yp-bmat">' + matOptionsHTML((c0 && c0.mat && c0.mat.label) || ui.defaults.matKey) + '</select></label>');
-      h.push('</div><button type="button" class="ibtn pri" id="yp-apply-bcol" style="width:100%;margin-top:5px">批量应用到 ' + s.cols.length + ' 根柱</button></div>');
+      h.push(yjkCompactSecHTML("yp-bcol", (c0 && c0.sec) || ui.defaults.colSec, { label: "截面" }));
+      h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yp-bmat">' + matOptionsHTML((c0 && c0.mat && c0.mat.label) || ui.defaults.matKey) + '</select></label>');
+      h.push('<button type="button" class="ibtn pri" id="yp-apply-bcol" style="width:100%;margin-top:6px">批量应用到 ' + s.cols.length + ' 根柱</button></div>');
     } else if (s.beams.length > 0 && s.cols.length === 0 && s.walls.length === 0 && s.braces.length === 0) {
       var b0 = sf.beams.filter(function (b) { return b.id === s.beams[0]; })[0];
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">批量梁属性 (' + s.beams.length + ' 根)</div>');
-      h.push('<div class="grid2">');
-      h.push('<label>b (m)<input type="number" step="0.05" id="yp-bbm-b" value="' + num(b0 && b0.sec && b0.sec.b, ui.defaults.beamB) + '"></label>');
-      h.push('<label>h (m)<input type="number" step="0.05" id="yp-bbm-h" value="' + num(b0 && b0.sec && b0.sec.h, ui.defaults.beamH) + '"></label>');
-      h.push('<label>材料<select id="yp-bmat">' + matOptionsHTML((b0 && b0.mat && b0.mat.label) || ui.defaults.matKey) + '</select></label>');
-      h.push('</div><button type="button" class="ibtn pri" id="yp-apply-bbm" style="width:100%;margin-top:5px">批量应用到 ' + s.beams.length + ' 根梁</button></div>');
+      h.push(yjkCompactSecHTML("yp-bbm", (b0 && b0.sec) || ui.defaults.beamSec, { label: "截面" }));
+      h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yp-bmat">' + matOptionsHTML((b0 && b0.mat && b0.mat.label) || ui.defaults.matKey) + '</select></label>');
+      h.push('<button type="button" class="ibtn pri" id="yp-apply-bbm" style="width:100%;margin-top:6px">批量应用到 ' + s.beams.length + ' 根梁</button></div>');
+    } else {
+      h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-sub">当前为混合多选，点击上方类型胶囊（如「柱 / 梁」）可聚焦单项批量修改属性，或切换到「编辑」页执行整体移动 / 拷贝 / 镜像。</div></div>');
     }
 
-    // 4) 通用几何变换区：移动 / 拷贝阵列 / 镜像 / 删除
-    h.push('<div class="yjk-ctx-box" style="margin-top:6px"><div class="yjk-ctx-ttl">几何变换（移动 · 拷贝阵列 · 镜像）</div>');
-    h.push('<div class="grid2">');
-    h.push('<label>Δx (m)<input type="number" step="0.5" id="yx-dx" value="' + ui.xform.dx + '"></label>');
-    h.push('<label>Δy (m)<input type="number" step="0.5" id="yx-dy" value="' + ui.xform.dy + '"></label>');
-    h.push('<label>阵列份数 N<input type="number" min="1" max="50" id="yx-cnt" value="' + ui.xform.count + '"></label>');
-    h.push('<label class="chk" style="align-self:end;padding-bottom:3px"><input type="checkbox" id="yx-keep"' + (ui.xform.keepSource !== false ? " checked" : "") + '> 镜像保留原件</label>');
     h.push('</div>');
-    h.push('<div class="inline-row" style="margin-top:5px;gap:4px">');
-    h.push('<button type="button" class="ibtn pri" id="yx-move" style="flex:1">✥ 移动</button>');
-    h.push('<button type="button" class="ibtn pri" id="yx-copy" style="flex:1">❐ 拷贝/阵列</button>');
+    return h.join("");
+  }
+
+  function renderEditTabHTML(proj, tgt) {
+    var h = [];
+    var nSel = totalSelCount();
+    h.push('<div class="sec-head"><span class="sec-ttl">几何变换与编辑</span>');
+    if (tgt.kind === "std" && nSel > 0) {
+      h.push('<span class="yjk-fi-badge">已选 ' + nSel + ' 项</span>');
+    }
+    h.push('</div><div class="sec-body">');
+
+    // 变换模式快捷切换（与顶栏 移动 / 拷贝 / 镜像 联动）
+    h.push('<div class="yjk-sub-seg" style="margin-bottom:7px">' +
+      '<button type="button" data-ytool="move"' + (ui.tool === "move" ? " class=\"active\"" : "") + '>✥ 移动</button>' +
+      '<button type="button" data-ytool="copy"' + (ui.tool === "copy" ? " class=\"active\"" : "") + '>❐ 拷贝</button>' +
+      '<button type="button" data-ytool="mirror"' + (ui.tool === "mirror" ? " class=\"active\"" : "") + '>⇄ 镜像</button>' +
+    '</div>');
+
+    if (tgt.kind === "space") {
+      if (ui.selSpace && ui.selSpace.kind === "node") {
+        h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">空间节点 3D 变换 · ' + esc(ui.selSpace.id) + '</div>');
+        h.push('<div class="grid2">');
+        h.push('<label>Δx(m)<input type="number" step="0.5" id="ysp-dx" value="' + ui.xform.dx + '"></label>');
+        h.push('<label>Δy(m)<input type="number" step="0.5" id="ysp-dy" value="' + ui.xform.dy + '"></label>');
+        h.push('<label>Δz(m)<input type="number" step="0.5" id="ysp-dz" value="' + ui.xform.dz + '"></label>');
+        h.push('<label>份数 N<input type="number" min="1" max="20" id="ysp-cnt" value="' + ui.xform.count + '"></label>');
+        h.push('</div><div class="inline-row" style="margin-top:5px;gap:4px">');
+        h.push('<button type="button" class="ibtn pri" id="ysp-mv-nd" style="flex:1">✥ 移动</button>');
+        h.push('<button type="button" class="ibtn pri" id="ysp-cp-nd" style="flex:1">❐ 3D拷贝</button>');
+        h.push('</div></div>');
+      } else {
+        h.push('<div class="mui-empty-box">在「楼层」页点击空间节点后，即可在此执行 3D 平移或阵列拷贝。</div>');
+      }
+      h.push('</div>');
+      return h.join("");
+    }
+
+    if (tgt.kind !== "std") {
+      h.push('<div class="mui-empty-box">当前为全楼 3D 视图，请切换到「平面」或「空间」视图执行移动、拷贝或镜像变换。</div></div>');
+      return h.join("");
+    }
+
+    if (!nSel) {
+      h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">先选择要变换的对象</div>');
+      h.push('<div class="yjk-ctx-sub">在平面点选、Shift 加选或框选对象，或使用下方快捷选择：</div>');
+      h.push('<div class="yjk-pill-row" style="margin-top:6px">');
+      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="all">全选本层</button>');
+      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="cols">选全部柱</button>');
+      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="beams">选全部梁</button>');
+      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="nodes">选全部点</button>');
+      h.push('<button type="button" class="yjk-pill ysel-quick" data-qsel="axes">选辅助轴</button>');
+      h.push('</div></div>');
+    } else {
+      h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">相对坐标变换（已选 ' + nSel + ' 项）</div>');
+      h.push('<div class="grid2">');
+      h.push('<label>Δx (m)<input type="number" step="0.5" id="yx-dx" value="' + ui.xform.dx + '"></label>');
+      h.push('<label>Δy (m)<input type="number" step="0.5" id="yx-dy" value="' + ui.xform.dy + '"></label>');
+      h.push('<label>阵列份数 N<input type="number" min="1" max="50" id="yx-cnt" value="' + ui.xform.count + '"></label>');
+      h.push('<label class="chk" style="align-self:end;padding-bottom:3px"><input type="checkbox" id="yx-keep"' + (ui.xform.keepSource !== false ? " checked" : "") + '> 镜像保留原件</label>');
+      h.push('</div>');
+      h.push('<div class="inline-row" style="margin-top:6px;gap:4px">');
+      h.push('<button type="button" class="ibtn pri" id="yx-move" style="flex:1">✥ 执行移动</button>');
+      h.push('<button type="button" class="ibtn pri" id="yx-copy" style="flex:1">❐ 拷贝/阵列</button>');
+      h.push('</div>');
+      h.push('<div class="inline-row" style="margin-top:4px;gap:4px">');
+      h.push('<button type="button" class="ibtn" id="yx-mir-x" style="flex:1" title="沿选区中心竖轴左右镜像">⇄ 左右镜像</button>');
+      h.push('<button type="button" class="ibtn" id="yx-mir-y" style="flex:1" title="沿选区中心横轴上下镜像">⇅ 上下镜像</button>');
+      h.push('</div>');
+      h.push('<div class="inline-row" style="margin-top:4px;gap:4px">');
+      h.push('<button type="button" class="ibtn del" id="yp-del-sel" style="flex:1">✕ 删除所选 (' + nSel + ')</button>');
+      h.push('<button type="button" class="ibtn" id="yp-clr-sel">取消选中</button>');
+      h.push('</div>');
+      h.push('<div class="yjk-ctx-sub" style="margin-top:4px">也可在画布直接点击两点交互指定位移向量或镜像对称轴。</div>');
+      h.push('</div>');
+    }
+
+    // 底部拓扑清理工具卡
+    h.push('<div class="yjk-ctx-box" style="margin-top:7px"><div class="yjk-ctx-ttl">拓扑与楼板工具</div>');
+    h.push('<div class="inline-row" style="gap:4px">');
+    h.push('<button type="button" class="ibtn" id="ynd-gen-grid" style="flex:1">⚡ 轴交点生点</button>');
+    h.push('<button type="button" class="ibtn" id="ynd-prune" style="flex:1">🧹 清理孤立点</button>');
     h.push('</div>');
-    h.push('<div class="inline-row" style="margin-top:4px;gap:4px">');
-    h.push('<button type="button" class="ibtn" id="yx-mir-x" style="flex:1" title="沿选区中心竖轴左右镜像">⇄ 左右镜像</button>');
-    h.push('<button type="button" class="ibtn" id="yx-mir-y" style="flex:1" title="沿选区中心横轴上下镜像">⇅ 上下镜像</button>');
-    h.push('</div>');
-    h.push('<div class="inline-row" style="margin-top:4px;gap:4px">');
-    h.push('<button type="button" class="ibtn del" id="yp-del-sel" style="flex:1">✕ 删除所选 (' + nSel + ')</button>');
-    h.push('<button type="button" class="ibtn" id="yp-clr-sel">取消选中</button>');
-    h.push('</div>');
-    h.push('<div class="yjk-ctx-sub" style="margin-top:4px">也可点顶栏「移动 / 拷贝 / 镜像」在画布上两点交互定位。</div>');
+    h.push('<button type="button" class="ibtn" id="yl-autoslab" style="width:100%;margin-top:4px">▣ 识别闭合梁格生成楼板</button>');
     h.push('</div>');
 
     h.push('</div>');
@@ -1095,16 +1246,15 @@
         bcVal = a6 ? "fixed3d" : (p3 ? "pin3d" : (!any ? "free" : "custom"));
       }
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">柱属性 · ' + esc(col.id) + ' (' + esc(sf.name) + ')</div>');
-      h.push('<div class="grid2">');
-      h.push('<label>b (m)<input type="number" step="0.05" id="yp-col-b" value="' + num(col.sec && col.sec.b, 0.5) + '"></label>');
-      h.push('<label>h (m)<input type="number" step="0.05" id="yp-col-h" value="' + num(col.sec && col.sec.h, 0.5) + '"></label>');
-      h.push('<label>偏心 eccX(m)<input type="number" step="0.05" id="yp-col-ex" value="' + num(col.eccX, 0) + '"></label>');
-      h.push('<label>偏心 eccY(m)<input type="number" step="0.05" id="yp-col-ey" value="' + num(col.eccY, 0) + '"></label>');
+      h.push(yjkCompactSecHTML("yp-col", col.sec || ui.defaults.colSec, { label: "截面" }));
+      h.push('<div class="grid2" style="margin-top:4px">');
       h.push('<label>材料<select id="yp-mat">' + matOptionsHTML(col.mat && col.mat.label) + '</select></label>');
       h.push('<label>顶高差 dzTop<input type="number" step="0.1" id="yp-col-dzt" value="' + num(col.dzTop, 0) + '"></label>');
+      h.push('<label>偏心 eccX(m)<input type="number" step="0.05" id="yp-col-ex" value="' + num(col.eccX, 0) + '"></label>');
+      h.push('<label>偏心 eccY(m)<input type="number" step="0.05" id="yp-col-ey" value="' + num(col.eccY, 0) + '"></label>');
       h.push('</div>');
       if (repSt) {
-        h.push('<div class="inline-row" style="margin-top:4px"><span class="row-lab" title="仅作用于自然层 ' + esc(repSt.name) + '，不污染其他楼层">' + esc(repSt.name) + '柱底支座</span>');
+        h.push('<div class="inline-row" style="margin-top:4px"><span class="row-lab" title="仅作用于自然层 ' + esc(repSt.name) + '">' + esc(repSt.name) + '柱底支座</span>');
         h.push('<select id="yp-col-bc" data-bckey="' + esc(bcOvKey) + '" style="flex:1">' +
           '<option value="auto"' + (bcVal === "auto" ? " selected" : "") + '>自动判定（默认）</option>' +
           '<option value="fixed3d"' + (bcVal === "fixed3d" ? " selected" : "") + '>3D固定 (6DOF)</option>' +
@@ -1124,9 +1274,8 @@
       if (!bm) { return ""; }
       var qD = (bm.loads && bm.loads.D && bm.loads.D[0] && bm.loads.D[0].type === "udl") ? bm.loads.D[0].q : 0;
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">梁属性 · ' + esc(bm.id) + ' (' + esc(sf.name) + ')</div>');
-      h.push('<div class="grid2">');
-      h.push('<label>b (m)<input type="number" step="0.05" id="yp-bm-b" value="' + num(bm.sec && bm.sec.b, 0.3) + '"></label>');
-      h.push('<label>h (m)<input type="number" step="0.05" id="yp-bm-h" value="' + num(bm.sec && bm.sec.h, 0.6) + '"></label>');
+      h.push(yjkCompactSecHTML("yp-bm", bm.sec || ui.defaults.beamSec, { label: "截面" }));
+      h.push('<div class="grid2" style="margin-top:4px">');
       h.push('<label>材料<select id="yp-mat">' + matOptionsHTML(bm.mat && bm.mat.label) + '</select></label>');
       h.push('<label title="除楼板自动导荷之外，额外施加在梁上的均布恒载">梁附加恒载 qD<input type="number" step="1" id="yp-bm-qd" value="' + num(qD, 0) + '"></label>');
       h.push('</div><div class="inline-row" style="margin-top:4px;gap:10px">');
@@ -1173,7 +1322,8 @@
       var br = sf.braces.filter(function (b) { return b.id === sel.id; })[0];
       if (!br) { return ""; }
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">层内斜撑 · ' + esc(br.id) + '</div>');
-      h.push('<label>材料<select id="yp-mat">' + matOptionsHTML(br.mat && br.mat.label) + '</select></label>');
+      h.push(yjkCompactSecHTML("yp-br", br.sec || ui.defaults.braceSec, { label: "截面" }));
+      h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yp-mat">' + matOptionsHTML(br.mat && br.mat.label) + '</select></label>');
       h.push('<button type="button" class="ibtn pri" id="yp-apply-br" style="width:100%;margin-top:5px">应用修改</button></div>');
       return h.join("");
     }
@@ -1257,6 +1407,10 @@
   }
 
   function matOptionsHTML(cur) {
+    if (global.FrameModelUI && typeof global.FrameModelUI.matOptionsHTML === "function") {
+      global.FrameModelUI.ensureLibraries();
+      return global.FrameModelUI.matOptionsHTML(cur || "C30", false);
+    }
     var list = ["C30", "C40", "Q235", "Q345", "AL6061"];
     return list.map(function (k) {
       return '<option value="' + k + '"' + (cur === k ? " selected" : "") + '>' + k + '</option>';
@@ -1477,12 +1631,51 @@
         recompileAndSync();
       });
     }
+    if ($("yjk-exit-create")) {
+      $("yjk-exit-create").addEventListener("click", function () { setTool("select"); });
+    }
+    if (global.FrameModelUI && typeof global.FrameModelUI.bindCompactSecEvents === "function") {
+      if ($("yd-col-sec")) {
+        global.FrameModelUI.bindCompactSecEvents("yd-col", {
+          onChange: function (sec) {
+            ui.defaults.colSec = cloneSecObj(sec, 0.5, 0.5);
+            if (sec.type === "rect") { ui.defaults.colB = sec.b; ui.defaults.colH = sec.h; }
+          }
+        });
+      }
+      if ($("yd-beam-sec")) {
+        global.FrameModelUI.bindCompactSecEvents("yd-beam", {
+          onChange: function (sec) {
+            ui.defaults.beamSec = cloneSecObj(sec, 0.3, 0.6);
+            if (sec.type === "rect") { ui.defaults.beamB = sec.b; ui.defaults.beamH = sec.h; }
+          }
+        });
+      }
+      if ($("yd-brace-sec")) {
+        global.FrameModelUI.bindCompactSecEvents("yd-brace", {
+          onChange: function (sec) { ui.defaults.braceSec = cloneSecObj(sec, 0.2, 0.3); }
+        });
+      }
+      if ($("yd-spmem-sec")) {
+        global.FrameModelUI.bindCompactSecEvents("yd-spmem", {
+          onChange: function (sec) { ui.defaults.spaceSec = cloneSecObj(sec, 0.14, 0.14); }
+        });
+      }
+      if ($("yp-col-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-col", {}); }
+      if ($("yp-bm-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bm", {}); }
+      if ($("yp-br-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-br", {}); }
+      if ($("yp-bcol-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bcol", {}); }
+      if ($("yp-bbm-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bbm", {}); }
+      if ($("ysp-ed-sec")) { global.FrameModelUI.bindCompactSecEvents("ysp-ed", {}); }
+    }
     var bSpSaveMem = $("ysp-save-mem");
     if (bSpSaveMem) {
       bSpSaveMem.addEventListener("click", function () {
         if (!ui.selSpace || ui.selSpace.kind !== "member") { return; }
         pushUndo();
+        var spSec = (global.FrameModelUI && global.FrameModelUI.readCompactSec) ? global.FrameModelUI.readCompactSec("ysp-ed") : null;
         FrameYJK.updateSpaceMember(proj, ui.selSpace.id, {
+          sec: spSec || undefined,
           mat: matFromKey($("ysp-ed-mat").value),
           kind: $("ysp-ed-kind").value
         });
@@ -1505,8 +1698,7 @@
     if (bSpQuickAdd) {
       bSpQuickAdd.addEventListener("click", function () {
         setViewTarget("space", "space");
-        ui.panelTab = "layout";
-        syncYJKChrome();
+        setTool("spaceNode");
       });
     }
 
@@ -1532,8 +1724,8 @@
         pushUndo();
         FrameYJK.populateStdFloorFromGrid(proj, sf.id, {
           mat: matFromKey(ui.defaults.matKey),
-          colSec: { type: "rect", b: ui.defaults.colB, h: ui.defaults.colH },
-          beamSec: { type: "rect", b: ui.defaults.beamB, h: ui.defaults.beamH },
+          colSec: cloneSecObj(ui.defaults.colSec, ui.defaults.colB, ui.defaults.colH),
+          beamSec: cloneSecObj(ui.defaults.beamSec, ui.defaults.beamB, ui.defaults.beamH),
           slabT: ui.defaults.slabT, slabD: ui.defaults.slabD, slabL: ui.defaults.slabL, slabLoadMode: ui.defaults.slabMode
         });
         recompileAndSync();
@@ -1789,7 +1981,7 @@
         var col = sf && ui.sel && sf.columns.filter(function (c) { return c.id === ui.sel.id; })[0];
         if (!col) { return; }
         pushUndo();
-        col.sec = { type: "rect", b: Math.max(0.1, num($("yp-col-b").value, 0.5)), h: Math.max(0.1, num($("yp-col-h").value, 0.5)) };
+        col.sec = (global.FrameModelUI && global.FrameModelUI.readCompactSec && $("yp-col-stype")) ? global.FrameModelUI.readCompactSec("yp-col") : { type: "rect", b: Math.max(0.1, num($("yp-col-sb") && $("yp-col-sb").value, 0.5)), h: Math.max(0.1, num($("yp-col-sh") && $("yp-col-sh").value, 0.5)) };
         col.eccX = num($("yp-col-ex") && $("yp-col-ex").value, 0);
         col.eccY = num($("yp-col-ey") && $("yp-col-ey").value, 0);
         col.mat = matFromKey($("yp-mat").value);
@@ -1819,7 +2011,7 @@
         var bm = sf && ui.sel && sf.beams.filter(function (b) { return b.id === ui.sel.id; })[0];
         if (!bm) { return; }
         pushUndo();
-        bm.sec = { type: "rect", b: Math.max(0.1, num($("yp-bm-b").value, 0.3)), h: Math.max(0.1, num($("yp-bm-h").value, 0.6)) };
+        bm.sec = (global.FrameModelUI && global.FrameModelUI.readCompactSec && $("yp-bm-stype")) ? global.FrameModelUI.readCompactSec("yp-bm") : { type: "rect", b: Math.max(0.1, num($("yp-bm-sb") && $("yp-bm-sb").value, 0.3)), h: Math.max(0.1, num($("yp-bm-sh") && $("yp-bm-sh").value, 0.6)) };
         bm.mat = matFromKey($("yp-mat").value);
         bm.releaseA = !!($("yp-bm-ra") && $("yp-bm-ra").checked);
         bm.releaseB = !!($("yp-bm-rb") && $("yp-bm-rb").checked);
@@ -1905,6 +2097,8 @@
         var br = sf && ui.sel && sf.braces.filter(function (b) { return b.id === ui.sel.id; })[0];
         if (!br) { return; }
         pushUndo();
+        var brSec = (global.FrameModelUI && global.FrameModelUI.readCompactSec && $("yp-br-stype")) ? global.FrameModelUI.readCompactSec("yp-br") : null;
+        if (brSec) { br.sec = brSec; }
         br.mat = matFromKey($("yp-mat").value);
         recompileAndSync();
       });
@@ -1931,11 +2125,11 @@
       bAppBCol.addEventListener("click", function () {
         var sf = getActiveStdFloor();
         if (!sf) { return; }
-        var b = Math.max(0.1, num($("yp-bcol-b").value, 0.5)), h = Math.max(0.1, num($("yp-bcol-h").value, 0.5));
+        var sec = (global.FrameModelUI && global.FrameModelUI.readCompactSec && $("yp-bcol-stype")) ? global.FrameModelUI.readCompactSec("yp-bcol") : { type: "rect", b: 0.5, h: 0.5 };
         var mat = matFromKey($("yp-bmat").value);
         pushUndo();
         sf.columns.forEach(function (c) {
-          if (isSelected("cols", c.id)) { c.sec = { type: "rect", b: b, h: h }; c.mat = mat; }
+          if (isSelected("cols", c.id)) { c.sec = cloneSecObj(sec, 0.5, 0.5); c.mat = mat; }
         });
         ui.lastSummaryMsg = "已批量修改 " + ui.selSet.cols.length + " 根柱属性。";
         recompileAndSync();
@@ -1946,11 +2140,11 @@
       bAppBBm.addEventListener("click", function () {
         var sf = getActiveStdFloor();
         if (!sf) { return; }
-        var b = Math.max(0.1, num($("yp-bbm-b").value, 0.3)), h = Math.max(0.1, num($("yp-bbm-h").value, 0.6));
+        var sec = (global.FrameModelUI && global.FrameModelUI.readCompactSec && $("yp-bbm-stype")) ? global.FrameModelUI.readCompactSec("yp-bbm") : { type: "rect", b: 0.3, h: 0.6 };
         var mat = matFromKey($("yp-bmat").value);
         pushUndo();
         sf.beams.forEach(function (bm) {
-          if (isSelected("beams", bm.id)) { bm.sec = { type: "rect", b: b, h: h }; bm.mat = mat; }
+          if (isSelected("beams", bm.id)) { bm.sec = cloneSecObj(sec, 0.3, 0.6); bm.mat = mat; }
         });
         ui.lastSummaryMsg = "已批量修改 " + ui.selSet.beams.length + " 根梁属性。";
         recompileAndSync();
@@ -2786,7 +2980,7 @@
     }
     syncLegacySel();
     syncSelBar();
-    if (hasAnySel()) { ui.panelTab = "edit"; syncYJKChrome(); }
+    if (hasAnySel()) { if (ui.panelTab !== "edit") { ui.panelTab = "prop"; } syncYJKChrome(); }
     else { renderManagerPanel(); }
   }
 
@@ -3006,7 +3200,7 @@
           var bms = FrameYJK.addStdBeamAutoSplit(sf, ui.pendingPt.stdNodeId, nd.id, {
             role: "main",
             mat: matFromKey(ui.defaults.matKey),
-            sec: { type: "rect", b: ui.defaults.beamB, h: ui.defaults.beamH },
+            sec: cloneSecObj(ui.defaults.beamSec, ui.defaults.beamB, ui.defaults.beamH),
             autoSplit: ui.autoSplit
           });
           if (bms.length) {
@@ -3087,7 +3281,7 @@
           var hit = pickPlanItem(proj, sf, bs.sx, bs.sy);
           if (hit) {
             toggleSelItem(hit.kind, hit.id, bs.shift);
-            if (hasAnySel()) { ui.panelTab = "edit"; syncYJKChrome(); }
+            if (hasAnySel()) { if (ui.panelTab !== "edit") { ui.panelTab = "prop"; } syncYJKChrome(); }
             else { renderManagerPanel(); }
           } else if (!bs.shift) {
             clearSelSet();
@@ -3115,7 +3309,7 @@
             var ndB = FrameYJK.findOrAddStdNode(sf, pt.x, pt.y);
             var cB = FrameYJK.addStdColumn(sf, ndB.id, {
               mat: matFromKey(ui.defaults.matKey),
-              sec: { type: "rect", b: ui.defaults.colB, h: ui.defaults.colH }
+              sec: cloneSecObj(ui.defaults.colSec, ui.defaults.colB, ui.defaults.colH)
             });
             if (cB && newColIds.indexOf(cB.id) < 0) { newColIds.push(cB.id); }
           });
@@ -3128,7 +3322,7 @@
           var ndC = FrameYJK.findOrAddStdNode(sf, spC.x, spC.y);
           var cOne = FrameYJK.addStdColumn(sf, ndC.id, {
             mat: matFromKey(ui.defaults.matKey),
-            sec: { type: "rect", b: ui.defaults.colB, h: ui.defaults.colH }
+            sec: cloneSecObj(ui.defaults.colSec, ui.defaults.colB, ui.defaults.colH)
           });
           if (cOne) { setSingleSel("cols", cOne.id); }
         }

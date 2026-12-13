@@ -118,6 +118,206 @@
     return row[String(siteClass || "II")] || 0.40;
   }
 
+
+  /* ==================== 1.5 总信息「0. 常用模式」工程预设与自定义模式 ==================== */
+
+  var CUSTOM_MODES_STORAGE_KEY = "framelab_overall_custom_modes_v1";
+
+  var COMMON_MODES = [
+    {
+      id: "portal",
+      name: "门刚",
+      fullName: "门式刚架（轻型房屋钢结构）",
+      tag: "GB 51022 / 轻钢",
+      desc: "单层/轻型门式刚架：弹性非刚性楼板、无填充墙周期不折减、钢材阻尼比 0.04、柱顶位移角限值 H/60。",
+      builtin: true,
+      cfg: {
+        structSys: "steel_frame", structMat: "steel", safetyGrade: "2", designLife: "50",
+        horizAngle: 0, floorLoadMethod: "once", baseStories: 0, embedFloor: 1,
+        podiumStories: 0, transferFloor: 0, rigidFloor: false,
+        calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: false,
+        stiffRatioMethod: "shear", eigenCount: 9, effMassLim: 90, periodRatioLim: 0.90,
+        windW0: 0.45, windW0_100: 0.50, windRoughness: "B", windShapeCoef: 1.30,
+        windDamping: 0.02, windGust: false, windCross: false, windComfortLim: 0.25,
+        seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
+        tg: 0.40, dampingRatio: 0.04, periodFactor: 1.00, eccentricity: false,
+        biSeismic: false, vertSeismic: false,
+        spectrumMethod: "CQC", dispRatioMethod: "cqc", seismicLevel: "frequent", spectrumAutoInject: true,
+        liveCombPsiC: 0.70, liveCombPsiQ: 0.50, gravityDeadCoef: 1.00,
+        livePattern: false, liveColReduce: false, liveBeamReduce: false,
+        beamStiffAmp: 1.00, beamTorReduce: 1.00, cbStiffReduce: 1.00, beamEndMReduce: 1.00,
+        weakStoryAmp: 1.15, strongColCoef: 1.00, shearWeightAdj: false, v02qAdj: false,
+        codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "none",
+        wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelNetGross: 0.85,
+        beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+        beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 180,
+        loadCode: "GB55001", driftLimDen: 60, dispRatioLim: 1.50, stiffRatioLim: 0.70,
+        massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
+      }
+    },
+    {
+      id: "rc_multi",
+      name: "混凝土多高层",
+      fullName: "混凝土多高层建筑（RC 框架 / 框剪）",
+      tag: "GB 50010 / JGJ 3",
+      desc: "常规多高层钢筋混凝土建筑：刚性楼板假定、模拟施工加载、阻尼比 0.05、周期折减 0.70、位移角 1/550、三级抗震。",
+      builtin: true,
+      cfg: {
+        structSys: "frame", structMat: "rc", safetyGrade: "2", designLife: "50",
+        horizAngle: 0, floorLoadMethod: "sim1", baseStories: 0, embedFloor: 1,
+        podiumStories: 0, transferFloor: 0, rigidFloor: true,
+        calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: true,
+        stiffRatioMethod: "shear", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
+        windW0: 0.40, windW0_100: 0.45, windRoughness: "C", windShapeCoef: 1.30,
+        windDamping: 0.05, windGust: true, windCross: false, windComfortLim: 0.25,
+        seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
+        tg: 0.40, dampingRatio: 0.05, periodFactor: 0.70, eccentricity: true,
+        biSeismic: false, vertSeismic: false,
+        spectrumMethod: "CQC", dispRatioMethod: "prescribed", seismicLevel: "frequent", spectrumAutoInject: true,
+        liveCombPsiC: 0.70, liveCombPsiQ: 0.50, gravityDeadCoef: 1.00,
+        livePattern: true, liveColReduce: true, liveBeamReduce: false,
+        beamStiffAmp: 2.00, beamTorReduce: 0.40, cbStiffReduce: 0.70, beamEndMReduce: 0.85,
+        weakStoryAmp: 1.25, strongColCoef: 1.30, shearWeightAdj: true, v02qAdj: false,
+        codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "g3",
+        wallSeismicGrade: "g3", envId: "1", colAxialLimAdj: 0.85, shearCapRatioLim: 0.80, steelNetGross: 0.85,
+        beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.25, colRhoMin: 0.70,
+        beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
+        loadCode: "GB55001", driftLimDen: 550, dispRatioLim: 1.20, stiffRatioLim: 0.70,
+        massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
+      }
+    },
+    {
+      id: "steel_multi",
+      name: "钢构多高层",
+      fullName: "钢结构多高层建筑（钢框架 / 钢框撑）",
+      tag: "GB 50017 / JGJ 99",
+      desc: "多高层钢结构建筑：刚性楼板、阻尼比 0.04（风振 0.02）、周期折减 0.85、位移角限值 1/250、不调幅。",
+      builtin: true,
+      cfg: {
+        structSys: "steel_frame", structMat: "steel", safetyGrade: "2", designLife: "50",
+        horizAngle: 0, floorLoadMethod: "sim1", baseStories: 0, embedFloor: 1,
+        podiumStories: 0, transferFloor: 0, rigidFloor: true,
+        calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: true,
+        stiffRatioMethod: "shear", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
+        windW0: 0.45, windW0_100: 0.50, windRoughness: "C", windShapeCoef: 1.30,
+        windDamping: 0.02, windGust: true, windCross: false, windComfortLim: 0.25,
+        seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
+        tg: 0.40, dampingRatio: 0.04, periodFactor: 0.85, eccentricity: true,
+        biSeismic: false, vertSeismic: false,
+        spectrumMethod: "CQC", dispRatioMethod: "prescribed", seismicLevel: "frequent", spectrumAutoInject: true,
+        liveCombPsiC: 0.70, liveCombPsiQ: 0.50, gravityDeadCoef: 1.00,
+        livePattern: true, liveColReduce: true, liveBeamReduce: false,
+        beamStiffAmp: 1.20, beamTorReduce: 1.00, cbStiffReduce: 1.00, beamEndMReduce: 1.00,
+        weakStoryAmp: 1.25, strongColCoef: 1.20, shearWeightAdj: true, v02qAdj: false,
+        codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "g4",
+        wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 0.90, shearCapRatioLim: 0.80, steelNetGross: 0.85,
+        beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+        beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
+        loadCode: "GB55001", driftLimDen: 250, dispRatioLim: 1.20, stiffRatioLim: 0.70,
+        massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
+      }
+    },
+    {
+      id: "space_steel",
+      name: "空间钢构",
+      fullName: "空间钢结构（网架 / 网壳 / 大跨屋盖）",
+      tag: "JGJ 7 / 空间网格",
+      desc: "大跨度空间网架/网壳：取消刚性楼板、阻尼比 0.02、启用双向与竖向地震、18 阶振型、挠度控制 L/250。",
+      builtin: true,
+      cfg: {
+        structSys: "steel_brace", structMat: "steel", safetyGrade: "2", designLife: "50",
+        horizAngle: 0, floorLoadMethod: "once", baseStories: 0, embedFloor: 1,
+        podiumStories: 0, transferFloor: 0, rigidFloor: false,
+        calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: false,
+        stiffRatioMethod: "shear", eigenCount: 18, effMassLim: 90, periodRatioLim: 0.90,
+        windW0: 0.45, windW0_100: 0.55, windRoughness: "B", windShapeCoef: 1.20,
+        windDamping: 0.02, windGust: true, windCross: true, windComfortLim: 0.25,
+        seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
+        tg: 0.40, dampingRatio: 0.02, periodFactor: 1.00, eccentricity: false,
+        biSeismic: true, vertSeismic: true,
+        spectrumMethod: "CQC", dispRatioMethod: "cqc", seismicLevel: "frequent", spectrumAutoInject: true,
+        liveCombPsiC: 0.70, liveCombPsiQ: 0.50, gravityDeadCoef: 1.00,
+        livePattern: false, liveColReduce: false, liveBeamReduce: false,
+        beamStiffAmp: 1.00, beamTorReduce: 1.00, cbStiffReduce: 1.00, beamEndMReduce: 1.00,
+        weakStoryAmp: 1.15, strongColCoef: 1.00, shearWeightAdj: false, v02qAdj: false,
+        codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "none",
+        wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelNetGross: 0.85,
+        beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+        beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
+        loadCode: "GB55001", driftLimDen: 300, dispRatioLim: 1.40, stiffRatioLim: 0.70,
+        massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
+      }
+    }
+  ];
+
+  function loadCustomModes() {
+    try {
+      if (typeof localStorage === "undefined") { return []; }
+      var raw = localStorage.getItem(CUSTOM_MODES_STORAGE_KEY);
+      if (!raw) { return []; }
+      var arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter(function (x) { return x && x.id && x.name && x.cfg; }) : [];
+    } catch (e) { return []; }
+  }
+
+  function persistCustomModes(arr) {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(CUSTOM_MODES_STORAGE_KEY, JSON.stringify(arr || []));
+      }
+    } catch (e) {}
+  }
+
+  function listCommonModes() {
+    return COMMON_MODES.concat(loadCustomModes());
+  }
+
+  function getCommonMode(id) {
+    var all = listCommonModes();
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].id === id) { return all[i]; }
+    }
+    return null;
+  }
+
+  function saveCustomMode(name, desc, cfgObj) {
+    var nm = String(name || "").trim();
+    if (!nm) { return null; }
+    var cleanCfg = defaultConfig(cfgObj);
+    var id = "custom_" + Date.now().toString(36);
+    cleanCfg.presetMode = id;
+    cleanCfg.presetModeName = nm;
+    var item = {
+      id: id,
+      name: nm,
+      fullName: nm,
+      tag: "自定义模式",
+      desc: String(desc || "").trim() || ("自定义总信息预设：" + summaryText(cleanCfg)),
+      builtin: false,
+      cfg: cleanCfg
+    };
+    var arr = loadCustomModes();
+    arr.push(item);
+    persistCustomModes(arr);
+    return item;
+  }
+
+  function deleteCustomMode(id) {
+    var arr = loadCustomModes().filter(function (m) { return m.id !== id; });
+    persistCustomModes(arr);
+    return arr;
+  }
+
+  function applyCommonMode(modeId, prevCfg) {
+    var m = getCommonMode(modeId);
+    var base = defaultConfig(prevCfg);
+    if (!m || !m.cfg) { return base; }
+    var merged = defaultConfig(Object.assign({}, base, m.cfg));
+    merged.presetMode = m.id;
+    merged.presetModeName = m.name;
+    return merged;
+  }
+
   /* ==================== 2. YJK / PKPM 10 大选项卡、80 项参数完整定义 ==================== */
 
   var PARAM_TABS = [
@@ -376,6 +576,7 @@
 
   function defaultConfig(overrides) {
     var base = {
+      presetMode: "rc_multi", presetModeName: "混凝土多高层",
       structSys: "frame", structMat: "rc", safetyGrade: "2", designLife: "50",
       horizAngle: 0, floorLoadMethod: "sim1", baseStories: 0, embedFloor: 1,
       podiumStories: 0, transferFloor: 0, rigidFloor: true,
@@ -3233,16 +3434,58 @@
 
   /* ==================== 10. YJK 大型「计算参数（总信息）」对话框渲染器 ==================== */
 
+  function renderCommonModesPaneHTML(c) {
+    var modes = listCommonModes();
+    var h = [];
+    h.push('<div class="yjk-pane-head"><b>0. 常用模式（工程预设）</b><span>选择结构类型预设，一键联动更新 1~10 页全部总信息参数；模板生成时亦自动匹配对应模式。</span></div>');
+    h.push('<div class="ov-mode-grid">');
+    modes.forEach(function (m) {
+      var active = c.presetMode === m.id;
+      var mc = m.cfg || {};
+      var matTxt = mc.structMat === "steel" ? "钢结构" : (mc.structMat === "hybrid" ? "混合结构" : "混凝土");
+      var rigidTxt = mc.rigidFloor ? "刚性楼板" : "非刚性板";
+      var seiTxt = (mc.vertSeismic ? "三向地震" : (mc.biSeismic ? "双向地震" : "常规抗震"));
+      h.push('<div class="ov-mode-card' + (active ? ' active' : '') + '" data-ov-mode="' + esc(m.id) + '">');
+      h.push('<div class="ov-mc-head"><span class="ov-mc-name">' + esc(m.name) + '</span>');
+      h.push('<span class="ov-mc-right"><span class="ov-mc-tag">' + esc(m.tag || "预设") + '</span>');
+      if (!m.builtin) {
+        h.push('<button type="button" class="ov-mc-del" data-ov-del-mode="' + esc(m.id) + '" title="删除此自定义模式">×</button>');
+      }
+      h.push('</span></div>');
+      h.push('<div class="ov-mc-desc">' + esc(m.desc || m.fullName || "") + '</div>');
+      h.push('<div class="ov-mc-chips">' +
+        '<span>' + matTxt + '</span>' +
+        '<span>' + rigidTxt + '</span>' +
+        '<span>ζ=' + fx(mc.dampingRatio != null ? mc.dampingRatio : 0.05, 2) + '</span>' +
+        '<span>ψT=' + fx(mc.periodFactor != null ? mc.periodFactor : 0.70, 2) + '</span>' +
+        '<span>1/' + Math.round(mc.driftLimDen || 550) + '</span>' +
+        '<span>' + seiTxt + '</span>' +
+      '</div></div>');
+    });
+    h.push('</div>');
+    h.push('<div class="ov-add-mode-box">');
+    h.push('<div class="ov-add-ttl">＋ 新增模式（将当前 1~10 页参数保存为复用预设）</div>');
+    h.push('<div class="ov-add-row">' +
+      '<input type="text" id="ov-new-mode-name" placeholder="模式名称，如：8度剪力墙住宅 / 工业厂房" />' +
+      '<input type="text" id="ov-new-mode-desc" placeholder="简述（选填）" />' +
+      '<button type="button" class="ibtn pri" id="ov-btn-add-mode">保存为新模式</button>' +
+    '</div></div>');
+    return h.join("");
+  }
+
   function renderParamDialog(cfg, activeTabId) {
     var c = defaultConfig(cfg);
-    var curTab = activeTabId || PARAM_TABS[0].id;
+    var curTab = activeTabId || "presets";
+    var modesCount = listCommonModes().length;
     var nav = ['<div class="yjk-nav">'];
+    nav.push('<button type="button" class="yjk-tab' + (curTab === "presets" ? ' active' : '') + '" data-yjk-tab="presets">0. 常用模式<span>' + modesCount + '</span></button>');
     PARAM_TABS.forEach(function (t) {
       nav.push('<button type="button" class="yjk-tab' + (t.id === curTab ? ' active' : '') + '" data-yjk-tab="' + t.id + '">' + esc(t.title) + '<span>' + t.fields.length + '</span></button>');
     });
     nav.push('</div>');
 
     var panes = ['<div class="yjk-panes">'];
+    panes.push('<div class="yjk-pane' + (curTab === "presets" ? ' active' : '') + '" data-yjk-pane="presets" id="ovPresetsPane">' + renderCommonModesPaneHTML(c) + '</div>');
     PARAM_TABS.forEach(function (t) {
       panes.push('<div class="yjk-pane' + (t.id === curTab ? ' active' : '') + '" data-yjk-pane="' + t.id + '">');
       panes.push('<div class="yjk-pane-head"><b>' + esc(t.title) + '</b><span>' + esc(t.desc) + '</span></div>');
@@ -3308,7 +3551,8 @@
     var c = defaultConfig(cfg);
     var sys = STRUCT_SYSTEMS[c.structSys] || STRUCT_SYSTEMS.frame;
     var sei = SEISMIC_INTENSITY[c.seismicIntensity] || SEISMIC_INTENSITY["7"];
-    return sys.short + " · " + sei.label + " · " + (SITE_CLASSES[c.siteClass] || c.siteClass) + c.seismicGroup + "组(Tg=" + fx(c.tg, 2) + "s) · 位移角1/" + Math.round(c.driftLimDen) + " · 阻尼" + fx(c.dampingRatio, 2);
+    var pre = c.presetModeName ? ("[" + c.presetModeName + "] ") : "";
+    return pre + sys.short + " · " + sei.label + " · " + (SITE_CLASSES[c.siteClass] || c.siteClass) + c.seismicGroup + "组(Tg=" + fx(c.tg, 2) + "s) · 位移角1/" + Math.round(c.driftLimDen) + " · 阻尼" + fx(c.dampingRatio, 2);
   }
 
   var api = {
@@ -3317,6 +3561,13 @@
     SEISMIC_INTENSITY: SEISMIC_INTENSITY,
     SITE_CLASSES: SITE_CLASSES,
     TG_TABLE: TG_TABLE,
+    COMMON_MODES: COMMON_MODES,
+    listCommonModes: listCommonModes,
+    getCommonMode: getCommonMode,
+    saveCustomMode: saveCustomMode,
+    deleteCustomMode: deleteCustomMode,
+    applyCommonMode: applyCommonMode,
+    renderCommonModesPaneHTML: renderCommonModesPaneHTML,
     PARAM_TABS: PARAM_TABS,
     lookupTg: lookupTg,
     defaultConfig: defaultConfig,

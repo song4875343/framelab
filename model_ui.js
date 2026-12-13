@@ -15,6 +15,8 @@
     defEditArea: null,   // area sec id being edited or "__new__"
     tplType: "portal",   // "portal" | "frame2d" | "frame3d" | "truss"
     tplReplace: true,
+    tplApplyPreset: true,
+    tplPresetMap: { portal: "portal", frame2d: "rc_multi", frame3d: "rc_multi", truss: "space_steel" },
     tplYaw: -0.62,
     tplPitch: 0.36,
     tplDrag: null
@@ -116,6 +118,7 @@
         areaHmax: 0
       };
     }
+    // 同步自定义材料到 index.html MATERIALS 字典，便于求解/设计读取
     if (B.MATERIALS) {
       D.matLib.forEach(function (m) {
         B.MATERIALS[m.id] = { label: m.name, short: m.name, E: m.E, nu: m.nu };
@@ -228,7 +231,7 @@
     if (!B || !m || B.D.modelMode === "yjk") { return false; }
     ensureLibraries();
     var cd = B.D.createDefaults;
-    var sec = findSec(cd.memSecId) || B.D.secLib[0];
+    var sec = (cd.memSecId === "__custom__" && cd.memSecCustom) ? cd.memSecCustom : (findSec(cd.memSecId) || B.D.secLib[0]);
     var mat = findMat(cd.memMatId) || B.D.matLib[0];
     var maps = B.getMaps();
     if (sec) { maps.memSec[m.id] = makeMemSecPayload(sec); }
@@ -277,13 +280,26 @@
   }
 
   /* ==================== 1. 「定义」子面板 ==================== */
-  function renderDefineTab() {
-    var host = $("host-model-define");
+  var _defineTargetHost = null;
+  var _defineOnChange = null;
+
+  function renderDefineInto(hostEl, onChange) {
+    _defineTargetHost = hostEl || $("host-model-define");
+    _defineOnChange = typeof onChange === "function" ? onChange : null;
+    renderDefineTab(_defineTargetHost);
+  }
+
+  function renderDefineTab(targetEl) {
+    var host = targetEl || (_defineTargetHost && _defineTargetHost.isConnected ? _defineTargetHost : null) || $("host-model-define");
     if (!host || !B) { return; }
+    var otherId = host.id === "yjkDefineHost" ? "host-model-define" : "yjkDefineHost";
+    var otherEl = $(otherId);
+    if (otherEl && otherEl !== host && otherEl.innerHTML) { otherEl.innerHTML = ""; }
     ensureLibraries();
     var D = B.D;
     var h = [];
 
+    // ---- 1. 材料库 ----
     h.push('<div class="prop-sec">');
     h.push('<div class="sec-head"><span class="sec-ttl">材料库</span>');
     h.push('<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-add-mat">＋ 新增</button></span></div>');
@@ -323,6 +339,7 @@
     }
     h.push('</div></div>');
 
+    // ---- 2. 杆件截面库 ----
     h.push('<div class="prop-sec">');
     h.push('<div class="sec-head"><span class="sec-ttl">杆件截面库</span>');
     h.push('<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-add-sec">＋ 新增</button></span></div>');
@@ -374,6 +391,7 @@
     }
     h.push('</div></div>');
 
+    // ---- 3. 面/壳截面库 ----
     h.push('<div class="prop-sec">');
     h.push('<div class="sec-head"><span class="sec-ttl">面 / 壳截面库</span>');
     h.push('<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-add-area">＋ 新增</button></span></div>');
@@ -451,6 +469,7 @@
           var item = findMat(ui.defEditMat);
           if (item) {
             item.name = name; item.E = E; item.nu = nu; item.isConc = isConc;
+            // 联动更新已引用该材料的杆件与面
             var maps = B.getMaps();
             Object.keys(maps.memMat).forEach(function (k) {
               if (matchMatIdForObj(maps.memMat[k]) === item.id) {
@@ -517,6 +536,7 @@
           if (item) {
             item.name = name; item.type = spec.type;
             item.b = spec.b; item.h = spec.h; item.d = spec.d; item.tw = spec.tw; item.tf = spec.tf;
+            // 联动更新已引用该截面的所有杆件
             var maps = B.getMaps();
             Object.keys(maps.memSec).forEach(function (k) {
               if (maps.memSec[k] && maps.memSec[k].libId === item.id) {
@@ -623,6 +643,173 @@
     return h.join("");
   }
 
+
+  /* -------------------- 紧凑内联截面参数表（模型模式 & YJK 模式共用） -------------------- */
+  function normalizeSecObj(secObj) {
+    var s = secObj || {};
+    var type = (s.type === "I" || s.type === "circle") ? s.type : "rect";
+    return {
+      type: type,
+      b: numVal(s.b, type === "I" ? 0.20 : 0.30),
+      h: numVal(s.h, type === "I" ? 0.40 : 0.50),
+      d: numVal(s.d, 0.40),
+      tw: numVal(s.tw, 0.008),
+      tf: numVal(s.tf, 0.012)
+    };
+  }
+
+  function renderCompactSecHTML(prefix, secObj, opts) {
+    opts = opts || {};
+    ensureLibraries();
+    var s = normalizeSecObj(secObj);
+    var libId = opts.libId != null ? opts.libId : matchSecIdForObj(secObj);
+    var isMixed = !!opts.isMixed;
+    var showSaveBtn = opts.showSaveBtn !== false;
+    var secSelOpts = '';
+    if (isMixed) { secSelOpts += '<option value="__mixed__" selected>&lt;多种&gt;</option>'; }
+    secSelOpts += '<option value="__custom__"' + (!isMixed && !libId ? ' selected' : '') + '>(零星修改 / 自定义)</option>';
+    B.D.secLib.forEach(function (item) {
+      secSelOpts += '<option value="' + esc(item.id) + '"' + (!isMixed && libId === item.id ? ' selected' : '') + '>' + esc(item.name) + ' · ' + esc(secDesc(item)) + '</option>';
+    });
+    var h = [];
+    h.push('<div class="mui-sec-wrap" data-sec-prefix="' + esc(prefix) + '">');
+    h.push('<label class="mui-row-lab">' + esc(opts.label || "截面") + '<select id="' + esc(prefix) + '-sec">' + secSelOpts + '</select></label>');
+    h.push('<div class="mui-sec-inline">');
+    h.push('<div class="mui-sec-head">' +
+      '<select id="' + esc(prefix) + '-stype" class="mui-sec-type">' +
+        '<option value="rect"' + (s.type === "rect" ? ' selected' : '') + '>矩形 b×h</option>' +
+        '<option value="I"' + (s.type === "I" ? ' selected' : '') + '>工字 H</option>' +
+        '<option value="circle"' + (s.type === "circle" ? ' selected' : '') + '>圆形 Ø</option>' +
+      '</select>' +
+      (showSaveBtn ? '<button type="button" class="mui-sec-savebtn" id="' + esc(prefix) + '-ssave" title="将当前参数保存到「定义」截面库">＋存库</button>' : '') +
+    '</div>');
+    h.push('<div class="mui-sec-dims" id="' + esc(prefix) + '-dims-rect"' + (s.type !== "rect" ? ' style="display:none"' : '') + '>' +
+      '<label>b(m)<input type="number" step="0.05" min="0.02" id="' + esc(prefix) + '-sb" value="' + s.b + '" /></label>' +
+      '<label>h(m)<input type="number" step="0.05" min="0.02" id="' + esc(prefix) + '-sh" value="' + s.h + '" /></label>' +
+    '</div>');
+    h.push('<div class="mui-sec-dims mui-sec-dims1" id="' + esc(prefix) + '-dims-circle"' + (s.type !== "circle" ? ' style="display:none"' : '') + '>' +
+      '<label>直径 d(m)<input type="number" step="0.05" min="0.02" id="' + esc(prefix) + '-sd" value="' + s.d + '" /></label>' +
+    '</div>');
+    h.push('<div class="mui-sec-dims mui-sec-dims4" id="' + esc(prefix) + '-dims-I"' + (s.type !== "I" ? ' style="display:none"' : '') + '>' +
+      '<label>h(m)<input type="number" step="0.05" min="0.05" id="' + esc(prefix) + '-sIh" value="' + s.h + '" /></label>' +
+      '<label>b(m)<input type="number" step="0.02" min="0.03" id="' + esc(prefix) + '-sIb" value="' + s.b + '" /></label>' +
+      '<label>tw<input type="number" step="0.002" min="0.002" id="' + esc(prefix) + '-sItw" value="' + s.tw + '" /></label>' +
+      '<label>tf<input type="number" step="0.002" min="0.002" id="' + esc(prefix) + '-sItf" value="' + s.tf + '" /></label>' +
+    '</div>');
+    h.push('</div></div>');
+    return h.join("");
+  }
+
+  function readCompactSec(prefix) {
+    var selEl = $(prefix + "-sec");
+    var tEl = $(prefix + "-stype");
+    if (!tEl) { return null; }
+    var type = tEl.value || "rect";
+    var sec = { type: type };
+    if (type === "rect") {
+      sec.b = Math.max(0.02, numVal($(prefix + "-sb") && $(prefix + "-sb").value, 0.3));
+      sec.h = Math.max(0.02, numVal($(prefix + "-sh") && $(prefix + "-sh").value, 0.5));
+    } else if (type === "circle") {
+      sec.d = Math.max(0.02, numVal($(prefix + "-sd") && $(prefix + "-sd").value, 0.4));
+    } else {
+      sec.h = Math.max(0.05, numVal($(prefix + "-sIh") && $(prefix + "-sIh").value, 0.4));
+      sec.b = Math.max(0.03, numVal($(prefix + "-sIb") && $(prefix + "-sIb").value, 0.2));
+      sec.tw = Math.max(0.002, numVal($(prefix + "-sItw") && $(prefix + "-sItw").value, 0.008));
+      sec.tf = Math.max(0.002, numVal($(prefix + "-sItf") && $(prefix + "-sItf").value, 0.012));
+    }
+    var sv = selEl ? selEl.value : "";
+    if (sv && sv !== "__custom__" && sv !== "__mixed__") {
+      var found = findSec(sv);
+      if (found && matchSecIdForObj(sec) === found.id) { sec.libId = found.id; }
+    }
+    return sec;
+  }
+
+  function fillCompactSecInputs(prefix, secObj) {
+    var s = normalizeSecObj(secObj);
+    if ($(prefix + "-stype")) { $(prefix + "-stype").value = s.type; }
+    if ($(prefix + "-dims-rect")) { $(prefix + "-dims-rect").style.display = s.type === "rect" ? "" : "none"; }
+    if ($(prefix + "-dims-circle")) { $(prefix + "-dims-circle").style.display = s.type === "circle" ? "" : "none"; }
+    if ($(prefix + "-dims-I")) { $(prefix + "-dims-I").style.display = s.type === "I" ? "" : "none"; }
+    if ($(prefix + "-sb")) { $(prefix + "-sb").value = s.b; }
+    if ($(prefix + "-sh")) { $(prefix + "-sh").value = s.h; }
+    if ($(prefix + "-sd")) { $(prefix + "-sd").value = s.d; }
+    if ($(prefix + "-sIh")) { $(prefix + "-sIh").value = s.h; }
+    if ($(prefix + "-sIb")) { $(prefix + "-sIb").value = s.b; }
+    if ($(prefix + "-sItw")) { $(prefix + "-sItw").value = s.tw; }
+    if ($(prefix + "-sItf")) { $(prefix + "-sItf").value = s.tf; }
+  }
+
+  function bindCompactSecEvents(prefix, opts) {
+    opts = opts || {};
+    var selEl = $(prefix + "-sec");
+    var tEl = $(prefix + "-stype");
+    var saveBtn = $(prefix + "-ssave");
+
+    function fireChange(fromLibId) {
+      var sec = readCompactSec(prefix);
+      if (opts.onChange && sec) { opts.onChange(sec, fromLibId || sec.libId || null); }
+    }
+
+    if (selEl) {
+      selEl.addEventListener("change", function () {
+        var v = this.value;
+        if (v && v !== "__custom__" && v !== "__mixed__") {
+          var s = findSec(v);
+          if (s) {
+            fillCompactSecInputs(prefix, s);
+            fireChange(s.id);
+          }
+        }
+      });
+    }
+    if (tEl) {
+      tEl.addEventListener("change", function () {
+        var tp = this.value;
+        if ($(prefix + "-dims-rect")) { $(prefix + "-dims-rect").style.display = tp === "rect" ? "" : "none"; }
+        if ($(prefix + "-dims-circle")) { $(prefix + "-dims-circle").style.display = tp === "circle" ? "" : "none"; }
+        if ($(prefix + "-dims-I")) { $(prefix + "-dims-I").style.display = tp === "I" ? "" : "none"; }
+        var sec = readCompactSec(prefix);
+        var mid = matchSecIdForObj(sec);
+        if (selEl) { selEl.value = mid || "__custom__"; }
+        fireChange(mid || null);
+      });
+    }
+    ["-sb", "-sh", "-sd", "-sIh", "-sIb", "-sItw", "-sItf"].forEach(function (suf) {
+      var el = $(prefix + suf);
+      if (el) {
+        el.addEventListener("change", function () {
+          var sec = readCompactSec(prefix);
+          var mid = matchSecIdForObj(sec);
+          if (selEl) { selEl.value = mid || "__custom__"; }
+          fireChange(mid || null);
+        });
+      }
+    });
+    if (saveBtn) {
+      saveBtn.addEventListener("click", function () {
+        var sec = readCompactSec(prefix);
+        if (!sec) { return; }
+        var id = ensureSecInLib({
+          name: secDesc(sec),
+          type: sec.type,
+          b: sec.b, h: sec.h, d: sec.d, tw: sec.tw, tf: sec.tf
+        });
+        if (selEl) {
+          var optsHtml = '<option value="__custom__">(零星修改 / 自定义)</option>';
+          B.D.secLib.forEach(function (item) {
+            optsHtml += '<option value="' + esc(item.id) + '"' + (item.id === id ? ' selected' : '') + '>' + esc(item.name) + ' · ' + esc(secDesc(item)) + '</option>';
+          });
+          selEl.innerHTML = optsHtml;
+          selEl.value = id;
+        }
+        renderDefineTab();
+        fireChange(id);
+        if (opts.onSavedToLib) { opts.onSavedToLib(id, findSec(id)); }
+      });
+    }
+  }
+
   function renderPropTab() {
     var host = $("host-model-prop");
     if (!host || !B) { return; }
@@ -632,6 +819,7 @@
     var cd = D.createDefaults;
     var h = [];
 
+    // ===== 分支 A：新建模式（点选顶栏 节点 / 杆件 / 平面 / 壳 时） =====
     if (mode === "node" || mode === "member" || mode === "plane" || mode === "shell") {
       var modeNames = { node: "新建节点", member: "新建杆件", plane: "新建平面", shell: "新建壳单元" };
       h.push('<div class="mui-ctx-banner create"><span>✦ ' + modeNames[mode] + ' · 默认属性</span>' +
@@ -656,10 +844,11 @@
             '</div>' +
           '</div></div>');
       } else if (mode === "member") {
+        var cmSecCur = (cd.memSecId === "__custom__" && cd.memSecCustom) ? cd.memSecCustom : (findSec(cd.memSecId) || B.D.secLib[0]);
         h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">截面与材料（新画杆件生效）</span></div>' +
           '<div class="sec-body">' +
-            '<label class="mui-row-lab">截面<select id="mui-cm-sec">' + secOptionsHTML(cd.memSecId, false) + '</select></label>' +
-            '<label class="mui-row-lab">材料<select id="mui-cm-mat">' + matOptionsHTML(cd.memMatId, false) + '</select></label>' +
+            renderCompactSecHTML("mui-cm", cmSecCur, { libId: cd.memSecId === "__custom__" ? "" : cd.memSecId }) +
+            '<label class="mui-row-lab" style="margin-top:4px">材料<select id="mui-cm-mat">' + matOptionsHTML(cd.memMatId, false) + '</select></label>' +
           '</div></div>');
         h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">杆端释放与偏心</span></div>' +
           '<div class="sec-body">' +
@@ -690,6 +879,7 @@
       return;
     }
 
+    // ===== 分支 B：选择模式（随选中对象动态呈现对应属性） =====
     var sel = B.getSelection();
     var nIds = Object.keys(sel.nodes).map(Number);
     var mIds = Object.keys(sel.members).map(Number);
@@ -711,6 +901,7 @@
       return;
     }
 
+    // 决定当前展示的对象类型（混合选择时提供切换胶囊）
     var typesPresent = [];
     if (nIds.length) { typesPresent.push({ k: "node", label: "节点 " + nIds.length }); }
     if (mIds.length) { typesPresent.push({ k: "member", label: "杆件 " + mIds.length }); }
@@ -718,6 +909,7 @@
 
     var activeType = ui.ctxFocus;
     if (!typesPresent.some(function (t) { return t.k === activeType; })) {
+      // 优先展示杆件 > 面 > 节点（更符合框选后改构件属性的直觉）
       activeType = mIds.length ? "member" : (aIds.length ? "area" : "node");
       ui.ctxFocus = activeType;
     }
@@ -755,6 +947,7 @@
           '</div>' +
         '</div></div>');
     } else if (activeType === "member") {
+      // 检查多选截面/材料是否一致
       var secIds = mIds.map(function (id) { return matchSecIdForObj(maps.memSec[id]); });
       var matIds = mIds.map(function (id) { return matchMatIdForObj(maps.memMat[id]); });
       var secVal = secIds.every(function (v) { return v === secIds[0]; }) ? secIds[0] : "__mixed__";
@@ -765,11 +958,12 @@
       var div0 = maps.memDiv[mIds[0]] || {};
       var st0 = m0 ? B.stiffOf(m0) : { EA: 0, EI: 0, GA: 0 };
 
+      var smSec0 = maps.memSec[mIds[0]] || findSec(secVal) || B.D.secLib[0];
       h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">截面与材料' + (mIds.length > 1 ? ' · ' + mIds.length + '根杆' : ' · M' + mIds[0]) + '</span>' +
         '<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-sm-apply">应用</button></span></div>' +
         '<div class="sec-body">' +
-          '<label class="mui-row-lab">截面<select id="mui-sm-sec">' + secOptionsHTML(secVal, secVal === "__mixed__") + '</select></label>' +
-          '<label class="mui-row-lab">材料<select id="mui-sm-mat">' + matOptionsHTML(matVal, matVal === "__mixed__") + '</select></label>' +
+          renderCompactSecHTML("mui-sm", smSec0, { libId: secVal === "__mixed__" ? "" : secVal, isMixed: secVal === "__mixed__" }) +
+          '<label class="mui-row-lab" style="margin-top:4px">材料<select id="mui-sm-mat">' + matOptionsHTML(matVal, matVal === "__mixed__") + '</select></label>' +
         '</div></div>');
 
       h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">杆端铰接释放与偏心</span>' +
@@ -866,7 +1060,14 @@
         if (nn) { B.selectOnly("node", [nn.id]); B.rebuild(); }
       };
     }
-    if ($("mui-cm-sec")) { $("mui-cm-sec").onchange = function () { cd.memSecId = this.value; }; }
+    if ($("mui-cm-sec")) {
+      bindCompactSecEvents("mui-cm", {
+        onChange: function (secObj, libId) {
+          if (libId) { cd.memSecId = libId; cd.memSecCustom = null; }
+          else { cd.memSecId = "__custom__"; cd.memSecCustom = secObj; }
+        }
+      });
+    }
     if ($("mui-cm-mat")) { $("mui-cm-mat").onchange = function () { cd.memMatId = this.value; }; }
     if ($("mui-cm-rs")) { $("mui-cm-rs").onchange = function () { cd.memRelStart = this.checked; }; }
     if ($("mui-cm-re")) { $("mui-cm-re").onchange = function () { cd.memRelEnd = this.checked; }; }
@@ -889,6 +1090,7 @@
       b.onclick = function () { ui.ctxFocus = b.getAttribute("data-ctxk"); renderPropTab(); };
     });
 
+    // 节点编辑
     if ($("mui-sn-coord")) {
       $("mui-sn-coord").onclick = function () {
         var x = B.lenI(numVal($("mui-sn-x").value, 0));
@@ -922,11 +1124,23 @@
       };
     }
 
+    // 杆件编辑
+    var smSecTouched = false;
+    if ($("mui-sm-sec")) {
+      bindCompactSecEvents("mui-sm", {
+        onChange: function () { smSecTouched = true; }
+      });
+    }
     if ($("mui-sm-apply")) {
       $("mui-sm-apply").onclick = function () {
         var sv = $("mui-sm-sec").value;
         var mv = $("mui-sm-mat").value;
-        var sec = (sv && sv !== "__mixed__") ? findSec(sv) : null;
+        var sec = null;
+        if (sv && sv !== "__mixed__") {
+          sec = (sv === "__custom__") ? readCompactSec("mui-sm") : (findSec(sv) || readCompactSec("mui-sm"));
+        } else if (smSecTouched) {
+          sec = readCompactSec("mui-sm");
+        }
         var mat = (mv && mv !== "__mixed__") ? findMat(mv) : null;
         mIds.forEach(function (id) {
           if (sec) { maps.memSec[id] = makeMemSecPayload(sec); delete maps.memStiff[id]; }
@@ -980,6 +1194,7 @@
       };
     }
 
+    // 面/壳编辑
     if ($("mui-sa-sec")) {
       $("mui-sa-sec").onchange = function () {
         var as = findAreaSec(this.value);
@@ -1089,6 +1304,7 @@
     }
     h.push('</div></div>');
 
+    // 拓扑维护卡片（承接从顶栏移出的消重与打断）
     h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">拓扑维护</span></div>' +
       '<div class="sec-body">' +
         '<div style="display:flex;gap:5px">' +
@@ -1161,9 +1377,9 @@
   }
 
   function buildTemplateGeometry(type, p) {
-    var nodes = [];
-    var members = [];
-    var areas = [];
+    var nodes = []; // { x, y, z, bc }
+    var members = []; // { a, b, role }
+    var areas = []; // { ids: [a,b,c,d], role }
     var is3d = false;
 
     function addN(x, y, z, bc) {
@@ -1300,6 +1516,7 @@
       var sup = p.support || "perimBot";
       var pinBc = { ux: true, uy: true, uz: true };
 
+      // 正放四角锥（下弦 nx×ny 节点，上弦 (nx+1)×(ny+1) 节点错半格）
       var top = [], bot = [];
       for (var j1 = 0; j1 <= ny; j1++) {
         top[j1] = [];
@@ -1317,18 +1534,21 @@
           bot[j2][i2] = addN((i2 + 0.5) * gs, (j2 + 0.5) * gs, 0, bbc);
         }
       }
+      // 上弦网格
       for (var j3 = 0; j3 <= ny; j3++) {
         for (var i3 = 0; i3 < nx; i3++) { addM(top[j3][i3], top[j3][i3 + 1], "chord"); }
       }
       for (var j4 = 0; j4 < ny; j4++) {
         for (var i4 = 0; i4 <= nx; i4++) { addM(top[j4][i4], top[j4 + 1][i4], "chord"); }
       }
+      // 下弦网格
       for (var j5 = 0; j5 < ny; j5++) {
         for (var i5 = 0; i5 < nx - 1; i5++) { addM(bot[j5][i5], bot[j5][i5 + 1], "chord"); }
       }
       for (var j6 = 0; j6 < ny - 1; j6++) {
         for (var i6 = 0; i6 < nx; i6++) { addM(bot[j6][i6], bot[j6 + 1][i6], "chord"); }
       }
+      // 腹杆（每个下弦节点连向四周 4 个上弦节点；斜放模式交错跳格）
       for (var j7 = 0; j7 < ny; j7++) {
         for (var i7 = 0; i7 < nx; i7++) {
           if (p.pattern === "diag" && ((i7 + j7) % 2 === 1)) { continue; }
@@ -1364,6 +1584,7 @@
     var geo = buildTemplateGeometry(ui.tplType, TPL_PARAMS[ui.tplType]);
     if (!geo.nodes.length) { return; }
 
+    // 投影计算
     var yaw = geo.is3d ? ui.tplYaw : 0;
     var pitch = geo.is3d ? ui.tplPitch : 0;
     var cy = Math.cos(yaw), sy = Math.sin(yaw);
@@ -1395,6 +1616,7 @@
 
     var spts = pts.map(function (p) { return { x: p.u * scale + offU, y: -p.v * scale + offV }; });
 
+    // 面单元预览
     if (geo.areas.length) {
       ctx.fillStyle = light ? "rgba(37,99,235,0.12)" : "rgba(96,165,250,0.15)";
       geo.areas.forEach(function (a) {
@@ -1408,6 +1630,7 @@
       });
     }
 
+    // 杆件预览
     geo.members.forEach(function (m) {
       var pa = spts[m.a], pb = spts[m.b];
       ctx.beginPath();
@@ -1420,6 +1643,7 @@
       ctx.stroke();
     });
 
+    // 节点与支座符号
     geo.nodes.forEach(function (n, idx) {
       var q = spts[idx];
       if (n.bc) {
@@ -1437,6 +1661,7 @@
       ctx.fill();
     });
 
+    // 右下角统计角标
     var meta = $("tplPreviewMeta");
     if (meta) {
       meta.textContent = (geo.is3d ? "3D 预览（可拖拽旋转） · " : "2D 立面预览 · ") +
@@ -1509,7 +1734,36 @@
       '</div>');
     }
 
+    // 自动关联总信息「0. 常用模式」预设
+    var curModeId = ui.tplPresetMap[ui.tplType] || "rc_multi";
+    var modesList = (window.FrameOverallReport && FrameOverallReport.listCommonModes)
+      ? FrameOverallReport.listCommonModes()
+      : [
+          { id: "portal", name: "门刚" },
+          { id: "rc_multi", name: "混凝土多高层" },
+          { id: "steel_multi", name: "钢构多高层" },
+          { id: "space_steel", name: "空间钢构" }
+        ];
+    var mOpts = modesList.map(function (m) {
+      return '<option value="' + esc(m.id) + '"' + (m.id === curModeId ? ' selected' : '') + '>' + esc(m.name) + (m.tag ? (' (' + esc(m.tag) + ')') : '') + '</option>';
+    }).join("");
+    h.push('<div class="tpl-preset-box">' +
+      '<div class="tpl-sec-ttl" style="margin-bottom:4px">⚙ 关联总信息常用模式</div>' +
+      '<select id="tplPresetSelect" style="width:100%">' + mOpts + '</select>' +
+      '<label class="chk" style="margin-top:5px"><input type="checkbox" id="tplApplyPresetChk"' + (ui.tplApplyPreset ? ' checked' : '') + ' /> 生成模型时自动应用该总信息预设（同步更新1~10页）</label>' +
+    '</div>');
+
     body.innerHTML = h.join("");
+    if ($("tplPresetSelect")) {
+      $("tplPresetSelect").addEventListener("change", function () {
+        ui.tplPresetMap[ui.tplType] = this.value;
+      });
+    }
+    if ($("tplApplyPresetChk")) {
+      $("tplApplyPresetChk").addEventListener("change", function () {
+        ui.tplApplyPreset = this.checked;
+      });
+    }
     body.querySelectorAll("[data-tp]").forEach(function (inp) {
       var ev = (inp.tagName === "SELECT" || inp.type === "checkbox") ? "change" : "input";
       inp.addEventListener(ev, function () {
@@ -1525,6 +1779,9 @@
 
   function applyTemplateToModel() {
     if (!B) { return; }
+    if (B.D.modelMode === "yjk" && typeof B.setModelMode === "function") {
+      B.setModelMode("free");
+    }
     var p = TPL_PARAMS[ui.tplType];
     var geo = buildTemplateGeometry(ui.tplType, p);
     var targetDim = geo.is3d ? "3d" : "2d";
@@ -1538,6 +1795,7 @@
     ensureLibraries();
     var maps = B.getMaps();
 
+    // 为对应模板写入规范材料与截面到「定义」库
     var matId, colSecId, beamSecId, webSecId;
     if (ui.tplType === "portal") {
       matId = ensureMatInLib({ id: "Q345", name: "Q345", E: 2.06e8, nu: 0.30, isConc: false, rebar: "" });
@@ -1592,6 +1850,10 @@
       }
     });
 
+    if (ui.tplApplyPreset && typeof B.applyOverallPresetMode === "function") {
+      var linkedMode = ui.tplPresetMap[ui.tplType] || "rc_multi";
+      B.applyOverallPresetMode(linkedMode);
+    }
     closeTemplateModal();
     B.rebuild();
     B.fitView();
@@ -1633,6 +1895,7 @@
         renderTemplateParams();
       };
     });
+    // 拖拽旋转 3D 预览
     var cv = $("tplPreviewCanvas");
     if (cv) {
       cv.addEventListener("mousedown", function (e) {
@@ -1650,10 +1913,17 @@
 
   function renderAll() {
     if (!B) { return; }
-    renderDefineTab();
+    if (B.D.modelMode !== "yjk") {
+      _defineTargetHost = $("host-model-define");
+      _defineOnChange = null;
+      renderDefineTab(_defineTargetHost);
+    } else if (_defineTargetHost && _defineTargetHost.isConnected) {
+      renderDefineTab(_defineTargetHost);
+    }
     renderPropTab();
     renderEditTab();
     syncEditRibbonBtns();
+    if (_defineOnChange) { try { _defineOnChange(); } catch (e) {} }
   }
 
   function onModeChange(mode) {
@@ -1676,9 +1946,11 @@
     ensureLibraries();
     wireTemplateModal();
 
+    // 绑定左侧「模板」按钮
     if ($("btn-model-template")) {
       $("btn-model-template").addEventListener("click", function () { openTemplateModal(); });
     }
+    // 绑定顶栏「移动 / 复制 / 镜像」快捷按钮（直达编辑子面板）
     document.querySelectorAll('#ribbonBar [data-medit]').forEach(function (btn) {
       btn.addEventListener("click", function () {
         openEditOp(btn.getAttribute("data-medit"));
@@ -1702,6 +1974,24 @@
     getDefaultNodeBc: getDefaultNodeBc,
     applyCreateDefaultsForMember: applyCreateDefaultsForMember,
     applyCreateDefaultsForArea: applyCreateDefaultsForArea,
-    syncEditRibbonBtns: syncEditRibbonBtns
+    syncEditRibbonBtns: syncEditRibbonBtns,
+    ensureLibraries: ensureLibraries,
+    renderDefineInto: renderDefineInto,
+    renderCompactSecHTML: renderCompactSecHTML,
+    bindCompactSecEvents: bindCompactSecEvents,
+    readCompactSec: readCompactSec,
+    secOptionsHTML: secOptionsHTML,
+    matOptionsHTML: matOptionsHTML,
+    areaSecOptionsHTML: areaSecOptionsHTML,
+    findSec: findSec,
+    findMat: findMat,
+    findAreaSec: findAreaSec,
+    ensureSecInLib: ensureSecInLib,
+    ensureMatInLib: ensureMatInLib,
+    makeMemSecPayload: makeMemSecPayload,
+    makeMatPayload: makeMatPayload,
+    matchSecIdForObj: matchSecIdForObj,
+    matchMatIdForObj: matchMatIdForObj,
+    secDesc: secDesc
   };
 })(window);

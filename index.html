@@ -1348,6 +1348,35 @@
   .mui-adv summary{padding:6px 8px;font-size:11px;font-weight:600;color:var(--tx-2);cursor:pointer;user-select:none}
   .mui-adv-body{padding:6px 8px 8px;border-top:1px solid var(--bd-hair)}
   .tpl-modal-box{width:min(820px,94vw);max-height:88vh;display:flex;flex-direction:column}
+.mui-sec-wrap{display:flex;flex-direction:column;gap:4px}
+.mui-sec-inline{background:var(--bg-sub,rgba(148,163,184,0.08));border:1px solid var(--bd-hair,var(--bd));border-radius:5px;padding:5px 6px}
+.mui-sec-head{display:flex;align-items:center;gap:4px;margin-bottom:4px}
+.mui-sec-type{flex:1;height:22px;font-size:11px;padding:0 4px}
+.mui-sec-savebtn{height:22px;padding:0 7px;font-size:10.5px;border-radius:4px;border:1px solid var(--bd);background:var(--bg);color:var(--tx-1);cursor:pointer;white-space:nowrap}
+.mui-sec-savebtn:hover{border-color:var(--pri);color:var(--pri)}
+.mui-sec-dims{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.mui-sec-dims1{grid-template-columns:1fr}
+.mui-sec-dims4{grid-template-columns:repeat(4,1fr);gap:3px}
+.mui-sec-dims label{display:flex;flex-direction:column;gap:1px;font-size:10px;color:var(--tx-2);margin:0}
+.mui-sec-dims input{height:22px;font-size:11px;padding:1px 4px;width:100%;box-sizing:border-box}
+.tpl-preset-box{margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)}
+.ov-mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.ov-mode-card{border:1px solid var(--bd);border-radius:7px;padding:9px 10px;background:var(--bg);cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.ov-mode-card:hover{border-color:var(--pri)}
+.ov-mode-card.active{border-color:var(--pri);box-shadow:0 0 0 2px rgba(59,130,246,0.18);background:var(--bg-sub,rgba(59,130,246,0.04))}
+.ov-mc-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px}
+.ov-mc-name{font-size:13px;font-weight:700;color:var(--tx-1)}
+.ov-mc-right{display:flex;align-items:center;gap:4px}
+.ov-mc-tag{font-size:10px;padding:1px 6px;border-radius:10px;background:var(--bg-sub,rgba(148,163,184,0.16));color:var(--tx-2)}
+.ov-mc-del{border:none;background:transparent;color:var(--tx-3);cursor:pointer;font-size:14px;line-height:1;padding:0 3px}
+.ov-mc-del:hover{color:#ef4444}
+.ov-mc-desc{font-size:11px;color:var(--tx-2);line-height:1.45;margin-bottom:6px}
+.ov-mc-chips{display:flex;flex-wrap:wrap;gap:4px}
+.ov-mc-chips span{font-size:10px;padding:1px 5px;border-radius:4px;border:1px solid var(--bd-hair,var(--bd));color:var(--tx-2);background:var(--bg)}
+.ov-add-mode-box{margin-top:10px;padding:9px 10px;border:1px dashed var(--bd);border-radius:7px;background:var(--bg-sub,rgba(148,163,184,0.05))}
+.ov-add-ttl{font-size:11.5px;font-weight:600;color:var(--tx-1);margin-bottom:6px}
+.ov-add-row{display:grid;grid-template-columns:1.2fr 1.2fr auto;gap:6px;align-items:center}
+.ov-add-row input{height:26px;font-size:11.5px;padding:2px 7px}
   .tpl-tabs{display:flex;gap:4px;padding:8px 14px;border-bottom:1px solid var(--bd-hair);background:var(--bg-surface)}
   .tpl-tabs button{padding:5px 14px;font-size:12px;border:1px solid var(--bd-ctrl);border-radius:4px;background:var(--bg-btn);color:var(--tx-2);cursor:pointer;font-family:inherit}
   .tpl-tabs button.active{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
@@ -1429,8 +1458,6 @@
 
         <!-- YJK 建模命令条（3 组直达：视角 | 轴线·节点·构件 | 移动·拷贝·镜像·撤销） -->
         <div id="yjkRibStrip" class="hidden">
-          <button type="button" class="rbtn" id="yjk-rib-overall-cfg" data-i18n="rib.overallCfg" title="计算参数与结构总信息设置（唯一参数源）">⚙ 总信息</button>
-          <span class="rib-sep"></span>
           <div class="rib-seg" id="yjkViewScope" title="切换当前标准层平面 / 空间层 / 全楼 3D 视图">
             <button type="button" data-yscope="std" class="active">平面</button>
             <button type="button" data-yscope="space">空间</button>
@@ -1633,10 +1660,11 @@
         <button type="button" class="ibtn" id="btn-model-overall-cfg" data-i18n="rib.overallCfg" title="计算参数与结构总信息设置（唯一参数源）">⚙ 总信息</button>
       </div>
 
-      <!-- YJK 建模三子页（楼层 / 布置 / 编辑，仅 YJK 建模阶段可见） -->
+      <!-- YJK 建模四子页（定义 / 楼层 / 属性 / 编辑，仅 YJK 建模阶段可见） -->
       <div class="ctrl-subtabs hidden" id="yjkSubTabs">
+        <button type="button" data-ytab="define">定义</button>
         <button type="button" data-ytab="floors" class="active">楼层</button>
-        <button type="button" data-ytab="layout">布置</button>
+        <button type="button" data-ytab="prop">属性</button>
         <button type="button" data-ytab="edit">编辑</button>
       </div>
 
@@ -2896,7 +2924,7 @@
 <div id="overallModal" class="modal-mask hidden">
   <div class="modal-box yjk-modal-box">
     <div class="modal-head">
-      <span>计算参数与结构总信息设置（仿 YJK / PKPM SATWE · 10大类 80项）</span>
+      <span>计算参数与结构总信息设置（0. 常用模式 + 10大类规范参数）</span>
       <span style="display:flex;gap:6px;align-items:center">
         <button type="button" class="ibtn" id="btnOverallPreset">按体系/烈度恢复规范默认</button>
         <button type="button" class="ibtn" id="overallModalClose">关闭</button>
@@ -12399,7 +12427,24 @@
     updateOverallCfgBrief();
   }
 
-  var activeOvTab = "general";
+  var activeOvTab = "presets";
+  function applyOverallPresetMode(modeId) {
+    if (!window.FrameOverallReport || !FrameOverallReport.applyCommonMode) { return; }
+    var prev = ensureOverallCfg();
+    var next = FrameOverallReport.applyCommonMode(modeId, prev);
+    D.overallCfg = next;
+    D.designConc = next.codeConc;
+    D.designSteel = next.codeSteel;
+    D.designSeismic = next.frameSeismicGrade;
+    D.designEnv = next.envId;
+    D.loadCode = next.loadCode;
+    if (toolboxApi && typeof toolboxApi.setCodeConc === "function") { toolboxApi.setCodeConc(D.designConc); }
+    if (!combosCustom && window.FrameLoadCases) { ensureCombosUpToDate(true); }
+    updateOverallCfgBrief();
+    syncRsUI();
+    updateAutoLoadsUI();
+    syncRibbonToggles();
+  }
   function closeOverallDialog() {
     var m = $("overallModal");
     if (m) { m.classList.add("hidden"); }
@@ -12448,6 +12493,76 @@
       })(fields[fi]);
     }
 
+    var dialogPresetState = { presetMode: cfg.presetMode || "rc_multi", presetModeName: cfg.presetModeName || "混凝土多高层" };
+    body._presetState = dialogPresetState;
+
+    function bindPresetPaneEvents() {
+      var pane = body.querySelector("#ovPresetsPane");
+      if (!pane) { return; }
+      pane.querySelectorAll(".ov-mode-card[data-ov-mode]").forEach(function (card) {
+        card.addEventListener("click", function (ev) {
+          if (ev.target && ev.target.closest && ev.target.closest(".ov-mc-del")) { return; }
+          var mid = card.getAttribute("data-ov-mode");
+          var cur = FrameOverallReport.readParamDialog(body, cfg);
+          var merged = FrameOverallReport.applyCommonMode(mid, cur);
+          dialogPresetState.presetMode = merged.presetMode;
+          dialogPresetState.presetModeName = merged.presetModeName;
+          FrameOverallReport.writeParamDialog(body, merged);
+          pane.querySelectorAll(".ov-mode-card[data-ov-mode]").forEach(function (c2) {
+            c2.classList.toggle("active", c2.getAttribute("data-ov-mode") === mid);
+          });
+          if (help) {
+            help.innerHTML = "<b>已切换常用模式：" + merged.presetModeName + "</b>已联动更新 1~10 页全部总信息参数（" + FrameOverallReport.summaryText(merged) + "），点击「确定」生效。";
+          }
+        });
+      });
+      pane.querySelectorAll(".ov-mc-del[data-ov-del-mode]").forEach(function (btn) {
+        btn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          var mid = btn.getAttribute("data-ov-del-mode");
+          FrameOverallReport.deleteCustomMode(mid);
+          if (dialogPresetState.presetMode === mid) {
+            dialogPresetState.presetMode = "";
+            dialogPresetState.presetModeName = "";
+          }
+          var cur = FrameOverallReport.readParamDialog(body, cfg);
+          cur.presetMode = dialogPresetState.presetMode;
+          cur.presetModeName = dialogPresetState.presetModeName;
+          pane.innerHTML = FrameOverallReport.renderCommonModesPaneHTML(cur);
+          var tabBadge = body.querySelector('[data-yjk-tab="presets"] span');
+          if (tabBadge) { tabBadge.textContent = String(FrameOverallReport.listCommonModes().length); }
+          bindPresetPaneEvents();
+        });
+      });
+      var addBtn = pane.querySelector("#ov-btn-add-mode");
+      if (addBtn) {
+        addBtn.addEventListener("click", function () {
+          var nmEl = pane.querySelector("#ov-new-mode-name");
+          var dsEl = pane.querySelector("#ov-new-mode-desc");
+          var nm = nmEl ? nmEl.value.trim() : "";
+          if (!nm) {
+            if (help) { help.innerHTML = "<b>请输入模式名称</b>先填写新模式名称（如：8度剪力墙住宅），再点击保存。"; }
+            if (nmEl) { nmEl.focus(); }
+            return;
+          }
+          var cur = FrameOverallReport.readParamDialog(body, cfg);
+          var created = FrameOverallReport.saveCustomMode(nm, dsEl ? dsEl.value.trim() : "", cur);
+          if (created) {
+            dialogPresetState.presetMode = created.id;
+            dialogPresetState.presetModeName = created.name;
+            cur.presetMode = created.id;
+            cur.presetModeName = created.name;
+            pane.innerHTML = FrameOverallReport.renderCommonModesPaneHTML(cur);
+            var tabBadge = body.querySelector('[data-yjk-tab="presets"] span');
+            if (tabBadge) { tabBadge.textContent = String(FrameOverallReport.listCommonModes().length); }
+            bindPresetPaneEvents();
+            if (help) { help.innerHTML = "<b>已新增常用模式：" + created.name + "</b>已保存当前 1~10 页参数到本地预设库，后续可在总信息及模板向导中直接选用。"; }
+          }
+        });
+      }
+    }
+    bindPresetPaneEvents();
+
     var trigEls = body.querySelectorAll("[data-yjk-trig]");
     for (var ti = 0; ti < trigEls.length; ti++) {
       (function (el) {
@@ -12481,6 +12596,10 @@
     if (!body || !window.FrameOverallReport) { closeOverallDialog(); return; }
     var prev = ensureOverallCfg();
     var next = FrameOverallReport.readParamDialog(body, prev);
+    if (body._presetState) {
+      next.presetMode = body._presetState.presetMode || "";
+      next.presetModeName = body._presetState.presetModeName || "";
+    }
     var designCodeChanged = (next.codeConc !== D.designConc || next.codeSteel !== D.designSteel ||
       next.frameSeismicGrade !== D.designSeismic || next.envId !== D.designEnv || next.loadCode !== D.loadCode);
     D.overallCfg = next;
@@ -14637,13 +14756,13 @@
     });
   }
   if ($("rib-overall-cfg")) {
-    $("rib-overall-cfg").addEventListener("click", function () { openOverallModal("general"); });
+    $("rib-overall-cfg").addEventListener("click", function () { openOverallModal("presets"); });
   }
   if ($("yjk-rib-overall-cfg")) {
     $("yjk-rib-overall-cfg").addEventListener("click", function () { openOverallModal("general"); });
   }
   if ($("btn-model-overall-cfg")) {
-    $("btn-model-overall-cfg").addEventListener("click", function () { openOverallModal("general"); });
+    $("btn-model-overall-cfg").addEventListener("click", function () { openOverallModal("presets"); });
   }
   if ($("btn-overall-cfg")) {
     $("btn-overall-cfg").addEventListener("click", function () { openOverallModal("design"); });
@@ -17342,6 +17461,11 @@
         setMode: setMode,
         setMenu: setMenu,
         setModelSub: setModelSub,
+        setModelMode: function (mode) {
+          var btn = document.querySelector('#modelModeSeg button[data-mmode="' + (mode === "yjk" ? "yjk" : "free") + '"]');
+          if (btn) { btn.click(); }
+        },
+        applyOverallPresetMode: applyOverallPresetMode,
         setDim: function (dim) {
           D.dim = dim === "3d" ? "3d" : "2d";
           syncDimUI();
