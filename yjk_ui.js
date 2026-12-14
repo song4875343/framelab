@@ -240,14 +240,16 @@
     if (!isYJK() || !host) { return false; }
     var D = host.getD();
     var tgt = getActiveTarget();
-    return tgt.kind === "std" && (D.view === "design" || D.menu === "design");
+    var wk0 = (D.winAssign && D.winAssign[0]) || "plan";
+    return wk0 === "plan" && tgt.kind === "std" && (D.view === "design" || D.menu === "design");
   }
 
   function isPlan2DActive() {
     if (!isYJK() || !host) { return false; }
     var D = host.getD();
     var tgt = getActiveTarget();
-    return tgt.kind === "std" && (D.menu === "model" || D.menu === "load" || D.menu === "check" || D.menu === "design" || D.view === "design");
+    var wk0 = (D.winAssign && D.winAssign[0]) || "plan";
+    return wk0 === "plan" && tgt.kind === "std" && (D.menu === "model" || D.menu === "load" || D.menu === "check" || D.menu === "design" || D.view === "design");
   }
 
   function isSpaceEditActive() {
@@ -461,13 +463,12 @@
           var sf = getActiveStdFloor();
           w0.textContent = "YJK 平面 · " + (sf ? sf.name : "标准层");
         }
-      } else if (tgt.kind === "space") {
-        w0.textContent = "YJK 空间层 (3D)";
       } else {
         var wk0 = (D.winAssign && D.winAssign[0]) || "persp";
         if (wk0 === "plan") { w0.textContent = "0号 平面 Z=" + Number(D.planeZ || 0).toFixed(1) + "m"; }
         else if (wk0 === "secX") { w0.textContent = "0号 X向剖面 Y=" + Number(D.secY0 || 0).toFixed(1); }
         else if (wk0 === "secY") { w0.textContent = "0号 Y向剖面 X=" + Number(D.secX0 || 0).toFixed(1); }
+        else if (tgt.kind === "space") { w0.textContent = "YJK 空间层 (3D)"; }
         else { w0.textContent = "YJK 全楼 3D"; }
       }
     }

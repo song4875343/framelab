@@ -611,6 +611,16 @@
     background: var(--bg-bar); color: var(--tx-1); font-family: inherit;
   }
   #btn-collapse-left:hover { background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff; }
+  .vsw-grp {
+    display: inline-flex; align-items: center; gap: 2px; margin-left: 2px;
+    padding: 1px 2px; border-radius: 3px; background: var(--bg-bar); border: 1px solid var(--bd-ctrl); opacity: .94;
+  }
+  .vsw-grp button {
+    padding: 0 6px; height: 18px; line-height: 16px; font-size: 10.5px; cursor: pointer;
+    border-radius: 2px; border: 1px solid transparent; background: transparent; color: var(--tx-2); font-family: inherit;
+  }
+  .vsw-grp button:hover { color: var(--tx-1); border-color: var(--bd-ctrl); }
+  .vsw-grp button.active { background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff; font-weight: 600; }
   body.hide-side .layout .controls { display: none; }
 
   #fchart, #cutChart {
@@ -2676,7 +2686,7 @@
         <div class="vsplit" id="split-3d" data-i18n-title="msg.split3dTip" title="拖拽调节 3D 左侧三小窗宽度（双击恢复默认）"></div>
         <div id="mainwrap">
           <canvas id="cv"></canvas>
-          <div id="wtag0wrap" title="双击：双折叠 / 恢复双展开"><span class="wtag" id="wtag0">0号</span><button id="btn-collapse-left" type="button" title="折叠/展开小窗口">«</button></div>
+          <div id="wtag0wrap" title="双击：双折叠 / 恢复双展开"><span class="wtag" id="wtag0">0号</span><button id="btn-collapse-left" type="button" title="折叠/展开小窗口">«</button><span class="vsw-grp" id="mainViewSwitch" title="一键切换主窗视角（平面 / X剖 / Y剖 / 3D透视）"><button type="button" data-vswitch="plan">平面</button><button type="button" data-vswitch="secX">X剖</button><button type="button" data-vswitch="secY">Y剖</button><button type="button" data-vswitch="persp">3D</button></span></div>
           <div id="slicenav">
             <button type="button" id="slice-up" title="▲">▲</button>
             <button type="button" id="slice-pick" title="●">●</button>
@@ -4203,7 +4213,7 @@
     if (w0 && !w0._wiredDbl) {
       w0._wiredDbl = true;
       w0.addEventListener("dblclick", function (ev) {
-        if (ev.target && ev.target.id === "btn-collapse-left") { return; }
+        if (ev.target && (ev.target.id === "btn-collapse-left" || (ev.target.closest && ev.target.closest("#mainViewSwitch")))) { return; }
         var both = D.hideLeft && D.hideSide;
         D.hideLeft = !both; D.hideSide = !both;
         syncCollapseUI(); draw();
@@ -4211,12 +4221,51 @@
         if (ev.stopPropagation) { ev.stopPropagation(); }
       });
     }
+    var mvs = $("mainViewSwitch");
+    if (mvs && !mvs._wired) {
+      mvs._wired = true;
+      mvs.addEventListener("click", function (ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest("button[data-vswitch]") : null;
+        if (!btn) { return; }
+        switchMainView(btn.getAttribute("data-vswitch"));
+        if (ev.stopPropagation) { ev.stopPropagation(); }
+      });
+    }
   })();
+  function switchMainView(targetKind) {
+    if (!targetKind) { return; }
+    if (!D.winAssign || D.winAssign.length !== 4) { D.winAssign = ["plan", "secX", "secY", "persp"]; }
+    if (D.winAssign[0] === targetKind) { return; }
+    var idx = D.winAssign.indexOf(targetKind);
+    var prev0 = D.winAssign[0];
+    if (idx > 0) {
+      D.winAssign[0] = targetKind;
+      D.winAssign[idx] = prev0;
+      if (D.cam3) {
+        D.cam3[0] = { z: 1, px: 0, py: 0 };
+        D.cam3[idx] = { z: 1, px: 0, py: 0 };
+      }
+    } else {
+      D.winAssign[0] = targetKind;
+      if (D.cam3) { D.cam3[0] = { z: 1, px: 0, py: 0 }; }
+    }
+    if (prev0 === "persp" || targetKind === "persp") { D.prot3 = defaultProt3(); }
+    if (typeof syncRebarPlanBar === "function") { syncRebarPlanBar(); }
+    draw();
+  }
   function updateWinTags() {
     if (!D.winAssign) { return; }
     for (var w = 0; w < 4; w++) {
       var el = $("wtag" + w);
       if (el) { el.textContent = _t("win.prefix", { i: w }) + viewLabel(D.winAssign[w]); }
+    }
+    var mvs = $("mainViewSwitch");
+    if (mvs) {
+      var curK = D.winAssign[0] || "plan";
+      var btns = mvs.querySelectorAll("button[data-vswitch]");
+      for (var bi = 0; bi < btns.length; bi++) {
+        btns[bi].classList.toggle("active", btns[bi].getAttribute("data-vswitch") === curK);
+      }
     }
     updateSliceNav();
   }
@@ -4599,6 +4648,16 @@
         memSec: memSec, areaSec: areaSec,
         title: "平面配筋简图 · Z=" + zSliceRP.toFixed(2) + "m"
       });
+      if (!isMain && Math.abs(zSliceRP) < 1e-6 && (!rpScene.beams || !rpScene.beams.length)) {
+        var _rpSts = FrameRebarPlan.listModelStories(model);
+        if (_rpSts && _rpSts.length && _rpSts[0].topElev > 0.1) {
+          zSliceRP = _rpSts[0].topElev;
+          rpScene = FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, zSliceRP, {
+            memSec: memSec, areaSec: areaSec,
+            title: "平面配筋简图 · Z=" + zSliceRP.toFixed(2) + "m"
+          });
+        }
+      }
       var rpTf = { toX: ft.X, toY: ft.Y, bs: ft.bs };
       var rpSelM = null, rpSelA = null;
       var _smKeys = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; });
@@ -4608,13 +4667,13 @@
       FrameRebarPlan.drawFloorRebarPlan(ctx, rpScene, rpTf, {
         mode: D.designMode || "rebar",
         light: !!D.light,
-        displayScale: D.displayScale || 1,
+        displayScale: isMain ? (D.displayScale || 1) : Math.max(0.58, (D.displayScale || 1) * 0.68),
         layers: rpLayers,
         selMemberId: rpSelM,
         selAreaId: rpSelA,
         cw: cw, ch: ch,
         showTitle: isMain,
-        forceLod: isMain ? null : 0
+        forceLod: isMain ? null : 1
       });
       if (isMain) {
         window.__lastPlanRebar = { scene: rpScene, tf: rpTf };
@@ -6384,11 +6443,15 @@
         var dx = sB[0] - sA[0], dy = sB[1] - sA[1];
         return { x: (sA[0] + sB[0]) / 2, y: (sA[1] + sB[1]) / 2, ax: sA[0], ay: sA[1], bx: sB[0], by: sB[1], dx: dx, dy: dy, len: Math.hypot(dx, dy) };
       }
-      // 设计视图（主窗多行 YJK 立面/2D 标注；3D 透视仅标超限或选中构件，避免文字遮挡利用率热力图）
-      if (D.view === "design" && isMain && typeof designRes !== "undefined" && designRes) {
+      // 设计视图（主窗与各小窗均显示设计信息：钢构件稳定应力比/长细比 + 混凝土配筋/轴压比/挠度裂缝）
+      if (D.view === "design" && typeof designRes !== "undefined" && designRes) {
         ctx.save();
-        var dsFont3 = +(clamp(10 * gScale, 7, 24)).toFixed(1);
-        var dsFontSm = +(clamp(dsFont3 * 0.88, 6.5, 20)).toFixed(1);
+        var dsFont3 = isMain
+          ? +(clamp(10 * gScale, 7, 24)).toFixed(1)
+          : +(clamp(8 * gScale, 6.5, 11.5)).toFixed(1);
+        var dsFontSm = isMain
+          ? +(clamp(dsFont3 * 0.88, 6.5, 20)).toFixed(1)
+          : +(clamp(dsFont3 * 0.85, 6, 10)).toFixed(1);
         var isPerspD = is3dDim && kind === "persp";
         var dMode3 = D.designMode || "rebar";
         var okC3 = D.light ? "#15803d" : "#63e06a";
@@ -6405,18 +6468,19 @@
           if (!r) { return; }
           var isSelM = !!(selMembers && selMembers[m.id]);
           var isSteelM = r.type === "steel";
-          if (isPerspD && r.ok && !isSelM && !isSteelM) { return; }
-          if (isPerspD && isSteelM && r.ok && !isSelM && mid.len < 18) { return; }
+          if (!isMain && r.ok && !isSelM && mid.len < (isPerspD ? 16 : 14)) { return; }
+          if (isPerspD && isSteelM && r.ok && !isSelM && mid.len < (isMain ? 10 : 16)) { return; }
+          if (isPerspD && !isSteelM && r.ok && !isSelM && mid.len < (isMain ? 24 : 34)) { return; }
           var pi = r.planInfo || null;
           var colMain = r.ok ? okC3 : failC3;
           var cww = cw || 800;
 
           if (isPerspD) {
             if (isSteelM) {
-              // 3D 空间钢构件：仿 YJK 直接标注稳定应力比与长细比（按应力比热力着色）
+              // 3D 空间钢构件（钢梁/钢柱/钢撑）：仿 YJK 直接标注稳定应力比与长细比
               var stEta3 = (pi && isFinite(pi.etaStab)) ? pi.etaStab : (Number(r.etaStab || r.ratio) || 0);
               var sLn1 = (r.ok ? "" : "✘") + ((pi && pi.stabShort) || ("稳" + stEta3.toFixed(2)));
-              var sLn2 = (pi && pi.lamLabel) || "";
+              var sLn2 = (isMain || mid.len >= 30) ? ((pi && pi.lamLabel) || "") : "";
               var stCol = !r.ok ? failC3 : (stEta3 > 0.90 ? warnC3 : (isSelM ? (D.light ? "#1d4ed8" : "#93c5fd") : okC3));
               var lamCol = (pi && pi.lamOk === false) ? failC3 : gC3;
               ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -6433,15 +6497,50 @@
               }
               return;
             }
-            // 3D 透视简洁呼出标签（混凝土超限红字 / 选中高亮）
-            var briefP = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
-            var txtP = (r.ok ? "✔" : "✘") + "M" + m.id + (briefP ? " " + briefP : (pi && isFinite(pi.maxEta) ? (" η=" + pi.maxEta.toFixed(2)) : ""));
+            // 3D 透视混凝土构件：超限/选中显示完整呼出，合格构件按当前设计模式显示紧凑配筋/轴压比/挠度裂缝
+            var txtP = "", subP = "";
+            var colP = r.ok ? (isSelM ? (D.light ? "#1d4ed8" : "#93c5fd") : okC3) : failC3;
+            if (!r.ok || isSelM) {
+              var briefP = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
+              txtP = (r.ok ? "✔" : "✘") + "M" + m.id + (briefP ? " " + briefP : (pi && isFinite(pi.maxEta) ? (" η=" + pi.maxEta.toFixed(2)) : ""));
+            } else if (r.kind === "col" || r.kind === "brace") {
+              if (dMode3 === "real") {
+                txtP = (pi && pi.cornerText) ? ("角" + pi.cornerText) : ((r.cage && r.cage.text) || ("M" + m.id));
+                colP = D.light ? "#1b4fb0" : "#f2f3f7";
+              } else if (dMode3 === "crack") {
+                txtP = "Uc=" + ((pi && isFinite(pi.muN)) ? pi.muN.toFixed(2) : "—");
+              } else if (dMode3 === "info") {
+                txtP = "Uc=" + ((pi && isFinite(pi.muN)) ? pi.muN.toFixed(2) : "—") + (pi && isFinite(pi.etaPmm) ? (" η=" + pi.etaPmm.toFixed(2)) : "");
+              } else {
+                var u3 = (pi && isFinite(pi.muN)) ? ("Uc=" + pi.muN.toFixed(2)) : "";
+                var a3 = (pi && isFinite(pi.asTotCm2)) ? ("As=" + pi.asTotCm2.toFixed(1)) : "";
+                txtP = (u3 && a3) ? (u3 + " " + a3) : (u3 || a3 || ("M" + m.id));
+              }
+            } else {
+              if (dMode3 === "real") {
+                var rt3 = (r.asRealTop && (r.asRealTop.shortText || r.asRealTop.text)) || "—";
+                var rb3 = (r.asRealBot && (r.asRealBot.shortText || r.asRealBot.text)) || "—";
+                txtP = rt3 + "/" + rb3;
+                colP = D.light ? "#1b4fb0" : "#f2f3f7";
+              } else if (dMode3 === "crack") {
+                txtP = "f" + (isFinite(r.defl) ? r.defl.toFixed(1) : "—") + " w" + (isFinite(r.crack) ? r.crack.toFixed(2) : "—");
+                colP = warnC3;
+              } else if (dMode3 === "info") {
+                txtP = "η=" + ((pi && isFinite(pi.maxEta)) ? pi.maxEta.toFixed(2) : "—");
+              } else if (pi && Array.isArray(pi.asTop3Cm2) && Array.isArray(pi.asBot3Cm2)) {
+                var maxT3 = Math.max.apply(null, pi.asTop3Cm2.map(function (v) { return Number(v) || 0; }));
+                var maxB3 = Math.max.apply(null, pi.asBot3Cm2.map(function (v) { return Number(v) || 0; }));
+                txtP = "上" + maxT3.toFixed(1) + "/下" + maxB3.toFixed(1);
+              } else {
+                txtP = r.yjkTop || ("M" + m.id);
+              }
+            }
             ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
             ctx.textAlign = "center"; ctx.textBaseline = "middle";
-            ctx.fillStyle = r.ok ? (D.light ? "#1d4ed8" : "#93c5fd") : failC3;
+            ctx.fillStyle = colP;
             var twP = ctx.measureText(txtP).width;
             var pxP = clamp(mid.x, twP / 2 + 4, cww - twP / 2 - 4);
-            var pyP = mid.y - Math.round(dsFont3 * 1.1);
+            var pyP = mid.y - Math.round(dsFont3 * 0.95);
             ctx.strokeText(txtP, pxP, pyP);
             ctx.fillText(txtP, pxP, pyP);
             return;
@@ -6462,7 +6561,7 @@
             ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
             ctx.fillStyle = sColO;
             ctx.strokeText(sTopO, sx0, sy0); ctx.fillText(sTopO, sx0, sy0);
-            if (sBotO) {
+            if (sBotO && (isMain || mid.len >= 28)) {
               ctx.font = "600 " + dsFontSm + "px Segoe UI, Microsoft YaHei";
               ctx.fillStyle = lColO;
               var sy1 = steep ? (sy0 + dsFontSm + 2) : (mid.y + Math.round(dsFont3 * 0.95));
@@ -11763,6 +11862,10 @@
       }
     }
     draw(); updatePopup(); updateCutPanel(false);
+    if (D.view === "design" && hit3.member !== null && !isCtrlS && designRes && designRes.members && designRes.members[hit3.member]) {
+      updateDesignBrief();
+      renderCalcBookForMember(hit3.member, false);
+    }
     if (window.FrameYJKUI && FrameYJKUI.renderManagerPanel && D.modelMode === "yjk") { FrameYJKUI.renderManagerPanel(); }
   }
   ["cv1", "cv2", "cv3"].forEach(function (cvId) {
@@ -11817,6 +11920,7 @@
         var t = D.winAssign[0]; D.winAssign[0] = D.winAssign[k]; D.winAssign[k] = t;
         D.cam3[0] = { z: 1, px: 0, py: 0 }; D.cam3[k] = { z: 1, px: 0, py: 0 };
         if (kk0 === "persp" || kkk === "persp") { D.prot3 = defaultProt3(); }
+        if (typeof syncRebarPlanBar === "function") { syncRebarPlanBar(); }
         draw();
       }
       ev.preventDefault();

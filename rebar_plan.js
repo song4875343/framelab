@@ -531,6 +531,31 @@
         });
       }
     });
+    // 若当前切片在底层（例如基础顶 Z=0），无向上终结于此的柱，则补充显示从此标高起柱的柱信息
+    if (!columns.length) {
+      members.forEach(function (m) {
+        if (m.isWallEmbed) { return; }
+        var A = nMap[m.a], B = nMap[m.b];
+        if (!A || !B) { return; }
+        var zA = nodeZ(A), zB = nodeZ(B);
+        var dz = Math.abs(zA - zB);
+        if (dz > 0.25 && Math.abs(Math.min(zA, zB) - zElev) <= tol) {
+          var botN = zA <= zB ? A : B;
+          var by = nodeY(botN);
+          var r = dMem[m.id] || null;
+          var pi = planInfoOfMember(r);
+          var sec = (r && r.sec) || memSec[m.id] || { type: "rect", b: 0.3, h: 0.6 };
+          touchXY(botN.x, by);
+          columns.push({
+            memberId: m.id,
+            label: "C" + m.id,
+            x: botN.x, y: by,
+            sec: sec, r: r, pi: pi, ok: r ? !!r.ok : true,
+            ctrlStory: storyName
+          });
+        }
+      });
+    }
 
     // 2) 面单元：区分本层竖向剪力墙与本层水平楼板
     areas.forEach(function (a) {

@@ -298,7 +298,7 @@ console.log("\n## 3. 全仓库渲染、平面视图、配筋图/DXF 导出与自
 
   // 验证 index.html 3D 空间透视与立面视图对钢构件直接标注稳定应力比与长细比
   check("index.html 3D 空间视图对钢构件直接标注稳定应力比(stabShort/stabLabel)与长细比(lamLabel)",
-    htmlSrc.includes("if (isPerspD && r.ok && !isSelM && !isSteelM)") &&
+    htmlSrc.includes("if (isSteelM)") &&
     htmlSrc.includes("pi.stabShort") &&
     htmlSrc.includes("pi.lamLabel"),
     "3D steel stress ratio + slenderness");
@@ -534,6 +534,81 @@ console.log("\n## 6. 多肢箍自适应选筋、同组合剪扭验算与计算�
   check("点击详细计算书超限标志直接平滑滚动到对应超限位置并触发高亮提示",
     scrolledId === "#cb-beam-torsion" && flashed,
     `scrolled=${scrolledId}, flashed=${flashed}`);
+}
+
+
+/* ============================================================================
+ * 7. YJK 模式全视角切换 & 模型/YJK 全视图设计信息显示验证
+ * ============================================================================ */
+console.log("\n=== 7. YJK 视角切换 & 全视图设计信息显示 ===");
+{
+  const fs7 = require("node:fs");
+  const path7 = require("node:path");
+  const vm7 = require("node:vm");
+  const ROOT7 = path7.resolve(path7.dirname(new URL(import.meta.url).pathname), "..");
+  const yjkSrc = fs7.readFileSync(path7.join(ROOT7, "yjk_ui.js"), "utf8");
+  const htmlSrc = fs7.readFileSync(path7.join(ROOT7, "index.html"), "utf8");
+  const rpSrc = fs7.readFileSync(path7.join(ROOT7, "rebar_plan.js"), "utf8");
+
+  // 7.1 YJK isPlan2DActive & isDesignPlanActive 检查 D.winAssign[0] === "plan"
+  check("yjk_ui.js isDesignPlanActive 检查主窗视角 wk0 === plan",
+    /function isDesignPlanActive\(\)[\s\S]{0,260}wk0 === "plan"/.test(yjkSrc));
+  check("yjk_ui.js isPlan2DActive 检查主窗视角 wk0 === plan（允许切换 3D/X剖/Y剖）",
+    /function isPlan2DActive\(\)[\s\S]{0,260}wk0 === "plan"/.test(yjkSrc));
+
+  // 7.2 index.html 主窗一键视角切换控件 + switchMainView
+  check("index.html 包含主窗一键视角切换条 #mainViewSwitch（平面/X剖/Y剖/3D）",
+    htmlSrc.includes('id="mainViewSwitch"') &&
+    htmlSrc.includes('data-vswitch="plan"') &&
+    htmlSrc.includes('data-vswitch="secX"') &&
+    htmlSrc.includes('data-vswitch="secY"') &&
+    htmlSrc.includes('data-vswitch="persp"') &&
+    htmlSrc.includes('function switchMainView(targetKind)'));
+
+  // 7.3 index.html 移除 && isMain 限制，所有 4 视图（主窗+三小窗）均渲染设计标注
+  check("index.html drawOneView 设计标注取消 && isMain 限制（各视图均可显示）",
+    htmlSrc.includes('if (D.view === "design" && typeof designRes !== "undefined" && designRes)') &&
+    !htmlSrc.includes('if (D.view === "design" && isMain && typeof designRes !== "undefined" && designRes)'));
+
+  // 7.4 index.html 小窗平面配筋视图启用 forceLod: 1，不再隐藏合格构件设计信息
+  check("index.html 小窗平面配筋视图启用 forceLod: isMain ? null : 1",
+    htmlSrc.includes('forceLod: isMain ? null : 1'));
+
+  // 7.5 3D 透视不再隐藏合格混凝土构件（钢梁/钢柱/混凝土梁/混凝土柱均显示）
+  check("index.html 3D 透视视图对钢构件与混凝土构件均输出设计标注",
+    !htmlSrc.includes('if (isPerspD && r.ok && !isSelM && !isSteelM) { return; }'));
+
+  // 7.6 rebar_plan.js 在 Z=0 底层平面回退显示起柱钢柱/混凝土柱
+  const rpCtx = { window: {}, globalThis: {} };
+  vm7.createContext(rpCtx);
+  vm7.runInContext(rpSrc, rpCtx);
+  const RP = rpCtx.window.FrameRebarPlan;
+  const miniModel = {
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 },
+      { id: 2, x: 0, y: 0, z: 3.6 },
+      { id: 3, x: 6, y: 0, z: 3.6 }
+    ],
+    members: [
+      { id: 10, a: 1, b: 2 },
+      { id: 11, a: 2, b: 3 }
+    ],
+    areas: []
+  };
+  const miniDesign = {
+    members: {
+      10: { type: "steel", kind: "col", ok: true, ratio: 0.42, etaStab: 0.42, slender: { lamMax: 65, lamLim: 150, ok: true } },
+      11: { type: "steel", kind: "beam", ok: true, ratio: 0.35, etaStab: 0.35, slender: { lamMax: 80, lamLim: 150, ok: true } }
+    }
+  };
+  const scBase = RP.buildFloorRebarSceneFromModel(miniModel, miniDesign, 0, {});
+  const scTop = RP.buildFloorRebarSceneFromModel(miniModel, miniDesign, 3.6, {});
+  check("rebar_plan.js Z=0 底层切片可回退显示起柱钢柱应力比",
+    scBase.columns.length === 1 && scBase.columns[0].pi && scBase.columns[0].pi.kind === "steel",
+    `baseCols=${scBase.columns.length}`);
+  check("rebar_plan.js Z=3.6m 楼层切片同时显示钢梁与钢柱应力比",
+    scTop.beams.length === 1 && scTop.columns.length === 1 && scTop.beams[0].pi.kind === "steel" && scTop.columns[0].pi.kind === "steel",
+    `topBeams=${scTop.beams.length}, topCols=${scTop.columns.length}`);
 }
 
 console.log(`\n========================================\n结果：${pass} PASS / ${fail} FAIL`);
