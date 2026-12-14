@@ -211,7 +211,28 @@
     if (r.planInfo) { return r.planInfo; }
     if (r.type === "steel") {
       var et = num(r.ratio, 0);
-      return { kind: "steel", eta: et, label: "η=" + (r.yjkEta || fx(et, 2)), maxEta: et, failTags: r.ok ? [] : ["钢超限"] };
+      var eStab = num(r.etaStab, et);
+      var eStabIn = num(r.etaStabIn, eStab);
+      var eStabOut = num(r.etaStabOut, eStab);
+      var eStr = num(r.etaStrength, et);
+      var sl = r.slender || null;
+      var lamMax = sl ? num(sl.lamMax, 0) : 0;
+      var lamLim = sl ? num(sl.lamLim, 150) : num(r.lamLim, 150);
+      var lamOk = sl ? (sl.ok !== false) : true;
+      var isColS = (r.kind === "col" || r.kind === "brace");
+      var stabPair = Math.abs(eStabIn - eStabOut) >= 0.005 ? ("稳" + fx(eStabIn, 2) + "/" + fx(eStabOut, 2)) : ("稳" + fx(eStab, 2));
+      var stabLbl = isColS ? stabPair : ("稳" + (r.yjkStabEta || r.yjkEta || fx(eStab, 2)));
+      var lamLbl = (lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamMax) + "/" + Math.round(lamLim)) : "";
+      return {
+        kind: "steel", memberKind: r.kind || "beam",
+        eta: et, maxEta: Math.max(et, eStab),
+        etaStab: eStab, etaStabIn: eStabIn, etaStabOut: eStabOut, etaStrength: eStr,
+        yjkStabEta: r.yjkStabEta || r.yjkEta || fx(eStab, 2),
+        lamMax: lamMax, lamLim: lamLim, lamOk: lamOk,
+        stabLabel: stabLbl, stabShort: stabPair, lamLabel: lamLbl,
+        label: stabLbl + (lamLbl ? (" " + lamLbl) : ""),
+        failTags: r.ok ? [] : ["钢超限"]
+      };
     }
     if (r.kind === "col" || r.kind === "brace") {
       var wz = r.worstZone || {};
@@ -850,7 +871,14 @@
     var suf = (isEnv && b.ctrlStory) ? ("@" + b.ctrlStory) : "";
     if (!r || !pi) { return { top: [b.label + "（未设计）"], bot: [], outer: "" }; }
     if (pi.kind === "steel") {
-      return { top: [pi.label + suf], bot: [], outer: "" };
+      var sTop = pi.stabLabel || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
+      var sBot = pi.lamLabel || "";
+      if (mode === "info") {
+        var stTag = b.ok ? ("✔ " + sTop) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + " " + (pi.stabShort || sTop));
+        var stSub = sBot + (isFinite(pi.etaStrength) ? ((sBot ? " " : "") + "强" + fx(pi.etaStrength, 2)) : "");
+        return { top: [stTag + suf], bot: stSub ? [stSub] : [], outer: "" };
+      }
+      return { top: [sTop + suf], bot: sBot ? [sBot] : [], outer: "" };
     }
     if (mode === "info") {
       var tag = b.ok ? ("✔ η=" + fx(pi.maxEta, 2)) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限"));
@@ -893,7 +921,16 @@
     var pi = c.pi, r = c.r;
     var suf = (isEnv && c.ctrlStory) ? ("@" + c.ctrlStory) : "";
     if (!r || !pi) { return [c.label + "（未设计）"]; }
-    if (pi.kind === "steel") { return [pi.label + suf]; }
+    if (pi.kind === "steel") {
+      var cStab = pi.stabLabel || pi.stabShort || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
+      var cLam = pi.lamLabel || "";
+      if (mode === "info") {
+        var l1 = c.ok ? (cStab + suf) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + suf);
+        var l2 = (c.ok ? "" : (cStab + " ")) + cLam + (isFinite(pi.etaStrength) ? (" 强" + fx(pi.etaStrength, 2)) : "");
+        return l2.trim() ? [l1, l2.trim()] : [l1];
+      }
+      return cLam ? [cStab + suf, cLam] : [cStab + suf];
+    }
     if (mode === "info") {
       if (!c.ok) { return ["✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + suf, "Uc=" + fx(pi.muN, 2) + " η=" + fx(pi.etaPmm, 2)]; }
       return ["Uc=" + fx(pi.muN, 2) + " η=" + fx(pi.etaPmm, 2) + suf];
@@ -1367,12 +1404,14 @@
       ctx.restore();
     });
 
-    // 5) 柱（几何柱截面始终保留；layers.col=true 时绘制四象限引出配筋标注）
+    // 5) 柱（按真实截面绘制：rect / circle / I / box 空心矩形管 / pipe 空心圆管）
+    var colBgRP = light ? "#ffffff" : "#0f172a";
     (scene.columns || []).forEach(function (c) {
       var cx = toX(c.x), cy = toY(c.y);
       var isSel = layers.col && opts.selMemberId != null && c.memberId === opts.selMemberId;
-      var bw = Math.max(9, Math.min(28, num(c.sec && (c.sec.b || c.sec.d), 0.5) * bs));
-      var bh = Math.max(9, Math.min(28, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
+      var st = (c.sec && c.sec.type) || "rect";
+      var bw = Math.max(10, Math.min(28, num(c.sec && (c.sec.b || c.sec.d), 0.5) * bs));
+      var bh = Math.max(10, Math.min(28, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
       var etaC = (c.pi && c.pi.maxEta) || 0;
       var fillC = !layers.col
         ? (light ? "rgba(100,116,139,0.42)" : "rgba(148,163,184,0.38)")
@@ -1380,7 +1419,36 @@
 
       ctx.save();
       ctx.fillStyle = fillC;
-      ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      if (st === "circle") {
+        ctx.beginPath(); ctx.arc(cx, cy, Math.max(bw, bh) / 2, 0, Math.PI * 2); ctx.fill();
+      } else if (st === "pipe") {
+        var roP = Math.max(bw, bh) / 2;
+        var riP = Math.max(2.2, roP * (1 - Math.max(0.18, Math.min(0.38, num(c.sec && c.sec.t, 0.01) / Math.max(num(c.sec && c.sec.d, 0.3), 0.05) * 2.2))));
+        ctx.beginPath(); ctx.arc(cx, cy, roP, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = colBgRP;
+        ctx.beginPath(); ctx.arc(cx, cy, riP, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = fillC; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(cx, cy, roP, 0, Math.PI * 2); ctx.stroke();
+      } else if (st === "box") {
+        var twPx = Math.max(2.0, Math.min(bw * 0.30, (num(c.sec && (c.sec.tw || c.sec.t), 0.01) / Math.max(num(c.sec && c.sec.b, 0.3), 0.05)) * bw * 2.2));
+        var tfPx = Math.max(2.0, Math.min(bh * 0.30, (num(c.sec && (c.sec.tf || c.sec.t || c.sec.tw), 0.01) / Math.max(num(c.sec && c.sec.h, 0.3), 0.05)) * bh * 2.2));
+        ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+        ctx.fillStyle = colBgRP;
+        ctx.fillRect(cx - bw / 2 + twPx, cy - bh / 2 + tfPx, Math.max(2, bw - 2 * twPx), Math.max(2, bh - 2 * tfPx));
+      } else if (st === "I") {
+        var xL = cx - bw / 2, xR = cx + bw / 2, yT = cy - bh / 2, yB = cy + bh / 2;
+        var twI = Math.max(2.2, Math.min(bw * 0.32, (num(c.sec && c.sec.tw, 0.01) / Math.max(num(c.sec && c.sec.b, 0.2), 0.05)) * bw * 2.4));
+        var tfI = Math.max(2.4, Math.min(bh * 0.28, (num(c.sec && c.sec.tf, 0.014) / Math.max(num(c.sec && c.sec.h, 0.4), 0.05)) * bh * 2.4));
+        ctx.beginPath();
+        ctx.moveTo(xL, yT); ctx.lineTo(xR, yT); ctx.lineTo(xR, yT + tfI);
+        ctx.lineTo(cx + twI / 2, yT + tfI); ctx.lineTo(cx + twI / 2, yB - tfI);
+        ctx.lineTo(xR, yB - tfI); ctx.lineTo(xR, yB); ctx.lineTo(xL, yB);
+        ctx.lineTo(xL, yB - tfI); ctx.lineTo(cx - twI / 2, yB - tfI);
+        ctx.lineTo(cx - twI / 2, yT + tfI); ctx.lineTo(xL, yT + tfI);
+        ctx.closePath(); ctx.fill();
+      } else {
+        ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      }
       if (layers.col && (!c.ok || isSel)) {
         ctx.strokeStyle = isSel ? (light ? "#2563eb" : "#60a5fa") : "#b91c1c";
         ctx.lineWidth = isSel ? 2.6 : 2;
@@ -1670,7 +1738,33 @@
       var bw = Math.max(9, Math.min(26, num(c.sec && (c.sec.b || c.sec.d), 0.5) * bs));
       var bh = Math.max(9, Math.min(26, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
       var fillC = !layers.col ? '#cbd5e1' : (!c.ok ? '#dc2626' : '#0f172a');
-      S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + fillC + '"' + (!layers.col ? ' stroke="#64748b" stroke-width="0.8"' : '') + '/>');
+      var stSvg = (c.sec && c.sec.type) || "rect";
+      var stAttr = !layers.col ? ' stroke="#64748b" stroke-width="0.8"' : '';
+      if (stSvg === "circle") {
+        S.push('<circle cx="' + fx(cx, 1) + '" cy="' + fx(cy, 1) + '" r="' + fx(Math.max(bw, bh) / 2, 1) + '" fill="' + fillC + '"' + stAttr + '/>');
+      } else if (stSvg === "pipe") {
+        var roS = Math.max(bw, bh) / 2;
+        var riS = Math.max(2.2, roS * (1 - Math.max(0.18, Math.min(0.38, num(c.sec && c.sec.t, 0.01) / Math.max(num(c.sec && c.sec.d, 0.3), 0.05) * 2.2))));
+        S.push('<circle cx="' + fx(cx, 1) + '" cy="' + fx(cy, 1) + '" r="' + fx(roS, 1) + '" fill="' + fillC + '" stroke="' + fillC + '" stroke-width="0.8"/>');
+        S.push('<circle cx="' + fx(cx, 1) + '" cy="' + fx(cy, 1) + '" r="' + fx(riS, 1) + '" fill="#ffffff" stroke="' + fillC + '" stroke-width="0.6"/>');
+      } else if (stSvg === "box") {
+        var twS = Math.max(2.0, Math.min(bw * 0.30, (num(c.sec && (c.sec.tw || c.sec.t), 0.01) / Math.max(num(c.sec && c.sec.b, 0.3), 0.05)) * bw * 2.2));
+        var tfS = Math.max(2.0, Math.min(bh * 0.30, (num(c.sec && (c.sec.tf || c.sec.t || c.sec.tw), 0.01) / Math.max(num(c.sec && c.sec.h, 0.3), 0.05)) * bh * 2.2));
+        S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + fillC + '"' + stAttr + '/>');
+        S.push('<rect x="' + fx(cx - bw / 2 + twS, 1) + '" y="' + fx(cy - bh / 2 + tfS, 1) + '" width="' + fx(Math.max(2, bw - 2 * twS), 1) + '" height="' + fx(Math.max(2, bh - 2 * tfS), 1) + '" fill="#ffffff" stroke="' + fillC + '" stroke-width="0.6"/>');
+      } else if (stSvg === "I") {
+        var xLS = cx - bw / 2, xRS = cx + bw / 2, yTS = cy - bh / 2, yBS = cy + bh / 2;
+        var twIS = Math.max(2.2, Math.min(bw * 0.32, (num(c.sec && c.sec.tw, 0.01) / Math.max(num(c.sec && c.sec.b, 0.2), 0.05)) * bw * 2.4));
+        var tfIS = Math.max(2.4, Math.min(bh * 0.28, (num(c.sec && c.sec.tf, 0.014) / Math.max(num(c.sec && c.sec.h, 0.4), 0.05)) * bh * 2.4));
+        var ptsI = [
+          [xLS, yTS], [xRS, yTS], [xRS, yTS + tfIS], [cx + twIS / 2, yTS + tfIS],
+          [cx + twIS / 2, yBS - tfIS], [xRS, yBS - tfIS], [xRS, yBS], [xLS, yBS],
+          [xLS, yBS - tfIS], [cx - twIS / 2, yBS - tfIS], [cx - twIS / 2, yTS + tfIS], [xLS, yTS + tfIS]
+        ].map(function (q) { return fx(q[0], 1) + "," + fx(q[1], 1); }).join(" ");
+        S.push('<polygon points="' + ptsI + '" fill="' + fillC + '"' + stAttr + '/>');
+      } else {
+        S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + fillC + '"' + stAttr + '/>');
+      }
       if (!layers.col) { return; }
       var q = c.quadrant || QUADRANTS[0];
       var lead = Math.max(24, Math.max(bw, bh) * 0.5 + 16);

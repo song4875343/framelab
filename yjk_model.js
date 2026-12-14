@@ -2982,6 +2982,8 @@
       if (s.type === "rect") { return "R:" + round3(s.b) + "x" + round3(s.h); }
       if (s.type === "circle") { return "C:" + round3(s.d); }
       if (s.type === "I") { return "I:" + round3(s.h) + "x" + round3(s.b) + "x" + round3(s.tw) + "x" + round3(s.tf); }
+      if (s.type === "box") { return "BOX:" + round3(s.h) + "x" + round3(s.b) + "x" + round3(s.tw || s.t) + "x" + round3(s.tf || s.t || s.tw); }
+      if (s.type === "pipe") { return "PIPE:" + round3(s.d) + "x" + round3(s.t); }
       return JSON.stringify(s);
     }
     function matKey(m) { return m ? (m.label || "") + "@" + Math.round(m.E || 0) : ""; }

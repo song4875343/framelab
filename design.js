@@ -1489,7 +1489,25 @@
         });
 
         var ratios3SC = zonesSC.map(function (z) { return z.ratio; });
+        var stabRatios3SC = zonesSC.map(function (z) {
+          return (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaMax)) ? z.tbRes.stability.etaMax : z.ratio;
+        });
+        var etaStabInSC = zonesSC.reduce(function (mx, z) {
+          var v = (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaIn)) ? z.tbRes.stability.etaIn : z.ratio;
+          return Math.max(mx, v);
+        }, 0);
+        var etaStabOutSC = zonesSC.reduce(function (mx, z) {
+          var v = (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaOut)) ? z.tbRes.stability.etaOut : z.ratio;
+          return Math.max(mx, v);
+        }, 0);
+        var etaStabSC = Math.max(etaStabInSC, etaStabOutSC);
+        var etaStrSC = zonesSC.reduce(function (mx, z) {
+          var v = (z.tbRes && z.tbRes.strength && isFinite(z.tbRes.strength.etaMax)) ? z.tbRes.strength.etaMax : Math.max(z.etaNormal || 0, z.etaShear || 0);
+          return Math.max(mx, v);
+        }, 0);
         var worstSC = zonesSC.reduce(function (a, b2) { return b2.ratio > a.ratio ? b2 : a; }, zonesSC[0]);
+        var slSC = (worstSC.tbRes && worstSC.tbRes.slender) || null;
+        var locOkSC = zonesSC.every(function (z) { return !(z.tbRes && z.tbRes.local && z.tbRes.local.localOk === false); });
         var okSC = zonesSC.every(function (z) { return z.ok; });
         return {
           mid: mid, type: "steel", mat: matLabel, kind: kind, cls: cls, L: L,
@@ -1499,6 +1517,10 @@
           zones: zonesSC, profile: compactProfile(profile, "col", colZonesSC),
           secs: zonesSC.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, Mx: z.Mx, My: z.My, sigma: z.sigma, ratio: z.ratio }; }),
           ratios3: ratios3SC, yjkEta: yjkEta(ratios3SC),
+          stabRatios3: stabRatios3SC, yjkStabEta: yjkEta(stabRatios3SC),
+          etaStab: etaStabSC, etaStabIn: etaStabInSC, etaStabOut: etaStabOutSC, etaStrength: etaStrSC,
+          slender: slSC ? { lamX: slSC.lamX, lamY: slSC.lamY, lamMax: slSC.lamMax, lamLim: slSC.lamLim, ok: slSC.ok } : null,
+          localOk: locOkSC,
           stress: worstSC.sigma, allow: (worstSC.tbRes && worstSC.tbRes.mat) ? worstSC.tbRes.mat.f : fdes,
           ratio: worstSC.ratio,
           asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
@@ -1556,7 +1578,25 @@
         };
       });
       var ratios3 = zonesS.map(function (z) { return z.ratio; });
+      var stabRatios3 = zonesS.map(function (z) {
+        return (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaMax)) ? z.tbRes.stability.etaMax : z.ratio;
+      });
+      var etaStabInB = zonesS.reduce(function (mx, z) {
+        var v = (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaIn)) ? z.tbRes.stability.etaIn : z.ratio;
+        return Math.max(mx, v);
+      }, 0);
+      var etaStabOutB = zonesS.reduce(function (mx, z) {
+        var v = (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaOut)) ? z.tbRes.stability.etaOut : z.ratio;
+        return Math.max(mx, v);
+      }, 0);
+      var etaStabB = Math.max(etaStabInB, etaStabOutB);
+      var etaStrB = zonesS.reduce(function (mx, z) {
+        var v = (z.tbRes && z.tbRes.strength && isFinite(z.tbRes.strength.etaMax)) ? z.tbRes.strength.etaMax : Math.max(z.etaNormal || 0, z.etaShear || 0);
+        return Math.max(mx, v);
+      }, 0);
       var worst = zonesS.reduce(function (a, b2) { return b2.ratio > a.ratio ? b2 : a; }, zonesS[0]);
+      var slB = (worst.tbRes && worst.tbRes.slender) || null;
+      var locOkB = zonesS.every(function (z) { return !(z.tbRes && z.tbRes.local && z.tbRes.local.localOk === false); });
       var okS = zonesS.every(function (z) { return z.ok; });
       return {
         mid: mid, type: "steel", mat: matLabel, kind: kind, cls: cls, L: L,
@@ -1565,6 +1605,10 @@
         zones: zonesS, profile: compactProfile(profile, "steel", steelZonesIn),
         secs: zonesS.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, sigma: z.sigma, ratio: z.ratio }; }),
         ratios3: ratios3, yjkEta: yjkEta(ratios3),
+        stabRatios3: stabRatios3, yjkStabEta: yjkEta(stabRatios3),
+        etaStab: etaStabB, etaStabIn: etaStabInB, etaStabOut: etaStabOutB, etaStrength: etaStrB,
+        slender: slB ? { lamX: slB.lamX, lamY: slB.lamY, lamMax: slB.lamMax, lamLim: slB.lamLim, ok: slB.ok } : null,
+        localOk: locOkB,
         stress: worst.sigma, allow: (worst.tbRes && worst.tbRes.mat) ? worst.tbRes.mat.f : fdes, ratio: worst.ratio,
         asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
         defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
@@ -3306,8 +3350,39 @@
         var failTags = [], maxEta = 0;
         if (rr.type === "steel") {
           maxEta = Number(rr.ratio) || 0;
-          if (!rr.ok) { failTags.push("钢应力超限"); }
-          rr.planInfo = { kind: "steel", eta: maxEta, label: "η=" + (rr.yjkEta || maxEta.toFixed(2)), maxEta: maxEta, failTags: failTags };
+          var eStab = isFinite(rr.etaStab) ? rr.etaStab : maxEta;
+          var eStabIn = isFinite(rr.etaStabIn) ? rr.etaStabIn : eStab;
+          var eStabOut = isFinite(rr.etaStabOut) ? rr.etaStabOut : eStab;
+          var eStr = isFinite(rr.etaStrength) ? rr.etaStrength : maxEta;
+          var slInfo = rr.slender || null;
+          var lamX = slInfo && isFinite(slInfo.lamX) ? slInfo.lamX : 0;
+          var lamY = slInfo && isFinite(slInfo.lamY) ? slInfo.lamY : 0;
+          var lamMax = slInfo && isFinite(slInfo.lamMax) ? slInfo.lamMax : 0;
+          var lamLim = slInfo && isFinite(slInfo.lamLim) ? slInfo.lamLim : (rr.lamLim || 150);
+          var lamOk = slInfo ? (slInfo.ok !== false) : (lamMax <= lamLim + 1e-6);
+          if (eStab > 1.0 + 1e-6) { failTags.push("稳定超限"); }
+          if (!lamOk) { failTags.push("长细比超限"); }
+          if (eStr > 1.0 + 1e-6) { failTags.push("强度超限"); }
+          if (rr.localOk === false) { failTags.push("局稳超限"); }
+          if (!rr.ok && !failTags.length) { failTags.push("钢超限"); }
+          var isColS = (rr.kind === "col" || rr.kind === "brace");
+          var stabPair = Math.abs(eStabIn - eStabOut) >= 0.005
+            ? ("稳" + eStabIn.toFixed(2) + "/" + eStabOut.toFixed(2))
+            : ("稳" + eStab.toFixed(2));
+          var stabLbl = isColS ? stabPair : ("稳" + (rr.yjkStabEta || eStab.toFixed(2)));
+          var lamLbl = (lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamMax) + "/" + Math.round(lamLim)) : "";
+          rr.planInfo = {
+            kind: "steel", memberKind: rr.kind || "beam",
+            eta: maxEta, maxEta: Math.max(maxEta, eStab, lamLim > 0 ? lamMax / lamLim : 0),
+            etaStab: eStab, etaStabIn: eStabIn, etaStabOut: eStabOut, etaStrength: eStr,
+            stabRatios3: rr.stabRatios3 || rr.ratios3 || [eStab, eStab, eStab],
+            yjkStabEta: rr.yjkStabEta || rr.yjkEta || eStab.toFixed(2),
+            lamX: lamX, lamY: lamY, lamMax: lamMax, lamLim: lamLim, lamOk: lamOk,
+            localOk: rr.localOk !== false,
+            stabLabel: stabLbl, stabShort: stabPair, lamLabel: lamLbl,
+            label: stabLbl + (lamLbl ? (" " + lamLbl) : ""),
+            failTags: failTags
+          };
         } else if (rr.kind === "col" || rr.kind === "brace") {
           var wz = rr.worstZone || {};
           var muN = Number(wz.muN || 0), muLim = Number(wz.muNLim || 1);
@@ -3433,6 +3508,11 @@
       if (!sec) { return "—"; }
       if (sec.type === "rect") { return "矩形 " + (sec.b * 1000).toFixed(0) + "×" + (sec.h * 1000).toFixed(0) + " mm"; }
       if (sec.type === "circle") { return "圆形 φ" + (sec.d * 1000).toFixed(0) + " mm"; }
+      if (sec.type === "box") {
+        var twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+        return "矩形钢管 □" + (sec.h * 1000).toFixed(0) + "×" + (sec.b * 1000).toFixed(0) + "×" + (twb * 1000).toFixed(1) + (Math.abs(tfb - twb) > 1e-4 ? ("×" + (tfb * 1000).toFixed(1)) : "") + " mm";
+      }
+      if (sec.type === "pipe") { return "圆钢管 Ø" + (sec.d * 1000).toFixed(0) + "×" + ((sec.t || 0.008) * 1000).toFixed(1) + " mm"; }
       return "工字形 h=" + (sec.h * 1000).toFixed(0) + " b=" + (sec.b * 1000).toFixed(0) + " tw=" + (sec.tw * 1000).toFixed(1) + " tf=" + (sec.tf * 1000).toFixed(1) + " mm";
     }
     var kindLabel = (r.cls && r.cls.label) || (r.kind === "col" ? "柱" : r.kind === "brace" ? "斜撑" : "梁");

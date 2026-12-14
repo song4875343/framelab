@@ -794,6 +794,14 @@
       var h = sec.h || 0.4, b = sec.b || 0.2, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
       return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
     }
+    if (sec.type === "box") {
+      var hb = sec.h || 0.3, bb = sec.b || 0.3, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      return Math.max(0, bb * hb - Math.max(0, bb - 2 * twb) * Math.max(0, hb - 2 * tfb));
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d || 0.3, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      return Math.max(0, Math.PI * (dp * dp - di * di) / 4);
+    }
     return 0.12;
   }
   function sectionI(sec) {
@@ -804,6 +812,15 @@
       var h = sec.h || 0.4, b = sec.b || 0.2, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
       var hw = Math.max(0, h - 2 * tf);
       return (b * Math.pow(h, 3) - (b - tw) * Math.pow(hw, 3)) / 12;
+    }
+    if (sec.type === "box") {
+      var hb = sec.h || 0.3, bb = sec.b || 0.3, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      return (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12;
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d || 0.3, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      return Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64;
     }
     return 0.3 * Math.pow(0.5, 3) / 12;
   }
@@ -816,12 +833,23 @@
       var hw = Math.max(0, h - 2 * tf);
       return (2 * tf * Math.pow(b, 3) + hw * Math.pow(tw, 3)) / 12;
     }
+    if (sec.type === "box") {
+      var hb = sec.h || 0.3, bb = sec.b || 0.3, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      return (hb * Math.pow(bb, 3) - hi * Math.pow(bi, 3)) / 12;
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d || 0.3, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      return Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64;
+    }
     return 0.5 * Math.pow(0.3, 3) / 12;
   }
   function sectionText(sec) {
     if (!sec) { return "—"; }
     if (sec.type === "rect") { return Math.round((sec.b || 0.3) * 1000) + "×" + Math.round((sec.h || 0.5) * 1000); }
     if (sec.type === "circle") { return "φ" + Math.round((sec.d || 0.4) * 1000); }
+    if (sec.type === "box") { return "□" + Math.round((sec.h || 0.3) * 1000) + "×" + Math.round((sec.b || 0.3) * 1000) + "×" + Math.round((sec.tw || sec.t || 0.01) * 1000); }
+    if (sec.type === "pipe") { return "Ø" + Math.round((sec.d || 0.3) * 1000) + "×" + Math.round((sec.t || 0.008) * 1000); }
     return "I" + Math.round((sec.h || 0.4) * 1000) + "×" + Math.round((sec.b || 0.2) * 1000);
   }
   function matUnitWeight(mat) {
@@ -1496,7 +1524,7 @@
         if (rm.type === "steel") {
           var fv = (rm.zones && rm.zones[0] && rm.zones[0].fv) || 125;
           var s2 = sec || rm.sec;
-          var Av = (s2 && s2.type === "I") ? ((s2.h || 0.4) * (s2.tw || 0.008) * 1e6) : (sectionArea(s2) * 1e6 * 0.6);
+          var Av = (s2 && s2.type === "I") ? ((s2.h || 0.4) * (s2.tw || 0.008) * 1e6) : (s2 && s2.type === "box") ? (2 * (s2.h || 0.3) * (s2.tw || s2.t || 0.01) * 1e6) : (s2 && s2.type === "pipe") ? (sectionArea(s2) * 1e6 * 0.5) : (sectionArea(s2) * 1e6 * 0.6);
           vuMem = Av * fv / 1000;
         } else if (rm.zones && rm.zones.length) {
           var minVu = Infinity;

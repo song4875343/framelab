@@ -281,9 +281,74 @@
     var out = { type: s.type || "rect" };
     if (out.type === "rect") { out.b = num(s.b, fbB || 0.4); out.h = num(s.h, fbH || 0.4); }
     else if (out.type === "circle") { out.d = num(s.d, fbB || 0.4); }
+    else if (out.type === "pipe") { out.d = num(s.d, fbB || 0.299); out.t = num(s.t, 0.010); }
+    else if (out.type === "box") {
+      out.h = num(s.h, fbH || 0.30); out.b = num(s.b, fbB || 0.30);
+      out.tw = num(s.tw || s.t, 0.010); out.tf = num(s.tf || s.t || out.tw, 0.010);
+    }
     else { out.h = num(s.h, 0.4); out.b = num(s.b, 0.2); out.tw = num(s.tw, 0.008); out.tf = num(s.tf, 0.012); }
     if (s.libId) { out.libId = s.libId; }
     return out;
+  }
+  function planSecLabel(s, fbB, fbH) {
+    if (!s) { return Math.round((fbB || 0.4) * 1000) + "×" + Math.round((fbH || 0.4) * 1000); }
+    if (s.type === "circle") { return "Ø" + Math.round(num(s.d, fbB || 0.4) * 1000); }
+    if (s.type === "pipe") { return "Ø" + Math.round(num(s.d, 0.299) * 1000) + "×" + Math.round(num(s.t, 0.010) * 1000); }
+    if (s.type === "box") {
+      var twB = Math.round(num(s.tw || s.t, 0.010) * 1000), tfB = Math.round(num(s.tf || s.t || s.tw, 0.010) * 1000);
+      return "□" + Math.round(num(s.h, 0.3) * 1000) + "×" + Math.round(num(s.b, 0.3) * 1000) + "×" + (twB === tfB ? twB : (twB + "×" + tfB));
+    }
+    if (s.type === "I") {
+      return "H" + Math.round(num(s.h, 0.4) * 1000) + "×" + Math.round(num(s.b, 0.2) * 1000) + "×" + Math.round(num(s.tw, 0.008) * 1000) + "×" + Math.round(num(s.tf, 0.012) * 1000);
+    }
+    return Math.round(num(s.b, fbB || 0.4) * 1000) + "×" + Math.round(num(s.h, fbH || 0.4) * 1000);
+  }
+  // YJK 2D 平面真实截面形状绘制（支持 实心矩形 / 实心圆 / H型钢 / 空心矩形钢管 / 空心圆钢管）
+  function drawPlanColShape(ctx, cx, cy, sec, bs, fillCol, strokeCol, lw, bgCol) {
+    var st = (sec && sec.type) || "rect";
+    var dimW = (st === "circle" || st === "pipe") ? num(sec && sec.d, 0.4) : num(sec && sec.b, 0.5);
+    var dimH = (st === "circle" || st === "pipe") ? num(sec && sec.d, 0.4) : num(sec && sec.h, 0.5);
+    var bw = Math.max(10, Math.min(28, dimW * bs * 0.65));
+    var bh = Math.max(10, Math.min(28, dimH * bs * 0.65));
+    ctx.fillStyle = fillCol;
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = lw;
+    if (st === "circle") {
+      var r = Math.max(bw, bh) / 2;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (st === "pipe") {
+      var ro = Math.max(bw, bh) / 2;
+      var tRatio = Math.max(0.16, Math.min(0.38, num(sec && sec.t, 0.010) / Math.max(dimW, 0.05) * 2.2));
+      var ri = Math.max(2.2, ro * (1 - tRatio));
+      ctx.beginPath(); ctx.arc(cx, cy, ro, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = bgCol;
+      ctx.beginPath(); ctx.arc(cx, cy, ri, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (st === "box") {
+      var x0 = cx - bw / 2, y0 = cy - bh / 2;
+      var twPx = Math.max(2.0, Math.min(bw * 0.30, (num(sec && (sec.tw || sec.t), 0.010) / Math.max(dimW, 0.05)) * bw * 2.2));
+      var tfPx = Math.max(2.0, Math.min(bh * 0.30, (num(sec && (sec.tf || sec.t || sec.tw), 0.010) / Math.max(dimH, 0.05)) * bh * 2.2));
+      ctx.fillRect(x0, y0, bw, bh);
+      ctx.strokeRect(x0, y0, bw, bh);
+      ctx.fillStyle = bgCol;
+      ctx.fillRect(x0 + twPx, y0 + tfPx, Math.max(2, bw - 2 * twPx), Math.max(2, bh - 2 * tfPx));
+      ctx.strokeRect(x0 + twPx, y0 + tfPx, Math.max(2, bw - 2 * twPx), Math.max(2, bh - 2 * tfPx));
+    } else if (st === "I") {
+      var xL = cx - bw / 2, xR = cx + bw / 2, yT = cy - bh / 2, yB = cy + bh / 2;
+      var twI = Math.max(2.2, Math.min(bw * 0.32, (num(sec && sec.tw, 0.010) / Math.max(dimW, 0.05)) * bw * 2.4));
+      var tfI = Math.max(2.4, Math.min(bh * 0.28, (num(sec && sec.tf, 0.014) / Math.max(dimH, 0.05)) * bh * 2.4));
+      ctx.beginPath();
+      ctx.moveTo(xL, yT); ctx.lineTo(xR, yT); ctx.lineTo(xR, yT + tfI);
+      ctx.lineTo(cx + twI / 2, yT + tfI); ctx.lineTo(cx + twI / 2, yB - tfI);
+      ctx.lineTo(xR, yB - tfI); ctx.lineTo(xR, yB); ctx.lineTo(xL, yB);
+      ctx.lineTo(xL, yB - tfI); ctx.lineTo(cx - twI / 2, yB - tfI);
+      ctx.lineTo(cx - twI / 2, yT + tfI); ctx.lineTo(xL, yT + tfI);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else {
+      ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+    }
+    return { bw: bw, bh: bh };
   }
 
   function matFromKey(key) {
@@ -2530,7 +2595,7 @@
       var x1 = toX(A.x), y1 = toY(A.y), x2 = toX(B.x), y2 = toY(B.y);
       ctx.save();
       ctx.strokeStyle = isSel ? "#ef4444" : (light ? "#1d4ed8" : "#60a5fa");
-      ctx.lineWidth = isSel ? 5 : Math.max(2.2, Math.min(7, (bm.sec && bm.sec.b || 0.3) * bs * 0.45));
+      ctx.lineWidth = isSel ? 5 : Math.max(2.2, Math.min(7, (bm.sec && (bm.sec.b || bm.sec.d) || 0.3) * bs * 0.45));
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
 
       // 端部铰接释放空心圆指示
@@ -2557,9 +2622,7 @@
         ctx.fillStyle = isSel ? "#dc2626" : (light ? "#1e3a8a" : "#bfdbfe");
         ctx.font = "10px Consolas, Segoe UI";
         ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-        var bmm = Math.round(num(bm.sec && bm.sec.b, 0.3) * 1000);
-        var hmm = Math.round(num(bm.sec && bm.sec.h, 0.6) * 1000);
-        ctx.fillText((D.showIds ? (bm.id + " ") : "") + bmm + "×" + hmm, 0, -4);
+        ctx.fillText((D.showIds ? (bm.id + " ") : "") + planSecLabel(bm.sec, 0.3, 0.6), 0, -4);
       }
       ctx.restore();
     });
@@ -2610,24 +2673,21 @@
       ctx.restore();
     });
 
-    // 6. 柱（实心矩形截面）
+    // 6. 柱（按真实截面类型绘制：实心矩/实心圆/H型钢/空心矩形钢管/空心圆钢管）
+    var planBgCol = light ? "#f8fafc" : "#14171d";
     (sf.columns || []).forEach(function (col) {
       var N = nMap[col.nodeId];
       if (!N) { return; }
       var isSel = isSelected("cols", col.id);
       var cx = toX(N.x), cy = toY(N.y);
-      var bw = Math.max(8, Math.min(26, num(col.sec && col.sec.b, 0.5) * bs * 0.65));
-      var bh = Math.max(8, Math.min(26, num(col.sec && col.sec.h, 0.5) * bs * 0.65));
       ctx.save();
-      ctx.fillStyle = isSel ? "#ef4444" : (light ? "#0f172a" : "#f8fafc");
-      ctx.strokeStyle = isSel ? "#fca5a5" : (light ? "#3b82f6" : "#38bdf8");
-      ctx.lineWidth = isSel ? 2.2 : 1.2;
-      ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
-      ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      var fillC = isSel ? "#ef4444" : (light ? "#0f172a" : "#f8fafc");
+      var strokeC = isSel ? "#fca5a5" : (light ? "#3b82f6" : "#38bdf8");
+      var dimBox = drawPlanColShape(ctx, cx, cy, col.sec, bs, fillC, strokeC, isSel ? 2.2 : 1.2, planBgCol);
       if (D.showSec || isSel) {
         ctx.fillStyle = light ? "#0f172a" : "#f1f5f9";
         ctx.font = "10px Consolas"; ctx.textAlign = "left";
-        ctx.fillText(col.id + " " + Math.round(num(col.sec && col.sec.b, 0.5) * 1000) + "×" + Math.round(num(col.sec && col.sec.h, 0.5) * 1000), cx + bw / 2 + 4, cy - bh / 2);
+        ctx.fillText(col.id + " " + planSecLabel(col.sec, 0.5, 0.5), cx + dimBox.bw / 2 + 4, cy - dimBox.bh / 2);
       }
       ctx.restore();
     });
@@ -2700,7 +2760,7 @@
           var A = nMap[bm.a], B = nMap[bm.b];
           if (!A || !B) { return; }
           var k = chkViz === "mat" ? ((bm.mat && bm.mat.label) || "C30")
-            : (chkViz === "role" ? "beam" : ("B:" + Math.round(num(bm.sec && bm.sec.b, 0.3) * 1000) + "x" + Math.round(num(bm.sec && bm.sec.h, 0.6) * 1000)));
+            : (chkViz === "role" ? "beam" : ("B:" + planSecLabel(bm.sec, 0.3, 0.6)));
           ctx.strokeStyle = colorOfKey(k);
           ctx.lineWidth = 4.2;
           ctx.beginPath(); ctx.moveTo(toX(A.x), toY(A.y)); ctx.lineTo(toX(B.x), toY(B.y)); ctx.stroke();
@@ -2718,12 +2778,10 @@
           var N = nMap[col.nodeId];
           if (!N) { return; }
           var k = chkViz === "mat" ? ((col.mat && col.mat.label) || "C30")
-            : (chkViz === "role" ? "col" : ("C:" + Math.round(num(col.sec && col.sec.b, 0.5) * 1000) + "x" + Math.round(num(col.sec && col.sec.h, 0.5) * 1000)));
+            : (chkViz === "role" ? "col" : ("C:" + planSecLabel(col.sec, 0.5, 0.5)));
           var cxC = toX(N.x), cyC = toY(N.y);
-          var bwC = Math.max(9, Math.min(26, num(col.sec && col.sec.b, 0.5) * bs * 0.65));
-          var bhC = Math.max(9, Math.min(26, num(col.sec && col.sec.h, 0.5) * bs * 0.65));
-          ctx.fillStyle = colorOfKey(k);
-          ctx.fillRect(cxC - bwC / 2, cyC - bhC / 2, bwC, bhC);
+          var cCol = colorOfKey(k);
+          drawPlanColShape(ctx, cxC, cyC, col.sec, bs, cCol, cCol, 1.2, planBgCol);
         });
       }
       ctx.restore();

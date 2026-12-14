@@ -121,7 +121,7 @@
     // 1. 导出梁与柱
     model.members.forEach(function (m) {
       if (m.isWallEmbed) { return; }
-      var ni = nmap[m.i], nj = nmap[m.j];
+      var ni = nmap[m.i != null ? m.i : m.a], nj = nmap[m.j != null ? m.j : m.b];
       if (!ni || !nj) { return; }
       var zi = nZ(ni), zj = nZ(nj);
       var isCol = hasZ && Math.abs(zi - zj) > 0.3 && Math.hypot(ni.x - nj.x, ni.y - nj.y) < 0.35;
@@ -141,9 +141,40 @@
         var bw = (sec.b || sec.d || 0.4) * scale;
         var bh = (sec.h || sec.d || 0.4) * scale;
         var lyC = fail ? "OVER_FAIL" : "COL";
-        addRect(out, lyC, p1[0], p1[1], bw, bh, fail ? 1 : 5);
+        var colColor = fail ? 1 : 5;
+        if (sec.type === "circle") {
+          out.push("0", "CIRCLE", "8", lyC, "62", String(colColor), "10", p1[0].toFixed(1), "20", p1[1].toFixed(1), "40", (bw * 0.5).toFixed(1));
+        } else if (sec.type === "pipe") {
+          var rOutD = bw * 0.5, tD = (sec.t || 0.01) * scale;
+          var rInD = Math.max(rOutD * 0.15, rOutD - tD);
+          out.push("0", "CIRCLE", "8", lyC, "62", String(colColor), "10", p1[0].toFixed(1), "20", p1[1].toFixed(1), "40", rOutD.toFixed(1));
+          out.push("0", "CIRCLE", "8", lyC, "62", String(colColor), "10", p1[0].toFixed(1), "20", p1[1].toFixed(1), "40", rInD.toFixed(1));
+        } else if (sec.type === "box") {
+          var twD = (sec.tw || sec.t || 0.01) * scale, tfD = (sec.tf || sec.t || sec.tw || 0.01) * scale;
+          addRect(out, lyC, p1[0], p1[1], bw, bh, colColor);
+          addRect(out, lyC, p1[0], p1[1], Math.max(bw * 0.15, bw - 2 * twD), Math.max(bh * 0.15, bh - 2 * tfD), colColor);
+        } else if (sec.type === "I") {
+          var twI = Math.min((sec.tw || 0.01) * scale, bw * 0.8), tfI = Math.min((sec.tf || 0.014) * scale, bh * 0.45);
+          var xL = p1[0] - bw / 2, xR = p1[0] + bw / 2, yT = p1[1] + bh / 2, yB = p1[1] - bh / 2;
+          var iPts = [
+            [xL, yT], [xR, yT], [xR, yT - tfI], [p1[0] + twI / 2, yT - tfI],
+            [p1[0] + twI / 2, yB + tfI], [xR, yB + tfI], [xR, yB], [xL, yB],
+            [xL, yB + tfI], [p1[0] - twI / 2, yB + tfI], [p1[0] - twI / 2, yT - tfI], [xL, yT - tfI]
+          ];
+          out.push("0", "LWPOLYLINE", "8", lyC, "62", String(colColor), "90", String(iPts.length), "70", "1");
+          iPts.forEach(function (q) { out.push("10", q[0].toFixed(1), "20", q[1].toFixed(1)); });
+        } else {
+          addRect(out, lyC, p1[0], p1[1], bw, bh, colColor);
+        }
         var colLbl = "C" + m.id;
-        if (r && r.planInfo && r.planInfo.label) { colLbl += " " + r.planInfo.label; }
+        if (r && r.type === "steel") {
+          var _piC = r.planInfo || {};
+          var _esC = isFinite(_piC.etaStab) ? _piC.etaStab : Number(r.etaStab || r.ratio || 0);
+          var _esIn = isFinite(_piC.etaStabIn) ? _piC.etaStabIn : _esC;
+          var _esOut = isFinite(_piC.etaStabOut) ? _piC.etaStabOut : _esC;
+          colLbl += " eta_s=" + (Math.abs(_esIn - _esOut) >= 0.005 ? (_esIn.toFixed(2) + "/" + _esOut.toFixed(2)) : _esC.toFixed(2));
+          if (_piC.lamMax > 0 && _piC.lamLim > 0) { colLbl += " lam=" + Math.round(_piC.lamMax) + "/" + Math.round(_piC.lamLim); }
+        } else if (r && r.planInfo && r.planInfo.label) { colLbl += " " + r.planInfo.label; }
         else if (r && r.cage && r.cage.shortText) { colLbl += " " + r.cage.shortText; }
         if (fail) { colLbl += " [FAIL]"; }
         addText(out, fail ? "OVER_FAIL" : "REBAR_TEXT", p1[0] + bw * 0.55, p1[1] + bh * 0.55, colLbl, 160, 0, fail ? 1 : 2);
@@ -156,10 +187,17 @@
         if (ang < -90) { ang += 180; }
         var rad = ang * Math.PI / 180;
         var nx = -Math.sin(rad), ny = Math.cos(rad);
-        var bTxt = "B" + m.id + " " + Math.round((sec.b || 0.25) * 1000) + "x" + Math.round((sec.h || 0.5) * 1000);
+        var bDimTxt = sec.type === "pipe" ? ("D" + Math.round((sec.d || 0.219) * 1000) + "x" + Math.round((sec.t || 0.008) * 1000))
+          : (sec.type === "box" ? ("BOX" + Math.round((sec.h || 0.3) * 1000) + "x" + Math.round((sec.b || 0.3) * 1000) + "x" + Math.round((sec.tw || sec.t || 0.01) * 1000))
+          : (sec.type === "I" ? ("H" + Math.round((sec.h || 0.4) * 1000) + "x" + Math.round((sec.b || 0.2) * 1000))
+          : (sec.type === "circle" ? ("D" + Math.round((sec.d || 0.4) * 1000))
+          : (Math.round((sec.b || 0.25) * 1000) + "x" + Math.round((sec.h || 0.5) * 1000)))));
+        var bTxt = "B" + m.id + " " + bDimTxt;
         if (r) {
           if (r.type === "steel") {
-            bTxt += " eta=" + (r.yjkEta || Number(r.ratio || 0).toFixed(2));
+            var _piB = r.planInfo || {};
+            bTxt += " eta_s=" + (_piB.yjkStabEta || r.yjkStabEta || r.yjkEta || Number(r.ratio || 0).toFixed(2));
+            if (_piB.lamMax > 0 && _piB.lamLim > 0) { bTxt += " lam=" + Math.round(_piB.lamMax) + "/" + Math.round(_piB.lamLim); }
           } else if (r.yjkTop) {
             addText(out, fail ? "OVER_FAIL" : "REBAR_TEXT", mx + nx * 240, my + ny * 240, "T:" + r.yjkTop + " " + (r.yjkG || ""), 150, ang, fail ? 1 : 2);
             addText(out, fail ? "OVER_FAIL" : "REBAR_TEXT", mx - nx * 260, my - ny * 260, "B:" + (r.yjkBot || ""), 150, ang, fail ? 1 : 2);

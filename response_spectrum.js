@@ -279,6 +279,15 @@
       var h = sec.h || 0.4, b = sec.b || 0.2, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
       return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
     }
+    if (sec.type === "box") {
+      var hb = sec.h || 0.3, bb = sec.b || 0.3, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      return Math.max(0, bb * hb - bi * hi);
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d || 0.3, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      return Math.max(0, Math.PI * (dp * dp - di * di) / 4);
+    }
     return 0.12;
   }
   function matUnitWeight(mat) {

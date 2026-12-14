@@ -4123,7 +4123,7 @@
         alert("请先在模型视图中选中一根梁、柱或钢构件杆件，再点击「导入选中构件」。");
         return;
       }
-      var useSteel = !!(info.isSteel || (info.sec && info.sec.type === "I"));
+      var useSteel = !!(info.isSteel || (info.sec && (info.sec.type === "I" || info.sec.type === "box" || info.sec.type === "pipe")));
       var targetType = useSteel ? "steel" : ((info.kind === "col") ? "column" : "beam");
       state.type = targetType;
       q("#tbx-mtabs").querySelectorAll("button").forEach(function (x) {
@@ -4138,6 +4138,18 @@
           p.B = Math.round((sc.b || 0.2) * 1000);
           p.tw = Number(((sc.tw || 0.008) * 1000).toFixed(1));
           p.tf = Number(((sc.tf || 0.013) * 1000).toFixed(1));
+        } else if (sc.type === "box") {
+          p.secType = "box";
+          p.H = Math.round((sc.h || 0.3) * 1000);
+          p.B = Math.round((sc.b || 0.3) * 1000);
+          var twb = sc.tw || sc.t || 0.01;
+          var tfb = sc.tf || sc.t || twb;
+          p.tw = Number((twb * 1000).toFixed(1));
+          p.tf = Number((tfb * 1000).toFixed(1));
+        } else if (sc.type === "pipe") {
+          p.secType = "pipe";
+          p.D = Math.round((sc.d || 0.3) * 1000);
+          p.t = Number(((sc.t || 0.008) * 1000).toFixed(1));
         } else if (sc.type === "circle") {
           p.secType = "pipe";
           p.D = Math.round((sc.d || 0.25) * 1000);

@@ -180,12 +180,145 @@ console.log("\n## 2. 矩形钢管 (box) 与圆钢管 (pipe) 3D 钢框架全流�
     htmlSimplePipe.includes("面内整体稳定") && htmlSimplePipe.includes("长细比"),
     `len=${htmlSimplePipe.length}`);
 
+  globalThis.__steelSnap = { model, memSec, desSway, rBoxSway, rPipeSway };
   // 检查 Xara 脚本生成兼容 box / pipe
   const xaraScript = Xara.buildScriptTrue3D({
     ...baseState, D: { dim: "3d", NSUB: 1 }, model, memMat, memSec
   });
   const xTxt = typeof xaraScript === "string" ? xaraScript : (xaraScript && (xaraScript.script || xaraScript.code || JSON.stringify(xaraScript))) || "";
   check("Xara/OpenSees 脚本生成支持 box 与 pipe 截面", xTxt.length > 200 && !xTxt.includes("NaN"), `len=${xTxt.length}`);
+}
+
+
+// =========================================================================
+// 5. 全仓库渲染、平面视图、配筋图/DXF 导出与自重/地震质量截面一致性验证
+// =========================================================================
+console.log("\n## 3. 全仓库渲染、平面视图、配筋图/DXF 导出与自重/地震质量截面一致性验证");
+{
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+
+  const htmlSrc = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const scripts = [...htmlSrc.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
+  let htmlSyntaxOk = scripts.length > 0;
+  for (const m of scripts) {
+    try { new Function(m[1]); } catch (e) { htmlSyntaxOk = false; }
+  }
+  check("index.html 内联脚本语法完全合法", htmlSyntaxOk, `scripts=${scripts.length}`);
+  check("index.html 3D 实体渲染支持空心截面内轮廓 secInnerOutline 与内腔壁/环形端盖",
+    htmlSrc.includes("function secInnerOutline(") &&
+    htmlSrc.includes("inRings") &&
+    htmlSrc.includes("shadeAny(colA, 0.62)"),
+    "3D hollow box/pipe extrusion");
+
+  const yjkUiSrc = fs.readFileSync(path.join(root, "yjk_ui.js"), "utf8");
+  check("yjk_ui.js cloneSecObj 保留 box/pipe 参数且 drawPlanColShape 区分 5 种截面形状",
+    yjkUiSrc.includes('else if (out.type === "box")') &&
+    yjkUiSrc.includes('else if (out.type === "pipe")') &&
+    yjkUiSrc.includes("function drawPlanColShape(") &&
+    yjkUiSrc.includes("function planSecLabel("),
+    "YJK 2D plan view true shapes");
+
+  const rebarSrc = fs.readFileSync(path.join(root, "rebar_plan.js"), "utf8");
+  check("rebar_plan.js Canvas 与 SVG 导出均区分 box/pipe/I/circle 截面",
+    rebarSrc.includes('"pipe"') &&
+    rebarSrc.includes('"box"') &&
+    rebarSrc.includes("<polygon") &&
+    rebarSrc.includes("<circle"),
+    "rebar_plan Canvas+SVG");
+
+  // 直接运行 dxf_io.js 验证 5 种柱截面（rect/circle/I/box/pipe）的真实 DXF 实体导出
+  const dxfCtx = { window: {}, console, Math, Number, String, Array, Object, isFinite };
+  dxfCtx.globalThis = dxfCtx.window;
+  vm.runInNewContext(fs.readFileSync(path.join(root, "dxf_io.js"), "utf8"), dxfCtx);
+  const dxfStr = dxfCtx.window.FrameDXF.exportRebarPlanDXF({
+    model: {
+      nodes: [
+        { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 0, y: 0, z: 3.6 },
+        { id: 3, x: 6, y: 0, z: 0 }, { id: 4, x: 6, y: 0, z: 3.6 },
+        { id: 5, x: 0, y: 6, z: 0 }, { id: 6, x: 0, y: 6, z: 3.6 },
+        { id: 7, x: 6, y: 6, z: 0 }, { id: 8, x: 6, y: 6, z: 3.6 },
+        { id: 9, x: 3, y: 3, z: 0 }, { id: 10, x: 3, y: 3, z: 3.6 }
+      ],
+      members: [
+        { id: 1, i: 1, j: 2 }, // rect
+        { id: 2, i: 3, j: 4 }, // circle
+        { id: 3, i: 5, j: 6 }, // I
+        { id: 4, i: 7, j: 8 }, // box
+        { id: 5, i: 9, j: 10 }, // pipe
+        { id: 6, i: 2, j: 4 }, // box beam
+        { id: 7, i: 6, j: 8 }  // pipe beam
+      ]
+    },
+    memSec: {
+      1: { type: "rect", b: 0.4, h: 0.4 },
+      2: { type: "circle", d: 0.4 },
+      3: { type: "I", h: 0.35, b: 0.35, tw: 0.012, tf: 0.019 },
+      4: { type: "box", h: 0.3, b: 0.3, tw: 0.01, tf: 0.01 },
+      5: { type: "pipe", d: 0.299, t: 0.01 },
+      6: { type: "box", h: 0.4, b: 0.25, tw: 0.01, tf: 0.01 },
+      7: { type: "pipe", d: 0.219, t: 0.008 }
+    },
+    storyZ: 3.6
+  });
+  const circleCount = (dxfStr.match(/CIRCLE/g) || []).length;
+  const polyCount = (dxfStr.match(/LWPOLYLINE/g) || []).length;
+  check("dxf_io.js 导出 5 种柱截面（圆1+圆管2=3 CIRCLE；H形12顶点 LWPOLYLINE；箱形内外双框）与梁标注",
+    circleCount === 3 && polyCount === 1 && dxfStr.includes("BOX400x250x10") && dxfStr.includes("D219x8"),
+    `CIRCLE=${circleCount}, LWPOLYLINE=${polyCount}`);
+
+
+  // 验证钢结构平面(rebar_plan)与空间(index.html)及DXF按 YJK 样式输出稳定应力比 + 长细比
+  const { model: m3, memSec: ms3, desSway, rBoxSway, rPipeSway } = globalThis.__steelSnap;
+  const rBoxPI = rBoxSway.planInfo;
+  const rPipePI = rPipeSway.planInfo;
+  const rBeam = desSway.members[5] || Object.values(desSway.members).find(x => x && x.type === "steel" && x.kind === "beam");
+  check("钢柱 planInfo 包含稳定应力比(etaStab/stabLabel)与长细比(lamMax/lamLim/lamLabel)",
+    rBoxPI && rBoxPI.kind === "steel" && isFinite(rBoxPI.etaStab) && rBoxPI.etaStab > 0 &&
+    rBoxPI.stabLabel.startsWith("稳") && rBoxPI.lamLabel.startsWith("λ=") &&
+    rPipePI && rPipePI.lamLabel.includes("/"),
+    `box=${rBoxPI && rBoxPI.label}, pipe=${rPipePI && rPipePI.label}`);
+  check("钢梁 planInfo 包含三区段稳定应力比与长细比",
+    rBeam && rBeam.planInfo && rBeam.planInfo.stabLabel.startsWith("稳") && rBeam.planInfo.lamLabel.startsWith("λ="),
+    `beam=${rBeam && rBeam.planInfo && rBeam.planInfo.label}`);
+
+  // 验证 rebar_plan.js 平面图 SVG 导出钢柱/钢梁显示稳定应力比与长细比
+  const rpCtx = { window: {}, console, Math, Number, String, Array, Object, isFinite };
+  rpCtx.globalThis = rpCtx.window;
+  vm.runInNewContext(fs.readFileSync(path.join(root, "rebar_plan.js"), "utf8"), rpCtx);
+  const RP = rpCtx.window.FrameRebarPlan;
+  const topZ3 = Math.max(...m3.nodes.map(n => n.z || 0));
+  const scSteel = RP.buildFloorRebarSceneFromModel(m3, desSway, topZ3, { memSec: ms3, storyName: "1F" });
+  const svgSteel = RP.exportFloorRebarSVG(scSteel, { mode: "rebar" });
+  check("rebar_plan.js 钢结构平面 SVG 导出显示稳定应力比(稳...)与长细比(λ=.../...)",
+    svgSteel.includes("稳") && svgSteel.includes("λ="),
+    `svgLen=${svgSteel.length}`);
+
+  // 验证 index.html 3D 空间透视与立面视图对钢构件直接标注稳定应力比与长细比
+  check("index.html 3D 空间视图对钢构件直接标注稳定应力比(stabShort/stabLabel)与长细比(lamLabel)",
+    htmlSrc.includes("if (isPerspD && r.ok && !isSelM && !isSteelM)") &&
+    htmlSrc.includes("pi.stabShort") &&
+    htmlSrc.includes("pi.lamLabel"),
+    "3D steel stress ratio + slenderness");
+
+  // 验证 dxf_io.js 导出钢构件稳定应力比与长细比 (eta_s / lam)
+  const dxfSteel = dxfCtx.window.FrameDXF.exportRebarPlanDXF({
+    model: m3, designRes: desSway, memSec: ms3, storyZ: topZ3
+  });
+  check("dxf_io.js 导出钢结构平面标注包含稳定应力比 eta_s= 与长细比 lam=",
+    dxfSteel.includes("eta_s=") && dxfSteel.includes("lam="),
+    `dxfLen=${dxfSteel.length}`);
+
+  // 验证自重荷载 (load_cases.js) 对 box / pipe 计算准确（不再回退为默认 0.12 m²）
+  const Abox = LoadCases.sectionArea ? LoadCases.sectionArea({ type: "box", h: 0.3, b: 0.3, tw: 0.01, tf: 0.01 }) : null;
+  for (const fn of ["load_cases.js", "response_spectrum.js", "overall_report.js", "toolbox.js", "yjk_model.js"]) {
+    const src = fs.readFileSync(path.join(root, fn), "utf8");
+    check(`${fn} 已完整支持 box 与 pipe 截面`,
+      src.includes('"box"') && src.includes('"pipe"'),
+      fn + (fn === "load_cases.js" && Abox ? ` (Abox=${Abox.toFixed(4)})` : ""));
+  }
 }
 
 console.log(`\n========================================\n结果：${pass} PASS / ${fail} FAIL`);

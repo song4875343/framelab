@@ -5441,7 +5441,7 @@
           if (/rgba?\(/.test(String(col || ""))) { return shadeRgba(col, f); }
           return col;
         }
-        // 截面轮廓（局部 y-z 平面，单位 m，中心为原点，CCW）
+        // 截面外轮廓（局部 y-z 平面，单位 m，中心为原点，CCW）
         function secOutline(sec, mtype) {
           function num(v, d) { v = parseFloat(v); return (isFinite(v) && v > 1e-6) ? v : d; }
           if (!sec || sec.type === "rect" || sec.type === "box") {
@@ -5449,8 +5449,8 @@
             return [[-h / 2, -b / 2], [h / 2, -b / 2], [h / 2, b / 2], [-h / 2, b / 2]];
           }
           if (sec.type === "circle" || sec.type === "pipe") {
-            var d = num(sec.d, 0.4), r = d / 2, out = [], k;
-            for (k = 0; k < 8; k++) { var a = k * Math.PI / 4; out.push([r * Math.cos(a), r * Math.sin(a)]); }
+            var d = num(sec.d, 0.4), r = d / 2, out = [], k, nSeg = 16;
+            for (k = 0; k < nSeg; k++) { var a = k * 2 * Math.PI / nSeg; out.push([r * Math.cos(a), r * Math.sin(a)]); }
             return out;
           }
           if (sec.type === "I") {
@@ -5460,6 +5460,22 @@
                     [-hh / 2 + tf, -bb / 2], [-hh / 2 + tf, -tw / 2], [hh / 2 - tf, -tw / 2], [hh / 2 - tf, -bb / 2]];
           }
           return [[-0.25, -0.15], [0.25, -0.15], [0.25, 0.15], [-0.25, 0.15]];
+        }
+        // 空心管件内腔轮廓（仅矩形钢管 box 与圆钢管 pipe 返回与外轮廓等顶点数、同序 CCW 内环）
+        function secInnerOutline(sec, mtype) {
+          if (!sec || (sec.type !== "box" && sec.type !== "pipe")) { return null; }
+          function num(v, d) { v = parseFloat(v); return (isFinite(v) && v > 1e-6) ? v : d; }
+          if (sec.type === "box") {
+            var b = num(sec.b, 0.3), h = num(sec.h, 0.3);
+            var tw = Math.min(num(sec.tw || sec.t, 0.01), b * 0.42);
+            var tf = Math.min(num(sec.tf || sec.t || sec.tw, 0.01), h * 0.42);
+            var bi = Math.max(b * 0.15, b - 2 * tw), hi = Math.max(h * 0.15, h - 2 * tf);
+            return [[-hi / 2, -bi / 2], [hi / 2, -bi / 2], [hi / 2, bi / 2], [-hi / 2, bi / 2]];
+          }
+          var d = num(sec.d, 0.299), t = Math.min(num(sec.t, 0.01), d * 0.42);
+          var ri = Math.max(d * 0.1, (d - 2 * t) / 2), inn = [], k, nSeg = 16;
+          for (k = 0; k < nSeg; k++) { var a = k * 2 * Math.PI / nSeg; inn.push([ri * Math.cos(a), ri * Math.sin(a)]); }
+          return inn;
         }
         function p3OfNode(nid) {
           var nd = (typeof nodeById === "function") ? nodeById(nid) : null;
@@ -5492,6 +5508,7 @@
           if (!sec) { sec = (m.type === "col") ? { type: "rect", b: 0.4, h: 0.4 } : { type: "rect", b: 0.25, h: 0.5 }; }
           var out = secOutline(sec, m.type);
           if (!out || out.length < 3) { return; }
+          var inOut = secInnerOutline(sec, m.type);
 
           var nPts = Plist.length;
           // 1) 计算每个站点的平滑切线 T[k]（中心差分）
@@ -5523,15 +5540,20 @@
             Zlist.push(zOrth);
             yCur = yOrth;
           }
-          // 3) 构建所有断面环顶点
-          var rings = [];
+          // 3) 构建所有断面外环（及空心管件内腔环）顶点
+          var rings = [], inRings = inOut ? [] : null;
           for (var kr = 0; kr < nPts; kr++) {
-            var Pk = Plist[kr], Yk = Ylist[kr], Zk = Zlist[kr], ring = [];
+            var Pk = Plist[kr], Yk = Ylist[kr], Zk = Zlist[kr], ring = [], inRing = inOut ? [] : null;
             for (var oi = 0; oi < out.length; oi++) {
               var yy = out[oi][0], zz = out[oi][1];
               ring.push([Pk[0] + Yk[0] * yy + Zk[0] * zz, Pk[1] + Yk[1] * yy + Zk[1] * zz, Pk[2] + Yk[2] * yy + Zk[2] * zz]);
+              if (inOut) {
+                var iyy = inOut[oi][0], izz = inOut[oi][1];
+                inRing.push([Pk[0] + Yk[0] * iyy + Zk[0] * izz, Pk[1] + Yk[1] * iyy + Zk[1] * izz, Pk[2] + Yk[2] * iyy + Zk[2] * izz]);
+              }
             }
             rings.push(ring);
+            if (inRings) { inRings.push(inRing); }
           }
 
           var sel = !!(typeof selMembers !== "undefined" && selMembers[m.id]);
@@ -5564,17 +5586,37 @@
           var ck = m.id;
           if (needStartCap && !capDoneX[ck + ":s"]) {
             var cS = (isDispCloud && isFinite(Vlist[0])) ? cloudColor(Vlist[0]) : fallbackCol;
-            pushSolidFace(rings[0].slice().reverse(), [-Tlist[0][0], -Tlist[0][1], -Tlist[0][2]], cS, null, null, null, edgeCol, null);
+            var nS = [-Tlist[0][0], -Tlist[0][1], -Tlist[0][2]];
+            if (inRings) {
+              // 空心管端面：按环形壁厚片绘制（露出中空内腔）
+              var rOutS = rings[0], rInS = inRings[0], nSegS = out.length;
+              for (var cs = 0; cs < nSegS; cs++) {
+                var cs2 = (cs + 1) % nSegS;
+                pushSolidFace([rOutS[cs2], rOutS[cs], rInS[cs], rInS[cs2]], nS, cS, null, null, null, null, [[rOutS[cs], rOutS[cs2]], [rInS[cs], rInS[cs2]]]);
+              }
+            } else {
+              pushSolidFace(rings[0].slice().reverse(), nS, cS, null, null, null, edgeCol, null);
+            }
             capDoneX[ck + ":s"] = true;
           }
           if (needEndCap && !capDoneX[ck + ":e"]) {
             var cE = (isDispCloud && isFinite(Vlist[nPts - 1])) ? cloudColor(Vlist[nPts - 1]) : fallbackCol;
-            pushSolidFace(rings[nPts - 1].slice(), Tlist[nPts - 1], cE, null, null, null, edgeCol, null);
+            var nE = Tlist[nPts - 1];
+            if (inRings) {
+              var rOutE = rings[nPts - 1], rInE = inRings[nPts - 1], nSegE = out.length;
+              for (var ce = 0; ce < nSegE; ce++) {
+                var ce2 = (ce + 1) % nSegE;
+                pushSolidFace([rOutE[ce], rOutE[ce2], rInE[ce2], rInE[ce]], nE, cE, null, null, null, null, [[rOutE[ce], rOutE[ce2]], [rInE[ce], rInE[ce2]]]);
+              }
+            } else {
+              pushSolidFace(rings[nPts - 1].slice(), nE, cE, null, null, null, edgeCol, null);
+            }
             capDoneX[ck + ":e"] = true;
           }
 
           for (var ks = 0; ks < nPts - 1; ks++) {
             var Ac = rings[ks], Bc = rings[ks + 1];
+            var Ai = inRings ? inRings[ks] : null, Bi = inRings ? inRings[ks + 1] : null;
             var pA = Plist[ks], pB = Plist[ks + 1];
             var colA = fallbackCol, colB = null;
             if (isDispCloud && isFinite(Vlist[ks]) && isFinite(Vlist[ks + 1])) {
@@ -5585,6 +5627,8 @@
                 colB = colA;
               }
             }
+            var inColA = inRings ? shadeAny(colA, 0.62) : null;
+            var inColB = (inRings && colB) ? shadeAny(colB, 0.62) : null;
             for (var i = 0; i < out.length; i++) {
               var j = (i + 1) % out.length;
               var quad = [Ac[i], Bc[i], Bc[j], Ac[j]];
@@ -5593,6 +5637,12 @@
               nn = [-nn[0], -nn[1], -nn[2]];
               // 侧面仅描纵向棱边、不画分段环向接缝线，杜绝“一节一节”的断层感
               pushSolidFace(quad, nn, colA, colB, pA, pB, null, [[Ac[i], Bc[i]], [Ac[j], Bc[j]]]);
+              // 空心管内壁面（法向朝管内，俯视/仰视开口时可见真实深色管腔内壁）
+              if (Ai && Bi) {
+                var inQuad = [Ai[j], Bi[j], Bi[i], Ai[i]];
+                var nnIn = [-nn[0], -nn[1], -nn[2]];
+                pushSolidFace(inQuad, nnIn, inColA, inColB, pA, pB, null, [[Ai[i], Bi[i]]]);
+              }
             }
           }
         }
@@ -6344,13 +6394,36 @@
           var r = designRes.members[m.id];
           if (!r) { return; }
           var isSelM = !!(selMembers && selMembers[m.id]);
-          if (isPerspD && r.ok && !isSelM) { return; }
+          var isSteelM = r.type === "steel";
+          if (isPerspD && r.ok && !isSelM && !isSteelM) { return; }
+          if (isPerspD && isSteelM && r.ok && !isSelM && mid.len < 18) { return; }
           var pi = r.planInfo || null;
           var colMain = r.ok ? okC3 : failC3;
           var cww = cw || 800;
 
           if (isPerspD) {
-            // 3D 透视简洁呼出标签（超限红字 / 选中高亮）
+            if (isSteelM) {
+              // 3D 空间钢构件：仿 YJK 直接标注稳定应力比与长细比（按应力比热力着色）
+              var stEta3 = (pi && isFinite(pi.etaStab)) ? pi.etaStab : (Number(r.etaStab || r.ratio) || 0);
+              var sLn1 = (r.ok ? "" : "✘") + ((pi && pi.stabShort) || ("稳" + stEta3.toFixed(2)));
+              var sLn2 = (pi && pi.lamLabel) || "";
+              var stCol = !r.ok ? failC3 : (stEta3 > 0.90 ? warnC3 : (isSelM ? (D.light ? "#1d4ed8" : "#93c5fd") : okC3));
+              var lamCol = (pi && pi.lamOk === false) ? failC3 : gC3;
+              ctx.textAlign = "center"; ctx.textBaseline = "middle";
+              ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+              var twS1 = ctx.measureText(sLn1).width;
+              var pxS = clamp(mid.x, twS1 / 2 + 4, cww - twS1 / 2 - 4);
+              var pyS = mid.y - (sLn2 ? Math.round(dsFont3 * 0.65) : Math.round(dsFont3 * 0.9));
+              ctx.fillStyle = stCol;
+              ctx.strokeText(sLn1, pxS, pyS); ctx.fillText(sLn1, pxS, pyS);
+              if (sLn2) {
+                ctx.font = "600 " + dsFontSm + "px Segoe UI, Microsoft YaHei";
+                ctx.fillStyle = lamCol;
+                ctx.strokeText(sLn2, pxS, pyS + dsFontSm + 2); ctx.fillText(sLn2, pxS, pyS + dsFontSm + 2);
+              }
+              return;
+            }
+            // 3D 透视简洁呼出标签（混凝土超限红字 / 选中高亮）
             var briefP = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
             var txtP = (r.ok ? "✔" : "✘") + "M" + m.id + (briefP ? " " + briefP : (pi && isFinite(pi.maxEta) ? (" η=" + pi.maxEta.toFixed(2)) : ""));
             ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
@@ -6366,15 +6439,25 @@
 
           var steep = Math.abs(mid.dy) > Math.abs(mid.dx) * 1.2;
           if (r.type === "steel") {
-            var sTxt = (dMode3 === "info")
-              ? ((r.ok ? "✔" : "✘") + "M" + m.id + " η=" + (r.yjkEta || Number(r.ratio).toFixed(2)))
-              : ("η=" + (r.yjkEta || Number(r.ratio).toFixed(2)));
-            ctx.font = "600 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+            var eStabO = (pi && isFinite(pi.etaStab)) ? pi.etaStab : (Number(r.etaStab || r.ratio) || 0);
+            var sTopO = (dMode3 === "info")
+              ? ((r.ok ? "✔" : "✘") + "M" + m.id + " " + ((pi && pi.stabLabel) || ("稳" + eStabO.toFixed(2))))
+              : ((pi && pi.stabLabel) || ("稳" + (r.yjkStabEta || eStabO.toFixed(2))));
+            var sBotO = (pi && pi.lamLabel) || "";
+            var sColO = !r.ok ? failC3 : (eStabO > 0.90 ? warnC3 : okC3);
+            var lColO = (pi && pi.lamOk === false) ? failC3 : gC3;
             ctx.textAlign = steep ? "left" : "center"; ctx.textBaseline = "middle";
-            ctx.fillStyle = colMain;
-            var sx0 = steep ? Math.min(cww - 60, mid.x + 7) : clamp(mid.x, 30, cww - 30);
-            var sy0 = steep ? mid.y : (mid.y - Math.round(dsFont3 * 1.0));
-            ctx.strokeText(sTxt, sx0, sy0); ctx.fillText(sTxt, sx0, sy0);
+            var sx0 = steep ? clamp(mid.x + 7, 4, cww - 84) : clamp(mid.x, 36, cww - 36);
+            var sy0 = steep ? (mid.y - (sBotO ? (dsFontSm * 0.55) : 0)) : (mid.y - Math.round(dsFont3 * 1.0));
+            ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+            ctx.fillStyle = sColO;
+            ctx.strokeText(sTopO, sx0, sy0); ctx.fillText(sTopO, sx0, sy0);
+            if (sBotO) {
+              ctx.font = "600 " + dsFontSm + "px Segoe UI, Microsoft YaHei";
+              ctx.fillStyle = lColO;
+              var sy1 = steep ? (sy0 + dsFontSm + 2) : (mid.y + Math.round(dsFont3 * 0.95));
+              ctx.strokeText(sBotO, sx0, sy1); ctx.fillText(sBotO, sx0, sy1);
+            }
             return;
           }
 
@@ -9262,7 +9345,7 @@
     if (v === "design") {
       if (mid !== null && designRes && designRes.members[mid]) {
         var r = designRes.members[mid];
-        if (r.type === "steel") { return "M" + mid + " η <b>" + r.yjkEta + "</b> " + (r.ok ? "✔" : "✘"); }
+        if (r.type === "steel") { var _pi = r.planInfo || {}; var _st = _pi.stabLabel || ("稳" + (r.yjkStabEta || r.yjkEta)); var _lm = _pi.lamLabel ? ("　<b>" + _pi.lamLabel + "</b>") : ""; var _sr = isFinite(_pi.etaStrength) ? ("　强" + _pi.etaStrength.toFixed(2)) : ""; return "M" + mid + " <b>" + _st + "</b>" + _lm + _sr + " " + (r.ok ? "✔" : "✘"); }
         return "M" + mid + " 上<b>" + r.yjkTop + "</b> 下<b>" + r.yjkBot + "</b> " + r.yjkG + " " + (r.ok ? "✔" : "✘");
       }
       return null;
@@ -14208,9 +14291,17 @@
         }
       } else {
         var col2 = TH().textMid, txt = "M" + m.id;
-        if (r.type === "steel") { txt = "η=" + (r.yjkEta || r.ratio.toFixed(2)); col2 = "#63e06a"; }
-        else if (D.designMode === "crack") { txt = "f" + r.defl.toFixed(1) + "/" + r.deflAllow.toFixed(1) + " w" + r.crack.toFixed(2); col2 = "#ffd166"; }
-        line(txt, 14, col2);
+        if (r.type === "steel") {
+          var _spi = r.planInfo || {};
+          var _se = isFinite(_spi.etaStab) ? _spi.etaStab : (Number(r.etaStab || r.ratio) || 0);
+          txt = _spi.stabLabel || ("稳" + (r.yjkStabEta || _se.toFixed(2)));
+          col2 = bad ? "#ff5252" : (_se > 0.90 ? "#ffd166" : (D.light ? "#15803d" : "#63e06a"));
+          line(txt, 14, col2);
+          if (_spi.lamLabel) { line(_spi.lamLabel, -14, (_spi.lamOk === false) ? "#ff5252" : (D.light ? "#0369a1" : "#60a5fa")); }
+        } else {
+          if (D.designMode === "crack") { txt = "f" + r.defl.toFixed(1) + "/" + r.deflAllow.toFixed(1) + " w" + r.crack.toFixed(2); col2 = "#ffd166"; }
+          line(txt, 14, col2);
+        }
       }
       if (bad) {
         ctx.strokeStyle = "#ff5252"; ctx.lineWidth = 2;
