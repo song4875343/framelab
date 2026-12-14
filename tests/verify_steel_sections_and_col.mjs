@@ -474,5 +474,67 @@ console.log("\n## 5. 总信息「按裂缝与挠度控制自动选筋」梁/板�
     `indexRefs=${(idxSrc.match(/slsControlRebar/g) || []).length}`);
 }
 
+
+console.log("\n## 6. 多肢箍自适应选筋、同组合剪扭验算与计算书超限一键跳转验证");
+{
+  // 6.1 宽梁高剪力自动选用 6 肢箍满足抗剪（不再卡死在 4 肢箍而误报超限）
+  const rWideShear = Design.designMember(930, "beam", 6.0, { type: "rect", b: 0.50, h: 0.80 }, "C40", { grade: "HRB400" },
+    { N: 0, V: 1450, M: 520 }, "GB50010-2020", "GB50017-2017");
+  check("500mm 宽梁大剪力自动选用 6 肢箍满足抗剪承载力（不因4肢上限误报超限）",
+    rWideShear.shearOk && rWideShear.stirrup && rWideShear.stirrup.legs >= 6,
+    `stir=${rWideShear.stirrup && rWideShear.stirrup.text}, etaV=${rWideShear.zones[0].shear.etaV.toFixed(2)}`);
+
+  // 6.2 同组合同步提取剪扭内力（不同工况极值不机械叠加虚高剪扭比）且 designMember 直接自带 r.torsion
+  const profSepTV = {
+    stations: [
+      { x: 0.0, ratio: 0.0, uls: [{ comboId: "C1", M: -150, V: 340, T: 2 }, { comboId: "C2", M: -90, V: 40, T: 32 }], env: { Mmin: -150, Mmax: 0, Vmax: 340, Tmax: 32 } },
+      { x: 3.0, ratio: 0.5, uls: [{ comboId: "C1", M: 160, V: 10, T: 1 },  { comboId: "C2", M: 80,  V: 10, T: 10 }], env: { Mmin: 0, Mmax: 160, Vmax: 10, Tmax: 10 } },
+      { x: 6.0, ratio: 1.0, uls: [{ comboId: "C1", M: -150, V: -340, T: 2 }, { comboId: "C2", M: -90, V: -40, T: 32 }], env: { Mmin: -150, Mmax: 0, Vmax: 340, Tmax: 32 } }
+    ]
+  };
+  const rSepTV = Design.designMember(931, "beam", 6.0, { type: "rect", b: 0.30, h: 0.55 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 340, M: 160, T: 32 }, "GB50010-2020", "GB50017-2017", null, { profile: profSepTV });
+  check("弯剪扭按同组合同步提取控制内力，避免异工况 Vmax+Tmax 机械叠加虚高剪扭超限",
+    rSepTV.torsion && rSepTV.torsion.secOk && rSepTV.torsionOk && rSepTV.shearOk,
+    `T=${rSepTV.torsion.T}, V=${rSepTV.torsion.V}, secRatio=${rSepTV.torsion.secRatio.toFixed(3)}, stir=${rSepTV.stirrup.text}`);
+
+  // 6.3 真正弯剪扭超限时，详细计算书渲染第四章「整梁弯剪扭联合验算」+ 顶部可点击超限跳转徽章与锚点
+  const rTorFail = Design.designMember(932, "beam", 6.0, { type: "rect", b: 0.25, h: 0.45 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 220, M: 120, T: 55 }, "GB50010-2020", "GB50017-2017");
+  const htmlTorFail = CalcBook.renderHtml({ id: 932, a: 1, b: 2, L: 6.0 }, rTorFail, { detailMode: "detail" });
+  check("剪扭超限梁的详细计算书包含「四、整梁弯剪扭联合验算」及可点击超限跳转徽章与锚点",
+    !rTorFail.ok && !rTorFail.torsionOk &&
+    htmlTorFail.includes('id="cb-beam-torsion"') &&
+    htmlTorFail.includes('四、整梁弯剪扭联合验算') &&
+    htmlTorFail.includes('data-cb-jump="#cb-beam-torsion"') &&
+    htmlTorFail.includes('cb-jump-pill'),
+    `secRatio=${rTorFail.torsion.secRatio.toFixed(2)}`);
+
+  // 6.4 bindInteractions 点击超限跳转标志时正确触发 scrollIntoView 与高亮闪烁
+  let scrolledId = null, flashed = false;
+  const fakeDest = {
+    classList: {
+      remove() {},
+      add(c) { if (c === "cb-jump-flash") flashed = true; }
+    },
+    offsetWidth: 100,
+    scrollIntoView() { scrolledId = "#cb-beam-torsion"; }
+  };
+  const fakeRoot = {
+    querySelector(sel) { return sel === "#cb-beam-torsion" ? fakeDest : null; },
+    querySelectorAll() { return [fakeDest]; }
+  };
+  CalcBook.bindInteractions(fakeRoot, {});
+  fakeRoot.onclick({
+    target: {
+      getAttribute(k) { return k === "data-cb-jump" ? "#cb-beam-torsion" : null; },
+      closest(s) { return s === "[data-cb-jump]" ? this : null; }
+    }
+  });
+  check("点击详细计算书超限标志直接平滑滚动到对应超限位置并触发高亮提示",
+    scrolledId === "#cb-beam-torsion" && flashed,
+    `scrolled=${scrolledId}, flashed=${flashed}`);
+}
+
 console.log(`\n========================================\n结果：${pass} PASS / ${fail} FAIL`);
 if (fail > 0) { process.exit(1); }

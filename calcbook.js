@@ -378,8 +378,42 @@
     h += '<div class="cb-hc-top">';
     h += '<div><div class="cb-hc-title">构件 M' + m.id + '（' + esc(cls.label) + '）' + (isDetail ? '结构设计详细计算书' : '结构设计简明计算书') + '</div>';
     h += '<div class="cb-hc-sub">节点 N' + m.a + ' → N' + m.b + ' · 杆长 L = ' + fx(r.L, 3) + ' m · 轴线倾角 ' + fx(cls.angleDeg, 1) + '°（' + (cls.manual ? "手动指定" : "自动识别") + '）</div></div>';
-    h += '<div class="cb-hc-status">' + badge(r.ok, "✔ 综合验算通过", "✘ 存在不满足项") + '</div>';
+    var failJumps = [];
+    if (!r.ok) {
+      if (r.type === "conc" && r.kind === "beam") {
+        (r.zones || []).forEach(function (z) {
+          if (!z.ok) {
+            var reasons = [];
+            if (!z.top.ok || !z.bot.ok) { reasons.push("受弯"); }
+            if (!z.shear.ok) { reasons.push("抗剪"); }
+            if (!z.crackTop.ok || !z.crackBot.ok) { reasons.push("裂缝"); }
+            failJumps.push({ label: z.name + (reasons.length ? "(" + reasons.join("/") + ")" : ""), target: "#cb-zone-" + z.key });
+          }
+        });
+        if (r.deflDetail && !r.deflDetail.ok) { failJumps.push({ label: "整梁挠度超限", target: "#cb-beam-defl" }); }
+        if (r.torsion && !r.torsion.ok) { failJumps.push({ label: "弯剪扭超限", target: "#cb-beam-torsion" }); }
+      } else if (r.type === "conc") {
+        (r.zones || []).forEach(function (z) {
+          if (!z.ok) { failJumps.push({ label: z.name + "超限", target: "#cb-col-zone-" + z.key }); }
+        });
+      } else if (r.type === "steel") {
+        (r.zones || []).forEach(function (z, idx) {
+          if (!z.ok) { failJumps.push({ label: (z.name || ("区段" + (idx + 1))) + "超限", target: "#cb-steel-zone-" + idx }); }
+        });
+      }
+    }
+    var statusHtml = r.ok
+      ? badge(true, "✔ 综合验算通过")
+      : '<span class="cb-badge fail cb-jump-badge" data-cb-jump="' + (failJumps.length ? esc(failJumps[0].target) : 'next-fail') + '" title="点击直接跳转到超限位置">✘ 存在不满足项 ↘</span>';
+    h += '<div class="cb-hc-status">' + statusHtml + '</div>';
     h += '</div>';
+    if (failJumps.length) {
+      h += '<div class="cb-jump-pills cb-no-print"><span class="cb-jump-hint">点击定位超限项：</span>';
+      failJumps.forEach(function (fj) {
+        h += '<button type="button" class="cb-jump-pill" data-cb-jump="' + esc(fj.target) + '">↘ ' + esc(fj.label) + '</button>';
+      });
+      h += '</div>';
+    }
 
     h += '<div class="cb-kv-grid">';
     h += '<div><span>设计规范</span><b>' + esc(r.type === "steel" ? r.codeSteel : r.codeConc) + '</b></div>';
@@ -405,8 +439,10 @@
     if (z && z.top && z.top.bar && z.top.bar.n && counts.indexOf(z.top.bar.n) < 0) { counts.push(z.top.bar.n); }
     if (z && z.bot && z.bot.bar && z.bot.bar.n && counts.indexOf(z.bot.bar.n) < 0) { counts.push(z.bot.bar.n); }
     counts.sort(function (a, b) { return a - b; });
-    var sDias = [6, 8, 10, 12];
-    var sGaps = [100, 120, 150, 200];
+    var sLegs = [2, 4, 6, 8];
+    if (z && z.shear && z.shear.stir && z.shear.stir.legs && sLegs.indexOf(z.shear.stir.legs) < 0) { sLegs.push(z.shear.stir.legs); sLegs.sort(function (a, b) { return a - b; }); }
+    var sDias = [6, 8, 10, 12, 14];
+    var sGaps = [80, 100, 120, 150, 200];
     function optsNum(arr, val, prefix, suffix) {
       return arr.map(function (v) {
         return '<option value="' + v + '"' + (v === val ? " selected" : "") + '>' + (prefix || "") + v + (suffix || "") + '</option>';
@@ -419,7 +455,7 @@
        + '<select data-cb-zone="' + zk + '" data-cb-field="topD">' + optsNum(dias, z.top.bar.d, z.top.bar.tag) + '</select></span>';
     h += '<span class="cb-tuner-grp">下筋 <select data-cb-zone="' + zk + '" data-cb-field="botN">' + optsNum(counts, z.bot.bar.n, "", "根") + '</select>'
        + '<select data-cb-zone="' + zk + '" data-cb-field="botD">' + optsNum(dias, z.bot.bar.d, z.bot.bar.tag) + '</select></span>';
-    h += '<span class="cb-tuner-grp">箍筋 <select data-cb-zone="' + zk + '" data-cb-field="stirLegs">' + optsNum([2, 4], z.shear.stir.legs, "", "肢") + '</select>'
+    h += '<span class="cb-tuner-grp">箍筋 <select data-cb-zone="' + zk + '" data-cb-field="stirLegs">' + optsNum(sLegs, z.shear.stir.legs, "", "肢") + '</select>'
        + '<select data-cb-zone="' + zk + '" data-cb-field="stirD">' + optsNum(sDias, z.shear.stir.d, "φ") + '</select>'
        + '<select data-cb-zone="' + zk + '" data-cb-field="stirS">' + optsNum(sGaps, z.shear.stir.s, "@") + '</select></span>';
     h += '</div>';
@@ -549,6 +585,7 @@
         + '<tr><td>排布与水平净距 / 保护层</td><td>' + maxRows + '排 · sn=' + fx(minSn, 0) + 'mm · c=' + fx(r.geom.c, 0) + 'mm</td><td>≤3排 · sn≥' + fx(snMinLim, 0) + ' · c≥' + fx(coverMinB, 0) + 'mm</td><td>' + barMeter(maxRows / 3, layoutAllOk && coverOkB) + '</td><td>' + badge(layoutAllOk && coverOkB) + '</td></tr>'
         + '<tr><td>整梁长期挠度 f</td><td><b>' + fx(dfS.val, 2) + ' mm</b></td><td>[f] = ' + fx(dfS.lim, 2) + ' mm (L/' + (dfS.limDen || 200) + ')</td><td>' + barMeter(deflRatio, !!dfS.ok) + '</td><td>' + badge(!!dfS.ok) + '</td></tr>'
         + '<tr><td>最大裂缝宽度 wmax</td><td><b>' + fx(maxCrack, 3) + ' mm</b></td><td>[w] = ' + fx(crackLim, 2) + ' mm</td><td>' + barMeter(crackRatio, !!r.crackOk) + '</td><td>' + badge(!!r.crackOk) + '</td></tr>'
+        + (r.torsion ? ('<tr id="cb-beam-torsion" class="' + (r.torsion.ok ? '' : 'cb-fail-target or-row-fail') + '"><td>弯剪扭联合验算（GB 50010 §6.4）</td><td><b>T = ' + fx(r.torsion.T, 2) + ' kN·m</b>' + (r.torsion.isMinor ? '（构造抗扭）' : (' · ' + esc(r.torsion.waistText))) + '</td><td>剪扭截面比 ≤ 1.000</td><td>' + barMeter(r.torsion.secRatio || 0, !!r.torsion.ok) + '</td><td>' + badge(!!r.torsion.ok) + '</td></tr>') : '')
         + '</tbody></table></div></div>');
       return h.join("");
     }
@@ -564,7 +601,7 @@
         + '<td><b>' + esc(z.bot.bar.text) + '</b> (η=' + fx(z.bot.etaM, 2) + ')<div class="cb-subcell">Md⁺=' + fx(z.bot.Md, 1) + ' @' + fx(z.forces.bot.x, 2) + 'm · ' + esc(z.forces.bot.comboId) + '</div></td>'
         + '<td><b>' + esc(z.shear.stir.text) + '</b> (η=' + fx(z.shear.etaV, 2) + ')<div class="cb-subcell">Vd=' + fx(z.shear.Vd, 1) + ' @' + fx(z.forces.shear.x, 2) + 'm · ' + esc(z.forces.shear.comboId) + '</div></td>'
         + '<td>' + fx(z.crack.wmax, 3) + ' mm<div class="cb-subcell">≤' + fx(z.crack.wLim, 2) + 'mm</div></td>'
-        + '<td style="text-align:center">' + badge(z.ok, "✔", "✘") + '</td></tr>');
+        + '<td style="text-align:center">' + (z.ok ? badge(true, "✔") : '<span class="cb-badge fail cb-jump-badge" data-cb-jump="#cb-zone-' + esc(z.key) + '" title="点击跳转到该区段超限明细">✘ ↘</span>') + '</td></tr>');
     });
     h.push('</tbody></table></div>');
 
@@ -596,7 +633,7 @@
     // 2. 左 / 中 / 右 三个控制截面各自独立成章（有图 + 微调栏 + 完整推导）
     h.push('<div class="cb-sec"><h3>二、左 / 中 / 右三控制截面详细计算书（可手动微调实配并实时反算）</h3>');
     r.zones.forEach(function (z, idx) {
-      h.push('<div class="cb-zone-card ' + (z.ok ? "ok" : "fail") + '">');
+      h.push('<div id="cb-zone-' + esc(z.key) + '" class="cb-zone-card ' + (z.ok ? "ok" : "fail cb-fail-target") + '">');
       h.push('<div class="cb-zc-head"><div class="cb-zc-title">2.' + (idx + 1) + ' ' + esc(z.name) + ' ' + esc(z.rangeText) + '</div><div>' + badge(z.ok, "✔ 本截面通过", "✘ 本截面不满足") + '</div></div>');
       h.push(renderBeamZoneEditor(z));
       h.push('<div class="cb-zc-visual">');
@@ -628,7 +665,22 @@
       dfLines.push('长期刚度：<code>θ = ' + fx(df.theta, 2) + '</code> → <code>B = Mk / [Mq(θ - 1) + Mk] · Bs = <b>' + (df.B / 1e12).toFixed(3) + '×10¹² N·mm²</b></code>（毛截面 <code>EcI0 = ' + (df.EcI0 / 1e12).toFixed(3) + '×10¹² N·mm²</code>）');
     }
     dfLines.push('挠度验算：<code>f = <b>' + fx(df.val, 2) + ' mm</b></code> ' + (df.ok ? "≤" : "＞") + ' <code>[f] = L/' + df.limDen + ' = ' + fx(df.lim, 2) + ' mm</code> ' + badge(df.ok));
-    h.push('<div class="cb-sec"><h3>三、整梁受弯挠度验算</h3><div class="cb-steps">' + eqStep("短期/长期刚度与挠度限值复核", "GB 50010 §7.2.2 / §7.2.3 / 表3.4.3", dfLines) + '</div></div>');
+    h.push('<div id="cb-beam-defl" class="cb-sec' + (df.ok ? '' : ' cb-fail-target') + '"><h3>三、整梁受弯挠度验算</h3><div class="cb-steps">' + eqStep("短期/长期刚度与挠度限值复核", "GB 50010 §7.2.2 / §7.2.3 / 表3.4.3", dfLines) + '</div></div>');
+
+    // 4. 整梁弯剪扭联合验算（GB 50010 §6.4）
+    if (r.torsion) {
+      var tor = r.torsion;
+      var torLines = [];
+      torLines.push('控制内力（同组合同步提取）：<code>T = <b>' + fx(tor.T, 2) + ' kN·m</b></code>，同组合剪力 <code>V = ' + fx(tor.V, 2) + ' kN</code>；抗扭塑性抵抗矩 <code>Wt = ' + (tor.Wt / 1e6).toFixed(3) + '×10⁶ mm³</code>，临界扭矩 <code>Tcr = 0.175·ft·Wt = ' + fx(tor.Tcrit, 2) + ' kN·m</code>');
+      torLines.push('剪扭截面限制条件（GB 50010 §6.4.1）：<code>V/(b·h0) + T/(0.8Wt)</code> 与限值 <code>0.25·βc·fc/γRE</code> 之比 = <b>' + fx(tor.secRatio, 3) + '</b> ' + (tor.secOk ? '≤' : '＞') + ' 1.000 ' + badge(!!tor.secOk));
+      if (tor.isMinor) {
+        torLines.push('判定：<code>T ≤ Tcr</code>，属于可忽略扭转或构造抗扭，按构造配置腰筋即可。');
+      } else {
+        torLines.push('剪扭相关性系数：<code>βt = ' + fx(tor.betaT, 3) + '</code>；抗扭单肢箍筋需求 <code>Ast1/s = ' + fx(tor.ast1_s, 3) + ' mm²/mm</code>（已计入箍筋总需求 <code>+2·Ast1/s</code> 自动多肢选筋）');
+        torLines.push('受扭纵筋：<code>Astl = ' + fx(tor.Astl, 0) + ' mm²</code> → 推荐对称受扭腰筋 <b>' + esc(tor.waistText) + '</b> ' + badge(!!tor.ok));
+      }
+      h.push('<div id="cb-beam-torsion" class="cb-sec' + (tor.ok ? '' : ' cb-fail-target') + '"><h3>四、整梁弯剪扭联合验算</h3><div class="cb-steps">' + eqStep("剪扭截面控制条件与抗扭配筋（GB 50010 §6.4）", "GB 50010 §6.4.1 / §6.4.4", torLines) + '</div></div>');
+    }
 
     return h.join("");
   }
@@ -765,7 +817,7 @@
     // 三区段逐一详细推导
     h.push('<div class="cb-sec"><h3>三、柱底 / 柱中 / 柱顶三截面详细验算过程</h3>');
     r.zones.forEach(function (z, idx) {
-      h.push('<div class="cb-zone-card ' + (z.ok ? "ok" : "fail") + '">');
+      h.push('<div id="cb-col-zone-' + esc(z.key) + '" class="cb-zone-card ' + (z.ok ? "ok" : "fail cb-fail-target") + '">');
       h.push('<div class="cb-zc-head"><div class="cb-zc-title">3.' + (idx + 1) + ' ' + esc(z.name) + ' ' + esc(z.rangeText) + '</div><div>' + badge(z.ok, "✔ 本截面通过", "✘ 本截面不满足") + '</div></div>');
       h.push('<div class="cb-steps">');
 
@@ -1035,7 +1087,7 @@
         candHtml += '</tbody></table></details>';
       }
 
-      h.push('<div class="cb-zone-card ' + (z.ok ? "ok" : "fail") + '"><div class="cb-zc-head"><div class="cb-zc-title">' + (idx + 1) + '. ' + esc(z.name) + ' ' + esc(z.rangeText) + ' · 综合利用比 η = ' + fx(z.ratio, 3) + '</div><div>' + badge(z.ok) + '</div></div><div class="cb-steps">' + stepsHtml + candHtml + '</div></div>');
+      h.push('<div id="cb-steel-zone-' + idx + '" class="cb-zone-card ' + (z.ok ? "ok" : "fail cb-fail-target") + '"><div class="cb-zc-head"><div class="cb-zc-title">' + (idx + 1) + '. ' + esc(z.name) + ' ' + esc(z.rangeText) + ' · 综合利用比 η = ' + fx(z.ratio, 3) + '</div><div>' + badge(z.ok) + '</div></div><div class="cb-steps">' + stepsHtml + candHtml + '</div></div>');
     });
     h.push('</div>');
     return h.join("");
@@ -1276,7 +1328,7 @@
     h += '<div class="cb-hc-top">';
     h += '<div><div class="cb-hc-title">楼板 ' + esc(lbl) + (isDetail ? ' 结构设计详细计算书' : ' 结构设计简明计算书') + '</div>';
     h += '<div class="cb-hc-sub">' + esc((sl && sl.ctrlStory) ? (sl.ctrlStory + " · ") : "") + '跨度 ' + fx(g.lx, 2) + ' m × ' + fx(g.ly, 2) + ' m · 板厚 h = ' + fx(g.h, 0) + ' mm · ' + esc(fixDesc) + '</div></div>';
-    h += '<div class="cb-hc-status">' + badge(r.ok, "✔ 综合验算通过", "✘ 存在不满足项") + '</div>';
+    h += '<div class="cb-hc-status">' + (r.ok ? badge(true, "✔ 综合验算通过") : '<span class="cb-badge fail cb-jump-badge" data-cb-jump="next-fail" title="点击直接跳转到超限位置">✘ 存在不满足项 ↘</span>') + '</div>';
     h += '</div>';
     h += '<div class="cb-kv-grid">';
     h += '<div><span>设计规范</span><b>' + esc(r.codeConc || "GB50010-2020") + '</b></div>';
@@ -1621,6 +1673,33 @@
     rootEl.onclick = function (ev) {
       var t = ev.target;
       if (!t || !t.getAttribute) { return; }
+      var jmpEl = t.closest ? t.closest("[data-cb-jump]") : (t.getAttribute("data-cb-jump") ? t : null);
+      if (jmpEl) {
+        var targetSel = jmpEl.getAttribute("data-cb-jump");
+        var dest = null;
+        if (targetSel && targetSel.charAt(0) === "#") {
+          dest = rootEl.querySelector(targetSel) || (typeof document !== "undefined" ? document.getElementById(targetSel.slice(1)) : null);
+        }
+        if (!dest) {
+          var allFails = Array.prototype.slice.call(rootEl.querySelectorAll(".cb-fail-target, .cb-zone-card.fail"));
+          if (!allFails.length) {
+            allFails = Array.prototype.slice.call(rootEl.querySelectorAll(".cb-sec .cb-badge.fail"));
+          }
+          if (allFails.length) {
+            var curIdx = (rootEl._cbFailIdx || 0) % allFails.length;
+            dest = allFails[curIdx];
+            rootEl._cbFailIdx = (curIdx + 1) % allFails.length;
+          }
+        }
+        if (dest && dest.scrollIntoView) {
+          dest.scrollIntoView({ behavior: "smooth", block: "center" });
+          dest.classList.remove("cb-jump-flash");
+          void dest.offsetWidth;
+          dest.classList.add("cb-jump-flash");
+          setTimeout(function () { if (dest && dest.classList) { dest.classList.remove("cb-jump-flash"); } }, 1700);
+        }
+        return;
+      }
       var md = t.getAttribute("data-cb-mode");
       if (md && handlers.onModeChange) { handlers.onModeChange(md); return; }
       if (t.getAttribute("data-cb-act") === "reset" && handlers.onResetOverrides) {

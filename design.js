@@ -576,27 +576,38 @@
     };
   }
 
+  // 按梁宽自适应多肢箍选筋（b<350: 2/4肢; 350~450: 4/2/6肢; 450~650: 4/6/2肢; >=650: 6/8/4肢），优先常规间距再加密至 80mm
   function pickStirrupSmart(asvNeed, b, isEndZone, tag) {
-    var defaultLegs = b >= 350 ? 4 : 2;
-    var legOpts = defaultLegs === 4 ? [4, 2] : [2, 4];
-    var gaps = isEndZone ? [100, 150, 200] : [200, 150, 100];
-    var dias = [8, 10, 12];
-    var best = null;
-    for (var li = 0; li < legOpts.length; li++) {
-      var legs = legOpts[li];
-      for (var di = 0; di < dias.length; di++) {
-        var d = dias[di];
-        for (var gi = 0; gi < gaps.length; gi++) {
-          var s = gaps[gi];
-          var sp = makeStirrupSpec(legs, d, s, tag);
-          if (sp.asv_s + 1e-9 >= asvNeed) {
-            if (!best || sp.asv_s < best.asv_s - 1e-9) { best = sp; }
+    var legOpts = b >= 650 ? [6, 8, 4, 2]
+      : (b >= 450 ? [4, 6, 2]
+      : (b >= 350 ? [4, 2, 6] : [2, 4]));
+    var stdGaps = isEndZone ? [100, 120, 150, 200] : [200, 150, 120, 100];
+    // 阶梯优选：1) 常用直径 [8,10,12] + 常规间距（按梁宽多肢箍优先） -> 2) 直径14 + 常规间距 -> 3) 加密至 @80
+    var tiers = [
+      { dias: [8, 10, 12], gaps: stdGaps },
+      { dias: [14], gaps: stdGaps },
+      { dias: [10, 12, 14], gaps: [80] }
+    ];
+    for (var ti = 0; ti < tiers.length; ti++) {
+      var dias = tiers[ti].dias, gaps = tiers[ti].gaps;
+      var best = null;
+      for (var li = 0; li < legOpts.length; li++) {
+        var legs = legOpts[li];
+        for (var di = 0; di < dias.length; di++) {
+          var d = dias[di];
+          for (var gi = 0; gi < gaps.length; gi++) {
+            var s = gaps[gi];
+            var sp = makeStirrupSpec(legs, d, s, tag);
+            if (sp.asv_s + 1e-9 >= asvNeed) {
+              if (!best || sp.asv_s < best.asv_s - 1e-9) { best = sp; }
+            }
           }
         }
+        if (best) { return best; }
       }
-      if (best) { return best; }
     }
-    return makeStirrupSpec(4, 12, 100, tag);
+    var maxLegs = Math.max.apply(null, legOpts);
+    return makeStirrupSpec(maxLegs, 14, 80, tag);
   }
 
   /* ---------------- 4. 梁单截面规范设计引擎（正截面 + 斜截面 + 裂缝 + 反算） ---------------- */
@@ -879,10 +890,11 @@
     var Vc = 0.7 * cc.ft * b * h0v / 1000; // kN
     var fyv = Math.min(rb.fy, 360); // 箍筋设计强度（HRB400 取 360，HPB300 取 270）
     if (dStir <= 8 && !overrideZone) { fyv = 270; } // 默认 A8 用 HPB300
+    var asvTor = (geom.torsionAst1_s && geom.torsionAst1_s > 0) ? (2 * geom.torsionAst1_s) : 0; // GB 50010 §6.4.4 受扭外圈双肢箍需求
     var asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0; // mm²/mm
     var rhoSvMin = 0.24 * cc.ft / fyv;
     var asvMin = rhoSvMin * b; // mm²/mm
-    var asvNeed = Math.max(asvCalc, asvMin);
+    var asvNeed = Math.max(asvCalc + asvTor, asvMin);
 
     var stir;
     if (overrideZone && overrideZone.stirD > 0 && overrideZone.stirS > 0) {
@@ -891,7 +903,7 @@
       asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
       rhoSvMin = 0.24 * cc.ft / fyv;
       asvMin = rhoSvMin * b;
-      asvNeed = Math.max(asvCalc, asvMin);
+      asvNeed = Math.max(asvCalc + asvTor, asvMin);
     } else {
       stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
       fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
@@ -899,9 +911,14 @@
       asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
       rhoSvMin = 0.24 * cc.ft / fyv;
       asvMin = rhoSvMin * b;
-      asvNeed = Math.max(asvCalc, asvMin);
+      asvNeed = Math.max(asvCalc + asvTor, asvMin);
       if (stir.asv_s + 1e-9 < asvNeed) {
         stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
+        fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
+        asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
+        rhoSvMin = 0.24 * cc.ft / fyv;
+        asvMin = rhoSvMin * b;
+        asvNeed = Math.max(asvCalc + asvTor, asvMin);
       }
     }
     var Vs = fyv * stir.asv_s * h0v / 1000; // kN
@@ -1859,6 +1876,34 @@
     }
 
     /* ========== D. 混凝土梁 三区段详细设计 ========== */
+    // 先按同组合同步提取最不利弯剪扭控制内力（避免不同工况极值机械叠加导致虚高剪扭超限）
+    var torCtrlT = Math.abs((f && f.T) || 0), torCtrlV = Math.abs((f && f.V) || 0);
+    var pStsB = (profile && profile.stations) || null;
+    if (pStsB && pStsB.length) {
+      var bT0 = Math.max(150, b), hT0 = Math.max(200, h);
+      var bMinT0 = Math.min(bT0, hT0), hMaxT0 = Math.max(bT0, hT0);
+      var Wt0 = bMinT0 * bMinT0 * (3 * hMaxT0 - bMinT0) / 6;
+      var h0T0 = Math.max(100, hT0 - (cCov + 18));
+      var bestTauSum = -1;
+      for (var sti = 0; sti < pStsB.length; sti++) {
+        var stB = pStsB[sti];
+        if (stB.uls && stB.uls.length) {
+          for (var ui2 = 0; ui2 < stB.uls.length; ui2++) {
+            var u2 = stB.uls[ui2];
+            var v2 = Math.abs(u2.V || 0), t2 = Math.abs(u2.T || 0);
+            var tauSum = (v2 * 1000) / (bT0 * h0T0) + (t2 * 1e6) / (0.8 * Wt0);
+            if (tauSum > bestTauSum) { bestTauSum = tauSum; torCtrlT = t2; torCtrlV = v2; }
+          }
+        } else if (stB.env) {
+          var vE = Math.abs(stB.env.Vmax || 0), tE = Math.abs(stB.env.Tmax || 0);
+          var tauSumE = (vE * 1000) / (bT0 * h0T0) + (tE * 1e6) / (0.8 * Wt0);
+          if (tauSumE > bestTauSum) { bestTauSum = tauSumE; torCtrlT = tE; torCtrlV = vE; }
+        }
+      }
+    }
+    var torsionRes = designBeamTorsion(sec, matLabel, grade, torCtrlT, torCtrlV, seismic.id);
+    geom.torsionAst1_s = (torsionRes && !torsionRes.isMinor) ? (torsionRes.ast1_s || 0) : 0;
+
     var beamZonesIn = extractBeamZones(profile, L, S3raw);
     var zonesB = beamZonesIn.map(function (zi, idx) {
       var ovZ = (ov.zones && ov.zones[zi.key]) ? ov.zones[zi.key] : null;
@@ -1905,7 +1950,8 @@
     var bendOk = zonesB.every(function (z) { return z.top.ok && z.bot.ok; });
     var shearOk = zonesB.every(function (z) { return z.shear.ok; });
     var crackOk = zonesB.every(function (z) { return z.crackTop.ok && z.crackBot.ok; });
-    var okB = bendOk && shearOk && crackOk && deflRes.ok;
+    var torsionOk = !torsionRes || !!torsionRes.ok;
+    var okB = bendOk && shearOk && crackOk && deflRes.ok && torsionOk;
 
     var asTheory = Math.max.apply(null, top3) + Math.max.apply(null, bot3);
     var asMinTotal = zonesB[0].top.asMin + zonesB[0].bot.asMin;
@@ -1938,6 +1984,7 @@
       topBars3: topBars3, botBars3: botBars3, colBars: null,
       defl: deflRes.val, deflAllow: deflRes.lim,
       crack: worstCrack.wmax, crackAllow: env.wLim,
+      torsion: torsionRes, torsionOk: torsionOk,
       shearOk: shearOk, bendOk: bendOk, crackOk: crackOk, deflOk: deflRes.ok,
       ok: okB, margin: marginB,
       concVol: A_m2 * L,
@@ -3196,7 +3243,7 @@
     var Wt = bMin * bMin * (3 * hMax - bMin) / 6; // mm³
     var Tcrit = 0.175 * cProp.ft * Wt / 1e6; // kN·m
     var gammaRE = (seismicId && seismicId !== "none") ? 0.85 : 1.0;
-    var betaC = 1.0;
+    var betaC = (cProp && cProp.bc) ? cProp.bc : 1.0;
 
     // 截面临界条件（GB 50010 §6.4.1）：V/(b*h0) + T/(0.8*Wt) <= 0.25*βc*fc / γRE
     var tauV = (V * 1000) / (b * h0);
@@ -3557,26 +3604,9 @@
       r.seismicAdj = adjRes.seismicAdj;
       r.liveColFactor = memLiveColFac;
       r.v02qFactor = memV02qAmp;
-      // 1) 混凝土梁弯剪扭联合配筋（GB 50010 §6.4）— 直接读取紧凑包络 Tmax/Vmax（兼容旧式未压缩 profile）
-      if (r.type === "conc" && r.kind === "beam") {
-        var maxT = Math.abs((f && f.T) || 0), maxVforT = Math.abs((f && f.V) || 0);
-        var pSts = (r.profile && r.profile.stations) || (adjRes.profile && adjRes.profile.stations) || null;
-        if (pSts) {
-          for (var ti = 0; ti < pSts.length; ti++) {
-            var stT = pSts[ti];
-            if (stT.env && stT.env.Tmax != null) {
-              if (stT.env.Tmax > maxT) { maxT = stT.env.Tmax; }
-              if ((stT.env.Vmax || 0) > maxVforT) { maxVforT = stT.env.Vmax || 0; }
-            } else if (stT.uls) {
-              for (var tui = 0; tui < stT.uls.length; tui++) {
-                var uT = stT.uls[tui];
-                if (Math.abs(uT.T || 0) > maxT) { maxT = Math.abs(uT.T || 0); }
-                if (Math.abs(uT.V || 0) > maxVforT) { maxVforT = Math.abs(uT.V || 0); }
-              }
-            }
-          }
-        }
-        r.torsion = designBeamTorsion(sec, mat, rb.grade, maxT, maxVforT, effSeismic);
+      // 1) 混凝土梁弯剪扭联合配筋（GB 50010 §6.4）— 已在 designMember 内按同组合同步提取并联动箍筋选筋
+      if (r.type === "conc" && r.kind === "beam" && !r.torsion) {
+        r.torsion = designBeamTorsion(sec, mat, rb.grade, Math.abs((f && f.T) || 0), Math.abs((f && f.V) || 0), effSeismic);
         if (r.torsion && !r.torsion.ok) { r.ok = false; }
       }
       // 及时断开本构件临时完整 profile 引用，允许 V8 新生代立即回收
