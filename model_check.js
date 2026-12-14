@@ -1057,6 +1057,7 @@
         if (w > 1e-9) { addSrc("selfWeight", 0, 0, -w); }
       });
       areas.forEach(function (a) {
+        if (alMap[a.id] && alMap[a.id]._includesSlabSW) { return; }
         var pts = (a.nodes || []).map(function (nid) { return nCoord[nid]; }).filter(Boolean);
         var ar = polygonArea3D(pts);
         var asec = (areaSec || {})[a.id] || { t: 0.2 };

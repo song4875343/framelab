@@ -540,7 +540,7 @@
         { key: "maxBarDia", label: "纵筋最大选用直径 dmax", type: "select",
           options: [[18, "18 mm"], [20, "20 mm"], [22, "22 mm"], [25, "25 mm"], [28, "28 mm"], [32, "32 mm"]],
           help: "限制梁、柱自动选筋的纵筋直径上限（避免选用不常用特大直径）；大梁配筋自动支持最多 3 排、50 根。" },
-        { key: "slsControlRebar", label: "按裂缝与挠度控制自动选筋", type: "checkbox",
+        { key: "slsControlRebar", label: "按裂缝与挠度控制自动选筋", type: "bool",
           help: "开启后，梁、板自动选筋在满足受弯承载力基础上，同步优选满足最大裂缝宽度 [w] 与挠度限值 L/n 的最经济配筋（细直径密布或适度增配），避免仅按承载力选筋导致正常使用极限状态泛红超限；关闭则仅按承载力选筋并独立校核。" }
       ]
     },
@@ -2836,7 +2836,7 @@
   }
 
   function fmtParamValue(f, val) {
-    if (f.type === "bool") { return val ? "是（勾选）" : "否"; }
+    if (f.type === "bool" || f.type === "checkbox") { return val ? "是（勾选）" : "否"; }
     if (f.type === "select" && Array.isArray(f.options)) {
       for (var i = 0; i < f.options.length; i++) {
         if (String(f.options[i][0]) === String(val)) { return f.options[i][1]; }
@@ -3550,7 +3550,8 @@
 
   function renderParamDialog(cfg, activeTabId) {
     var c = defaultConfig(cfg);
-    var curTab = activeTabId || "presets";
+    var validTab = (activeTabId === "presets") || PARAM_TABS.some(function (t) { return t.id === activeTabId; });
+    var curTab = validTab ? activeTabId : "presets";
     var modesCount = listCommonModes().length;
     var nav = ['<div class="yjk-nav">'];
     nav.push('<button type="button" class="yjk-tab' + (curTab === "presets" ? ' active' : '') + '" data-yjk-tab="presets">0. 常用模式<span>' + modesCount + '</span></button>');
@@ -3570,7 +3571,7 @@
         calcMemSecondOrder: 1, wallOutPlane: 1,
         windGust: 1, windCross: 1,
         seismicCat: 1, liveCombPsiC: 1, liveBeamReduce: 1,
-        steelNetGross: 1, beamRhoMin: 1, beamMaxRho: 1, deflLimDen: 1,
+        steelNetGross: 1, beamRhoMin: 1, deflLimDen: 1,
         soilStiffRatio: 1, baseEmbedRatioLim: 1, outdoorElev: 1, soilGamma: 1, soilK0: 1
       };
       t.fields.forEach(function (f) {
@@ -3583,7 +3584,7 @@
         var unCls = isUnimpl ? ' yjk-unimpl' : '';
         var wipBadge = isUnimpl ? '<i class="yjk-wip-tag">规划中</i>' : '';
         var tipAttr = isUnimpl ? ' title="算法尚未实现，后续版本补充"' : '';
-        if (f.type === "bool") {
+        if (f.type === "bool" || f.type === "checkbox") {
           panes.push('<label class="yjk-field yjk-bool' + unCls + '"' + tipAttr + ' data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
           panes.push('<input type="checkbox" data-yjk-key="' + f.key + '"' + (val ? ' checked' : '') + trigAttr + disAttr + ' />');
           panes.push('<span class="yjk-flbl">' + esc(f.label) + wipBadge + '</span></label>');
@@ -3619,7 +3620,7 @@
       var el = els[i], k = el.getAttribute("data-yjk-key");
       if (!k || !(k in c) || el.disabled) { continue; }
       if (el.type === "checkbox") { c[k] = !!el.checked; }
-      else if (el.type === "number") { var v = parseFloat(el.value); if (isFinite(v)) { c[k] = v; } }
+      else if (el.type === "number" || typeof c[k] === "number") { var v = parseFloat(el.value); if (isFinite(v)) { c[k] = v; } }
       else { c[k] = String(el.value); }
     }
     return c;

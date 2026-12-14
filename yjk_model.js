@@ -141,6 +141,21 @@
     return 25.0;
   }
 
+  // 现浇楼板自重面荷载 (kN/m²，竖直向下为负)
+  function slabSelfWeight(slab) {
+    if (!slab) { return 0; }
+    var t = Math.max(0, num(slab.t, 0.12));
+    var gamma = matUnitWeight(slab.mat || DEFAULT_MAT_CONC);
+    return -round3(gamma * t);
+  }
+
+  // 楼板有效恒载 D (kN/m²)：开启 autoSlabSelfWeight 时 = 附加恒载 + 板自重；老模型/关闭时 = 输入恒载（已含自重）
+  function effectiveSlabD(proj, slab) {
+    var qAdd = num(slab && slab.loads && slab.loads.D, 0);
+    var sw = (proj && proj.autoSlabSelfWeight) ? slabSelfWeight(slab) : 0;
+    return round6(qAdd + sw);
+  }
+
   function alphaLabel(idx) {
     var s = "", n = idx;
     do {
@@ -271,6 +286,7 @@
         };
       }) : [],
       spaceLayer: createEmptySpaceLayer(),
+      autoSlabSelfWeight: raw.autoSlabSelfWeight === true,
       nodeBcOverrides: (raw.nodeBcOverrides && typeof raw.nodeBcOverrides === "object") ? clone(raw.nodeBcOverrides) : {},
       acknowledgedNotices: (raw.acknowledgedNotices && typeof raw.acknowledgedNotices === "object") ? clone(raw.acknowledgedNotices) : {},
       windAutoCfg: (raw.windAutoCfg && typeof raw.windAutoCfg === "object") ? {
@@ -1585,6 +1601,7 @@
       stdFloors: [],
       storyAssembly: [],
       spaceLayer: createEmptySpaceLayer(),
+      autoSlabSelfWeight: opts.autoSlabSelfWeight === true,
       nodeBcOverrides: {},
       acknowledgedNotices: {}
     };
@@ -1919,11 +1936,14 @@
       return pk;
     }
 
+    var autoSw = !!(opts && (opts.autoSlabSelfWeight === true || (opts.proj && opts.proj.autoSlabSelfWeight)));
     (sf.slabs || []).forEach(function (slab) {
       var pts = (slab.nodeIds || []).map(function (id) { return nMap[id]; }).filter(Boolean);
       if (pts.length < 3) { return; }
       var mode = slab.loadMode || "twoWay";
-      var qD = num(slab.loads && slab.loads.D, 0);
+      var qDAdd = num(slab.loads && slab.loads.D, 0);
+      var qDSw = autoSw ? slabSelfWeight(slab) : 0;
+      var qD = round6(qDAdd + qDSw);
       var qL = num(slab.loads && slab.loads.L, 0);
 
       if (mode === "femShell") {
@@ -2138,7 +2158,7 @@
     }
 
     var minBaseElev = proj.storyAssembly.length ? proj.storyAssembly[0].baseElev : 0;
-    var totalSlabLoadD = 0, totalSlabLoadL = 0;
+    var totalSlabLoadD = 0, totalSlabLoadL = 0, totalSlabSwD = 0;
 
     // 5.1 逐自然层自下而上展开
     proj.storyAssembly.forEach(function (st, stIdx) {
@@ -2397,11 +2417,17 @@
           var shellLoads = {};
           var slLds = slab.loads || {};
           var polyA = Math.abs(polySignedArea2D(pts2));
+          var swShell = proj.autoSlabSelfWeight ? slabSelfWeight(slab) : 0;
           CASE_IDS.forEach(function (cid) {
-            var qv = num(slLds[cid], 0);
+            var qv = cid === "D" ? round6(num(slLds[cid], 0) + swShell) : num(slLds[cid], 0);
             if (Math.abs(qv) > 1e-12) {
               shellLoads[cid] = { qx: 0, qy: 0, qz: qv, isSurface: true };
-              if (cid === "D") { slabWeightD += Math.abs(qv * polyA); totalSlabLoadD += Math.abs(qv * polyA); }
+              if (cid === "D" && proj.autoSlabSelfWeight) { shellLoads[cid]._includesSlabSW = true; }
+              if (cid === "D") {
+                slabWeightD += Math.abs(qv * polyA);
+                totalSlabLoadD += Math.abs(qv * polyA);
+                if (proj.autoSlabSelfWeight) { totalSlabSwD += Math.abs(swShell * polyA); }
+              }
               if (cid === "L") { slabWeightL += Math.abs(qv * polyA); totalSlabLoadL += Math.abs(qv * polyA); }
             }
           });
@@ -2415,14 +2441,20 @@
           return;
         }
 
-        // 将各工况楼面面荷载（D/L 等）导荷到周边梁（无梁边均分到端点节点，保证 100% 静力守恒）
+        // 将各工况楼面面荷载（D/L 等，开启自动板自重时 D 叠加板自重）导荷到周边梁（无梁边均分到端点节点，保证 100% 静力守恒）
         var distMode = mode;
         var slabLoads = slab.loads || {};
+        var swDist = proj.autoSlabSelfWeight ? slabSelfWeight(slab) : 0;
+        var polyADist = proj.autoSlabSelfWeight ? Math.abs(polySignedArea2D(pts2)) : 0;
         CASE_IDS.forEach(function (cid) {
-          var qv = num(slabLoads[cid], 0);
+          var qv = cid === "D" ? round6(num(slabLoads[cid], 0) + swDist) : num(slabLoads[cid], 0);
           if (Math.abs(qv) <= 1e-12) { return; }
           var dist = computeSlabEdgeSegments(pts2, qv, distMode);
-          if (cid === "D") { slabWeightD += Math.abs(dist.totalF); totalSlabLoadD += Math.abs(dist.totalF); }
+          if (cid === "D") {
+            slabWeightD += Math.abs(dist.totalF);
+            totalSlabLoadD += Math.abs(dist.totalF);
+            if (proj.autoSlabSelfWeight) { totalSlabSwD += Math.abs(swDist * polyADist); }
+          }
           if (cid === "L") { slabWeightL += Math.abs(dist.totalF); totalSlabLoadL += Math.abs(dist.totalF); }
           dist.edges.forEach(function (e) {
             if (!e.segs.length) { return; }
@@ -2766,7 +2798,8 @@
         nSpaceMembers: spaceMemberIds.length,
         nSpaceAreas: spaceAreaIds.length,
         slabLoadTotalD: round3(totalSlabLoadD),
-        slabLoadTotalL: round3(totalSlabLoadL)
+        slabLoadTotalL: round3(totalSlabLoadL),
+        slabSelfWeightTotalD: round3(totalSlabSwD)
       }
     };
   }
@@ -3597,6 +3630,8 @@
 
     computeSlabEdgeSegments: computeSlabEdgeSegments,
     computeStdFloorSlabTransfer: computeStdFloorSlabTransfer,
+    slabSelfWeight: slabSelfWeight,
+    effectiveSlabD: effectiveSlabD,
     compile: compile,
     diagnoseModel: diagnoseModel,
     nodeOverrideKey: nodeOverrideKey,

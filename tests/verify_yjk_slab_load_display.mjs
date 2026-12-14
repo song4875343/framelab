@@ -301,8 +301,11 @@ console.log("\n## 2. 修复项 3：3D 梯形荷载配色、叠加峰值标注（
     dispB.caseLabel === "D" && nDisplayedBeams === 53,
     `caseLabel=${dispB.caseLabel} memLoads=${nDisplayedBeams}`);
 
-  // 开启数值标注后重绘 3D 视图，捕获绘制颜色与文字
+  // 切入「检查 → 导荷」3D 视图并开启数值标注后重绘，捕获绘制颜色与文字
   const D = FrameLab.state().D;
+  D.menu = "check";
+  D.checkViz = "load";
+  D.winAssign = ["persp", "plan", "secX", "secY"];
   D.showLoads = true;
   D.showLoadVals = true;
   D.light = true;

@@ -54,6 +54,14 @@
     "rib.ids": "编号",
     "rib.mat": "材料",
     "rib.sec": "截面",
+    "secPop.title": "截面显示构件",
+    "secPop.col": "柱",
+    "secPop.beam": "梁",
+    "secPop.wall": "墙",
+    "secPop.slab": "板",
+    "secPop.brace": "撑",
+    "secPop.all": "全选",
+    "secPop.none": "清空",
     "rib.shrink": "收缩",
     "rib.extrude": "拉伸3D",
     "rib.aiSkill": "🤖 AI Skill",
@@ -66,6 +74,10 @@
     "rib.clearLoads": "清空选中荷载",
     "rib.loadSym": "符号",
     "rib.loadVal": "数值",
+    "loadPop.title": "荷载显示类型",
+    "loadPop.nodeBeam": "节点/梁荷载",
+    "loadPop.slab": "板面与板自重",
+    "loadPop.trib": "板导荷线",
     "rib.scale": "比例",
 
     "rib.chkRun": "体检",
@@ -108,7 +120,7 @@
     "rib.dReal": "实配钢筋",
     "rib.dCrack": "挠度裂缝",
     "rib.dInfo": "整体指标",
-    "rib.designCfg": "⚙ 设计参数",
+    "rib.designCfg": "⚙ 总信息·设计",
     "rib.autoWind": "风 自动风载",
     "rib.autoSpectrum": "震 反应谱地震",
     "rib.rsRun": "▶ 计算反应谱",
@@ -120,7 +132,7 @@
 
     "rib.resetDisp": "↺ 恢复默认显示",
     "rib.mergeNow": "立即消重",
-    "rib.settingsHint": "全部显示选项、比例缩放与节点消重配置",
+    "rib.settingsHint": "节点消重、计算调度与操作说明",
 
     "sel.prefix": "已选：",
     "sel.del": "✕ 删除",
@@ -194,11 +206,11 @@
     "sec.scaleSettings": "图形比例与缩放",
     "sec.geoSettings": "几何与标注显示",
     "sec.forceSettings": "内力与云图显示",
-    "sec.tolSettings": "节点消重与扩展",
+    "sec.tolSettings": "节点消重与计算调度",
     "sec.noteToggle": "操作说明与计算假设",
     "sec.grid": "参数化框架网格",
     "sec.xara": "OpenSees / xara 求解器",
-    "sec.designCtrl": "规范与设计控制",
+    "sec.designCtrl": "设计规范与结果总览",
     "sec.overallCfg": "总信息设置（YJK / PKPM）",
     "sec.nodeCoord": "节点坐标 ({u})",
     "sec.xform": "平移 / 复制",
@@ -330,7 +342,7 @@
     "msg.ready": "就绪",
     "msg.xaraProbing": "正在探测求解服务器…",
     "msg.xaraNote": "支持导出 xara 脚本调用 OpenSees 求解回填，或直接读取 .py / .tcl 模型。",
-    "msg.designEmpty": "尚未设计，点击「开始设计」按所选规范计算。",
+    "msg.designEmpty": "尚未设计，点击上方工具栏「▶ 开始设计」或「⚡ 全过程」按所选规范计算。",
     "msg.designBriefEmpty": "点选一根杆件查看配筋/应力比详情。",
     "msg.noArea": "未选中面单元",
     "msg.pickMember": "请选择一根杆件",
@@ -358,7 +370,7 @@
     "win.secY": "Y向剖面 X={v}",
     "win.persp": "3D结构",
 
-    "note.geo": "<b>操作：</b>顶栏选阶段，命令条直达常用操作；选择模式下左键多选、右键取消，在数值框按 <b>Enter</b> 可直接应用当前分组。<br /><b>说明：</b>2D 为平面分析（Timoshenko 梁 + Q4/CST）；3D 为空间 6 自由度杆系 + 共面膜墙。四窗口支持滚轮缩放、中键/Shift+左键平移、双击互换，3D 窗空白处左键拖动旋转。<br /><b>壳梁/壳柱：</b>矩形壳中线积分生成参考线内力；3D 下可开启拉伸截面实体显示。"
+    "note.geo": "<b>操作：</b>顶栏选阶段，命令条直达常用操作；选择模式下左键多选、右键取消，在数值框按 <b>Enter</b> 可直接应用当前分组。<br /><b>说明：</b>2D 为平面分析（Timoshenko 梁 + Q4/CST）；3D 为空间 6 自由度杆系 + 共面膜墙。四窗口支持滚轮缩放、中键平移、Shift+中键拖动旋转、双击互换；左键支持点选与框选（左→右全包、右→左相交，Shift 加选、Ctrl 减选）。<br /><b>壳梁/壳柱：</b>矩形壳中线积分生成参考线内力；3D 下可开启拉伸截面实体显示。"
   };
 
   var EN = {
@@ -400,6 +412,14 @@
     "rib.ids": "IDs",
     "rib.mat": "Material",
     "rib.sec": "Section",
+    "secPop.title": "Section Tags",
+    "secPop.col": "Columns",
+    "secPop.beam": "Beams",
+    "secPop.wall": "Walls",
+    "secPop.slab": "Slabs",
+    "secPop.brace": "Braces",
+    "secPop.all": "All",
+    "secPop.none": "Clear",
     "rib.shrink": "Shrink",
     "rib.extrude": "Extrude",
     "rib.aiSkill": "🤖 AI Skill",
@@ -412,6 +432,10 @@
     "rib.clearLoads": "Clear Loads",
     "rib.loadSym": "Arrows",
     "rib.loadVal": "Values",
+    "loadPop.title": "Load Display",
+    "loadPop.nodeBeam": "Node / Beam",
+    "loadPop.slab": "Slab & Self-Wt",
+    "loadPop.trib": "Yield Lines",
     "rib.scale": "Scale",
 
     "rib.chkRun": "Full Check",
@@ -454,7 +478,7 @@
     "rib.dReal": "Rebar Prov",
     "rib.dCrack": "Defl / Crack",
     "rib.dInfo": "Overall Metrics",
-    "rib.designCfg": "⚙ Design Params",
+    "rib.designCfg": "⚙ General · Design",
     "rib.autoWind": "Wind Auto",
     "rib.autoSpectrum": "Seismic RS",
     "rib.rsRun": "▶ Run Spectrum",
@@ -466,7 +490,7 @@
 
     "rib.resetDisp": "↺ Reset Display",
     "rib.mergeNow": "Merge Nodes",
-    "rib.settingsHint": "Display options, scales, and node merge tolerance",
+    "rib.settingsHint": "Node merge tolerance, compute scheduling & notes",
 
     "sel.prefix": "Sel: ",
     "sel.del": "✕ Del",
@@ -540,11 +564,11 @@
     "sec.scaleSettings": "Scales & Amplification",
     "sec.geoSettings": "Geometry & Annotations",
     "sec.forceSettings": "Forces & Contours",
-    "sec.tolSettings": "Node Merge & Extensions",
+    "sec.tolSettings": "Node Merge & Compute Scheduling",
     "sec.noteToggle": "Controls & Analysis Notes",
     "sec.grid": "Parametric Frame Grid",
     "sec.xara": "OpenSees / xara Solver",
-    "sec.designCtrl": "Codes & Design Control",
+    "sec.designCtrl": "Design Codes & Summary",
     "sec.overallCfg": "Overall Parameters (YJK / PKPM)",
     "sec.nodeCoord": "Node Coords ({u})",
     "sec.xform": "Move / Copy",
@@ -676,7 +700,7 @@
     "msg.ready": "Ready",
     "msg.xaraProbing": "Probing local solver server…",
     "msg.xaraNote": "Export xara script for OpenSees analysis or import .py / .tcl models directly.",
-    "msg.designEmpty": "Not designed yet. Click 'Run Design' to check members.",
+    "msg.designEmpty": "Not designed yet. Click '▶ Run Design' or '⚡ Full Process' in the toolbar.",
     "msg.designBriefEmpty": "Select a member to view rebar / utilization details.",
     "msg.noArea": "No area selected",
     "msg.pickMember": "Select a member",
@@ -704,7 +728,7 @@
     "win.secY": "Y-Sec X={v}",
     "win.persp": "3D View",
 
-    "note.geo": "<b>Controls:</b> Switch workflow stages in the top bar; left-click to multi-select, right-click to cancel. Press <b>Enter</b> in any field to apply its section.<br /><b>Solver:</b> 2D planar Timoshenko beam + Q4/CST; 3D 6-DOF frame + membrane/shell. Scroll to zoom, middle/Shift+drag to pan, double-click sub-view to swap, left-drag empty 3D space to orbit.<br /><b>Shell Ref:</b> Rectangular shell centerline integration generates beam/column reference forces; 3D supports section extrusion."
+    "note.geo": "<b>Controls:</b> Switch workflow stages in the top bar; left-click to multi-select, right-click to cancel. Press <b>Enter</b> in any field to apply its section.<br /><b>Solver:</b> 2D planar Timoshenko beam + Q4/CST; 3D 6-DOF frame + membrane/shell. Scroll to zoom, middle-drag to pan, Shift+middle-drag to orbit, double-click sub-view to swap; left-drag for box select (L→R enclose, R→L cross; Shift add, Ctrl remove).<br /><b>Shell Ref:</b> Rectangular shell centerline integration generates beam/column reference forces; 3D supports section extrusion."
   };
 
   function register(code, def) {
