@@ -2676,6 +2676,10 @@
       var st = getSteelEngine();
       return st ? st.renderSteelSVG(res, pal, viewMode) : "";
     }
+    if (type === "steel_col") {
+      var stc = getSteelEngine();
+      return stc ? stc.renderSteelColSVG(res, pal, viewMode) : "";
+    }
     var leftSvg, rightSvg;
     if (type === "beam") {
       leftSvg = drawBeamElevationSVG(res, pal);
@@ -2742,6 +2746,15 @@
         { sec: "sec-local",    label: "局部稳定", val: sloc.secClass + "级", sub: "Ae/A=" + fx(sloc.effAreaRatio * 100, 0) + "% · " + (sloc.localOk ? "满足" : "超限"), ok: sloc.localOk },
         { sec: "sec-slender",  label: "长细比",   val: fx(ssl.lamMax, 1), sub: "λx=" + fx(ssl.lamX, 0) + " / λy=" + fx(ssl.lamYZ, 0) + " ≤ " + ssl.lamLim, ok: ssl.ok },
         { sec: "sec-strength", label: "综合控制", val: "η=" + fx(res.etaMax, 3), sub: res.ok ? "满足规范" : (res.failCount + "项超限"), ok: res.ok }
+      ];
+    } else if (res.memberType === "steel_col") {
+      var cst = res.strength, csb = res.stability, cloc = res.local, csl = res.slender, cc2 = res.column, cseis = res.seismic;
+      items = [
+        { sec: "sec-stab",     label: "压弯稳定", val: "η=" + fx(csb.etaMax, 3), sub: "φx=" + fx(csb.phiX, 2) + " φy=" + fx(csb.phiY, 2) + " | μ=" + fx(cc2.muX, 2) + "/" + fx(cc2.muY, 2), ok: csb.ok },
+        { sec: "sec-strength", label: "截面强度", val: "η=" + fx(cst.etaMax, 3), sub: "σ=" + fx(cst.sigTotal, 0) + " / τ=" + fx(cst.tauMax, 0) + " MPa", ok: cst.ok },
+        { sec: "sec-slender",  label: "柱长细比", val: fx(csl.lamMax, 1), sub: "λx=" + fx(csl.lamX, 0) + " / λy=" + fx(csl.lamYZ, 0) + " ≤ " + csl.lamLim, ok: csl.ok },
+        { sec: "sec-local",    label: "局部稳定", val: cloc.secClass + "级", sub: cseis.reqClass ? ("抗震≤" + cseis.reqClass + " · " + (cloc.localOk ? "满足" : "超限")) : ("Ae/A=" + fx(cloc.effAreaRatio * 100, 0) + "% · " + (cloc.localOk ? "满足" : "超限")), ok: cloc.localOk },
+        { sec: "sec-geom",     label: "轴压比/综合", val: "n=" + fx(cc2.nu, 3), sub: cseis.label + (res.ok ? " · 通过" : (" · " + res.failCount + "项超限")), ok: res.ok }
       ];
     } else {
       var cp = res.pmm, cg = res.rebar.cage;
@@ -3338,6 +3351,10 @@
       var st = getSteelEngine();
       return st ? st.renderSteelCalcHtml(res, mode) : "";
     }
+    if (type === "steel_col") {
+      var stc = getSteelEngine();
+      return stc ? stc.renderSteelColCalcHtml(res, mode) : "";
+    }
     return renderColCalcHtml(res, mode, isLight);
   }
 
@@ -3392,6 +3409,130 @@
   }
 
   function renderParamsForm(type, p) {
+    if (type === "steel_col") {
+      var STC = getSteelEngine();
+      if (!STC) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 steel_toolbox.js 模块</span></div></div>'; }
+      var cCodeOpts = Object.keys(STC.STEEL_CODES).map(function (k) { return [k, STC.STEEL_CODES[k].name + " · " + STC.STEEL_CODES[k].short]; });
+      var cSecOpts = Object.keys(STC.SEC_TYPES).map(function (k) { return [k, STC.SEC_TYPES[k].name]; });
+      var cGradeOpts = Object.keys(STC.STEEL_GRADES);
+      var cEndOpts = Object.keys(STC.COL_END_MODES).map(function (k) { return [k, STC.COL_END_MODES[k].name]; });
+      var cSeisOpts = Object.keys(STC.STEEL_COL_SEIS).map(function (k) {
+        var si = STC.STEEL_COL_SEIS[k];
+        return [k, si.label + (si.reqClass ? (" (≤" + si.reqClass + ")") : "")];
+      });
+      var ctRef = p.secType === "pipe" || p.secType === "c_cold" || p.secType === "z_cold" ? num(p.t, 10) : Math.max(num(p.tw, 10), num(p.tf, 15));
+      var cMatInfo = STC.steelStrength(p.grade, ctRef, p.code);
+      var cSteelChip = '<span class="tbx-mat-chip">f=' + cMatInfo.f + ' · fv=' + cMatInfo.fv + ' · εk=' + fx(cMatInfo.epsK, 2) + '</span>';
+
+      var cPresets = (STC.COL_SEC_PRESETS && STC.COL_SEC_PRESETS[p.secType]) || STC.SEC_PRESETS[p.secType] || [];
+      var cCurPreset = "";
+      for (var cpi = 0; cpi < cPresets.length; cpi++) {
+        var cpr = cPresets[cpi];
+        var chit = (p.secType === "pipe" && cpr.D === p.D && cpr.t === p.t)
+          || ((p.secType === "c_cold" || p.secType === "z_cold") && cpr.H === p.H && cpr.B === p.B && cpr.c === p.c && cpr.t === p.t)
+          || ((p.secType === "H" || p.secType === "channel" || p.secType === "box") && cpr.H === p.H && cpr.B === p.B && cpr.tw === p.tw && cpr.tf === p.tf);
+        if (chit) { cCurPreset = cpr.id; break; }
+      }
+      var cPresetOpts = [["", "自定义尺寸"]].concat(cPresets.map(function (pr) { return [pr.id, pr.label]; }));
+
+      var cDimRowHtml = "";
+      if (p.secType === "pipe") {
+        cDimRowHtml =
+          '<div class="tbx-fgrid4">' +
+            numField("D", "外径 D", p.D, "mm", 5, 40, 2000, "span2") +
+            numField("t", "壁厚 t", p.t, "mm", 0.5, 2, 80, "span2") +
+          '</div>';
+      } else if (p.secType === "c_cold" || p.secType === "z_cold") {
+        cDimRowHtml =
+          '<div class="tbx-fgrid4">' +
+            numField("H", "截面高 H", p.H, "mm", 10, 60, 600) +
+            numField("B", "翼缘宽 B", p.B, "mm", 5, 30, 250) +
+            numField("c", "卷边长 c", p.c, "mm", 2, 0, 80) +
+            numField("t", "壁厚 t", p.t, "mm", 0.2, 1.0, 12) +
+          '</div>';
+      } else {
+        cDimRowHtml =
+          '<div class="tbx-fgrid4">' +
+            numField("H", "截面高 H", p.H, "mm", 10, 80, 2500) +
+            numField("B", "翼缘宽 B", p.B, "mm", 10, 40, 1500) +
+            numField("tw", "腹板 tw", p.tw, "mm", 0.5, 3, 100) +
+            numField("tf", "翼缘 tf", p.tf, "mm", 0.5, 4, 120) +
+          '</div>';
+      }
+
+      var isFrameX = p.endModeX === "sway_frame" || p.endModeX === "nonsway_frame";
+      var isFrameY = p.endModeY === "sway_frame" || p.endModeY === "nonsway_frame";
+      var isDirectX = p.endModeX === "direct";
+      var isDirectY = p.endModeY === "direct";
+      var isBetaAuto = p.betaMode !== "manual";
+      var muXPreview = isFrameX ? STC.solveFrameMuAppendixE(p.K1x, p.K2x, p.endModeX === "sway_frame")
+        : (isDirectX ? (num(p.l0xDirect, p.Hcol) / Math.max(0.5, num(p.Hcol, 4.5))) : ((STC.COL_END_MODES[p.endModeX] && STC.COL_END_MODES[p.endModeX].mu) || 1.0));
+      var muYPreview = isFrameY ? STC.solveFrameMuAppendixE(p.K1y, p.K2y, p.endModeY === "sway_frame")
+        : (isDirectY ? (num(p.l0yDirect, p.Hcol) / Math.max(0.5, num(p.Hcol, 4.5))) : ((STC.COL_END_MODES[p.endModeY] && STC.COL_END_MODES[p.endModeY].mu) || 1.0));
+
+      return (
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>柱设计内力与几何高度</span><span class="tbx-mat-chip">压+拉- · 双向压弯</span></div>' +
+          '<div class="tbx-fgrid4">' +
+            numField("N", "轴力 N(压+)", p.N, "kN", 50, -30000, 50000) +
+            numField("Mx", "强轴 Mx", p.Mx, "kN·m", 10, -20000, 20000) +
+            numField("My", "弱轴 My", p.My, "kN·m", 5, -15000, 15000) +
+            numField("T", "扭矩 T", p.T, "kN·m", 1, -5000, 5000) +
+          '</div>' +
+          '<div class="tbx-fgrid4">' +
+            numField("Vy", "强轴剪 Vy", p.Vy, "kN", 5, -10000, 10000) +
+            numField("Vx", "弱轴剪 Vx", p.Vx, "kN", 5, -10000, 10000) +
+            numField("Hcol", "柱高 Hc", p.Hcol, "m", 0.2, 0.5, 40) +
+            selField("seisGrade", "抗震等级", cSeisOpts, p.seisGrade) +
+          '</div>' +
+        '</div>' +
+
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>计算长度系数（GB 50017 附录E）</span><span class="tbx-mat-chip">μx=' + fx(muXPreview, 2) + ' · μy=' + fx(muYPreview, 2) + '</span></div>' +
+          '<div class="tbx-fgrid4">' +
+            selField("endModeX", "强轴约束 X", cEndOpts, p.endModeX, "span2") +
+            (isFrameX
+              ? (numField("K1x", "上端 K₁x", p.K1x, "", 0.1, 0, 100) + numField("K2x", "下端 K₂x", p.K2x, "", 0.5, 0, 100))
+              : (isDirectX ? numField("l0xDirect", "计算长 l₀x", p.l0xDirect, "m", 0.2, 0.3, 60, "span2") : '<div class="tbx-field span2"><span>强轴计算长度</span><input type="text" disabled value="l₀x = ' + fx(muXPreview * num(p.Hcol, 4.5), 2) + ' m"/></div>')) +
+          '</div>' +
+          '<div class="tbx-fgrid4">' +
+            selField("endModeY", "弱轴约束 Y", cEndOpts, p.endModeY, "span2") +
+            (isFrameY
+              ? (numField("K1y", "上端 K₁y", p.K1y, "", 0.1, 0, 100) + numField("K2y", "下端 K₂y", p.K2y, "", 0.5, 0, 100))
+              : (isDirectY ? numField("l0yDirect", "计算长 l₀y", p.l0yDirect, "m", 0.2, 0.3, 60, "span2") : '<div class="tbx-field span2"><span>弱轴计算长度</span><input type="text" disabled value="l₀y = ' + fx(muYPreview * num(p.Hcol, 4.5), 2) + ' m"/></div>')) +
+          '</div>' +
+        '</div>' +
+
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>规范、柱截面类型与规格</span>' + cSteelChip + '</div>' +
+          '<div class="tbx-fgrid4">' +
+            selField("code", "设计规范", cCodeOpts, p.code, "span2") +
+            selField("secType", "截面类型", cSecOpts, p.secType) +
+            selField("grade", "钢材牌号", cGradeOpts, p.grade) +
+          '</div>' +
+          '<div class="tbx-fgrid4">' +
+            selField("preset", "常用柱型钢", cPresetOpts, cCurPreset, "span2") +
+            selField("lamLim", "静力限值 [λ]", [[120, "120 重要柱"], [150, "150 常规压杆"], [180, "180 门刚柱"], [200, "200 轻钢次柱"]], p.lamLim, "span2") +
+          '</div>' +
+          cDimRowHtml +
+        '</div>' +
+
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>等效弯矩 βm 与抗震选项</span>' +
+            '<div class="tbx-head-right">' +
+              '<label class="tbx-inline-chk" title="按规范截面等级考虑塑性发展系数 γx/γy"><input type="checkbox" data-k="usePlastic"' + (p.usePlastic ? ' checked' : '') + '/>塑性 γ</label>' +
+              '<label class="tbx-inline-chk" title="抗震组合启用承载力抗震调整系数 γRE (0.80/0.75)"><input type="checkbox" data-k="useSeisGammaRE"' + (p.useSeisGammaRE !== false ? ' checked' : '') + '/>抗震 γRE</label>' +
+            '</div></div>' +
+          '<div class="tbx-fgrid4">' +
+            selField("betaMode", "βm 取值方式", [["auto", "按侧移/端弯矩比自动"], ["manual", "手动指定 βmx/βmy"]], p.betaMode, "span2") +
+            (isBetaAuto
+              ? (numField("psiX", "强轴端弯比 ψx", p.psiX, "", 0.1, -1, 1) + numField("psiY", "弱轴端弯比 ψy", p.psiY, "", 0.1, -1, 1))
+              : (selField("betaMx", "强轴 βmx", [[0.65, "0.65 反弯"], [0.85, "0.85 常规"], [1.0, "1.00 有侧移"]], p.betaMx) + selField("betaMy", "弱轴 βmy", [[0.65, "0.65 反弯"], [0.85, "0.85 常规"], [1.0, "1.00 有侧移"]], p.betaMy))) +
+          '</div>' +
+        '</div>'
+      );
+    }
+
     if (type === "steel") {
       var ST = getSteelEngine();
       if (!ST) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 steel_toolbox.js 模块</span></div></div>'; }
@@ -3779,7 +3920,8 @@
         beam: defaultBeamParams(code0),
         slab: defaultSlabParams(code0),
         column: defaultColParams(code0),
-        steel: ST ? ST.defaultSteelParams("GB50017-2017") : null
+        steel: ST ? ST.defaultSteelParams("GB50017-2017") : null,
+        steel_col: ST ? ST.defaultSteelColParams("GB50017-2017") : null
       },
       lastRes: null
     };
@@ -3791,7 +3933,8 @@
             '<button type="button" data-mtype="beam" class="active"><svg viewBox="0 0 20 20"><rect x="2" y="7" width="16" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 13 L2 17 M6 13 L8 17 M14 13 L12 17 M16 13 L18 17" stroke="currentColor" stroke-width="1.4"/></svg>梁 · 受弯</button>' +
             '<button type="button" data-mtype="slab"><svg viewBox="0 0 20 20"><polygon points="2,11 10,5 18,11 10,16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 11 L2 14 L10 19 L18 14 L18 11" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>板 · 楼板</button>' +
             '<button type="button" data-mtype="column"><svg viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="15" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><line x1="3" y1="17" x2="17" y2="17" stroke="currentColor" stroke-width="1.8"/></svg>柱 · 偏压</button>' +
-            '<button type="button" data-mtype="steel"><svg viewBox="0 0 20 20"><path d="M4 3.5 H16 M4 16.5 H16 M10 3.5 V16.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square"/></svg>钢梁 · 钢构件</button>' +
+            '<button type="button" data-mtype="steel"><svg viewBox="0 0 20 20"><path d="M4 3.5 H16 M4 16.5 H16 M10 3.5 V16.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square"/></svg>钢梁 · 受弯</button>' +
+            '<button type="button" data-mtype="steel_col"><svg viewBox="0 0 20 20"><path d="M6.5 2.5 V16.5 M13.5 2.5 V16.5 M6.5 9.5 H13.5 M3 16.5 H17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square"/></svg>钢柱 · 压弯</button>' +
           '</div>' +
           '<div class="tbx-top-actions">' +
             '<select id="tbx-code" title="混凝土设计规范">' +
@@ -3858,6 +4001,11 @@
         state.lastRes = st ? st.calcSteel(p) : null;
         return state.lastRes;
       }
+      if (state.type === "steel_col") {
+        var stc = getSteelEngine();
+        state.lastRes = stc ? stc.calcSteelColumn(p) : null;
+        return state.lastRes;
+      }
       p.codeConc = elCode.value;
       if (state.type === "beam") { state.lastRes = calcBeam(p); }
       else if (state.type === "slab") { state.lastRes = calcSlab(p); }
@@ -3868,7 +4016,7 @@
     function renderOutputsOnly() {
       var res = compute();
       if (!res) { return; }
-      elCode.style.display = (state.type === "steel") ? "none" : "";
+      elCode.style.display = (state.type === "steel" || state.type === "steel_col") ? "none" : "";
       var elColView = q("#tbx-colview");
       if (elColView) { elColView.style.display = (state.type === "column") ? "" : "none"; }
       var isLight = document.body.classList.contains("light");
@@ -3879,7 +4027,9 @@
           ? ((res.params.slabType === "twoway" ? "双向板 " : "单向板 ") + fx(res.geom.lx, 1) + (res.params.slabType === "twoway" ? "×" + fx(res.geom.ly, 1) : "") + "m · h=" + res.geom.h)
           : (state.type === "steel"
             ? (res.sec.name + " · " + res.mat.grade + " · " + res.codeInfo.name + " (" + res.local.secClass + "级)")
-            : ("双向柱 " + res.geom.b + "×" + res.geom.h + " · " + res.params.conc + " / " + res.seis.label)));
+            : (state.type === "steel_col"
+              ? ("钢柱 " + res.sec.name + " · " + res.mat.grade + " · " + res.seismic.label + " (μ=" + fx(res.column.muX, 2) + "/" + fx(res.column.muY, 2) + ")")
+              : ("双向柱 " + res.geom.b + "×" + res.geom.h + " · " + res.params.conc + " / " + res.seis.label))));
       q("#tbx-diag-title").textContent = diagTitle;
 
       var pill = q("#tbx-overall");
@@ -4028,10 +4178,10 @@
       }
       if (el.tagName === "SELECT") {
         var val = el.value;
-        if (state.type === "steel" && k === "preset") {
+        if ((state.type === "steel" || state.type === "steel_col") && k === "preset") {
           var stP = getSteelEngine();
           if (stP && val) {
-            var plist = stP.SEC_PRESETS[p.secType] || [];
+            var plist = (state.type === "steel_col" && stP.COL_SEC_PRESETS && stP.COL_SEC_PRESETS[p.secType]) || stP.SEC_PRESETS[p.secType] || [];
             for (var pi = 0; pi < plist.length; pi++) {
               if (plist[pi].id === val) {
                 var pr = plist[pi];
@@ -4045,15 +4195,16 @@
           renderAll();
           return;
         }
-        var numKeys = ["barDia", "compDia", "cornerDia", "sideDia", "barSp", "deflDenom", "wLim", "minDia", "maxDia", "spans", "betaMx", "betaB", "lamLim"];
+        var numKeys = ["barDia", "compDia", "cornerDia", "sideDia", "barSp", "deflDenom", "wLim", "minDia", "maxDia", "spans", "betaMx", "betaMy", "betaB", "lamLim"];
         p[k] = numKeys.indexOf(k) >= 0 ? parseFloat(val) : val;
-        if (state.type === "steel") {
+        if (state.type === "steel" || state.type === "steel_col") {
           var stE = getSteelEngine();
           if (stE && k === "code" && stE.STEEL_CODES[val]) {
             p.lamLim = stE.STEEL_CODES[val].defLamLim;
           }
           if (stE && k === "secType") {
-            stE.applySectionPreset(p, val);
+            if (state.type === "steel_col" && stE.applyColSectionPreset) { stE.applyColSectionPreset(p, val); }
+            else { stE.applySectionPreset(p, val); }
           }
           renderAll();
           return;
@@ -4111,6 +4262,10 @@
         var stR = getSteelEngine();
         if (stR) { state.params.steel = stR.defaultSteelParams(state.params.steel ? state.params.steel.code : "GB50017-2017"); }
       }
+      else if (state.type === "steel_col") {
+        var stRC = getSteelEngine();
+        if (stRC) { state.params.steel_col = stRC.defaultSteelColParams(state.params.steel_col ? state.params.steel_col.code : "GB50017-2017"); }
+      }
       else { state.params.column = defaultColParams(c); }
       renderAll();
     });
@@ -4124,13 +4279,13 @@
         return;
       }
       var useSteel = !!(info.isSteel || (info.sec && (info.sec.type === "I" || info.sec.type === "box" || info.sec.type === "pipe")));
-      var targetType = useSteel ? "steel" : ((info.kind === "col") ? "column" : "beam");
+      var targetType = useSteel ? ((info.kind === "col" || info.kind === "brace") ? "steel_col" : "steel") : ((info.kind === "col") ? "column" : "beam");
       state.type = targetType;
       q("#tbx-mtabs").querySelectorAll("button").forEach(function (x) {
         x.classList.toggle("active", x.getAttribute("data-mtype") === targetType);
       });
       var p = state.params[targetType];
-      if (targetType === "steel") {
+      if (targetType === "steel" || targetType === "steel_col") {
         var sc = info.sec || {};
         if (sc.type === "I") {
           p.secType = "H";
@@ -4164,12 +4319,21 @@
           var gStr = info.conc.toUpperCase().replace("Q345", "Q355");
           if (getSteelEngine() && getSteelEngine().STEEL_GRADES[gStr]) { p.grade = gStr; }
         }
-        p.l0x = Number((info.L || 6).toFixed(2));
-        p.l0y = Number((Math.min(info.L || 6, 3.0)).toFixed(2));
-        p.N = Number((info.N || 0).toFixed(1));
-        p.Mx = Number(Math.abs(info.M || 0).toFixed(2));
-        p.Vy = Number(Math.abs(info.V || 0).toFixed(1));
-        p.My = 0; p.Vx = 0; p.T = 0;
+        if (targetType === "steel_col") {
+          p.Hcol = Number((info.L || 4.5).toFixed(2));
+          if (info.kind === "brace") { p.endModeX = "pin_pin"; p.endModeY = "pin_pin"; }
+          p.N = Number((info.N || 0).toFixed(1));
+          p.Mx = Number(Math.abs(info.M || 0).toFixed(2));
+          p.Vy = Number(Math.abs(info.V || 0).toFixed(1));
+          p.My = 0; p.Vx = 0; p.T = 0;
+        } else {
+          p.l0x = Number((info.L || 6).toFixed(2));
+          p.l0y = Number((Math.min(info.L || 6, 3.0)).toFixed(2));
+          p.N = Number((info.N || 0).toFixed(1));
+          p.Mx = Number(Math.abs(info.M || 0).toFixed(2));
+          p.Vy = Number(Math.abs(info.V || 0).toFixed(1));
+          p.My = 0; p.Vx = 0; p.T = 0;
+        }
         renderAll();
         return;
       }
@@ -4308,6 +4472,7 @@
     calcSlab: calcSlab,
     calcColumn: calcColumn,
     calcSteel: function (raw) { var st = getSteelEngine(); return st ? st.calcSteel(raw) : null; },
+    calcSteelColumn: function (raw) { var st = getSteelEngine(); return st ? st.calcSteelColumn(raw) : null; },
     renderSchematicSVG: renderSchematicSVG,
     renderCalcHtml: renderCalcHtml,
     renderCalcText: renderCalcText,

@@ -668,5 +668,99 @@ console.log("\n=== 8. PKPM/YJK 紧凑三段配筋与箍筋全视图统一验证 
     !htmlSrc8.includes('txtP = "上" + maxT3.toFixed(1) + "/下" + maxB3.toFixed(1);'));
 }
 
+
+// =========================================================================
+// 9. 工具箱新增「钢柱 · 压弯」专项模块全链路验证
+// =========================================================================
+console.log("\n## 9. 工具箱新增「钢柱 · 压弯」专项模块全链路验证");
+{
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const ST = require(path.join(root, "steel_toolbox.js"));
+  const TB = require(path.join(root, "toolbox.js"));
+  const tbxSrc = fs.readFileSync(path.join(root, "toolbox.js"), "utf8");
+
+  // 9.1 GB 50017 附录 E 计算长度系数 μ 精度验证
+  const muSway11 = ST.solveFrameMuAppendixE(1, 1, true);
+  const muSway110 = ST.solveFrameMuAppendixE(1, 10, true);
+  const muNoSway11 = ST.solveFrameMuAppendixE(1, 1, false);
+  const muNoSway110 = ST.solveFrameMuAppendixE(1, 10, false);
+  const muFixFree = ST.solveFrameMuAppendixE(0, 1000, true);
+  const muFixPin = ST.solveFrameMuAppendixE(0, 1000, false);
+  check("GB 50017 附录E.0.2 有侧移 K1=K2=1 -> μ≈1.32, K1=1/K2=10 -> μ≈1.17",
+    Math.abs(muSway11 - 1.317) < 0.01 && Math.abs(muSway110 - 1.173) < 0.01,
+    `mu(1,1)=${muSway11.toFixed(3)}, mu(1,10)=${muSway110.toFixed(3)}`);
+  check("GB 50017 附录E.0.1 无侧移 K1=K2=1 -> μ≈0.77, K1=1/K2=10 -> μ≈0.65",
+    Math.abs(muNoSway11 - 0.774) < 0.01 && Math.abs(muNoSway110 - 0.654) < 0.01,
+    `mu(1,1)=${muNoSway11.toFixed(3)}, mu(1,10)=${muNoSway110.toFixed(3)}`);
+  check("附录E 极限退化：悬臂 K1=0,K2=∞ -> μ≈2.00；一端固结一端铰接 -> μ≈0.70",
+    Math.abs(muFixFree - 2.0) < 0.01 && Math.abs(muFixPin - 0.7) < 0.01,
+    `fixFree=${muFixFree.toFixed(3)}, fixPin=${muFixPin.toFixed(3)}`);
+
+  // 9.2 默认钢柱示例（HW300×300×10×15 Q355）计算通过且字段完备
+  const defCol = ST.calcSteelColumn();
+  check("钢柱默认示例 HW300×300×10×15 计算通过且包含 column/seismic/checks 完备数据",
+    defCol.memberType === "steel_col" && defCol.ok === true && defCol.checks.length === 8 &&
+    defCol.column.muX > 1.0 && defCol.column.muY < 1.0 && defCol.column.nu > 0 && defCol.column.nu < 0.85,
+    `ok=${defCol.ok}, etaMax=${defCol.etaMax.toFixed(3)}, muX=${defCol.column.muX.toFixed(2)}, muY=${defCol.column.muY.toFixed(2)}, nu=${defCol.column.nu.toFixed(3)}`);
+
+  // 9.3 抗震等级联动：长细比限值收紧、板件抗震等级校核、γRE 调整
+  const seisCol2 = ST.calcSteelColumn({
+    secType: "H", H: 300, B: 300, tw: 10, tf: 15, grade: "Q355",
+    Hcol: 4.5, N: 1600, Mx: 180, My: 45, seisGrade: "2", useSeisGammaRE: true
+  });
+  const seisCol2NoRE = ST.calcSteelColumn({
+    secType: "H", H: 300, B: 300, tw: 10, tf: 15, grade: "Q355",
+    Hcol: 4.5, N: 1600, Mx: 180, My: 45, seisGrade: "2", useSeisGammaRE: false
+  });
+  check("二级抗震自动启用 γRE=0.80 且长细比限值按 80·εk 收紧",
+    Math.abs(seisCol2.seismic.gammaRE - 0.80) < 1e-6 &&
+    seisCol2.slender.lamLim === Math.round(80 * seisCol2.mat.epsK) &&
+    seisCol2.strength.etaNormal < seisCol2NoRE.strength.etaNormal,
+    `gammaRE=${seisCol2.seismic.gammaRE}, lamLim=${seisCol2.slender.lamLim}, etaRE=${seisCol2.strength.etaNormal.toFixed(3)} < ${seisCol2NoRE.strength.etaNormal.toFixed(3)}`);
+
+  const thinSeis1 = ST.calcSteelColumn({
+    secType: "box", H: 350, B: 350, tw: 6, tf: 6, grade: "Q355",
+    Hcol: 4.5, N: 800, Mx: 60, seisGrade: "1"
+  });
+  check("薄壁箱形柱在一级抗震(S1)下能准确检出抗震宽厚比等级不满足",
+    thinSeis1.seismic.reqClass === "S1" && thinSeis1.local.seisLocalOk === false && thinSeis1.local.localOk === false,
+    `secClass=${thinSeis1.local.secClass}, req=${thinSeis1.seismic.reqClass}`);
+
+  // 9.4 多种柱截面（箱形、圆管）与独立端弯矩比 βmx/βmy 验算
+  const boxCol = ST.calcSteelColumn({
+    secType: "box", H: 350, B: 350, tw: 14, tf: 14, grade: "Q355",
+    Hcol: 5.0, endModeX: "nonsway_frame", endModeY: "nonsway_frame",
+    betaMode: "auto", psiX: -0.8, psiY: 0.6, N: 2200, Mx: 200, My: 120
+  });
+  const pipeCol = ST.calcSteelColumn({
+    secType: "pipe", D: 351, t: 12, grade: "Q355",
+    Hcol: 5.0, endModeX: "pin_pin", endModeY: "pin_pin", N: 1500, Mx: 100, My: 50
+  });
+  check("无侧移箱形柱自动端弯矩比 βmx(ψ=-0.8) < βmy(ψ=0.6) 且圆管柱计算无 NaN",
+    boxCol.column.betaMx < boxCol.column.betaMy && !isNaN(boxCol.etaMax) && !isNaN(pipeCol.etaMax) && pipeCol.column.muX === 1.0,
+    `betaMx=${boxCol.column.betaMx.toFixed(2)}, betaMy=${boxCol.column.betaMy.toFixed(2)}, pipeEta=${pipeCol.etaMax.toFixed(3)}`);
+
+  // 9.5 竖向钢柱 CAD SVG 与简化版/详细版计算书渲染
+  const svgCol = TB.renderSchematicSVG("steel_col", defCol, false, "both");
+  const htmlSimple = TB.renderCalcHtml("steel_col", defCol, "simple", false);
+  const htmlDetail = TB.renderCalcHtml("steel_col", defCol, "detail", false);
+  check("钢柱竖向立面 SVG 包含柱高 Hc、计算长度系数 μx/μy、柱脚与轴压比",
+    svgCol.includes("钢柱计算简图") && svgCol.includes("Hc=") && svgCol.includes("μx=") && svgCol.includes("轴压比") && svgCol.includes("刚接柱脚"),
+    `svgLen=${svgCol.length}`);
+  check("钢柱简化版与详细版计算书完整渲染（含附录E、抗震参数与双向压弯交互）",
+    htmlSimple.includes("钢柱构件结构计算书（简化版）") && htmlDetail.includes("钢柱构件结构计算书（详细版）") &&
+    htmlDetail.includes("附录E") && htmlDetail.includes("双向压弯") && htmlDetail.includes("轴压比校核"),
+    `simple=${htmlSimple.length}, detail=${htmlDetail.length}`);
+
+  // 9.6 toolbox.js 集成：5 枚构件标签页、钢柱导出函数、模型导入自动分流钢柱/支撑
+  check("toolbox.js 已注册「钢柱 · 压弯」标签页、calcSteelColumn 导出及钢柱/支撑自动导入分流",
+    tbxSrc.includes('data-mtype="steel_col"') &&
+    typeof TB.calcSteelColumn === "function" &&
+    tbxSrc.includes('(info.kind === "col" || info.kind === "brace") ? "steel_col" : "steel"'),
+    "toolbox steel_col wiring");
+}
+
 console.log(`\n========================================\n结果：${pass} PASS / ${fail} FAIL`);
 if (fail > 0) { process.exit(1); }

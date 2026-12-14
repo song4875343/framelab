@@ -1170,13 +1170,606 @@
     return h.join("");
   }
 
+  /* ==================== 8. 钢柱专项模块（压弯/轴压 · 附录E计算长度 · 抗震宽厚比/γRE） ==================== */
+
+  var COL_SEC_PRESETS = {
+    H: [
+      { id: "HW250x250", label: "HW 250×250×9×14",  H: 250, B: 250, tw: 9,  tf: 14 },
+      { id: "HW300x300", label: "HW 300×300×10×15", H: 300, B: 300, tw: 10, tf: 15 },
+      { id: "HW350x350", label: "HW 350×350×12×19", H: 350, B: 350, tw: 12, tf: 19 },
+      { id: "HW400x400", label: "HW 400×400×13×21", H: 400, B: 400, tw: 13, tf: 21 },
+      { id: "HM390x300", label: "HM 390×300×10×16", H: 390, B: 300, tw: 10, tf: 16 },
+      { id: "WH450x350", label: "焊接 H450×350×12×20", H: 450, B: 350, tw: 12, tf: 20 }
+    ],
+    box: [
+      { id: "BOX250x10", label: "□250×250×10", H: 250, B: 250, tw: 10, tf: 10 },
+      { id: "BOX300x12", label: "□300×300×12", H: 300, B: 300, tw: 12, tf: 12 },
+      { id: "BOX350x14", label: "□350×350×14", H: 350, B: 350, tw: 14, tf: 14 },
+      { id: "BOX400x16", label: "□400×400×16", H: 400, B: 400, tw: 16, tf: 16 },
+      { id: "BOX500x20", label: "□500×500×20", H: 500, B: 500, tw: 20, tf: 20 }
+    ],
+    pipe: [
+      { id: "P219x8",  label: "Φ219×8",  D: 219, t: 8  },
+      { id: "P299x10", label: "Φ299×10", D: 299, t: 10 },
+      { id: "P351x12", label: "Φ351×12", D: 351, t: 12 },
+      { id: "P402x14", label: "Φ402×14", D: 402, t: 14 },
+      { id: "P508x16", label: "Φ508×16", D: 508, t: 16 }
+    ],
+    channel: SEC_PRESETS.channel,
+    c_cold:  SEC_PRESETS.c_cold,
+    z_cold:  SEC_PRESETS.z_cold
+  };
+
+  var COL_END_MODES = {
+    sway_frame:    { name: "有侧移框架柱 (附录E.0.2)", mu: null, sway: true,  frame: true,  base: "fixed"  },
+    nonsway_frame: { name: "无侧移框架柱 (附录E.0.1)", mu: null, sway: false, frame: true,  base: "fixed"  },
+    pin_pin:       { name: "两端铰接 (μ=1.00)",         mu: 1.0,  sway: false, frame: false, base: "pinned" },
+    fix_free:      { name: "下端固结上端自由 (μ=2.00)", mu: 2.0,  sway: true,  frame: false, base: "fixed"  },
+    fix_pin:       { name: "下端固结上端铰接 (μ=0.70)", mu: 0.7,  sway: false, frame: false, base: "fixed"  },
+    fix_fix:       { name: "两端固结无侧移 (μ=0.50)",   mu: 0.5,  sway: false, frame: false, base: "fixed"  },
+    fix_slide:     { name: "下端固结上端定向 (μ=1.00)", mu: 1.0,  sway: true,  frame: false, base: "fixed"  },
+    direct:        { name: "直接输入计算长度 l₀",       mu: null, sway: true,  frame: false, base: "fixed"  }
+  };
+
+  var STEEL_COL_SEIS = {
+    "none": { label: "非抗震",   lamCoeff: null, defLam: 150, reqClass: null, gammaRE_ax: 1.00, gammaRE_bm: 1.00, nuWarn: 0.85 },
+    "4":    { label: "四级抗震", lamCoeff: 120,  defLam: 120, reqClass: "S4", gammaRE_ax: 0.75, gammaRE_bm: 0.80, nuWarn: 0.75 },
+    "3":    { label: "三级抗震", lamCoeff: 100,  defLam: 100, reqClass: "S3", gammaRE_ax: 0.75, gammaRE_bm: 0.80, nuWarn: 0.70 },
+    "2":    { label: "二级抗震", lamCoeff: 80,   defLam: 80,  reqClass: "S2", gammaRE_ax: 0.75, gammaRE_bm: 0.80, nuWarn: 0.65 },
+    "1":    { label: "一级抗震", lamCoeff: 60,   defLam: 60,  reqClass: "S1", gammaRE_ax: 0.75, gammaRE_bm: 0.80, nuWarn: 0.60 }
+  };
+
+  function secClassRank(cls) {
+    var m = { S1: 1, S2: 2, S3: 3, S4: 4, S5: 5 };
+    return m[cls] || 5;
+  }
+
+  // GB 50017-2017 附录E（表E.0.1 无侧移 / 表E.0.2 有侧移）钢框架柱计算长度系数 μ 精确超越方程求解
+  function solveFrameMuAppendixE(K1, K2, sway) {
+    var k1 = clamp(num(K1, 1.0), 0, 1000);
+    var k2 = clamp(num(K2, 10.0), 0, 1000);
+    if (sway) {
+      if (k1 <= 1e-6 && k2 <= 1e-6) { return 10.0; }
+      var fSway = function (x) {
+        return (x * x - 36 * k1 * k2) * Math.sin(x) - 6 * (k1 + k2) * x * Math.cos(x);
+      };
+      var lo = 1e-5, hi = Math.PI - 1e-7, flo = fSway(lo);
+      for (var i = 0; i < 64; i++) {
+        var mid = 0.5 * (lo + hi);
+        if (fSway(mid) * flo <= 0) { hi = mid; } else { lo = mid; flo = fSway(mid); }
+      }
+      return clamp(Math.PI / (0.5 * (lo + hi)), 1.0, 10.0);
+    } else {
+      if (k1 <= 1e-6 && k2 <= 1e-6) { return 1.0; }
+      var fNoSway = function (x) {
+        var s = Math.sin(x), c = Math.cos(x);
+        return (x * x * x) * s + 2 * (k1 + k2) * x * (s - x * c) + 4 * k1 * k2 * (2 * (1 - c) - x * s);
+      };
+      var lo2 = Math.PI + 1e-7, hi2 = 2 * Math.PI - 1e-7, flo2 = fNoSway(lo2);
+      for (var j = 0; j < 64; j++) {
+        var mid2 = 0.5 * (lo2 + hi2);
+        if (fNoSway(mid2) * flo2 <= 0) { hi2 = mid2; } else { lo2 = mid2; flo2 = fNoSway(mid2); }
+      }
+      return clamp(Math.PI / (0.5 * (lo2 + hi2)), 0.5, 1.0);
+    }
+  }
+
+  function resolveColEffectiveLength(Hcol, modeKey, K1, K2, directVal) {
+    var info = COL_END_MODES[modeKey] || COL_END_MODES.sway_frame;
+    if (modeKey === "direct") {
+      var l0d = clamp(num(directVal, Hcol), 0.2, 60);
+      return { mode: modeKey, name: info.name, mu: l0d / Hcol, l0: l0d, sway: true, frame: false, base: info.base };
+    }
+    var mu = info.frame ? solveFrameMuAppendixE(K1, K2, info.sway) : info.mu;
+    return { mode: modeKey, name: info.name, mu: mu, l0: mu * Hcol, sway: info.sway, frame: info.frame, base: info.base };
+  }
+
+  function defaultSteelColParams(code) {
+    var c = STEEL_CODES[code] ? code : "GB50017-2017";
+    return {
+      code: c,
+      secType: "H",
+      grade: "Q355",
+      H: 300, B: 300, tw: 10, tf: 15, c: 20, t: 10, D: 299,
+      Hcol: 4.5,
+      endModeX: "sway_frame", K1x: 1.2, K2x: 10.0, l0xDirect: 5.2,
+      endModeY: "nonsway_frame", K1y: 1.0, K2y: 10.0, l0yDirect: 3.0,
+      N: 1200, Mx: 120, My: 30, Vy: 80, Vx: 25, T: 0,
+      seisGrade: "none",
+      useSeisGammaRE: true,
+      betaMode: "auto",
+      psiX: -0.5, psiY: -0.5,
+      betaMx: 1.0, betaMy: 1.0, betaB: 1.0,
+      usePlastic: true,
+      lamLim: STEEL_CODES[c].defLamLim
+    };
+  }
+
+  function applyColSectionPreset(p, secType) {
+    var list = COL_SEC_PRESETS[secType] || SEC_PRESETS[secType] || [];
+    if (!list.length) { return p; }
+    var pr = list.length > 1 ? list[1] : list[0];
+    p.secType = secType;
+    if (pr.H != null)  { p.H = pr.H; }
+    if (pr.B != null)  { p.B = pr.B; }
+    if (pr.tw != null) { p.tw = pr.tw; }
+    if (pr.tf != null) { p.tf = pr.tf; }
+    if (pr.c != null)  { p.c = pr.c; }
+    if (pr.t != null)  { p.t = pr.t; }
+    if (pr.D != null)  { p.D = pr.D; }
+    return p;
+  }
+
+  function calcSteelColumn(raw) {
+    var p = Object.assign(defaultSteelColParams(raw && raw.code), raw || {});
+    var Hcol = clamp(num(p.Hcol, 4.5), 0.5, 40);
+    var K1x = clamp(num(p.K1x, 1.2), 0, 1000), K2x = clamp(num(p.K2x, 10), 0, 1000);
+    var K1y = clamp(num(p.K1y, 1.0), 0, 1000), K2y = clamp(num(p.K2y, 10), 0, 1000);
+    var lxInfo = resolveColEffectiveLength(Hcol, p.endModeX, K1x, K2x, p.l0xDirect);
+    var lyInfo = resolveColEffectiveLength(Hcol, p.endModeY, K1y, K2y, p.l0yDirect);
+
+    var psiX = clamp(num(p.psiX, -0.5), -1, 1);
+    var psiY = clamp(num(p.psiY, -0.5), -1, 1);
+    var betaMode = p.betaMode === "manual" ? "manual" : "auto";
+    var betaMx = betaMode === "auto"
+      ? (lxInfo.sway ? 1.0 : Math.max(0.40, 0.65 + 0.35 * psiX))
+      : clamp(num(p.betaMx, 1.0), 0.4, 1.2);
+    var betaMy = betaMode === "auto"
+      ? (lyInfo.sway ? 1.0 : Math.max(0.40, 0.65 + 0.35 * psiY))
+      : clamp(num(p.betaMy, 1.0), 0.4, 1.2);
+
+    var seisInfo = STEEL_COL_SEIS[p.seisGrade] || STEEL_COL_SEIS.none;
+    var isSeis = p.seisGrade && p.seisGrade !== "none";
+    var useGammaRE = isSeis && (p.useSeisGammaRE !== false);
+
+    // 先按基础钢构件引擎求截面几何、宽厚比、静力应力与稳定系数
+    var base = calcSteel({
+      code: p.code, secType: p.secType, grade: p.grade,
+      H: p.H, B: p.B, tw: p.tw, tf: p.tf, c: p.c, t: p.t, D: p.D,
+      N: p.N, Mx: p.Mx, My: p.My, Vy: p.Vy, Vx: p.Vx, T: p.T,
+      l0x: lxInfo.l0, l0y: lyInfo.l0,
+      betaMx: betaMx, betaB: p.betaB,
+      usePlastic: p.usePlastic,
+      lamLim: p.lamLim
+    });
+
+    var s = base.sec, m = base.mat, f = base.forces, loc = base.local, st = base.strength, sb = base.stability, sl = base.slender;
+    var pureAxial = (f.Mx <= 1e-3 && f.My <= 1e-3);
+    var gammaRE = useGammaRE ? (pureAxial ? seisInfo.gammaRE_ax : seisInfo.gammaRE_bm) : 1.0;
+    var fDesign = m.f / gammaRE;
+    var fvDesign = m.fv / gammaRE;
+
+    // 抗震长细比限值：GB 50011 §8.3.1 钢框架柱 [λ] = coeff * εk
+    var seisLamLim = isSeis && seisInfo.lamCoeff ? Math.round(seisInfo.lamCoeff * m.epsK) : null;
+    var userLamLim = clamp(num(p.lamLim, base.codeInfo.defLamLim), 40, 350);
+    var effLamLim = seisLamLim != null ? Math.min(userLamLim, seisLamLim) : userLamLim;
+    var slCol = Object.assign({}, sl, {
+      userLamLim: userLamLim,
+      seisLamLim: seisLamLim,
+      lamLim: effLamLim,
+      okX: sl.lamX <= effLamLim,
+      okY: sl.lamYZ <= effLamLim,
+      ok: sl.lamMax <= effLamLim
+    });
+
+    // 抗震板件宽厚比等级要求（GB 50017 表17.2.2-1 / GB 50011 §8.3.2）
+    var reqClass = isSeis ? seisInfo.reqClass : null;
+    var seisLocalOk = !reqClass || (secClassRank(loc.secClass) <= secClassRank(reqClass));
+    var locCol = Object.assign({}, loc, {
+      reqClass: reqClass,
+      seisLocalOk: seisLocalOk,
+      localOk: loc.localOk && seisLocalOk
+    });
+
+    // 抗震承载力调整系数 γRE 修正后的截面强度验算
+    var sigEqAllowCol = 1.1 * fDesign;
+    var etaNormalCol = st.sigTotal / fDesign;
+    var fvEffCol = st.chiV * fvDesign;
+    var etaShearCol = st.tauMax / fvEffCol;
+    var etaEqCol = st.sigEq / sigEqAllowCol;
+    var stCol = Object.assign({}, st, {
+      fDesign: fDesign, fvDesign: fvDesign, fvEff: fvEffCol, sigEqAllow: sigEqAllowCol,
+      etaNormal: etaNormalCol, etaShear: etaShearCol, etaEq: etaEqCol,
+      okNormal: etaNormalCol <= 1.0, okShear: etaShearCol <= 1.0, okEq: etaEqCol <= 1.0,
+      etaMax: Math.max(etaNormalCol, etaShearCol, etaEqCol),
+      ok: etaNormalCol <= 1.0 && etaShearCol <= 1.0 && etaEqCol <= 1.0
+    });
+
+    // 轴压比 nu = N / (A * f)（GB 50011 按静力设计强度 f 评价延性）
+    var nu = f.N > 0 ? (f.N * 1e3) / (s.A * m.f) : 0;
+    var nuOk = nu <= seisInfo.nuWarn;
+
+    // 双向压弯整体稳定（独立使用 betaMx 与 betaMy，并考虑 γRE）
+    var useA = loc.Ae, useWx = loc.Wex, useWy = loc.Wey;
+    var gammaX = base.plastic.gammaX, gammaY = base.plastic.gammaY;
+    var etaSec = sb.etaSec;
+    var phiMin = Math.min(sb.phiX, sb.phiY);
+    var etaAx = f.N > 0 ? (f.N * 1e3) / (phiMin * useA * fDesign) : 0;
+    var okAx = etaAx <= 1.0;
+
+    var inTerms = [0, 0, 0], outTerms = [0, 0, 0];
+    if (f.isTension) {
+      inTerms = [
+        (Math.abs(f.N) * 1e3) / (useA * fDesign),
+        (f.Mx * 1e6) / (gammaX * useWx * fDesign),
+        (f.My * 1e6) / (gammaY * useWy * fDesign)
+      ];
+      outTerms = [
+        0,
+        (f.Mx * 1e6) / (sb.phiB * useWx * fDesign),
+        (f.My * 1e6) / (gammaY * useWy * fDesign)
+      ];
+    } else if (f.N <= 1e-3) {
+      inTerms = [0, (f.Mx * 1e6) / (gammaX * useWx * fDesign), (f.My * 1e6) / (gammaY * useWy * fDesign)];
+      outTerms = [0, (f.Mx * 1e6) / (sb.phiB * useWx * fDesign), (f.My * 1e6) / (gammaY * useWy * fDesign)];
+    } else {
+      inTerms = [
+        (f.N * 1e3) / (sb.phiX * useA * fDesign),
+        (betaMx * f.Mx * 1e6) / (gammaX * useWx * sb.ampX * fDesign),
+        (etaSec * betaMy * f.My * 1e6) / (useWy * fDesign)
+      ];
+      outTerms = [
+        (f.N * 1e3) / (sb.phiY * useA * fDesign),
+        (etaSec * betaMx * f.Mx * 1e6) / (sb.phiB * useWx * fDesign),
+        (betaMy * f.My * 1e6) / (gammaY * useWy * sb.ampY * fDesign)
+      ];
+    }
+    var etaIn = inTerms[0] + inTerms[1] + inTerms[2];
+    var etaOut = outTerms[0] + outTerms[1] + outTerms[2];
+    var etaStabMax = Math.max(etaAx, etaIn, etaOut);
+    var sbCol = Object.assign({}, sb, {
+      betaMx: betaMx, betaMy: betaMy,
+      phiMin: phiMin, etaAx: etaAx, okAx: okAx,
+      inTerms: inTerms, outTerms: outTerms,
+      etaIn: etaIn, etaOut: etaOut,
+      okIn: etaIn <= 1.0, okOut: etaOut <= 1.0,
+      etaMax: etaStabMax,
+      ok: okAx && etaIn <= 1.0 && etaOut <= 1.0
+    });
+
+    var checks = [
+      { id: "sig",  name: "正应力组合强度",   val: fx(stCol.sigTotal, 1) + " MPa", lim: "≤ " + fx(fDesign, 1) + " MPa", ratio: stCol.etaNormal, ok: stCol.okNormal },
+      { id: "tau",  name: "剪力与扭转合剪",   val: fx(stCol.tauMax, 1) + " MPa",   lim: "≤ " + fx(fvEffCol, 1) + " MPa", ratio: stCol.etaShear,  ok: stCol.okShear },
+      { id: "eq",   name: "交界处折算应力",   val: fx(stCol.sigEq, 1) + " MPa",    lim: "≤ " + fx(sigEqAllowCol, 1) + " MPa", ratio: stCol.etaEq, ok: stCol.okEq },
+      { id: "ax",   name: "轴心受压整体稳定", val: "η=" + fx(etaAx, 3),            lim: "≤ 1.000", ratio: etaAx, ok: okAx },
+      { id: "in",   name: "强轴面内压弯稳定", val: "η=" + fx(etaIn, 3),            lim: "≤ 1.000", ratio: etaIn, ok: sbCol.okIn },
+      { id: "out",  name: "弱轴面外压弯稳定", val: "η=" + fx(etaOut, 3),           lim: "≤ 1.000", ratio: etaOut, ok: sbCol.okOut },
+      { id: "loc",  name: isSeis ? ("抗震局部稳定 (" + reqClass + ")") : "板件局部稳定", val: locCol.secClass + "级", lim: isSeis ? ("≤ " + reqClass + "级") : (loc.postBucklingUsed ? ("Ae/A=" + fx(loc.effAreaRatio * 100, 0) + "%") : "全截面有效"), ratio: locCol.localOk ? 0.65 : 1.15, ok: locCol.localOk },
+      { id: "slam", name: "柱长细比验算",     val: "λmax=" + fx(slCol.lamMax, 1),  lim: "≤ " + effLamLim, ratio: slCol.lamMax / effLamLim, ok: slCol.ok }
+    ];
+    var failCount = checks.filter(function (c) { return !c.ok; }).length;
+    var ok = failCount === 0;
+    var etaMax = Math.max(stCol.etaMax, sbCol.etaMax, slCol.lamMax / effLamLim);
+
+    var advices = [];
+    if (!sbCol.ok) {
+      if (etaOut > etaIn && etaOut > 1.0) {
+        advices.push("弱轴面外稳定控制（η外=" + fx(etaOut, 3) + "，φy=" + fx(sbCol.phiY, 3) + "）：建议选用更宽翼缘 HW 截面、改用箱形/圆管柱，或增设柱间支撑减小面外计算长度 l₀y。");
+      } else {
+        advices.push("面内/轴压稳定不足（η内=" + fx(etaIn, 3) + "，φx=" + fx(sbCol.phiX, 3) + "）：建议增大截面高度或壁厚，或增强柱顶梁线刚度比 K₁ 以降低有侧移计算长度系数 μx=" + fx(lxInfo.mu, 2) + "。");
+      }
+    }
+    if (!stCol.ok) {
+      advices.push("截面强度超限（η强=" + fx(stCol.etaMax, 3) + "）：建议加大翼缘/腹板厚度或升级至 Q355/Q390/Q420 钢材。");
+    }
+    if (!slCol.ok) {
+      advices.push("长细比 λmax=" + fx(slCol.lamMax, 1) + " 超过" + (isSeis ? (seisInfo.label + "限值 ") : "限值 ") + effLamLim + "：建议增大回转半径（优选箱形/圆管或宽翼缘 H 柱）或增设侧向支撑。");
+    }
+    if (!locCol.seisLocalOk && reqClass) {
+      advices.push("当前截面等级为 " + locCol.secClass + " 级，不满足 " + seisInfo.label + " 塑性耗能区 " + reqClass + " 级板件宽厚比要求：请加厚翼缘/腹板（或改用厚壁箱形/圆管）。");
+    } else if (loc.postBucklingUsed) {
+      advices.push("截面存在 S5 级超限板件，已按有效宽度法折减（Ae/A=" + fx(loc.effAreaRatio * 100, 1) + "%），重要框架柱建议适当增厚板件避免局部屈曲。");
+    }
+    if (!nuOk) {
+      advices.push("柱轴压比 n_u=" + fx(nu, 3) + " 偏高（建议 ≤" + fx(seisInfo.nuWarn, 2) + "），抗震延性储备偏低，建议适当加大柱截面面积。");
+    }
+    if (lxInfo.sway && lxInfo.mu > 1.8) {
+      advices.push("强轴有侧移计算长度系数 μx=" + fx(lxInfo.mu, 2) + " 较大，建议核查框架整体抗侧刚度或增设柱间支撑转为无侧移体系。");
+    }
+    if (ok && advices.length === 0) {
+      advices.push("钢柱各项静力" + (isSeis ? ("及" + seisInfo.label) : "") + "验算均满足 " + base.codeInfo.name + " 要求（综合应力比 η=" + fx(etaMax, 3) + "，轴压比 n_u=" + fx(nu, 3) + "）。");
+    }
+
+    return {
+      memberType: "steel_col",
+      params: p,
+      codeInfo: base.codeInfo,
+      sec: s, mat: m, forces: f,
+      lengths: { l0x: lxInfo.l0, l0y: lyInfo.l0, l0xMm: lxInfo.l0 * 1000, l0yMm: lyInfo.l0 * 1000 },
+      column: {
+        Hcol: Hcol,
+        endModeX: lxInfo.mode, endNameX: lxInfo.name, muX: lxInfo.mu, K1x: K1x, K2x: K2x, swayX: lxInfo.sway, frameX: lxInfo.frame,
+        endModeY: lyInfo.mode, endNameY: lyInfo.name, muY: lyInfo.mu, K1y: K1y, K2y: K2y, swayY: lyInfo.sway, frameY: lyInfo.frame,
+        baseFixed: lxInfo.base === "fixed",
+        betaMode: betaMode, psiX: psiX, psiY: psiY, betaMx: betaMx, betaMy: betaMy,
+        nu: nu, nuWarn: seisInfo.nuWarn, nuOk: nuOk,
+        etaAx: etaAx, okAx: okAx
+      },
+      seismic: {
+        grade: p.seisGrade || "none",
+        isSeis: isSeis,
+        label: seisInfo.label,
+        useGammaRE: useGammaRE,
+        gammaRE: gammaRE,
+        seisLamLim: seisLamLim,
+        effLamLim: effLamLim,
+        reqClass: reqClass,
+        seisLocalOk: seisLocalOk,
+        fDesign: fDesign,
+        fvDesign: fvDesign
+      },
+      plastic: base.plastic,
+      local: locCol,
+      strength: stCol,
+      stability: sbCol,
+      slender: slCol,
+      checks: checks, advices: advices,
+      ok: ok, failCount: failCount, etaMax: etaMax
+    };
+  }
+
+  /* ==================== 9. 钢柱 CAD 竖向立面与截面示意图 ==================== */
+
+  function drawSteelColElevationSVG(r, pal) {
+    var W = 420, H = 270;
+    var s = r.sec, f = r.forces, c = r.column, seis = r.seismic, st = r.strength, sb = r.stability, sl = r.slender, loc = r.local;
+    var cx = 134, yTop = 58, yBot = 216, colH = yBot - yTop;
+    var colW = 36, flW = 7;
+
+    var out = ['<svg viewBox="0 0 ' + W + ' ' + H + '" class="tbx-svg" role="img" aria-label="钢柱受力立面简图">'];
+    out.push('<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + pal.bg + '"/>');
+    out.push('<text x="12" y="20" fill="' + pal.text + '" font-size="11.5" font-weight="700">钢柱计算简图 · ' + esc(s.name) + ' · ' + esc(r.mat.grade) + '</text>');
+    out.push('<text x="' + (W - 12) + '" y="20" text-anchor="end" fill="' + (r.ok ? pal.ok : pal.fail) + '" font-size="11" font-weight="700">' + (r.ok ? "✔ 满足 η=" : "✘ 超限 η=") + fx(r.etaMax, 3) + '</text>');
+
+    // 柱身（根据截面类型画翼缘或管壁虚线）
+    out.push('<rect x="' + (cx - colW / 2) + '" y="' + yTop + '" width="' + colW + '" height="' + colH + '" fill="' + pal.conc + '" stroke="' + pal.line + '" stroke-width="1.6"/>');
+    if (s.type === "H" || s.type === "channel") {
+      out.push('<line x1="' + (cx - colW / 2 + flW) + '" y1="' + yTop + '" x2="' + (cx - colW / 2 + flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="1"/>');
+      out.push('<line x1="' + (cx + colW / 2 - flW) + '" y1="' + yTop + '" x2="' + (cx + colW / 2 - flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="1"/>');
+    } else if (s.type === "box" || s.type === "pipe") {
+      out.push('<line x1="' + (cx - colW / 2 + flW) + '" y1="' + yTop + '" x2="' + (cx - colW / 2 + flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="0.9" stroke-dasharray="4,3"/>');
+      out.push('<line x1="' + (cx + colW / 2 - flW) + '" y1="' + yTop + '" x2="' + (cx + colW / 2 - flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="0.9" stroke-dasharray="4,3"/>');
+    }
+    // 轴线
+    out.push('<line x1="' + cx + '" y1="' + (yTop - 8) + '" x2="' + cx + '" y2="' + (yBot + 10) + '" stroke="' + pal.dim + '" stroke-width="0.8" stroke-dasharray="6,3,1.5,3"/>');
+
+    // 柱脚支座（刚接底板+地脚螺栓 或 铰接三角）
+    if (c.baseFixed) {
+      out.push('<rect x="' + (cx - 32) + '" y="' + yBot + '" width="64" height="6" fill="' + pal.line + '" opacity="0.85"/>');
+      out.push('<line x1="' + (cx - 42) + '" y1="' + (yBot + 6) + '" x2="' + (cx + 42) + '" y2="' + (yBot + 6) + '" stroke="' + pal.line + '" stroke-width="1.6"/>');
+      for (var hx = cx - 36; hx <= cx + 36; hx += 10) {
+        out.push('<line x1="' + hx + '" y1="' + (yBot + 6) + '" x2="' + (hx - 6) + '" y2="' + (yBot + 14) + '" stroke="' + pal.dim + '" stroke-width="1"/>');
+      }
+      out.push('<text x="' + cx + '" y="' + (yBot + 26) + '" text-anchor="middle" fill="' + pal.sub + '" font-size="9">刚接柱脚</text>');
+    } else {
+      out.push('<polygon points="' + cx + ',' + (yBot + 2) + ' ' + (cx - 12) + ',' + (yBot + 16) + ' ' + (cx + 12) + ',' + (yBot + 16) + '" fill="none" stroke="' + pal.line + '" stroke-width="1.5"/>');
+      out.push('<circle cx="' + cx + '" cy="' + (yBot + 2) + '" r="3" fill="' + pal.bg + '" stroke="' + pal.line + '" stroke-width="1.4"/>');
+      out.push('<line x1="' + (cx - 22) + '" y1="' + (yBot + 16) + '" x2="' + (cx + 22) + '" y2="' + (yBot + 16) + '" stroke="' + pal.line + '" stroke-width="1.4"/>');
+      out.push('<text x="' + cx + '" y="' + (yBot + 28) + '" text-anchor="middle" fill="' + pal.sub + '" font-size="9">铰接柱脚</text>');
+    }
+
+    // 柱顶轴力箭头 N
+    if (Math.abs(f.N) > 1e-3) {
+      var nCol = f.isTension ? pal.ok : pal.fail;
+      if (f.isTension) {
+        out.push('<line x1="' + cx + '" y1="' + (yTop - 2) + '" x2="' + cx + '" y2="' + (yTop - 24) + '" stroke="' + nCol + '" stroke-width="2.2"/>');
+        out.push('<polygon points="' + cx + ',' + (yTop - 28) + ' ' + (cx - 4.5) + ',' + (yTop - 20) + ' ' + (cx + 4.5) + ',' + (yTop - 20) + '" fill="' + nCol + '"/>');
+      } else {
+        out.push('<line x1="' + cx + '" y1="' + (yTop - 26) + '" x2="' + cx + '" y2="' + (yTop - 6) + '" stroke="' + nCol + '" stroke-width="2.2"/>');
+        out.push('<polygon points="' + cx + ',' + (yTop - 1) + ' ' + (cx - 4.5) + ',' + (yTop - 9) + ' ' + (cx + 4.5) + ',' + (yTop - 9) + '" fill="' + nCol + '"/>');
+      }
+      out.push('<text x="' + (cx + 10) + '" y="' + (yTop - 16) + '" fill="' + nCol + '" font-size="10" font-weight="700">N=' + fx(f.N, 0) + 'kN</text>');
+    }
+
+    // 柱顶弯矩弧线 Mx 与水平剪力 V
+    if (f.Mx > 1e-3 || f.My > 1e-3) {
+      out.push('<path d="M ' + (cx - 26) + ' ' + (yTop + 8) + ' A 16 16 0 0 1 ' + (cx - 10) + ' ' + (yTop - 8) + '" fill="none" stroke="' + pal.load + '" stroke-width="1.8"/>');
+      out.push('<polygon points="' + (cx - 8) + ',' + (yTop - 8) + ' ' + (cx - 15) + ',' + (yTop - 11) + ' ' + (cx - 13) + ',' + (yTop - 4) + '" fill="' + pal.load + '"/>');
+      out.push('<text x="' + (cx - 32) + '" y="' + (yTop - 6) + '" text-anchor="end" fill="' + pal.load + '" font-size="9.5" font-weight="700">Mx=' + fx(f.Mx, 0) + '</text>');
+      if (f.My > 1e-3) {
+        out.push('<text x="' + (cx - 32) + '" y="' + (yTop + 6) + '" text-anchor="end" fill="' + pal.load + '" font-size="9">My=' + fx(f.My, 0) + '</text>');
+      }
+    }
+    if (f.Vy > 1e-3 || f.Vx > 1e-3) {
+      out.push('<line x1="' + (cx + 22) + '" y1="' + (yTop + 8) + '" x2="' + (cx + 50) + '" y2="' + (yTop + 8) + '" stroke="' + pal.warn + '" stroke-width="1.8"/>');
+      out.push('<polygon points="' + (cx + 20) + ',' + (yTop + 8) + ' ' + (cx + 27) + ',' + (yTop + 4.5) + ' ' + (cx + 27) + ',' + (yTop + 11.5) + '" fill="' + pal.warn + '"/>');
+      out.push('<text x="' + (cx + 52) + '" y="' + (yTop + 11) + '" fill="' + pal.warn + '" font-size="9">V=' + fx(Math.max(f.Vy, f.Vx), 0) + 'kN</text>');
+    }
+
+    // 左侧高度与计算长度标注
+    var dimX = 56;
+    out.push('<line x1="' + dimX + '" y1="' + yTop + '" x2="' + dimX + '" y2="' + yBot + '" stroke="' + pal.dim + '" stroke-width="1"/>');
+    out.push('<line x1="' + (dimX - 5) + '" y1="' + yTop + '" x2="' + (dimX + 5) + '" y2="' + yTop + '" stroke="' + pal.dim + '" stroke-width="1"/>');
+    out.push('<line x1="' + (dimX - 5) + '" y1="' + yBot + '" x2="' + (dimX + 5) + '" y2="' + yBot + '" stroke="' + pal.dim + '" stroke-width="1"/>');
+    out.push('<text x="' + (dimX - 6) + '" y="' + ((yTop + yBot) / 2 - 4) + '" text-anchor="end" fill="' + pal.text + '" font-size="9.5" font-weight="700">Hc=' + fx(c.Hcol, 2) + 'm</text>');
+    out.push('<text x="' + (dimX - 6) + '" y="' + ((yTop + yBot) / 2 + 10) + '" text-anchor="end" fill="' + pal.sub + '" font-size="8.5">μx=' + fx(c.muX, 2) + '</text>');
+    out.push('<text x="' + (dimX - 6) + '" y="' + ((yTop + yBot) / 2 + 22) + '" text-anchor="end" fill="' + pal.sub + '" font-size="8.5">μy=' + fx(c.muY, 2) + '</text>');
+
+    // 右侧 5 项利用率条与关键指标卡
+    var bx = 226, bw = 118, by0 = 56, stepY = 30;
+    var bars = [
+      { lb: "截面强度", val: st.etaMax, ok: st.ok },
+      { lb: "面内稳定", val: sb.etaIn,  ok: sb.okIn },
+      { lb: "面外稳定", val: sb.etaOut, ok: sb.okOut },
+      { lb: "长细比λ",  val: sl.lamMax / sl.lamLim, ok: sl.ok, txt: fx(sl.lamMax, 0) + "/" + sl.lamLim },
+      { lb: "局稳等级", val: loc.localOk ? 0.6 : 1.05, ok: loc.localOk, txt: loc.secClass + (seis.reqClass ? ("/" + seis.reqClass) : "级") }
+    ];
+    bars.forEach(function (b, idx) {
+      var yy = by0 + idx * stepY;
+      var fillW = clamp(b.val, 0, 1) * bw;
+      var col = !b.ok ? pal.fail : (b.val > 0.85 ? pal.warn : pal.ok);
+      out.push('<text x="' + bx + '" y="' + (yy - 3) + '" fill="' + pal.sub + '" font-size="9.2">' + b.lb + '</text>');
+      out.push('<text x="' + (bx + bw + 60) + '" y="' + (yy - 3) + '" text-anchor="end" fill="' + col + '" font-size="9.5" font-weight="700">' + (b.txt || ("η=" + fx(b.val, 3))) + '</text>');
+      out.push('<rect x="' + bx + '" y="' + (yy + 2) + '" width="' + (bw + 60) + '" height="7" rx="3.5" fill="' + pal.conc + '" stroke="' + pal.grid + '" stroke-width="0.8"/>');
+      out.push('<rect x="' + bx + '" y="' + (yy + 2) + '" width="' + fx(fillW * ((bw + 60) / bw), 1) + '" height="7" rx="3.5" fill="' + col + '" opacity="0.85"/>');
+    });
+
+    // 右下角抗震/轴压比信息条
+    out.push('<rect x="' + bx + '" y="210" width="178" height="44" rx="5" fill="' + pal.conc + '" stroke="' + pal.grid + '" stroke-width="0.9"/>');
+    out.push('<text x="' + (bx + 8) + '" y="226" fill="' + pal.text + '" font-size="9.5" font-weight="700">' + esc(seis.label) + (seis.isSeis ? (' · γRE=' + fx(seis.gammaRE, 2)) : ' · 静力组合') + '</text>');
+    out.push('<text x="' + (bx + 8) + '" y="243" fill="' + (c.nuOk ? pal.sub : pal.warn) + '" font-size="9.2">轴压比 n_u=' + fx(c.nu, 3) + ' · l₀x=' + fx(r.lengths.l0x, 2) + 'm · l₀y=' + fx(r.lengths.l0y, 2) + 'm</text>');
+
+    out.push('</svg>');
+    return out.join("");
+  }
+
+  function renderSteelColSVG(r, pal, viewMode) {
+    var leftSvg = drawSteelColElevationSVG(r, pal);
+    var rightSvg = drawSteelSectionSVG(r, pal);
+    if (viewMode === "elev") { return '<div class="tbx-svg-grid single">' + leftSvg + '</div>'; }
+    if (viewMode === "sec")  { return '<div class="tbx-svg-grid single">' + rightSvg + '</div>'; }
+    return '<div class="tbx-svg-grid">' + leftSvg + rightSvg + '</div>';
+  }
+
+  /* ==================== 10. 钢柱计算书（简化版 & 详细版） ==================== */
+
+  function renderSteelColCalcHtml(r, mode) {
+    var s = r.sec, m = r.mat, f = r.forces, L = r.lengths, c = r.column, seis = r.seismic;
+    var loc = r.local, st = r.strength, sb = r.stability, sl = r.slender;
+    var isDetail = (mode === "detail");
+    var h = [];
+    var secSizeTxt = s.type === "pipe"
+      ? ("Φ" + s.D + "×" + s.t)
+      : ((s.type === "c_cold" || s.type === "z_cold") ? (s.name + " " + s.H + "×" + s.B + "×" + s.c + "×" + s.t) : (s.name + " " + s.H + "×" + s.B + "×" + s.tw + "×" + s.tf));
+    var useA = loc.Ae, useWx = loc.Wex, useWy = loc.Wey;
+
+    h.push('<div class="tbx-report-title">钢柱构件结构计算书（' + (isDetail ? "详细版" : "简化版") + '）</div>');
+    h.push(auditHeaderHtml(
+      r.codeInfo.name + (seis.isSeis ? " & GB 50011-2010" : ""),
+      secSizeTxt + " · " + m.grade + " · " + seis.label + (seis.isSeis ? (" (γRE=" + fx(seis.gammaRE, 2) + ")") : "")
+    ));
+
+    if (!isDetail) {
+      h.push('<div class="tbx-sec" id="sec-geom"><h3>一、钢柱设计参数与计算长度</h3>' +
+        '<table class="tbx-tbl"><tbody>' +
+        '<tr><th>截面与钢材</th><td><b>' + esc(secSizeTxt) + '</b> · ' + esc(m.grade) + '（f=' + m.f + ' / fv=' + m.fv + ' MPa' + (seis.isSeis ? ('，抗震 f/γRE=' + fx(seis.fDesign, 1) + ' MPa') : '') + '）</td><th>截面特性</th><td>A=' + fx(s.A / 100, 1) + ' cm²，ix=' + fx(s.ix, 1) + ' / iy=' + fx(s.iy, 1) + ' mm</td></tr>' +
+        '<tr><th>柱高与计算长度</th><td>Hc=' + fx(c.Hcol, 2) + ' m · <b>μx=' + fx(c.muX, 2) + '</b> (l₀x=' + fx(L.l0x, 2) + ' m) · <b>μy=' + fx(c.muY, 2) + '</b> (l₀y=' + fx(L.l0y, 2) + ' m)</td><th>抗震与轴压比</th><td>' + esc(seis.label) + ' · n_u=<b>' + fx(c.nu, 3) + '</b>（参考≤' + fx(c.nuWarn, 2) + '）</td></tr>' +
+        '<tr><th>设计内力</th><td colspan="3">N=' + fx(f.N, 1) + ' kN，Mx=' + fx(f.Mx, 1) + ' kN·m，My=' + fx(f.My, 1) + ' kN·m，Vy=' + fx(f.Vy, 1) + ' kN，Vx=' + fx(f.Vx, 1) + ' kN，T=' + fx(f.T, 1) + ' kN·m</td></tr>' +
+        '</tbody></table></div>');
+
+      h.push('<div class="tbx-sec" id="sec-stab"><h3>二、钢柱核心验算汇总</h3>' +
+        '<table class="tbx-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>利用率</th><th>结论</th></tr></thead><tbody>' +
+        r.checks.map(function (ck) {
+          return '<tr><td>' + esc(ck.name) + '</td><td><b>' + esc(ck.val) + '</b></td><td>' + esc(ck.lim) + '</td><td>' + barMeter(ck.ratio, ck.ok) + '</td><td>' + badge(ck.ok) + '</td></tr>';
+        }).join("") +
+        '</tbody></table></div>');
+
+      h.push('<div class="tbx-sec" id="sec-local"><h3>三、板件局部稳定与抗震宽厚比</h3>' +
+        '<table class="tbx-tbl"><thead><tr><th>板件</th><th>宽厚比</th><th>限值</th><th>等级</th><th>有效系数 ρ</th><th>结论</th></tr></thead><tbody>' +
+        loc.items.map(function (it) {
+          return '<tr><td>' + esc(it.part) + '</td><td><b>' + fx(it.val, 2) + '</b></td><td>' + fx(it.lim, 1) + '</td><td>' + esc(it.cls) + '</td><td>' + fx(it.rho, 3) + '</td><td>' + badge(it.ok) + '</td></tr>';
+        }).join("") +
+        '</tbody></table>' +
+        (seis.reqClass ? ('<div class="tbx-note">抗震宽厚比要求：' + esc(seis.label) + '要求截面等级 ≤ <b>' + esc(seis.reqClass) + '级</b>，当前为 <b>' + esc(loc.secClass) + '级</b> ' + badge(loc.seisLocalOk) + '</div>') : '') +
+        '</div>');
+
+      h.push('<div class="tbx-sec" id="sec-strength"><h3>四、强度与稳定关键系数</h3>' +
+        '<table class="tbx-tbl"><tbody>' +
+        '<tr><th>稳定系数</th><td>φx=<b>' + fx(sb.phiX, 3) + '</b>（' + s.clsX + '类），φy=<b>' + fx(sb.phiY, 3) + '</b>（' + s.clsY + '类），φb=<b>' + fx(sb.phiB, 3) + '</b></td><th>等效弯矩系数</th><td>βmx=<b>' + fx(c.betaMx, 2) + '</b>，βmy=<b>' + fx(c.betaMy, 2) + '</b></td></tr>' +
+        '<tr><th>强度应力</th><td>σ=' + fx(st.sigTotal, 1) + ' MPa，τ=' + fx(st.tauMax, 1) + ' MPa，σeq=' + fx(st.sigEq, 1) + ' MPa</td><th>长细比</th><td>λx=' + fx(sl.lamX, 1) + '，λy=' + fx(sl.lamYZ, 1) + ' ≤ [' + sl.lamLim + ']</td></tr>' +
+        '</tbody></table></div>');
+    } else {
+      // 详细版：一、设计资料、抗震参数与截面特性
+      h.push('<div class="tbx-sec" id="sec-geom"><h3>一、钢柱设计依据、抗震参数与截面几何特性</h3><div class="tbx-formula-box">' +
+        eqStep("1. 钢材强度、抗震等级与承载力调整系数 γRE", r.codeInfo.name + (seis.isSeis ? " & GB 50011 表5.4.2" : ""), [
+          '钢材牌号 <b>' + esc(m.grade) + '</b>（最大板厚 t=' + fx(s.tMax, 1) + ' mm）：静力强度 <code>f = ' + m.f + ' MPa</code>，<code>fv = ' + m.fv + ' MPa</code>，<code>fy = ' + m.fy + ' MPa</code>，<code>εk = √(235/fy) = ' + fx(m.epsK, 3) + '</code>',
+          seis.isSeis
+            ? ('抗震等级：<b>' + esc(seis.label) + '</b>；承载力抗震调整系数 <code>γRE = ' + fx(seis.gammaRE, 2) + '</code> → 抗震设计强度 <code>f/γRE = ' + fx(seis.fDesign, 1) + ' MPa</code>，<code>fv/γRE = ' + fx(seis.fvDesign, 1) + ' MPa</code>')
+            : '非抗震静力组合设计：<code>γRE = 1.00</code>，采用静力强度设计值 f=' + m.f + ' MPa',
+          '轴压比校核：<code>n_u = N·10³ / (A·f)</code> = (' + fx(Math.max(0, f.N), 1) + '×10³) / (' + fx(s.A, 1) + '×' + m.f + ') = <b>' + fx(c.nu, 3) + '</b>（参考建议 ≤ ' + fx(c.nuWarn, 2) + '）' + (c.nuOk ? badge(true, "合理") : '<span class="tbx-badge warn">▲ 偏高</span>')
+        ]) +
+        eqStep("2. 截面几何特性", esc(secSizeTxt), [
+          '截面面积 <code>A = ' + fx(s.A, 1) + ' mm²</code>（' + fx(s.A / 100, 2) + ' cm²），每米自重 <code>g = ' + fx(s.weightKgM, 2) + ' kg/m</code>',
+          '强轴：<code>Ix = ' + fx(s.Ix / 1e4, 1) + ' cm⁴</code>，<code>Wx = ' + fx(s.Wx / 1e3, 1) + ' cm³</code>，<code>ix = ' + fx(s.ix, 1) + ' mm</code>；弱轴：<code>Iy = ' + fx(s.Iy / 1e4, 1) + ' cm⁴</code>，<code>Wy = ' + fx(s.Wy / 1e3, 1) + ' cm³</code>，<code>iy = ' + fx(s.iy, 1) + ' mm</code>',
+          '扭转参数：<code>It = ' + fx(s.It / 1e4, 2) + ' cm⁴</code>，<code>Iw = ' + fx(s.Iw / 1e6, 1) + ' cm⁶</code>'
+        ]) +
+        '</div></div>');
+
+      // 二、计算长度系数 μ（附录E）、长细比与轴压稳定系数 φ
+      var muXLine = c.frameX
+        ? ('强轴（' + esc(c.endNameX) + '）：线刚度比 K₁=' + fx(c.K1x, 2) + ', K₂=' + fx(c.K2x, 2) + ' → 超越方程求得 <b>μx = ' + fx(c.muX, 3) + '</b> → <code>l₀x = μx·Hc</code> = ' + fx(c.muX, 3) + '×' + fx(c.Hcol, 2) + ' = <b>' + fx(L.l0x, 2) + ' m</b>')
+        : ('强轴（' + esc(c.endNameX) + '）：<b>μx = ' + fx(c.muX, 3) + '</b> → <code>l₀x = ' + fx(L.l0x, 2) + ' m</b>');
+      var muYLine = c.frameY
+        ? ('弱轴（' + esc(c.endNameY) + '）：线刚度比 K₁=' + fx(c.K1y, 2) + ', K₂=' + fx(c.K2y, 2) + ' → 超越方程求得 <b>μy = ' + fx(c.muY, 3) + '</b> → <code>l₀y = μy·Hc</code> = ' + fx(c.muY, 3) + '×' + fx(c.Hcol, 2) + ' = <b>' + fx(L.l0y, 2) + ' m</b>')
+        : ('弱轴（' + esc(c.endNameY) + '）：<b>μy = ' + fx(c.muY, 3) + '</b> → <code>l₀y = ' + fx(L.l0y, 2) + ' m</b>');
+
+      h.push('<div class="tbx-sec" id="sec-slender"><h3>二、计算长度（附录E）、长细比与轴压稳定系数 φ</h3><div class="tbx-formula-box">' +
+        eqStep("1. 柱有效计算长度 l₀x / l₀y 推导", "GB 50017 附录E 表E.0.1 / E.0.2", [
+          '柱几何高度 <code>Hc = ' + fx(c.Hcol, 2) + ' m</code>',
+          muXLine,
+          muYLine
+        ]) +
+        eqStep("2. 长细比验算与轴压稳定系数 φx / φy", "GB 50017 §7.2 / 附录D" + (seis.isSeis ? " & GB 50011 §8.3.1" : ""), [
+          '<code>λx = l₀x / ix</code> = ' + fx(L.l0xMm, 0) + ' / ' + fx(s.ix, 2) + ' = <b>' + fx(sl.lamX, 2) + '</b>；<code>λy = l₀y / iy</code> = ' + fx(L.l0yMm, 0) + ' / ' + fx(s.iy, 2) + ' = <b>' + fx(sl.lamY, 2) + '</b>' + (sl.hasTF ? ('；换算弯扭长细比 <code>λyz = ' + fx(sl.lamYZ, 2) + '</code>') : ''),
+          '控制长细比 <code>λmax = ' + fx(sl.lamMax, 2) + '</code> ' + (sl.ok ? "≤" : "＞") + ' 限值 <b>[' + sl.lamLim + ']</b>' + (seis.seisLamLim ? ('（取用户限值 ' + sl.userLamLim + ' 与' + seis.label + '限值 ' + seis.seisLamLim + ' 之较小值）') : '') + ' ' + badge(sl.ok),
+          '强轴柱子曲线 <b>' + s.clsX + ' 类</b>：λnx = ' + fx(sb.phiXInfo.lamN, 3) + ' → <b>φx = ' + fx(sb.phiX, 3) + '</b>',
+          '弱轴柱子曲线 <b>' + s.clsY + ' 类</b>：λny = ' + fx(sb.phiYInfo.lamN, 3) + ' → <b>φy = ' + fx(sb.phiY, 3) + '</b>'
+        ]) +
+        '</div></div>');
+
+      // 三、板件局部稳定与抗震宽厚比等级
+      var locLines = loc.items.map(function (it, idx) {
+        return (idx + 1) + ') ' + esc(it.part) + ' = <b>' + fx(it.val, 2) + '</b> ' + (it.ok ? "≤" : "＞") + ' 限值 <b>' + fx(it.lim, 1) + '</b>（' + esc(it.cls) + '级，ρ=' + fx(it.rho, 3) + '）' + badge(it.ok);
+      });
+      if (seis.reqClass) {
+        locLines.push('抗震板件宽厚比等级：' + esc(seis.label) + '要求截面等级 ≤ <b>' + esc(seis.reqClass) + '级</b>，实测为 <b>' + esc(loc.secClass) + '级</b> ' + badge(loc.seisLocalOk));
+      }
+      locLines.push(loc.postBucklingUsed
+        ? ('有效截面折减：<b>Ae = ' + fx(loc.Ae, 1) + ' mm²</b>（' + fx(loc.effAreaRatio * 100, 1) + '%），<b>Wex = ' + fx(loc.Wex / 1e3, 1) + ' cm³</b>，<b>Wey = ' + fx(loc.Wey / 1e3, 1) + ' cm³</b>')
+        : ('全截面有效：Ae = A = ' + fx(loc.Ae, 1) + ' mm²，Wex = Wx = ' + fx(loc.Wex / 1e3, 1) + ' cm³，Wey = Wy = ' + fx(loc.Wey / 1e3, 1) + ' cm³'));
+      h.push('<div class="tbx-sec" id="sec-local"><h3>三、板件局部稳定与抗震宽厚比等级</h3><div class="tbx-formula-box">' +
+        eqStep("1. 板件宽厚比与有效截面计算", r.codeInfo.name + (seis.isSeis ? " & 表17.2.2-1" : ""), locLines) +
+        '</div></div>');
+
+      // 四、截面强度验算
+      h.push('<div class="tbx-sec" id="sec-strength"><h3>四、截面强度验算（正应力、剪扭与折算应力）</h3><div class="tbx-formula-box">' +
+        eqStep("1. 组合正应力强度", "GB 50017 §8.1.1" + (seis.isSeis ? " (含 γRE)" : ""), [
+          '<code>σ = |N|/Ae + Mx/(γx·Wex) + My/(γy·Wey) + σω</code> = ' + fx(st.sigN, 2) + ' + ' + fx(st.sigMx, 2) + ' + ' + fx(st.sigMy, 2) + ' + ' + fx(st.sigW, 2) + ' = <b>' + fx(st.sigTotal, 2) + ' MPa</b> ' + (st.okNormal ? "≤" : "＞") + ' ' + fx(seis.fDesign, 1) + ' MPa（η=' + fx(st.etaNormal, 3) + '）' + badge(st.okNormal)
+        ]) +
+        eqStep("2. 双向剪力与扭转合剪应力", "GB 50017 §6.1.2", [
+          '<code>τVy = ' + fx(st.tauVy, 2) + ' MPa</code>，<code>τVx = ' + fx(st.tauVx, 2) + ' MPa</code>，<code>τt = ' + fx(st.tauT, 2) + ' MPa</code>',
+          '<code>τmax = max(τVy, τVx) + τt</code> = <b>' + fx(st.tauMax, 2) + ' MPa</b> ' + (st.okShear ? "≤" : "＞") + ' ' + fx(st.fvEff, 1) + ' MPa（η=' + fx(st.etaShear, 3) + '）' + badge(st.okShear)
+        ]) +
+        eqStep("3. 交界处折算应力", "GB 50017 §6.1.4", [
+          '<code>σeq = √(σj² + 3·τmax²)</code> = √(' + fx(st.sigJoint, 2) + '² + 3×' + fx(st.tauMax, 2) + '²) = <b>' + fx(st.sigEq, 2) + ' MPa</b> ' + (st.okEq ? "≤" : "＞") + ' 1.1f/γRE = ' + fx(st.sigEqAllow, 1) + ' MPa（η=' + fx(st.etaEq, 3) + '）' + badge(st.okEq)
+        ]) +
+        '</div></div>');
+
+      // 五、整体稳定验算（轴压 + 双向压弯）
+      var betaDesc = c.betaMode === "auto"
+        ? ('等效弯矩系数（自动）：强轴' + (c.swayX ? '有侧移 → βmx=1.00' : ('无侧移 ψx=' + fx(c.psiX, 2) + ' → βmx=' + fx(c.betaMx, 2))) + '；弱轴' + (c.swayY ? '有侧移 → βmy=1.00' : ('无侧移 ψy=' + fx(c.psiY, 2) + ' → βmy=' + fx(c.betaMy, 2))))
+        : ('等效弯矩系数（手动）：βmx=' + fx(c.betaMx, 2) + '，βmy=' + fx(c.betaMy, 2));
+      var stabLines = [
+        '轴心受压稳定：<code>η轴 = N / (φmin·Ae·f/γRE)</code> = (' + fx(Math.max(0, f.N), 1) + '×10³) / (' + fx(sb.phiMin, 3) + '×' + fx(useA, 1) + '×' + fx(seis.fDesign, 1) + ') = <b>' + fx(sb.etaAx, 3) + '</b> ' + badge(sb.okAx),
+        betaDesc,
+        '欧拉临界力与放大系数：<code>N\'Ex = ' + fx(sb.NExP, 1) + ' kN</code>（1-0.8N/N\'Ex=' + fx(sb.ampX, 3) + '）；<code>N\'Ey = ' + fx(sb.NEyP, 1) + ' kN</code>（1-0.8N/N\'Ey=' + fx(sb.ampY, 3) + '）；受弯侧扭 <code>φb = ' + fx(sb.phiB, 3) + '</code>',
+        '强轴面内压弯稳定：' + fx(sb.inTerms[0], 3) + ' + ' + fx(sb.inTerms[1], 3) + ' + ' + fx(sb.inTerms[2], 3) + ' = <b>' + fx(sb.etaIn, 3) + '</b> ' + (sb.okIn ? "≤" : "＞") + ' 1.000 ' + badge(sb.okIn),
+        '弱轴面外压弯稳定：' + fx(sb.outTerms[0], 3) + ' + ' + fx(sb.outTerms[1], 3) + ' + ' + fx(sb.outTerms[2], 3) + ' = <b>' + fx(sb.etaOut, 3) + '</b> ' + (sb.okOut ? "≤" : "＞") + ' 1.000 ' + badge(sb.okOut)
+      ];
+      h.push('<div class="tbx-sec" id="sec-stab"><h3>五、钢柱整体稳定验算（轴压与双向压弯）</h3><div class="tbx-formula-box">' +
+        eqStep("1. 轴压与双向压弯交互稳定方程", "GB 50017 §7.2.1 / §8.2.1 / §8.2.2 / §8.2.5", stabLines) +
+        '</div></div>');
+    }
+
+    h.push('<div class="tbx-conclusion ' + (r.ok ? "ok" : "fail") + '">' +
+      '<div class="tbx-con-head">' + (r.ok ? ("✔ 钢柱综合验算通过（最大应力比 η=" + fx(r.etaMax, 3) + "）") : ("✘ 存在 " + r.failCount + " 项不满足（最大应力比 η=" + fx(r.etaMax, 3) + "）")) + '</div>' +
+      '<div class="tbx-con-rebar">验算钢柱：<b>' + esc(secSizeTxt) + '</b> · ' + esc(m.grade) + ' · ' + esc(seis.label) + ' · μx=' + fx(c.muX, 2) + ' / μy=' + fx(c.muY, 2) + '</div>' +
+      '<ul>' + r.advices.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join("") + '</ul></div>');
+    if (isDetail) { h.push(auditSignHtml()); }
+    return h.join("");
+  }
+
   var api = {
     STEEL_CODES: STEEL_CODES, STEEL_GRADES: STEEL_GRADES,
     SEC_TYPES: SEC_TYPES, SEC_PRESETS: SEC_PRESETS,
-    steelStrength: steelStrength, calcPhi: calcPhi,
+    COL_SEC_PRESETS: COL_SEC_PRESETS, COL_END_MODES: COL_END_MODES, STEEL_COL_SEIS: STEEL_COL_SEIS,
+    steelStrength: steelStrength, calcPhi: calcPhi, solveFrameMuAppendixE: solveFrameMuAppendixE,
     calcSteelSection: calcSteelSection, evalLocalBuckling: evalLocalBuckling,
     defaultSteelParams: defaultSteelParams, applySectionPreset: applySectionPreset,
-    calcSteel: calcSteel, renderSteelSVG: renderSteelSVG, renderSteelCalcHtml: renderSteelCalcHtml
+    defaultSteelColParams: defaultSteelColParams, applyColSectionPreset: applyColSectionPreset,
+    calcSteel: calcSteel, calcSteelColumn: calcSteelColumn,
+    renderSteelSVG: renderSteelSVG, renderSteelCalcHtml: renderSteelCalcHtml,
+    renderSteelColSVG: renderSteelColSVG, renderSteelColCalcHtml: renderSteelColCalcHtml
   };
 
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
