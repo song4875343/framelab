@@ -821,3 +821,183 @@ body.light .tbx-conclusion ul { color: #304266; }
   .tbx-print-wrap .tbx-conclusion { background: #f9f9f9; border: 1px solid #555; color: #111; }
   .tbx-print-wrap .tbx-conclusion ul { color: #222; }
 }
+
+/* ==================== 钢柱计算长度行与附录E梁柱弹窗 ==================== */
+.tbx-l0-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) auto;
+  gap: 7px;
+  align-items: end;
+  margin-bottom: 6px;
+}
+.tbx-l0-row:last-child { margin-bottom: 0; }
+.tbx-mu-btn {
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(229, 181, 103, .45);
+  background: rgba(229, 181, 103, .14);
+  color: #f3d08a;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all .15s ease;
+}
+.tbx-mu-btn:hover {
+  background: rgba(229, 181, 103, .26);
+  border-color: #e5b567;
+  color: #ffffff;
+}
+
+.tbx-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  background: rgba(12, 16, 28, .66);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.tbx-modal-card {
+  width: min(760px, 96vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: #23283b;
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .5);
+  overflow: hidden;
+}
+.tbx-modal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(42, 48, 69, .9);
+  border-bottom: 1px solid rgba(255, 255, 255, .09);
+  color: #eef2ff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tbx-modal-hd b { color: #e5b567; }
+.tbx-modal-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tbx-mu-sec {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(42, 48, 69, .58);
+  border: 1px solid rgba(255, 255, 255, .08);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.tbx-mu-sec-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: #d6def5;
+}
+.tbx-mu-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.tbx-mu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.tbx-mu-card {
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: rgba(28, 33, 50, .72);
+  border: 1px solid rgba(255, 255, 255, .08);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tbx-mu-card-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #eef2ff;
+}
+.tbx-mu-empty {
+  font-size: 11px;
+  color: #8c96b4;
+  padding: 8px 2px;
+}
+.tbx-mu-resbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: rgba(34, 40, 58, .96);
+  border-top: 1px solid rgba(255, 255, 255, .1);
+}
+.tbx-mu-resvals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: #c2cce6;
+}
+.tbx-mu-resvals b { color: #ffffff; }
+.tbx-mu-resvals b.hi { color: #34d399; font-size: 13px; }
+.tbx-mu-btns { display: flex; gap: 8px; }
+
+body.light .tbx-mu-btn {
+  background: rgba(47, 123, 255, .1);
+  border-color: rgba(47, 123, 255, .4);
+  color: #1b4fb0;
+}
+body.light .tbx-mu-btn:hover {
+  background: #2f7bff;
+  border-color: #2f7bff;
+  color: #ffffff;
+}
+body.light .tbx-modal-mask { background: rgba(20, 32, 60, .38); }
+body.light .tbx-modal-card {
+  background: #ffffff;
+  border-color: rgba(90, 120, 190, .28);
+  box-shadow: 0 16px 40px rgba(25, 45, 90, .22);
+}
+body.light .tbx-modal-hd {
+  background: #f3f6fd;
+  border-bottom-color: rgba(90, 120, 190, .2);
+  color: #152b54;
+}
+body.light .tbx-modal-hd b { color: #1d4ed8; }
+body.light .tbx-mu-sec {
+  background: #f6f8fe;
+  border-color: rgba(90, 120, 190, .2);
+}
+body.light .tbx-mu-sec-hd { color: #1b3a6b; }
+body.light .tbx-mu-card {
+  background: #ffffff;
+  border-color: rgba(90, 120, 190, .22);
+}
+body.light .tbx-mu-card-hd { color: #152b54; }
+body.light .tbx-mu-empty { color: #6e7fa6; }
+body.light .tbx-mu-resbar {
+  background: #f3f6fd;
+  border-top-color: rgba(90, 120, 190, .2);
+}
+body.light .tbx-mu-resvals { color: #3c4d73; }
+body.light .tbx-mu-resvals b { color: #152b54; }
+body.light .tbx-mu-resvals b.hi { color: #059669; }

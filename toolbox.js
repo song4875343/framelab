@@ -3465,10 +3465,23 @@
       var isDirectX = p.endModeX === "direct";
       var isDirectY = p.endModeY === "direct";
       var isBetaAuto = p.betaMode !== "manual";
+      var hcNow = Math.max(0.5, num(p.Hcol, 4.5));
       var muXPreview = isFrameX ? STC.solveFrameMuAppendixE(p.K1x, p.K2x, p.endModeX === "sway_frame")
-        : (isDirectX ? (num(p.l0xDirect, p.Hcol) / Math.max(0.5, num(p.Hcol, 4.5))) : ((STC.COL_END_MODES[p.endModeX] && STC.COL_END_MODES[p.endModeX].mu) || 1.0));
+        : (isDirectX ? (num(p.l0xDirect, hcNow) / hcNow) : ((STC.COL_END_MODES[p.endModeX] && STC.COL_END_MODES[p.endModeX].mu) || 1.0));
       var muYPreview = isFrameY ? STC.solveFrameMuAppendixE(p.K1y, p.K2y, p.endModeY === "sway_frame")
-        : (isDirectY ? (num(p.l0yDirect, p.Hcol) / Math.max(0.5, num(p.Hcol, 4.5))) : ((STC.COL_END_MODES[p.endModeY] && STC.COL_END_MODES[p.endModeY].mu) || 1.0));
+        : (isDirectY ? (num(p.l0yDirect, hcNow) / hcNow) : ((STC.COL_END_MODES[p.endModeY] && STC.COL_END_MODES[p.endModeY].mu) || 1.0));
+      var l0xShow = Number((muXPreview * hcNow).toFixed(2));
+      var l0yShow = Number((muYPreview * hcNow).toFixed(2));
+      var cQuickEndOpts = [
+        ["direct", "直接输入 l₀"],
+        ["sway_frame", "有侧移框架 (弹窗算μ)"],
+        ["nonsway_frame", "无侧移框架 (弹窗算μ)"],
+        ["pin_pin", "两端铰接 μ=1.00"],
+        ["fix_pin", "下固上铰 μ=0.70"],
+        ["fix_free", "下固上自由 μ=2.00"],
+        ["fix_fix", "两端固结 μ=0.50"],
+        ["fix_slide", "下固上定向 μ=1.00"]
+      ];
 
       return (
         '<div class="tbx-group">' +
@@ -3488,18 +3501,16 @@
         '</div>' +
 
         '<div class="tbx-group">' +
-          '<div class="tbx-group-head"><span>计算长度系数（GB 50017 附录E）</span><span class="tbx-mat-chip">μx=' + fx(muXPreview, 2) + ' · μy=' + fx(muYPreview, 2) + '</span></div>' +
-          '<div class="tbx-fgrid4">' +
-            selField("endModeX", "强轴约束 X", cEndOpts, p.endModeX, "span2") +
-            (isFrameX
-              ? (numField("K1x", "上端 K₁x", p.K1x, "", 0.1, 0, 100) + numField("K2x", "下端 K₂x", p.K2x, "", 0.5, 0, 100))
-              : (isDirectX ? numField("l0xDirect", "计算长 l₀x", p.l0xDirect, "m", 0.2, 0.3, 60, "span2") : '<div class="tbx-field span2"><span>强轴计算长度</span><input type="text" disabled value="l₀x = ' + fx(muXPreview * num(p.Hcol, 4.5), 2) + ' m"/></div>')) +
+          '<div class="tbx-group-head"><span>计算长度 l₀（直接输入或弹窗按梁柱自动算 μ）</span><span class="tbx-mat-chip">μx=' + fx(muXPreview, 2) + ' · μy=' + fx(muYPreview, 2) + '</span></div>' +
+          '<div class="tbx-l0-row">' +
+            numField("l0xDirect", "强轴 l₀x", l0xShow, "m", 0.1, 0.3, 60) +
+            selField("endModeX", "强轴方式", cQuickEndOpts, p.endModeX) +
+            '<button type="button" class="tbx-mu-btn" data-open-mu="x" title="输入上柱、下柱与左右梁截面跨度，按 GB 50017 附录E 自动计算 μx 与 l₀x">算 μx (梁柱)</button>' +
           '</div>' +
-          '<div class="tbx-fgrid4">' +
-            selField("endModeY", "弱轴约束 Y", cEndOpts, p.endModeY, "span2") +
-            (isFrameY
-              ? (numField("K1y", "上端 K₁y", p.K1y, "", 0.1, 0, 100) + numField("K2y", "下端 K₂y", p.K2y, "", 0.5, 0, 100))
-              : (isDirectY ? numField("l0yDirect", "计算长 l₀y", p.l0yDirect, "m", 0.2, 0.3, 60, "span2") : '<div class="tbx-field span2"><span>弱轴计算长度</span><input type="text" disabled value="l₀y = ' + fx(muYPreview * num(p.Hcol, 4.5), 2) + ' m"/></div>')) +
+          '<div class="tbx-l0-row">' +
+            numField("l0yDirect", "弱轴 l₀y", l0yShow, "m", 0.1, 0.3, 60) +
+            selField("endModeY", "弱轴方式", cQuickEndOpts, p.endModeY) +
+            '<button type="button" class="tbx-mu-btn" data-open-mu="y" title="输入上柱、下柱与左右梁截面跨度，按 GB 50017 附录E 自动计算 μy 与 l₀y">算 μy (梁柱)</button>' +
           '</div>' +
         '</div>' +
 
@@ -4146,6 +4157,10 @@
       var v = parseFloat(el.value);
       if (!isFinite(v)) { return; }
       state.params[state.type][k] = v;
+      if (state.type === "steel_col") {
+        if (k === "l0xDirect") { state.params.steel_col.endModeX = "direct"; }
+        if (k === "l0yDirect") { state.params.steel_col.endModeY = "direct"; }
+      }
       renderOutputsOnly();
     });
     paramsHost.addEventListener("change", function (ev) {
@@ -4245,7 +4260,277 @@
         renderAll();
       }
     });
+    function defaultMuModalCfg(axis, p) {
+      var saved = axis === "y" ? p.muCfgY : p.muCfgX;
+      var sway0 = axis === "y" ? (p.endModeY === "sway_frame") : (p.endModeX !== "nonsway_frame");
+      if (saved) {
+        return JSON.parse(JSON.stringify(saved));
+      }
+      return {
+        sway: sway0,
+        baseType: "fixed",
+        hasUpCol: true,
+        upSameCol: true,
+        Hup: p.Hcol || 4.5,
+        upSec: { secType: p.secType || "H", H: p.H || 300, B: p.B || 300, tw: p.tw || 10, tf: p.tf || 15, D: p.D || 299, t: p.t || 10 },
+        topBeamL: { enabled: true,  L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+        topBeamR: { enabled: true,  L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+        dnSameCol: true,
+        Hdn: p.Hcol || 4.5,
+        dnSec: { secType: p.secType || "H", H: p.H || 300, B: p.B || 300, tw: p.tw || 10, tf: p.tf || 15, D: p.D || 299, t: p.t || 10 },
+        botSameTop: true,
+        botBeamL: { enabled: true,  L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+        botBeamR: { enabled: true,  L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 }
+      };
+    }
+
+    function openMuCalcModal(axis) {
+      var STC = getSteelEngine();
+      var p = state.params.steel_col;
+      if (!STC || !p) { return; }
+      var oldMask = container.querySelector("#tbx-mu-modal");
+      if (oldMask) { oldMask.remove(); }
+
+      var cfg = defaultMuModalCfg(axis, p);
+      var beamPresets = [
+        { id: "", label: "自定义梁截面" },
+        { id: "HN300x150", label: "HN 300×150×6.5×9", H: 300, B: 150, tw: 6.5, tf: 9 },
+        { id: "HN350x175", label: "HN 350×175×7×11",  H: 350, B: 175, tw: 7,   tf: 11 },
+        { id: "HN400x200", label: "HN 400×200×8×13",  H: 400, B: 200, tw: 8,   tf: 13 },
+        { id: "HN450x200", label: "HN 450×200×9×14",  H: 450, B: 200, tw: 9,   tf: 14 },
+        { id: "HN500x200", label: "HN 500×200×10×16", H: 500, B: 200, tw: 10,  tf: 16 },
+        { id: "HN600x200", label: "HN 600×200×11×17", H: 600, B: 200, tw: 11,  tf: 17 },
+        { id: "HN700x300", label: "HN 700×300×13×24", H: 700, B: 300, tw: 13,  tf: 24 }
+      ];
+      var farOpts = [["rigid", "远端刚接"], ["pinned", "远端铰接"], ["fixed", "远端嵌固"]];
+
+      function matchBeamPreset(b) {
+        for (var i = 1; i < beamPresets.length; i++) {
+          var bp = beamPresets[i];
+          if (bp.H === b.H && bp.B === b.B && bp.tw === b.tw && bp.tf === b.tf) { return bp.id; }
+        }
+        return "";
+      }
+
+      function beamCardHtml(prefix, title, b) {
+        var pOpts = beamPresets.map(function (bp) { return [bp.id, bp.label]; });
+        return '<div class="tbx-mu-card">' +
+          '<div class="tbx-mu-card-hd">' +
+            '<label class="tbx-inline-chk"><input type="checkbox" data-m="' + prefix + '.enabled"' + (b.enabled ? ' checked' : '') + '/><b>' + esc(title) + '</b></label>' +
+          '</div>' +
+          (b.enabled ? (
+            '<div class="tbx-fgrid4">' +
+              '<label class="tbx-field span2"><span>常用钢梁</span><select data-bpreset="' + prefix + '">' + optList(pOpts, matchBeamPreset(b)) + '</select></label>' +
+              '<label class="tbx-field"><span>跨度 L <em>m</em></span><input type="number" step="0.2" min="0.5" max="40" data-m="' + prefix + '.L" value="' + esc(b.L) + '"/></label>' +
+              '<label class="tbx-field"><span>远端支承</span><select data-m="' + prefix + '.farEnd">' + optList(farOpts, b.farEnd) + '</select></label>' +
+            '</div>' +
+            '<div class="tbx-fgrid4">' +
+              '<label class="tbx-field"><span>H <em>mm</em></span><input type="number" step="10" min="80" max="2000" data-m="' + prefix + '.H" value="' + esc(b.H) + '"/></label>' +
+              '<label class="tbx-field"><span>B <em>mm</em></span><input type="number" step="10" min="50" max="800" data-m="' + prefix + '.B" value="' + esc(b.B) + '"/></label>' +
+              '<label class="tbx-field"><span>tw <em>mm</em></span><input type="number" step="0.5" min="3" max="60" data-m="' + prefix + '.tw" value="' + esc(b.tw) + '"/></label>' +
+              '<label class="tbx-field"><span>tf <em>mm</em></span><input type="number" step="0.5" min="4" max="80" data-m="' + prefix + '.tf" value="' + esc(b.tf) + '"/></label>' +
+            '</div>'
+          ) : '<div class="tbx-mu-empty">未勾选（边柱无此侧梁）</div>') +
+        '</div>';
+      }
+
+      function colSubFieldsHtml(prefix, secObj) {
+        var stOpts = [["H", "H型钢"], ["box", "箱形柱"], ["pipe", "圆钢管"]];
+        return '<div class="tbx-fgrid4">' +
+          '<label class="tbx-field"><span>截面</span><select data-m="' + prefix + '.secType">' + optList(stOpts, secObj.secType || "H") + '</select></label>' +
+          (secObj.secType === "pipe"
+            ? ('<label class="tbx-field"><span>外径 D <em>mm</em></span><input type="number" step="10" min="60" max="2000" data-m="' + prefix + '.D" value="' + esc(secObj.D || 299) + '"/></label>' +
+               '<label class="tbx-field"><span>壁厚 t <em>mm</em></span><input type="number" step="1" min="2" max="80" data-m="' + prefix + '.t" value="' + esc(secObj.t || 10) + '"/></label>')
+            : ('<label class="tbx-field"><span>H <em>mm</em></span><input type="number" step="10" min="80" max="2000" data-m="' + prefix + '.H" value="' + esc(secObj.H || 300) + '"/></label>' +
+               '<label class="tbx-field"><span>B <em>mm</em></span><input type="number" step="10" min="80" max="1500" data-m="' + prefix + '.B" value="' + esc(secObj.B || 300) + '"/></label>' +
+               '<label class="tbx-field"><span>tw/tf <em>mm</em></span><input type="number" step="1" min="4" max="80" data-m="' + prefix + '.tf" value="' + esc(secObj.tf || 15) + '"/></label>')) +
+        '</div>';
+      }
+
+      var mask = document.createElement("div");
+      mask.id = "tbx-mu-modal";
+      mask.className = "tbx-modal-mask";
+      container.appendChild(mask);
+
+      function calcNow() {
+        return STC.calcFrameKFromMembers(Object.assign({}, cfg, {
+          axis: axis,
+          Hcol: p.Hcol || 4.5,
+          colSec: { secType: p.secType, H: p.H, B: p.B, tw: p.tw, tf: p.tf, c: p.c, t: p.t, D: p.D }
+        }));
+      }
+
+      function renderModal() {
+        var r = calcNow();
+        var axisTitle = axis === "y" ? "弱轴 Y（绕 y 轴失稳）" : "强轴 X（绕 x 轴失稳）";
+        mask.innerHTML =
+          '<div class="tbx-modal-card">' +
+            '<div class="tbx-modal-hd">' +
+              '<span>GB 50017 附录E 计算长度计算器 · <b>' + axisTitle + '</b></span>' +
+              '<button type="button" class="tbx-tbtn close" data-mact="close">✕</button>' +
+            '</div>' +
+            '<div class="tbx-modal-body">' +
+              '<div class="tbx-fgrid4">' +
+                '<label class="tbx-field span2"><span>框架侧移条件</span><select data-m="sway">' +
+                  '<option value="true"' + (cfg.sway ? ' selected' : '') + '>有侧移框架 (附录 E.0.2)</option>' +
+                  '<option value="false"' + (!cfg.sway ? ' selected' : '') + '>无侧移框架 (附录 E.0.1)</option>' +
+                '</select></label>' +
+                '<label class="tbx-field span2"><span>柱底支承 / 下柱条件</span><select data-m="baseType">' +
+                  '<option value="fixed"' + (cfg.baseType === "fixed" ? ' selected' : '') + '>底层刚接柱脚 (K₂ = 10)</option>' +
+                  '<option value="pinned"' + (cfg.baseType === "pinned" ? ' selected' : '') + '>底层铰接柱脚 (K₂ = 0)</option>' +
+                  '<option value="story"' + (cfg.baseType === "story" ? ' selected' : '') + '>非底层（输入下柱与柱底梁）</option>' +
+                '</select></label>' +
+              '</div>' +
+
+              '<div class="tbx-mu-sec">' +
+                '<div class="tbx-mu-sec-hd"><span>1. 本柱与上柱</span><span class="tbx-mat-chip">本柱 Hc=' + fx(p.Hcol || 4.5, 2) + 'm · Ic=' + fx(r.Ic / 1e4, 0) + ' cm⁴</span></div>' +
+                '<div class="tbx-mu-inline">' +
+                  '<label class="tbx-inline-chk"><input type="checkbox" data-m="hasUpCol"' + (cfg.hasUpCol ? ' checked' : '') + '/>有上柱（非顶层柱）</label>' +
+                  (cfg.hasUpCol ? (
+                    '<label class="tbx-inline-chk"><input type="checkbox" data-m="upSameCol"' + (cfg.upSameCol ? ' checked' : '') + '/>上柱同本柱截面</label>' +
+                    '<label class="tbx-field" style="max-width:130px"><span>上柱高 H上 <em>m</em></span><input type="number" step="0.2" min="0.5" max="30" data-m="Hup" value="' + esc(cfg.Hup) + '"/></label>'
+                  ) : '') +
+                '</div>' +
+                (cfg.hasUpCol && !cfg.upSameCol ? colSubFieldsHtml("upSec", cfg.upSec) : '') +
+              '</div>' +
+
+              '<div class="tbx-mu-sec">' +
+                '<div class="tbx-mu-sec-hd"><span>2. 柱顶左梁与右梁（用于计算上端线刚度比 K₁）</span><span class="tbx-mat-chip">K₁ = ' + fx(r.K1, 3) + '</span></div>' +
+                '<div class="tbx-mu-grid">' +
+                  beamCardHtml("topBeamL", "柱顶左梁", cfg.topBeamL) +
+                  beamCardHtml("topBeamR", "柱顶右梁", cfg.topBeamR) +
+                '</div>' +
+              '</div>' +
+
+              (cfg.baseType === "story" ? (
+                '<div class="tbx-mu-sec">' +
+                  '<div class="tbx-mu-sec-hd"><span>3. 下柱与柱底左/右梁（用于计算下端线刚度比 K₂）</span><span class="tbx-mat-chip">K₂ = ' + fx(r.K2, 3) + '</span></div>' +
+                  '<div class="tbx-mu-inline">' +
+                    '<label class="tbx-inline-chk"><input type="checkbox" data-m="dnSameCol"' + (cfg.dnSameCol ? ' checked' : '') + '/>下柱同本柱截面</label>' +
+                    '<label class="tbx-field" style="max-width:130px"><span>下柱高 H下 <em>m</em></span><input type="number" step="0.2" min="0.5" max="30" data-m="Hdn" value="' + esc(cfg.Hdn) + '"/></label>' +
+                    '<label class="tbx-inline-chk"><input type="checkbox" data-m="botSameTop"' + (cfg.botSameTop ? ' checked' : '') + '/>柱底梁同柱顶梁</label>' +
+                  '</div>' +
+                  (!cfg.dnSameCol ? colSubFieldsHtml("dnSec", cfg.dnSec) : '') +
+                  (!cfg.botSameTop ? (
+                    '<div class="tbx-mu-grid" style="margin-top:6px">' +
+                      beamCardHtml("botBeamL", "柱底左梁", cfg.botBeamL) +
+                      beamCardHtml("botBeamR", "柱底右梁", cfg.botBeamR) +
+                    '</div>'
+                  ) : '') +
+                '</div>'
+              ) : '') +
+            '</div>' +
+
+            '<div class="tbx-mu-resbar">' +
+              '<div class="tbx-mu-resvals" id="tbx-mu-resvals">' +
+                '<span>K₁ = <b>' + fx(r.K1, 3) + '</b></span>' +
+                '<span>K₂ = <b>' + fx(r.K2, 3) + '</b></span>' +
+                '<span>计算长度系数 μ = <b class="hi">' + fx(r.mu, 3) + '</b></span>' +
+                '<span>计算长度 l₀ = <b class="hi">' + fx(r.l0, 2) + ' m</b></span>' +
+              '</div>' +
+              '<div class="tbx-mu-btns">' +
+                '<button type="button" class="tbx-tbtn" data-mact="close">取消</button>' +
+                '<button type="button" class="tbx-tbtn accent" data-mact="apply">应用到' + (axis === "y" ? "弱轴 Y" : "强轴 X") + '</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      function setPath(path, val) {
+        var parts = path.split(".");
+        var cur = cfg;
+        for (var i = 0; i < parts.length - 1; i++) { cur = cur[parts[i]]; }
+        cur[parts[parts.length - 1]] = val;
+        if (parts[0] === "upSec" && parts[1] === "tf") { cfg.upSec.tw = Math.max(4, Math.round(val * 0.7)); }
+        if (parts[0] === "dnSec" && parts[1] === "tf") { cfg.dnSec.tw = Math.max(4, Math.round(val * 0.7)); }
+      }
+
+      function refreshResOnly() {
+        var r = calcNow();
+        var el = mask.querySelector("#tbx-mu-resvals");
+        if (el) {
+          el.innerHTML =
+            '<span>K₁ = <b>' + fx(r.K1, 3) + '</b></span>' +
+            '<span>K₂ = <b>' + fx(r.K2, 3) + '</b></span>' +
+            '<span>计算长度系数 μ = <b class="hi">' + fx(r.mu, 3) + '</b></span>' +
+            '<span>计算长度 l₀ = <b class="hi">' + fx(r.l0, 2) + ' m</b></span>';
+        }
+      }
+
+      mask.addEventListener("input", function (ev) {
+        var el = ev.target;
+        var mp = el.getAttribute && el.getAttribute("data-m");
+        if (!mp || el.type !== "number") { return; }
+        var v = parseFloat(el.value);
+        if (!isFinite(v)) { return; }
+        setPath(mp, v);
+        refreshResOnly();
+      });
+
+      mask.addEventListener("change", function (ev) {
+        var el = ev.target;
+        var bp = el.getAttribute && el.getAttribute("data-bpreset");
+        if (bp) {
+          for (var i = 1; i < beamPresets.length; i++) {
+            if (beamPresets[i].id === el.value) {
+              cfg[bp].H = beamPresets[i].H;
+              cfg[bp].B = beamPresets[i].B;
+              cfg[bp].tw = beamPresets[i].tw;
+              cfg[bp].tf = beamPresets[i].tf;
+              break;
+            }
+          }
+          renderModal();
+          return;
+        }
+        var mp = el.getAttribute && el.getAttribute("data-m");
+        if (!mp) { return; }
+        if (el.type === "checkbox") {
+          setPath(mp, el.checked);
+        } else if (mp === "sway") {
+          cfg.sway = (el.value === "true");
+        } else {
+          setPath(mp, el.value);
+        }
+        renderModal();
+      });
+
+      mask.addEventListener("click", function (ev) {
+        if (ev.target === mask) { mask.remove(); return; }
+        var btn = ev.target.closest("button[data-mact]");
+        if (!btn) { return; }
+        var act = btn.getAttribute("data-mact");
+        if (act === "close") { mask.remove(); return; }
+        if (act === "apply") {
+          var r = calcNow();
+          var modeVal = cfg.sway ? "sway_frame" : "nonsway_frame";
+          if (axis === "y") {
+            p.endModeY = modeVal;
+            p.K1y = r.K1;
+            p.K2y = r.K2;
+            p.l0yDirect = r.l0;
+            p.muCfgY = JSON.parse(JSON.stringify(cfg));
+          } else {
+            p.endModeX = modeVal;
+            p.K1x = r.K1;
+            p.K2x = r.K2;
+            p.l0xDirect = r.l0;
+            p.muCfgX = JSON.parse(JSON.stringify(cfg));
+          }
+          mask.remove();
+          renderAll();
+        }
+      });
+
+      renderModal();
+    }
+
     paramsHost.addEventListener("click", function (ev) {
+      var muBtn = ev.target.closest("button[data-open-mu]");
+      if (muBtn && state.type === "steel_col") {
+        openMuCalcModal(muBtn.getAttribute("data-open-mu"));
+        return;
+      }
       var b = ev.target.closest("button[data-set-k]");
       if (!b) { return; }
       var k = b.getAttribute("data-set-k"), v = b.getAttribute("data-set-v");

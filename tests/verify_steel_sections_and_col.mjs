@@ -742,8 +742,46 @@ console.log("\n## 9. 工具箱新增「钢柱 · 压弯」专项模块全链路�
     boxCol.column.betaMx < boxCol.column.betaMy && !isNaN(boxCol.etaMax) && !isNaN(pipeCol.etaMax) && pipeCol.column.muX === 1.0,
     `betaMx=${boxCol.column.betaMx.toFixed(2)}, betaMy=${boxCol.column.betaMy.toFixed(2)}, pipeEta=${pipeCol.etaMax.toFixed(3)}`);
 
-  // 9.5 竖向钢柱 CAD SVG 与简化版/详细版计算书渲染
+  // 9.5 竖向钢柱 CAD SVG（深浅双主题零 undefined 黑色）与附录E 梁柱截面自动算 μ
   const svgCol = TB.renderSchematicSVG("steel_col", defCol, false, "both");
+  const svgColLight = TB.renderSchematicSVG("steel_col", defCol, true, "both");
+  check("钢柱 SVG 在深色与浅色主题下均无 undefined 颜色且使用统一网格底图与调色板",
+    !svgCol.includes("undefined") && !svgColLight.includes("undefined") &&
+    svgCol.includes("grd-sc") && svgCol.includes("#333b54") && svgColLight.includes("#e4ebf7"),
+    `darkOk=${!svgCol.includes("undefined")}, lightOk=${!svgColLight.includes("undefined")}`);
+
+  const mkSway = ST.calcFrameKFromMembers({
+    sway: true, axis: "x", Hcol: 4.5,
+    colSec: { secType: "H", H: 300, B: 300, tw: 10, tf: 15 },
+    hasUpCol: true, upSameCol: true, Hup: 4.5,
+    topBeamL: { enabled: true, L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+    topBeamR: { enabled: true, L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+    baseType: "fixed"
+  });
+  const mkNoSway = ST.calcFrameKFromMembers({
+    sway: false, axis: "x", Hcol: 4.5,
+    colSec: { secType: "H", H: 300, B: 300, tw: 10, tf: 15 },
+    hasUpCol: true, upSameCol: true, Hup: 4.5,
+    topBeamL: { enabled: true, L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+    topBeamR: { enabled: true, L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+    baseType: "fixed"
+  });
+  const mkStory = ST.calcFrameKFromMembers({
+    sway: true, axis: "x", Hcol: 4.5,
+    colSec: { secType: "H", H: 300, B: 300, tw: 10, tf: 15 },
+    hasUpCol: true, upSameCol: true, Hup: 4.5,
+    topBeamL: { enabled: true, L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+    topBeamR: { enabled: false, L: 6.0, farEnd: "rigid", secType: "H", H: 400, B: 200, tw: 8, tf: 13 },
+    baseType: "story", dnSameCol: true, Hdn: 4.5, botSameTop: true
+  });
+  check("附录E 梁柱弹窗计算器自动由上柱/下柱/左右梁截面与跨度求得 K1/K2/μ/l0（有侧移>1、无侧移<1、非底层边柱K1=K2）",
+    mkSway.K1 > 0.5 && mkSway.K2 === 10 && mkSway.mu > 1.0 && mkNoSway.mu < 1.0 &&
+    Math.abs(mkStory.K1 - mkStory.K2) < 1e-3 && mkStory.mu > mkSway.mu,
+    `sway(K1=${mkSway.K1},μ=${mkSway.mu},l0=${mkSway.l0}m), nosway(μ=${mkNoSway.mu}), edgeStory(K1=K2=${mkStory.K1},μ=${mkStory.mu})`);
+  check("toolbox.js 钢柱支持直接输入 l0x/l0y 与点击弹出梁柱计算长度窗口",
+    tbxSrc.includes('data-open-mu="x"') && tbxSrc.includes('data-open-mu="y"') &&
+    tbxSrc.includes("function openMuCalcModal(") && tbxSrc.includes('tbx-mu-modal'),
+    "direct l0 + modal calc");
   const htmlSimple = TB.renderCalcHtml("steel_col", defCol, "simple", false);
   const htmlDetail = TB.renderCalcHtml("steel_col", defCol, "detail", false);
   check("钢柱竖向立面 SVG 包含柱高 Hc、计算长度系数 μx/μy、柱脚与轴压比",

@@ -1264,6 +1264,96 @@
     return { mode: modeKey, name: info.name, mu: mu, l0: mu * Hcol, sway: info.sway, frame: info.frame, base: info.base };
   }
 
+  // 由上柱、下柱、柱顶/柱底左右梁的截面与跨度自动计算 GB 50017 附录 E 线刚度比 K1/K2、μ 与 l0
+  function calcMemberMomentOfInertia(spec, axis) {
+    if (!spec) { return 0; }
+    var st = spec.secType || "H";
+    var sec = calcSteelSection(st, {
+      H: num(spec.H, 300), B: num(spec.B, 200),
+      tw: num(spec.tw, 8), tf: num(spec.tf, 12),
+      c: num(spec.c, 20), t: num(spec.t, 10), D: num(spec.D, 299)
+    });
+    return axis === "y" ? sec.Iy : sec.Ix;
+  }
+
+  // GB 50017-2017 附录E 注3：横梁远端支承条件对线刚度修正系数 αb
+  function beamFarEndFactor(farEnd, sway) {
+    if (farEnd === "pinned") { return sway ? 0.5 : 1.5; }
+    if (farEnd === "fixed")  { return sway ? (2 / 3) : 2.0; }
+    return 1.0; // farEnd === "rigid"（一般刚接框架梁）
+  }
+
+  function calcFrameKFromMembers(cfg) {
+    var c = cfg || {};
+    var sway = c.sway !== false;
+    var axis = c.axis === "y" ? "y" : "x";
+    var Hcol = clamp(num(c.Hcol, 4.5), 0.5, 40);
+    var Ic = c.Ic != null ? Math.max(num(c.Ic, 1), 1) : calcMemberMomentOfInertia(c.colSec, axis);
+    var ic = Ic / (Hcol * 1000); // mm^3
+
+    // 上柱
+    var iUp = 0;
+    if (c.hasUpCol) {
+      var Hup = clamp(num(c.Hup, Hcol), 0.5, 40);
+      var Iup = c.upSameCol ? Ic : calcMemberMomentOfInertia(c.upSec, axis);
+      iUp = Iup / (Hup * 1000);
+    }
+
+    // 柱顶左/右梁（绕强轴弯曲取 Ix）
+    var ibTopL = 0, ibTopR = 0;
+    if (c.topBeamL && c.topBeamL.enabled) {
+      var IbTL = calcMemberMomentOfInertia(c.topBeamL, "x");
+      var LbTL = clamp(num(c.topBeamL.L, 6.0), 0.5, 50);
+      ibTopL = beamFarEndFactor(c.topBeamL.farEnd, sway) * IbTL / (LbTL * 1000);
+    }
+    if (c.topBeamR && c.topBeamR.enabled) {
+      var IbTR = calcMemberMomentOfInertia(c.topBeamR, "x");
+      var LbTR = clamp(num(c.topBeamR.L, 6.0), 0.5, 50);
+      ibTopR = beamFarEndFactor(c.topBeamR.farEnd, sway) * IbTR / (LbTR * 1000);
+    }
+    var K1 = (ibTopL + ibTopR) / Math.max(ic + iUp, 1e-9);
+
+    // 柱底：底层刚接(K2=10)、底层铰接(K2=0) 或 非底层(下柱+底梁)
+    var baseType = c.baseType || "fixed";
+    var iDn = 0, ibBotL = 0, ibBotR = 0, K2 = 10.0;
+    if (baseType === "pinned") {
+      K2 = 0.0;
+    } else if (baseType === "fixed") {
+      K2 = 10.0;
+    } else {
+      var Hdn = clamp(num(c.Hdn, Hcol), 0.5, 40);
+      var Idn = c.dnSameCol ? Ic : calcMemberMomentOfInertia(c.dnSec, axis);
+      iDn = Idn / (Hdn * 1000);
+      if (c.botSameTop) {
+        ibBotL = ibTopL;
+        ibBotR = ibTopR;
+      } else {
+        if (c.botBeamL && c.botBeamL.enabled) {
+          var IbBL = calcMemberMomentOfInertia(c.botBeamL, "x");
+          var LbBL = clamp(num(c.botBeamL.L, 6.0), 0.5, 50);
+          ibBotL = beamFarEndFactor(c.botBeamL.farEnd, sway) * IbBL / (LbBL * 1000);
+        }
+        if (c.botBeamR && c.botBeamR.enabled) {
+          var IbBR = calcMemberMomentOfInertia(c.botBeamR, "x");
+          var LbBR = clamp(num(c.botBeamR.L, 6.0), 0.5, 50);
+          ibBotR = beamFarEndFactor(c.botBeamR.farEnd, sway) * IbBR / (LbBR * 1000);
+        }
+      }
+      K2 = (ibBotL + ibBotR) / Math.max(ic + iDn, 1e-9);
+    }
+
+    var mu = solveFrameMuAppendixE(K1, K2, sway);
+    return {
+      sway: sway, baseType: baseType,
+      Ic: Ic, ic: ic, iUp: iUp, iDn: iDn,
+      ibTopL: ibTopL, ibTopR: ibTopR, ibBotL: ibBotL, ibBotR: ibBotR,
+      K1: Number(K1.toFixed(3)),
+      K2: Number(K2.toFixed(3)),
+      mu: Number(mu.toFixed(3)),
+      l0: Number((mu * Hcol).toFixed(2))
+    };
+  }
+
   function defaultSteelColParams(code) {
     var c = STEEL_CODES[code] ? code : "GB50017-2017";
     return {
@@ -1511,103 +1601,108 @@
   /* ==================== 9. 钢柱 CAD 竖向立面与截面示意图 ==================== */
 
   function drawSteelColElevationSVG(r, pal) {
-    var W = 420, H = 270;
+    var W = 320, H = 205;
     var s = r.sec, f = r.forces, c = r.column, seis = r.seismic, st = r.strength, sb = r.stability, sl = r.slender, loc = r.local;
-    var cx = 134, yTop = 58, yBot = 216, colH = yBot - yTop;
-    var colW = 36, flW = 7;
+    var cx = 98, yTop = 44, yBot = 166, colH = yBot - yTop;
+    var colW = 28, flW = 5.5;
 
-    var out = ['<svg viewBox="0 0 ' + W + ' ' + H + '" class="tbx-svg" role="img" aria-label="钢柱受力立面简图">'];
-    out.push('<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + pal.bg + '"/>');
-    out.push('<text x="12" y="20" fill="' + pal.text + '" font-size="11.5" font-weight="700">钢柱计算简图 · ' + esc(s.name) + ' · ' + esc(r.mat.grade) + '</text>');
-    out.push('<text x="' + (W - 12) + '" y="20" text-anchor="end" fill="' + (r.ok ? pal.ok : pal.fail) + '" font-size="11" font-weight="700">' + (r.ok ? "✔ 满足 η=" : "✘ 超限 η=") + fx(r.etaMax, 3) + '</text>');
+    var out = ['<svg class="tbx-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="钢柱受力立面简图">'];
+    out.push('<defs>' +
+      '<pattern id="grd-sc" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M 16 0 L 0 0 0 16" fill="none" stroke="' + pal.grid + '" stroke-width="0.8"/></pattern>' +
+      '<marker id="arr-sc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="' + pal.load + '"/></marker>' +
+      '<marker id="arr-scm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="' + pal.momentStroke + '"/></marker>' +
+      '<marker id="darr-sc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 2 L 8 5 L 0 8 z" fill="' + pal.dim + '"/></marker>' +
+      '</defs>');
+    out.push('<rect width="100%" height="100%" fill="' + pal.bg + '"/>');
+    out.push('<rect width="100%" height="100%" fill="url(#grd-sc)"/>');
 
-    // 柱身（根据截面类型画翼缘或管壁虚线）
-    out.push('<rect x="' + (cx - colW / 2) + '" y="' + yTop + '" width="' + colW + '" height="' + colH + '" fill="' + pal.conc + '" stroke="' + pal.line + '" stroke-width="1.6"/>');
+    // 顶部标题与结论（与钢梁/混凝土柱简图完全统一）
+    out.push('<text x="10" y="15" fill="' + pal.muted + '" font-size="9.6" font-weight="600">钢柱计算简图 · ' + esc(s.name) + ' · ' + esc(r.mat.grade) + '</text>');
+    out.push('<text x="' + (W - 10) + '" y="15" text-anchor="end" fill="' + (r.ok ? pal.ok : pal.fail) + '" font-size="9.8" font-weight="700">' + (r.ok ? "✔ " : "✘ ") + 'ηmax = ' + fx(r.etaMax, 3) + '</text>');
+
+    // 柱身（统一使用 pal.concFill / pal.concStroke）
+    out.push('<rect x="' + (cx - colW / 2) + '" y="' + yTop + '" width="' + colW + '" height="' + colH + '" rx="1.2" fill="' + pal.concFill + '" stroke="' + pal.concStroke + '" stroke-width="1.5"/>');
     if (s.type === "H" || s.type === "channel") {
-      out.push('<line x1="' + (cx - colW / 2 + flW) + '" y1="' + yTop + '" x2="' + (cx - colW / 2 + flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="1"/>');
-      out.push('<line x1="' + (cx + colW / 2 - flW) + '" y1="' + yTop + '" x2="' + (cx + colW / 2 - flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="1"/>');
+      out.push('<line x1="' + (cx - colW / 2 + flW) + '" y1="' + yTop + '" x2="' + (cx - colW / 2 + flW) + '" y2="' + yBot + '" stroke="' + pal.concStroke + '" stroke-width="0.9"/>');
+      out.push('<line x1="' + (cx + colW / 2 - flW) + '" y1="' + yTop + '" x2="' + (cx + colW / 2 - flW) + '" y2="' + yBot + '" stroke="' + pal.concStroke + '" stroke-width="0.9"/>');
     } else if (s.type === "box" || s.type === "pipe") {
-      out.push('<line x1="' + (cx - colW / 2 + flW) + '" y1="' + yTop + '" x2="' + (cx - colW / 2 + flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="0.9" stroke-dasharray="4,3"/>');
-      out.push('<line x1="' + (cx + colW / 2 - flW) + '" y1="' + yTop + '" x2="' + (cx + colW / 2 - flW) + '" y2="' + yBot + '" stroke="' + pal.line + '" stroke-width="0.9" stroke-dasharray="4,3"/>');
+      out.push('<line x1="' + (cx - colW / 2 + flW) + '" y1="' + yTop + '" x2="' + (cx - colW / 2 + flW) + '" y2="' + yBot + '" stroke="' + pal.concStroke + '" stroke-width="0.85" stroke-dasharray="3.5,2.5"/>');
+      out.push('<line x1="' + (cx + colW / 2 - flW) + '" y1="' + yTop + '" x2="' + (cx + colW / 2 - flW) + '" y2="' + yBot + '" stroke="' + pal.concStroke + '" stroke-width="0.85" stroke-dasharray="3.5,2.5"/>');
     }
-    // 轴线
-    out.push('<line x1="' + cx + '" y1="' + (yTop - 8) + '" x2="' + cx + '" y2="' + (yBot + 10) + '" stroke="' + pal.dim + '" stroke-width="0.8" stroke-dasharray="6,3,1.5,3"/>');
+    // 中心轴线与失稳虚线
+    out.push('<line x1="' + cx + '" y1="' + (yTop - 4) + '" x2="' + cx + '" y2="' + (yBot + 6) + '" stroke="' + pal.dim + '" stroke-width="0.75" stroke-dasharray="5,3,1.5,3"/>');
+    out.push('<path d="M ' + cx + ' ' + yBot + ' Q ' + (cx + (c.swayX ? 14 : 9)) + ' ' + ((yTop + yBot) / 2) + ' ' + (c.swayX ? (cx + 9) : cx) + ' ' + yTop + '" fill="none" stroke="' + pal.momentStroke + '" stroke-width="1.2" stroke-dasharray="3.5,2.5" opacity="0.85"/>');
 
-    // 柱脚支座（刚接底板+地脚螺栓 或 铰接三角）
+    // 柱脚支座（刚接底板 或 铰接三角）
     if (c.baseFixed) {
-      out.push('<rect x="' + (cx - 32) + '" y="' + yBot + '" width="64" height="6" fill="' + pal.line + '" opacity="0.85"/>');
-      out.push('<line x1="' + (cx - 42) + '" y1="' + (yBot + 6) + '" x2="' + (cx + 42) + '" y2="' + (yBot + 6) + '" stroke="' + pal.line + '" stroke-width="1.6"/>');
-      for (var hx = cx - 36; hx <= cx + 36; hx += 10) {
-        out.push('<line x1="' + hx + '" y1="' + (yBot + 6) + '" x2="' + (hx - 6) + '" y2="' + (yBot + 14) + '" stroke="' + pal.dim + '" stroke-width="1"/>');
+      out.push('<rect x="' + (cx - 24) + '" y="' + yBot + '" width="48" height="4.5" rx="0.8" fill="' + pal.concStroke + '" opacity="0.85"/>');
+      out.push('<line x1="' + (cx - 32) + '" y1="' + (yBot + 4.5) + '" x2="' + (cx + 32) + '" y2="' + (yBot + 4.5) + '" stroke="' + pal.concStroke + '" stroke-width="1.3"/>');
+      for (var hx = cx - 26; hx <= cx + 26; hx += 8) {
+        out.push('<line x1="' + hx + '" y1="' + (yBot + 4.5) + '" x2="' + (hx - 5) + '" y2="' + (yBot + 10.5) + '" stroke="' + pal.dim + '" stroke-width="0.9"/>');
       }
-      out.push('<text x="' + cx + '" y="' + (yBot + 26) + '" text-anchor="middle" fill="' + pal.sub + '" font-size="9">刚接柱脚</text>');
+      out.push('<text x="' + cx + '" y="' + (yBot + 22) + '" text-anchor="middle" fill="' + pal.muted + '" font-size="8.6">刚接柱脚</text>');
     } else {
-      out.push('<polygon points="' + cx + ',' + (yBot + 2) + ' ' + (cx - 12) + ',' + (yBot + 16) + ' ' + (cx + 12) + ',' + (yBot + 16) + '" fill="none" stroke="' + pal.line + '" stroke-width="1.5"/>');
-      out.push('<circle cx="' + cx + '" cy="' + (yBot + 2) + '" r="3" fill="' + pal.bg + '" stroke="' + pal.line + '" stroke-width="1.4"/>');
-      out.push('<line x1="' + (cx - 22) + '" y1="' + (yBot + 16) + '" x2="' + (cx + 22) + '" y2="' + (yBot + 16) + '" stroke="' + pal.line + '" stroke-width="1.4"/>');
-      out.push('<text x="' + cx + '" y="' + (yBot + 28) + '" text-anchor="middle" fill="' + pal.sub + '" font-size="9">铰接柱脚</text>');
+      out.push('<polygon points="' + cx + ',' + (yBot + 1.5) + ' ' + (cx - 10) + ',' + (yBot + 13) + ' ' + (cx + 10) + ',' + (yBot + 13) + '" fill="none" stroke="' + pal.concStroke + '" stroke-width="1.3"/>');
+      out.push('<circle cx="' + cx + '" cy="' + (yBot + 1.5) + '" r="2.6" fill="' + pal.bg + '" stroke="' + pal.concStroke + '" stroke-width="1.2"/>');
+      out.push('<line x1="' + (cx - 18) + '" y1="' + (yBot + 13) + '" x2="' + (cx + 18) + '" y2="' + (yBot + 13) + '" stroke="' + pal.concStroke + '" stroke-width="1.2"/>');
+      out.push('<text x="' + cx + '" y="' + (yBot + 24) + '" text-anchor="middle" fill="' + pal.muted + '" font-size="8.6">铰接柱脚</text>');
     }
 
     // 柱顶轴力箭头 N
     if (Math.abs(f.N) > 1e-3) {
-      var nCol = f.isTension ? pal.ok : pal.fail;
       if (f.isTension) {
-        out.push('<line x1="' + cx + '" y1="' + (yTop - 2) + '" x2="' + cx + '" y2="' + (yTop - 24) + '" stroke="' + nCol + '" stroke-width="2.2"/>');
-        out.push('<polygon points="' + cx + ',' + (yTop - 28) + ' ' + (cx - 4.5) + ',' + (yTop - 20) + ' ' + (cx + 4.5) + ',' + (yTop - 20) + '" fill="' + nCol + '"/>');
+        out.push('<line x1="' + cx + '" y1="' + (yTop - 3) + '" x2="' + cx + '" y2="' + (yTop - 21) + '" stroke="' + pal.ok + '" stroke-width="2" marker-end="url(#arr-sc)"/>');
       } else {
-        out.push('<line x1="' + cx + '" y1="' + (yTop - 26) + '" x2="' + cx + '" y2="' + (yTop - 6) + '" stroke="' + nCol + '" stroke-width="2.2"/>');
-        out.push('<polygon points="' + cx + ',' + (yTop - 1) + ' ' + (cx - 4.5) + ',' + (yTop - 9) + ' ' + (cx + 4.5) + ',' + (yTop - 9) + '" fill="' + nCol + '"/>');
+        out.push('<line x1="' + cx + '" y1="' + (yTop - 21) + '" x2="' + cx + '" y2="' + (yTop - 4) + '" stroke="' + pal.load + '" stroke-width="2" marker-end="url(#arr-sc)"/>');
       }
-      out.push('<text x="' + (cx + 10) + '" y="' + (yTop - 16) + '" fill="' + nCol + '" font-size="10" font-weight="700">N=' + fx(f.N, 0) + 'kN</text>');
+      out.push('<text x="' + (cx + 8) + '" y="' + (yTop - 11) + '" fill="' + (f.isTension ? pal.ok : pal.load) + '" font-size="9.4" font-weight="700">N=' + fx(f.N, 0) + 'kN</text>');
     }
 
-    // 柱顶弯矩弧线 Mx 与水平剪力 V
+    // 柱顶弯矩 Mx/My 与水平剪力 V
     if (f.Mx > 1e-3 || f.My > 1e-3) {
-      out.push('<path d="M ' + (cx - 26) + ' ' + (yTop + 8) + ' A 16 16 0 0 1 ' + (cx - 10) + ' ' + (yTop - 8) + '" fill="none" stroke="' + pal.load + '" stroke-width="1.8"/>');
-      out.push('<polygon points="' + (cx - 8) + ',' + (yTop - 8) + ' ' + (cx - 15) + ',' + (yTop - 11) + ' ' + (cx - 13) + ',' + (yTop - 4) + '" fill="' + pal.load + '"/>');
-      out.push('<text x="' + (cx - 32) + '" y="' + (yTop - 6) + '" text-anchor="end" fill="' + pal.load + '" font-size="9.5" font-weight="700">Mx=' + fx(f.Mx, 0) + '</text>');
+      out.push('<path d="M ' + (cx - 22) + ' ' + (yTop + 8) + ' A 14 12 0 0 1 ' + (cx - 8) + ' ' + (yTop - 6) + '" fill="none" stroke="' + pal.momentStroke + '" stroke-width="1.6" marker-end="url(#arr-scm)"/>');
+      out.push('<text x="' + (cx - 24) + '" y="' + (yTop - 4) + '" text-anchor="end" fill="' + pal.momentStroke + '" font-size="8.8" font-weight="700">Mx=' + fx(f.Mx, 0) + '</text>');
       if (f.My > 1e-3) {
-        out.push('<text x="' + (cx - 32) + '" y="' + (yTop + 6) + '" text-anchor="end" fill="' + pal.load + '" font-size="9">My=' + fx(f.My, 0) + '</text>');
+        out.push('<text x="' + (cx - 24) + '" y="' + (yTop + 6) + '" text-anchor="end" fill="' + pal.momentStroke + '" font-size="8.3">My=' + fx(f.My, 0) + '</text>');
       }
     }
     if (f.Vy > 1e-3 || f.Vx > 1e-3) {
-      out.push('<line x1="' + (cx + 22) + '" y1="' + (yTop + 8) + '" x2="' + (cx + 50) + '" y2="' + (yTop + 8) + '" stroke="' + pal.warn + '" stroke-width="1.8"/>');
-      out.push('<polygon points="' + (cx + 20) + ',' + (yTop + 8) + ' ' + (cx + 27) + ',' + (yTop + 4.5) + ' ' + (cx + 27) + ',' + (yTop + 11.5) + '" fill="' + pal.warn + '"/>');
-      out.push('<text x="' + (cx + 52) + '" y="' + (yTop + 11) + '" fill="' + pal.warn + '" font-size="9">V=' + fx(Math.max(f.Vy, f.Vx), 0) + 'kN</text>');
+      out.push('<line x1="' + (cx + 38) + '" y1="' + (yTop + 10) + '" x2="' + (cx + colW / 2 + 4) + '" y2="' + (yTop + 10) + '" stroke="' + pal.rebarComp + '" stroke-width="1.5" marker-end="url(#arr-sc)"/>');
+      out.push('<text x="' + (cx + 40) + '" y="' + (yTop + 13) + '" fill="' + pal.rebarComp + '" font-size="8.4" font-weight="600">V=' + fx(Math.max(f.Vy, f.Vx), 0) + '</text>');
     }
 
-    // 左侧高度与计算长度标注
-    var dimX = 56;
-    out.push('<line x1="' + dimX + '" y1="' + yTop + '" x2="' + dimX + '" y2="' + yBot + '" stroke="' + pal.dim + '" stroke-width="1"/>');
-    out.push('<line x1="' + (dimX - 5) + '" y1="' + yTop + '" x2="' + (dimX + 5) + '" y2="' + yTop + '" stroke="' + pal.dim + '" stroke-width="1"/>');
-    out.push('<line x1="' + (dimX - 5) + '" y1="' + yBot + '" x2="' + (dimX + 5) + '" y2="' + yBot + '" stroke="' + pal.dim + '" stroke-width="1"/>');
-    out.push('<text x="' + (dimX - 6) + '" y="' + ((yTop + yBot) / 2 - 4) + '" text-anchor="end" fill="' + pal.text + '" font-size="9.5" font-weight="700">Hc=' + fx(c.Hcol, 2) + 'm</text>');
-    out.push('<text x="' + (dimX - 6) + '" y="' + ((yTop + yBot) / 2 + 10) + '" text-anchor="end" fill="' + pal.sub + '" font-size="8.5">μx=' + fx(c.muX, 2) + '</text>');
-    out.push('<text x="' + (dimX - 6) + '" y="' + ((yTop + yBot) / 2 + 22) + '" text-anchor="end" fill="' + pal.sub + '" font-size="8.5">μy=' + fx(c.muY, 2) + '</text>');
+    // 左侧柱高与计算长度系数标注
+    var dimX = 48;
+    out.push('<line x1="' + dimX + '" y1="' + yTop + '" x2="' + dimX + '" y2="' + yBot + '" stroke="' + pal.dim + '" stroke-width="1" marker-start="url(#darr-sc)" marker-end="url(#darr-sc)"/>');
+    out.push('<text x="' + (dimX - 4) + '" y="' + ((yTop + yBot) / 2 - 6) + '" text-anchor="end" fill="' + pal.text + '" font-size="8.8" font-weight="700">Hc=' + fx(c.Hcol, 1) + 'm</text>');
+    out.push('<text x="' + (dimX - 4) + '" y="' + ((yTop + yBot) / 2 + 6) + '" text-anchor="end" fill="' + pal.muted + '" font-size="8.2">μx=' + fx(c.muX, 2) + '</text>');
+    out.push('<text x="' + (dimX - 4) + '" y="' + ((yTop + yBot) / 2 + 17) + '" text-anchor="end" fill="' + pal.muted + '" font-size="8.2">μy=' + fx(c.muY, 2) + '</text>');
 
-    // 右侧 5 项利用率条与关键指标卡
-    var bx = 226, bw = 118, by0 = 56, stepY = 30;
+    // 右侧 5 项利用率仪表条（与钢梁底部仪表条一致的通透轨道色）
+    var bx = 172, bw = 136, by0 = 42, stepY = 23;
     var bars = [
-      { lb: "截面强度", val: st.etaMax, ok: st.ok },
-      { lb: "面内稳定", val: sb.etaIn,  ok: sb.okIn },
-      { lb: "面外稳定", val: sb.etaOut, ok: sb.okOut },
-      { lb: "长细比λ",  val: sl.lamMax / sl.lamLim, ok: sl.ok, txt: fx(sl.lamMax, 0) + "/" + sl.lamLim },
-      { lb: "局稳等级", val: loc.localOk ? 0.6 : 1.05, ok: loc.localOk, txt: loc.secClass + (seis.reqClass ? ("/" + seis.reqClass) : "级") }
+      { lb: "强度",   val: st.etaMax, ok: st.ok },
+      { lb: "面内稳", val: sb.etaIn,  ok: sb.okIn },
+      { lb: "面外稳", val: sb.etaOut, ok: sb.okOut },
+      { lb: "长细比", val: sl.lamMax / Math.max(sl.lamLim, 1), ok: sl.ok, txt: fx(sl.lamMax, 0) + "/" + sl.lamLim },
+      { lb: "局稳",   val: loc.localOk ? 0.62 : 1.08, ok: loc.localOk, txt: loc.secClass + (seis.reqClass ? ("/" + seis.reqClass) : "级") }
     ];
     bars.forEach(function (b, idx) {
       var yy = by0 + idx * stepY;
-      var fillW = clamp(b.val, 0, 1) * bw;
-      var col = !b.ok ? pal.fail : (b.val > 0.85 ? pal.warn : pal.ok);
-      out.push('<text x="' + bx + '" y="' + (yy - 3) + '" fill="' + pal.sub + '" font-size="9.2">' + b.lb + '</text>');
-      out.push('<text x="' + (bx + bw + 60) + '" y="' + (yy - 3) + '" text-anchor="end" fill="' + col + '" font-size="9.5" font-weight="700">' + (b.txt || ("η=" + fx(b.val, 3))) + '</text>');
-      out.push('<rect x="' + bx + '" y="' + (yy + 2) + '" width="' + (bw + 60) + '" height="7" rx="3.5" fill="' + pal.conc + '" stroke="' + pal.grid + '" stroke-width="0.8"/>');
-      out.push('<rect x="' + bx + '" y="' + (yy + 2) + '" width="' + fx(fillW * ((bw + 60) / bw), 1) + '" height="7" rx="3.5" fill="' + col + '" opacity="0.85"/>');
+      var fillW = clamp(b.val, 0, 1.15) / 1.15 * bw;
+      var col = !b.ok ? pal.fail : (b.val > 0.85 ? pal.accent : pal.ok);
+      out.push('<text x="' + bx + '" y="' + (yy - 2) + '" fill="' + pal.muted + '" font-size="8.6">' + b.lb + '</text>');
+      out.push('<text x="' + (bx + bw) + '" y="' + (yy - 2) + '" text-anchor="end" fill="' + col + '" font-size="8.8" font-weight="700">' + (b.txt || ("η=" + fx(b.val, 2))) + (b.ok ? " ✔" : " ✘") + '</text>');
+      out.push('<rect x="' + bx + '" y="' + (yy + 1.5) + '" width="' + bw + '" height="6.5" rx="3.2" fill="rgba(128,140,170,0.20)"/>');
+      out.push('<rect x="' + bx + '" y="' + (yy + 1.5) + '" width="' + Math.max(3, fillW).toFixed(1) + '" height="6.5" rx="3.2" fill="' + col + '"/>');
+      var xLim = bx + (1.0 / 1.15) * bw;
+      out.push('<line x1="' + xLim.toFixed(1) + '" y1="' + (yy + 0.5) + '" x2="' + xLim.toFixed(1) + '" y2="' + (yy + 9) + '" stroke="' + pal.dim + '" stroke-width="0.8" stroke-dasharray="2,1"/>');
     });
 
-    // 右下角抗震/轴压比信息条
-    out.push('<rect x="' + bx + '" y="210" width="178" height="44" rx="5" fill="' + pal.conc + '" stroke="' + pal.grid + '" stroke-width="0.9"/>');
-    out.push('<text x="' + (bx + 8) + '" y="226" fill="' + pal.text + '" font-size="9.5" font-weight="700">' + esc(seis.label) + (seis.isSeis ? (' · γRE=' + fx(seis.gammaRE, 2)) : ' · 静力组合') + '</text>');
-    out.push('<text x="' + (bx + 8) + '" y="243" fill="' + (c.nuOk ? pal.sub : pal.warn) + '" font-size="9.2">轴压比 n_u=' + fx(c.nu, 3) + ' · l₀x=' + fx(r.lengths.l0x, 2) + 'm · l₀y=' + fx(r.lengths.l0y, 2) + 'm</text>');
+    // 右下角抗震/轴压比信息摘要卡片（无深黑背景）
+    out.push('<rect x="' + bx + '" y="158" width="' + bw + '" height="36" rx="4.5" fill="' + pal.momentFill + '" stroke="' + pal.dim + '" stroke-opacity="0.45" stroke-width="0.8"/>');
+    out.push('<text x="' + (bx + 7) + '" y="172" fill="' + pal.text + '" font-size="8.6" font-weight="700">' + esc(seis.label) + (seis.isSeis ? (' · γRE=' + fx(seis.gammaRE, 2)) : ' · 静力组合') + '</text>');
+    out.push('<text x="' + (bx + 7) + '" y="186" fill="' + (c.nuOk ? pal.muted : pal.accent) + '" font-size="8.3">轴压比 n=' + fx(c.nu, 3) + ' · l₀=' + fx(r.lengths.l0x, 1) + '/' + fx(r.lengths.l0y, 1) + 'm</text>');
 
     out.push('</svg>');
     return out.join("");
@@ -1763,7 +1858,7 @@
     STEEL_CODES: STEEL_CODES, STEEL_GRADES: STEEL_GRADES,
     SEC_TYPES: SEC_TYPES, SEC_PRESETS: SEC_PRESETS,
     COL_SEC_PRESETS: COL_SEC_PRESETS, COL_END_MODES: COL_END_MODES, STEEL_COL_SEIS: STEEL_COL_SEIS,
-    steelStrength: steelStrength, calcPhi: calcPhi, solveFrameMuAppendixE: solveFrameMuAppendixE,
+    steelStrength: steelStrength, calcPhi: calcPhi, solveFrameMuAppendixE: solveFrameMuAppendixE, calcFrameKFromMembers: calcFrameKFromMembers,
     calcSteelSection: calcSteelSection, evalLocalBuckling: evalLocalBuckling,
     defaultSteelParams: defaultSteelParams, applySectionPreset: applySectionPreset,
     defaultSteelColParams: defaultSteelColParams, applyColSectionPreset: applyColSectionPreset,
