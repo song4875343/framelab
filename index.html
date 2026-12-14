@@ -6497,52 +6497,78 @@
               }
               return;
             }
-            // 3D 透视混凝土构件：超限/选中显示完整呼出，合格构件按当前设计模式显示紧凑配筋/轴压比/挠度裂缝
-            var txtP = "", subP = "";
+            // 3D 透视混凝土构件：与 PKPM/YJK 统一的紧凑格式（梁：上 xx-xx-xx / 下 xx-xx-xx / 箍 G加密-非加密；柱：Uc As / G加密-非加密）
             var colP = r.ok ? (isSelM ? (D.light ? "#1d4ed8" : "#93c5fd") : okC3) : failC3;
-            if (!r.ok || isSelM) {
+            var colPSub = r.ok ? gC3 : failC3;
+            var fmt3P = function (arr) { return arr.map(function (v) { return Number(v || 0).toFixed(1); }).join("-"); };
+            var pLn1 = "", pLn2 = "", pLn3 = "";
+            var pCol1 = colP, pCol2 = colP, pCol3 = colPSub;
+            var failPref = !r.ok ? "✘" : "";
+            if (dMode3 === "info") {
               var briefP = (!r.ok && window.FrameOverallReport) ? FrameOverallReport.memberFailBrief(r) : "";
-              txtP = (r.ok ? "✔" : "✘") + "M" + m.id + (briefP ? " " + briefP : (pi && isFinite(pi.maxEta) ? (" η=" + pi.maxEta.toFixed(2)) : ""));
+              pLn1 = (r.ok ? "✔" : "✘") + "M" + m.id + (briefP ? " " + briefP : (pi && isFinite(pi.maxEta) ? (" η=" + pi.maxEta.toFixed(2)) : ""));
+              if (r.kind === "col" || r.kind === "brace") {
+                if (pi && isFinite(pi.muN)) { pLn2 = "Uc=" + pi.muN.toFixed(2) + "/" + pi.muNLim.toFixed(2); pCol2 = (pi.muN > pi.muNLim ? failC3 : gC3); }
+              }
             } else if (r.kind === "col" || r.kind === "brace") {
               if (dMode3 === "real") {
-                txtP = (pi && pi.cornerText) ? ("角" + pi.cornerText) : ((r.cage && r.cage.text) || ("M" + m.id));
-                colP = D.light ? "#1b4fb0" : "#f2f3f7";
+                pLn1 = failPref + ((pi && pi.cornerText) ? ("角" + pi.cornerText + (pi.sideText ? " " + pi.sideText : "")) : ((r.cage && r.cage.text) || ("M" + m.id)));
+                pLn2 = (pi && pi.stirrupText) || "";
+                pCol1 = r.ok ? (isSelM ? (D.light ? "#1d4ed8" : "#93c5fd") : (D.light ? "#1b4fb0" : "#f2f3f7")) : failC3;
+                pCol2 = colPSub;
               } else if (dMode3 === "crack") {
-                txtP = "Uc=" + ((pi && isFinite(pi.muN)) ? pi.muN.toFixed(2) : "—");
-              } else if (dMode3 === "info") {
-                txtP = "Uc=" + ((pi && isFinite(pi.muN)) ? pi.muN.toFixed(2) : "—") + (pi && isFinite(pi.etaPmm) ? (" η=" + pi.etaPmm.toFixed(2)) : "");
+                pLn1 = failPref + "Uc=" + ((pi && isFinite(pi.muN)) ? pi.muN.toFixed(2) : "—");
+                if (pi && isFinite(pi.etaPmm)) { pLn2 = "η=" + pi.etaPmm.toFixed(2); pCol2 = (pi.etaPmm > 1 ? failC3 : warnC3); }
               } else {
                 var u3 = (pi && isFinite(pi.muN)) ? ("Uc=" + pi.muN.toFixed(2)) : "";
-                var a3 = (pi && isFinite(pi.asTotCm2)) ? ("As=" + pi.asTotCm2.toFixed(1)) : "";
-                txtP = (u3 && a3) ? (u3 + " " + a3) : (u3 || a3 || ("M" + m.id));
+                var a3 = (pi && isFinite(pi.asTotCm2)) ? ("As=" + pi.asTotCm2.toFixed(1)) : (r.yjkTop || "");
+                pLn1 = failPref + ((u3 && a3) ? (u3 + " " + a3) : (u3 || a3 || ("M" + m.id)));
+                pLn2 = (pi && pi.gText) || r.yjkG || "";
+                pCol2 = colPSub;
               }
             } else {
               if (dMode3 === "real") {
-                var rt3 = (r.asRealTop && (r.asRealTop.shortText || r.asRealTop.text)) || "—";
-                var rb3 = (r.asRealBot && (r.asRealBot.shortText || r.asRealBot.text)) || "—";
-                txtP = rt3 + "/" + rb3;
-                colP = D.light ? "#1b4fb0" : "#f2f3f7";
+                pLn1 = failPref + ((pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join("/") : (r.asRealTop ? (r.asRealTop.shortText || r.asRealTop.text) : "—"));
+                pLn2 = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join("/") : (r.asRealBot ? (r.asRealBot.shortText || r.asRealBot.text) : "—");
+                pLn3 = [(pi && pi.stirrupText) || "", (pi && pi.waistText) || ""].filter(Boolean).join(" ");
+                pCol1 = r.ok ? (isSelM ? (D.light ? "#1d4ed8" : "#93c5fd") : (D.light ? "#1b4fb0" : "#f2f3f7")) : failC3;
+                pCol2 = pCol1;
               } else if (dMode3 === "crack") {
-                txtP = "f" + (isFinite(r.defl) ? r.defl.toFixed(1) : "—") + " w" + (isFinite(r.crack) ? r.crack.toFixed(2) : "—");
-                colP = warnC3;
-              } else if (dMode3 === "info") {
-                txtP = "η=" + ((pi && isFinite(pi.maxEta)) ? pi.maxEta.toFixed(2) : "—");
-              } else if (pi && Array.isArray(pi.asTop3Cm2) && Array.isArray(pi.asBot3Cm2)) {
-                var maxT3 = Math.max.apply(null, pi.asTop3Cm2.map(function (v) { return Number(v) || 0; }));
-                var maxB3 = Math.max.apply(null, pi.asBot3Cm2.map(function (v) { return Number(v) || 0; }));
-                txtP = "上" + maxT3.toFixed(1) + "/下" + maxB3.toFixed(1);
+                pLn1 = failPref + "f=" + (isFinite(r.defl) ? r.defl.toFixed(1) : "—") + "/" + (isFinite(r.deflAllow) ? r.deflAllow.toFixed(1) : "—");
+                pLn2 = "w=" + (isFinite(r.crack) ? r.crack.toFixed(2) : "—") + "/" + (isFinite(r.crackAllow) ? r.crackAllow.toFixed(2) : "—");
+                pCol1 = r.ok ? warnC3 : failC3; pCol2 = pCol1;
               } else {
-                txtP = r.yjkTop || ("M" + m.id);
+                var pref3 = failPref + ((pi && pi.isCoupling) ? "LL " : "");
+                pLn1 = pref3 + ((pi && Array.isArray(pi.asTop3Cm2)) ? fmt3P(pi.asTop3Cm2) : (r.yjkTop || ("M" + m.id)));
+                pLn2 = (pi && Array.isArray(pi.asBot3Cm2)) ? fmt3P(pi.asBot3Cm2) : (r.yjkBot || "");
+                var pAux = [];
+                if (pi && pi.gText) { pAux.push(pi.gText); }
+                else if (r.yjkG) { pAux.push(r.yjkG); }
+                if (pi && pi.torsionCm2 > 0.05) { pAux.push(pi.waistText || ("N" + pi.torsionCm2.toFixed(1))); }
+                pLn3 = pAux.join(" ");
               }
             }
-            ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
             ctx.textAlign = "center"; ctx.textBaseline = "middle";
-            ctx.fillStyle = colP;
-            var twP = ctx.measureText(txtP).width;
-            var pxP = clamp(mid.x, twP / 2 + 4, cww - twP / 2 - 4);
-            var pyP = mid.y - Math.round(dsFont3 * 0.95);
-            ctx.strokeText(txtP, pxP, pyP);
-            ctx.fillText(txtP, pxP, pyP);
+            var pxP = clamp(mid.x, 36, cww - 36);
+            var lhP = dsFont3 + 1.5;
+            if (pLn1) {
+              ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
+              ctx.fillStyle = pCol1;
+              ctx.strokeText(pLn1, pxP, mid.y - Math.round(dsFont3 * 0.85));
+              ctx.fillText(pLn1, pxP, mid.y - Math.round(dsFont3 * 0.85));
+            }
+            if (pLn2 && (isMain || mid.len >= 22 || !r.ok || isSelM)) {
+              ctx.font = "600 " + ((r.kind === "col" || r.kind === "brace") ? dsFontSm : dsFont3) + "px Segoe UI, Microsoft YaHei";
+              ctx.fillStyle = pCol2;
+              ctx.strokeText(pLn2, pxP, mid.y + Math.round(dsFont3 * 0.85));
+              ctx.fillText(pLn2, pxP, mid.y + Math.round(dsFont3 * 0.85));
+            }
+            if (pLn3 && (isMain || mid.len >= 28 || !r.ok || isSelM)) {
+              ctx.font = "600 " + dsFontSm + "px Segoe UI, Microsoft YaHei";
+              ctx.fillStyle = pCol3;
+              ctx.strokeText(pLn3, pxP, mid.y + Math.round(dsFont3 * 0.85 + lhP));
+              ctx.fillText(pLn3, pxP, mid.y + Math.round(dsFont3 * 0.85 + lhP));
+            }
             return;
           }
 
@@ -6616,20 +6642,20 @@
             botTxt = "w=" + (isFinite(r.crack) ? r.crack.toFixed(2) : "—") + "/" + (isFinite(r.crackAllow) ? r.crackAllow.toFixed(2) : "—");
             topCol = r.ok ? warnC3 : failC3; botCol = topCol;
           } else if (dMode3 === "real") {
-            topTxt = (pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join(" / ") : (r.asRealTop ? r.asRealTop.text : "—");
-            botTxt = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join(" / ") : (r.asRealBot ? r.asRealBot.text : "—");
+            topTxt = (pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join("/") : (r.asRealTop ? r.asRealTop.text : "—");
+            botTxt = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join("/") : (r.asRealBot ? r.asRealBot.text : "—");
             auxTxt = [(pi && pi.stirrupText) || "", (pi && pi.waistText) || ""].filter(Boolean).join(" ");
             topCol = r.ok ? (D.light ? "#1b4fb0" : "#f2f3f7") : failC3;
             botCol = topCol;
           } else {
             var prefB = (pi && pi.isCoupling) ? "LL " : "";
-            var fmt3 = function (arr) { return arr.map(function (v) { return Number(v || 0).toFixed(1); }).join(" - "); };
+            var fmt3 = function (arr) { return arr.map(function (v) { return Number(v || 0).toFixed(1); }).join("-"); };
             topTxt = prefB + ((pi && Array.isArray(pi.asTop3Cm2)) ? fmt3(pi.asTop3Cm2) : (r.yjkTop || ""));
             botTxt = (pi && Array.isArray(pi.asBot3Cm2)) ? fmt3(pi.asBot3Cm2) : (r.yjkBot || "");
             var auxParts = [];
             if (pi && pi.gText) { auxParts.push(pi.gText); }
             else if (r.yjkG) { auxParts.push(r.yjkG); }
-            if (pi && pi.torsionCm2 > 0.05) { auxParts.push(pi.waistText || ("Vt=" + pi.torsionCm2.toFixed(1))); }
+            if (pi && pi.torsionCm2 > 0.05) { auxParts.push(pi.waistText || ("N" + pi.torsionCm2.toFixed(1))); }
             if (pi && pi.couplingDiag) { auxParts.push(pi.couplingDiag); }
             auxTxt = auxParts.join(" ");
           }
@@ -6647,7 +6673,7 @@
             ctx.strokeText(botTxt, pxB, mid.y + Math.round(dsFont3 * 0.95));
             ctx.fillText(botTxt, pxB, mid.y + Math.round(dsFont3 * 0.95));
           }
-          if (auxTxt && mid.len >= 34) {
+          if (auxTxt && (isMain || mid.len >= 20)) {
             ctx.font = "600 " + dsFontSm + "px Segoe UI, Microsoft YaHei";
             ctx.fillStyle = r.ok ? auxCol : failC3;
             ctx.strokeText(auxTxt, pxB, mid.y + Math.round(dsFont3 * 2.0));

@@ -611,5 +611,62 @@ console.log("\n=== 7. YJK 视角切换 & 全视图设计信息显示 ===");
     `topBeams=${scTop.beams.length}, topCols=${scTop.columns.length}`);
 }
 
+
+/* ============================================================================
+ * 8. PKPM/YJK 紧凑三段配筋 (xx-xx-xx) + 箍筋双数 (G加密-非加密) 全视图统一验证
+ * ============================================================================ */
+console.log("\n=== 8. PKPM/YJK 紧凑三段配筋与箍筋全视图统一验证 ===");
+{
+  const fs8 = require("node:fs");
+  const path8 = require("node:path");
+  const vm8 = require("node:vm");
+  const ROOT8 = path8.resolve(path8.dirname(new URL(import.meta.url).pathname), "..");
+  const rpSrc8 = fs8.readFileSync(path8.join(ROOT8, "rebar_plan.js"), "utf8");
+  const htmlSrc8 = fs8.readFileSync(path8.join(ROOT8, "index.html"), "utf8");
+
+  check("rebar_plan.js 已移除 spread3 分散排布，统一按 PKPM/YJK 居中紧凑 xx-xx-xx 输出",
+    !rpSrc8.includes("var spread3 ="));
+
+  const rpCtx8 = { window: {}, globalThis: {} };
+  vm8.createContext(rpCtx8);
+  vm8.runInContext(rpSrc8, rpCtx8);
+  const RP8 = rpCtx8.window.FrameRebarPlan;
+  const concScene = {
+    title: "1F", isEnvelope: false,
+    gridLines: [], columns: [], walls: [], slabs: [], joints: [],
+    bounds: { minX: 0, maxX: 8, minY: 0, maxY: 6 },
+    beams: [{
+      memberId: 1, label: "M1", x1: 0, y1: 0, x2: 8, y2: 0, L: 8, ok: true,
+      sec: { type: "rect", b: 0.3, h: 0.6 },
+      r: { type: "conc", kind: "beam", ok: true },
+      pi: { kind: "beam", asTop3Cm2: [12.5, 8.0, 14.2], asBot3Cm2: [6.2, 10.5, 6.2], gText: "G1.2-0.8", maxEta: 0.68 }
+    }]
+  };
+  const drawn = [];
+  const mockCtx = {
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
+    setLineDash() {}, translate() {}, rotate() {}, strokeText() {},
+    fillText(t, x, y) { drawn.push({ t: String(t), x, y }); },
+    measureText(t) { return { width: String(t).length * 6 }; },
+    arc() {}, fillRect() {}, strokeRect() {}
+  };
+  RP8.drawFloorRebarPlan(mockCtx, concScene, { toX: (x) => 100 + x * 40, toY: (y) => 200 - y * 40, bs: 40 },
+    { mode: "rebar", layers: { beams: true, columns: false, walls: false, slabs: false, joints: false, grids: false }, showTitle: false });
+  const texts8 = drawn.map((d) => d.t);
+  check("平面配筋 Canvas 长梁(320px)以紧凑居中格式输出 12.5-8.0-14.2 / 6.2-10.5-6.2 / G1.2-0.8",
+    texts8.includes("12.5-8.0-14.2") && texts8.includes("6.2-10.5-6.2") && texts8.includes("G1.2-0.8") &&
+    drawn.every((d) => d.x === 0),
+    `texts=${JSON.stringify(texts8)}`);
+
+  const svg8 = RP8.exportFloorRebarSVG(concScene, { mode: "rebar", layers: { beams: true, columns: false, walls: false, slabs: false, joints: false, grids: false } });
+  check("平面配筋 SVG 导出同样以紧凑居中格式输出 12.5-8.0-14.2 / 6.2-10.5-6.2 / G1.2-0.8",
+    svg8.includes("12.5-8.0-14.2") && svg8.includes("6.2-10.5-6.2") && svg8.includes("G1.2-0.8"));
+
+  check("index.html 3D 透视视图对混凝土梁输出完整三段 xx-xx-xx + 箍筋 G加密-非加密（不再折叠成单数或隐藏箍筋）",
+    htmlSrc8.includes('var fmt3P = function (arr) { return arr.map(function (v) { return Number(v || 0).toFixed(1); }).join("-"); };') &&
+    htmlSrc8.includes('if (pi && pi.gText) { pAux.push(pi.gText); }') &&
+    !htmlSrc8.includes('txtP = "上" + maxT3.toFixed(1) + "/下" + maxB3.toFixed(1);'));
+}
+
 console.log(`\n========================================\n结果：${pass} PASS / ${fail} FAIL`);
 if (fail > 0) { process.exit(1); }

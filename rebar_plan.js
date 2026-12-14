@@ -1378,44 +1378,28 @@
 
       var offNear = Math.max(4.5, fs * 0.48);
       var offStir = offNear + fs + 2.5;
-      var spanHalf = Math.max(12, Math.min(len * 0.35, len * 0.5 - 20));
-      var spread3 = (len >= 72);
+      var sep3 = (mode === "real") ? "/" : "-";
 
-      // 1) 上部纵筋（梁线上方 / 竖向梁左侧）：始终完整 3 数
+      // 1) 上部纵筋（PKPM/YJK 紧凑居中样式：左-中-右，不向梁端分散）
+      ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       if (bt.top.length === 3) {
         var tL = flipped ? bt.top[2] : bt.top[0];
         var tM = bt.top[1];
         var tR = flipped ? bt.top[0] : bt.top[2];
-        if (spread3) {
-          ctx.textAlign = "left"; drawOutlinedText(ctx, tL, -spanHalf, -offNear, colTop, halo);
-          ctx.textAlign = "center"; drawOutlinedText(ctx, tM, 0, -offNear, colTop, halo);
-          ctx.textAlign = "right"; drawOutlinedText(ctx, tR, spanHalf, -offNear, colTop, halo);
-        } else {
-          ctx.textAlign = "center";
-          drawOutlinedText(ctx, tL + "-" + tM + "-" + tR, 0, -offNear, colTop, halo);
-        }
+        drawOutlinedText(ctx, tL + sep3 + tM + sep3 + tR, 0, -offNear, colTop, halo);
       } else if (bt.top.length) {
-        ctx.textAlign = "center";
         drawOutlinedText(ctx, bt.top.join(" "), 0, -offNear, colTop, halo);
       }
 
-      // 2) 下部纵筋（梁线下方第 1 行 / 竖向梁右侧第 1 列）：始终完整 3 数，与上铁严格对齐
+      // 2) 下部纵筋（PKPM/YJK 紧凑居中样式：左-中-右，与上铁居中对齐）
       ctx.textBaseline = "top";
       if (bt.bot.length === 3) {
         var bL = flipped ? bt.bot[2] : bt.bot[0];
         var bM = bt.bot[1];
         var bR = flipped ? bt.bot[0] : bt.bot[2];
-        if (spread3) {
-          ctx.textAlign = "left"; drawOutlinedText(ctx, bL, -spanHalf, offNear, colBot, halo);
-          ctx.textAlign = "center"; drawOutlinedText(ctx, bM, 0, offNear, colBot, halo);
-          ctx.textAlign = "right"; drawOutlinedText(ctx, bR, spanHalf, offNear, colBot, halo);
-        } else {
-          ctx.textAlign = "center";
-          drawOutlinedText(ctx, bL + "-" + bM + "-" + bR, 0, offNear, colBot, halo);
-        }
+        drawOutlinedText(ctx, bL + sep3 + bM + sep3 + bR, 0, offNear, colBot, halo);
       } else if (bt.bot.length) {
-        ctx.textAlign = "center";
         drawOutlinedText(ctx, bt.bot.join(" "), 0, offNear, colBot, halo);
       }
 
@@ -1721,33 +1705,20 @@
       var drawDeg = ca.ang * 180 / Math.PI, flipped = ca.flipped;
       var bt = formatBeamTexts(b, mode, scene.isEnvelope);
       var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-      var sh = Math.max(12, Math.min(len * 0.35, len * 0.5 - 20));
-      var spread3 = (len >= 72);
+      var sepSvg = (mode === "real") ? "/" : "-";
       var colTop = !b.ok ? "#dc2626" : (mode === "real" ? "#1d4ed8" : "#15803d");
       var colBot = !b.ok ? "#dc2626" : (mode === "real" ? "#0f766e" : "#15803d");
       var colStir = !b.ok ? "#dc2626" : (b.isCoupling ? "#b45309" : "#0369a1");
       S.push('<g transform="translate(' + fx(mx, 1) + ',' + fx(my, 1) + ') rotate(' + fx(drawDeg, 1) + ')">');
       if (bt.top.length === 3) {
         var tL = flipped ? bt.top[2] : bt.top[0], tM = bt.top[1], tR = flipped ? bt.top[0] : bt.top[2];
-        if (spread3) {
-          S.push('<text class="lbl" x="' + fx(-sh, 1) + '" y="-6" text-anchor="start" font-size="10" fill="' + colTop + '">' + escXml(tL) + '</text>');
-          S.push('<text class="lbl" x="0" y="-6" text-anchor="middle" font-size="10" fill="' + colTop + '">' + escXml(tM) + '</text>');
-          S.push('<text class="lbl" x="' + fx(sh, 1) + '" y="-6" text-anchor="end" font-size="10" fill="' + colTop + '">' + escXml(tR) + '</text>');
-        } else {
-          S.push('<text class="lbl" x="0" y="-6" text-anchor="middle" font-size="10" fill="' + colTop + '">' + escXml(tL + "-" + tM + "-" + tR) + '</text>');
-        }
+        S.push('<text class="lbl" x="0" y="-6" text-anchor="middle" font-size="10" fill="' + colTop + '">' + escXml(tL + sepSvg + tM + sepSvg + tR) + '</text>');
       } else if (bt.top.length) {
         S.push('<text class="lbl" x="0" y="-6" text-anchor="middle" font-size="10" fill="' + colTop + '">' + escXml(bt.top.join(" ")) + '</text>');
       }
       if (bt.bot.length === 3) {
         var bL = flipped ? bt.bot[2] : bt.bot[0], bM = bt.bot[1], bR = flipped ? bt.bot[0] : bt.bot[2];
-        if (spread3) {
-          S.push('<text class="lbl" x="' + fx(-sh, 1) + '" y="14" text-anchor="start" font-size="10" fill="' + colBot + '">' + escXml(bL) + '</text>');
-          S.push('<text class="lbl" x="0" y="14" text-anchor="middle" font-size="10" fill="' + colBot + '">' + escXml(bM) + '</text>');
-          S.push('<text class="lbl" x="' + fx(sh, 1) + '" y="14" text-anchor="end" font-size="10" fill="' + colBot + '">' + escXml(bR) + '</text>');
-        } else {
-          S.push('<text class="lbl" x="0" y="14" text-anchor="middle" font-size="10" fill="' + colBot + '">' + escXml(bL + "-" + bM + "-" + bR) + '</text>');
-        }
+        S.push('<text class="lbl" x="0" y="14" text-anchor="middle" font-size="10" fill="' + colBot + '">' + escXml(bL + sepSvg + bM + sepSvg + bR) + '</text>');
       } else if (bt.bot.length) {
         S.push('<text class="lbl" x="0" y="14" text-anchor="middle" font-size="10" fill="' + colBot + '">' + escXml(bt.bot.join(" ")) + '</text>');
       }
