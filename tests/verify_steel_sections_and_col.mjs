@@ -321,5 +321,21 @@ console.log("\n## 3. 全仓库渲染、平面视图、配筋图/DXF 导出与自
   }
 }
 
+
+  // 验证钢梁绝不被误判为混凝土梁（覆盖 "钢材 Q345" 中文前缀、以及 I/box/pipe 截面误配 C30 材料）
+  const rBeamZhMat = Design.designMember(901, "beam", 6.0, { type: "I", h: 0.4, b: 0.2, tw: 0.008, tf: 0.013 }, "钢材 Q345", { grade: "HRB400" }, { N: 0, V: 60, M: 120 }, "GB50010-2020", "GB50017-2017");
+  const rBeamBoxC30 = Design.designMember(902, "beam", 6.0, { type: "box", h: 0.4, b: 0.25, tw: 0.01, tf: 0.01 }, "C30", { grade: "HRB400" }, { N: 0, V: 60, M: 120 }, "GB50010-2020", "GB50017-2017");
+  const rBeamRectZhSteel = Design.designMember(903, "beam", 6.0, { type: "rect", b: 0.2, h: 0.4 }, "钢材 Q235", { grade: "HRB400" }, { N: 0, V: 60, M: 120 }, "GB50010-2020", "GB50017-2017");
+  const rBeamConc = Design.designMember(904, "beam", 6.0, { type: "rect", b: 0.3, h: 0.6 }, "混凝土 C30", { grade: "HRB400" }, { N: 0, V: 60, M: 120 }, "GB50010-2020", "GB50017-2017");
+  check("带中文前缀「钢材 Q345」的 H 型钢梁按钢结构规范验算（不按混凝土配筋）",
+    rBeamZhMat.type === "steel" && rBeamZhMat.asCalc === 0 && !rBeamZhMat.yjkTop,
+    `type=${rBeamZhMat.type}, mat=${rBeamZhMat.mat}, etaStab=${rBeamZhMat.etaStab && rBeamZhMat.etaStab.toFixed(2)}`);
+  check("型钢/钢管梁即使误挂 C30 材料也自动按 Q355 钢梁验算（绝不按混凝土配筋）",
+    rBeamBoxC30.type === "steel" && rBeamBoxC30.mat === "Q355" && rBeamBoxC30.asCalc === 0 && !rBeamBoxC30.yjkTop,
+    `type=${rBeamBoxC30.type}, mat=${rBeamBoxC30.mat}`);
+  check("带中文前缀「钢材 Q235」的矩形钢梁正确识别为钢构件，而「混凝土 C30」矩形梁仍按混凝土配筋",
+    rBeamRectZhSteel.type === "steel" && rBeamConc.type === "conc" && rBeamConc.asCalc > 0,
+    `steel=${rBeamRectZhSteel.type}, conc=${rBeamConc.type} (As=${rBeamConc.asCalc.toFixed(0)})`);
+
 console.log(`\n========================================\n结果：${pass} PASS / ${fail} FAIL`);
 if (fail > 0) { process.exit(1); }

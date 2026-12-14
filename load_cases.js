@@ -133,7 +133,7 @@
 
   function materialUnitWeight(mat) {
     var lbl = String((mat && mat.label) || "C30").toUpperCase();
-    if (/^Q\d|STEEL|钢/.test(lbl)) { return 78.5; }
+    if (/(?:^|[^A-Z0-9])Q\d{3}|STEEL|钢/.test(lbl)) { return 78.5; }
     if (/^AL|铝/.test(lbl)) { return 27.0; }
     return 25.0; // 钢筋混凝土 25 kN/m³
   }

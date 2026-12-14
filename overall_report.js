@@ -854,13 +854,13 @@
   }
   function matUnitWeight(mat) {
     var lb = String((mat && mat.label) || "").toUpperCase();
-    if (/^Q\d/.test(lb) || lb.indexOf("STEEL") >= 0) { return 78.5; }
+    if (/(?:^|[^A-Z0-9])Q\d{3}|STEEL|钢/.test(lb)) { return 78.5; }
     return 25.0;
   }
   function matE_kPa(mat) {
     if (mat && isFinite(mat.E) && mat.E > 0) { return mat.E; }
     var lb = String((mat && mat.label) || "").toUpperCase();
-    if (/^Q\d/.test(lb)) { return 2.06e8; }
+    if (/(?:^|[^A-Z0-9])Q\d{3}|STEEL|钢/.test(lb)) { return 2.06e8; }
     return 3.0e7;
   }
   function isSteelLabel(lb) {

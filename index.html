@@ -3050,6 +3050,7 @@
   var MATERIALS = {
     "Q235":   { label: "钢材 Q235",   short: "Q235", E: 2.06e8, nu: 0.30 },
     "Q345":   { label: "钢材 Q345",   short: "Q345", E: 2.06e8, nu: 0.30 },
+    "Q355":   { label: "钢材 Q355",   short: "Q355", E: 2.06e8, nu: 0.30 },
     "C30":    { label: "混凝土 C30",  short: "C30",  E: 3.00e7, nu: 0.20 },
     "C40":    { label: "混凝土 C40",  short: "C40",  E: 3.25e7, nu: 0.20 },
     "AL6061": { label: "铝 6061",     short: "6061", E: 6.90e7, nu: 0.33 },
@@ -3061,7 +3062,7 @@
     "HRB400": { fyk: 400, fy: 360 },
     "HRB500": { fyk: 500, fy: 435 }
   };
-  function isConcLabel(lab) { return !!lab && /^C\d/i.test(String(lab)); }
+  function isConcLabel(lab) { var s = String(lab || ""); return !!s && !/(?:^|[^A-Z0-9])Q\d{3}|钢|STEEL/i.test(s) && (/(?:^|[^A-Z0-9])C\d{2}|混凝土|CONC/i.test(s)); }
 
   // 截面几何特性：A 面积、I 抗弯惯性矩、As 抗剪面积
   function sectionProps(sec) {

@@ -65,8 +65,14 @@
   var STIR_GAPS = [100, 120, 150, 200];
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-  function isConcrete(matLabel) { return !!matLabel && /^C\d/i.test(String(matLabel).trim()); }
-  function isSteel(matLabel) { return !!matLabel && /^Q\d/i.test(String(matLabel).trim()); }
+  function isSteel(matLabel) {
+    var s = String(matLabel || "").trim();
+    return !!s && (/(?:^|[^A-Z0-9])Q\d{3}/i.test(s) || /钢|STEEL/i.test(s));
+  }
+  function isConcrete(matLabel) {
+    var s = String(matLabel || "").trim();
+    return !!s && !isSteel(s) && (/(?:^|[^A-Z0-9])C\d{2}/i.test(s) || /混凝土|CONC/i.test(s));
+  }
   function concOf(label) {
     var k = String(label || "C30").toUpperCase().replace(/[^A-Z0-9]/g, "");
     var m = k.match(/C\d+/);
@@ -1380,10 +1386,13 @@
     var S3raw = (secs && secs.length === 3) ? secs : [f || { N: 0, V: 0, M: 0 }, f || { N: 0, V: 0, M: 0 }, f || { N: 0, V: 0, M: 0 }];
 
     /* ========== A. 钢构件三区段设计（区分钢柱双向压弯与钢梁受弯，支持 H / box / pipe） ========== */
-    if (isS || (!isC && sec && (sec.type === "I" || sec.type === "box" || sec.type === "pipe"))) {
+    var isSteelSec = !!(sec && (sec.type === "I" || sec.type === "box" || sec.type === "pipe"));
+    if (isS || isSteelSec) {
+      var effSteelMat = isS ? matLabel : "Q355";
+      var matAutoSteelNote = (!isS && isSteelSec) ? ("（原材料 " + matLabel + " 为非钢材，已按 Q355 钢构件验算，建议将材料改为 Q355/Q345）") : "";
       var A = sectionA(sec), W = steelW(sec);
-      var fdes = steelF(matLabel, codeSteel);
-      var gradeS = steelGradeFromLabel(matLabel);
+      var fdes = steelF(effSteelMat, codeSteel);
+      var gradeS = steelGradeFromLabel(effSteelMat);
       var tbSec = steelSecToToolbox(sec);
       var steelEng = getSteelEngine();
       var isSteelCol = (kind === "col" || kind === "brace");
@@ -1510,7 +1519,7 @@
         var locOkSC = zonesSC.every(function (z) { return !(z.tbRes && z.tbRes.local && z.tbRes.local.localOk === false); });
         var okSC = zonesSC.every(function (z) { return z.ok; });
         return {
-          mid: mid, type: "steel", mat: matLabel, kind: kind, cls: cls, L: L,
+          mid: mid, type: "steel", mat: effSteelMat, rawMat: matLabel, kind: kind, cls: cls, L: L,
           sec: sec, codeConc: codeConc, codeSteel: codeSteel, seismic: seismic,
           effLen: effLen, lamLim: lamLimSC,
           ctrl: { N: worstSC.N, V: worstSC.V, M: worstSC.M, Mx: worstSC.Mx, My: worstSC.My, Vx: worstSC.Vx, Vy: worstSC.Vy, T: worstSC.T },
@@ -1526,7 +1535,7 @@
           asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
           defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
           ok: okSC, margin: 1 - worstSC.ratio,
-          note: "钢柱双向压弯三区段包络 η=" + yjkEta(ratios3SC) + "（μx=" + effLen.muX.toFixed(2) + ", μy=" + effLen.muY.toFixed(2) + "）"
+          note: "钢柱双向压弯三区段包络 η=" + yjkEta(ratios3SC) + "（μx=" + effLen.muX.toFixed(2) + ", μy=" + effLen.muY.toFixed(2) + "）" + matAutoSteelNote
         };
       }
 
@@ -1599,7 +1608,7 @@
       var locOkB = zonesS.every(function (z) { return !(z.tbRes && z.tbRes.local && z.tbRes.local.localOk === false); });
       var okS = zonesS.every(function (z) { return z.ok; });
       return {
-        mid: mid, type: "steel", mat: matLabel, kind: kind, cls: cls, L: L,
+        mid: mid, type: "steel", mat: effSteelMat, rawMat: matLabel, kind: kind, cls: cls, L: L,
         sec: sec, codeConc: codeConc, codeSteel: codeSteel,
         ctrl: { N: worst.N, V: worst.V, M: worst.M },
         zones: zonesS, profile: compactProfile(profile, "steel", steelZonesIn),
@@ -1613,7 +1622,7 @@
         asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
         defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
         ok: okS, margin: 1 - worst.ratio,
-        note: "钢梁三区段包络应力比 η=" + yjkEta(ratios3)
+        note: "钢梁三区段包络应力比 η=" + yjkEta(ratios3) + matAutoSteelNote
       };
     }
 

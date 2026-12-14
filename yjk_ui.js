@@ -359,7 +359,7 @@
     var mats = (host && host.getMaterials && host.getMaterials()) || {};
     var m = mats[key];
     if (m) { return { label: key, E: m.E, nu: m.nu }; }
-    if (key === "Q345" || key === "Q235") { return { label: key, E: 2.06e8, nu: 0.30 }; }
+    if (key === "Q355" || key === "Q345" || key === "Q235") { return { label: key, E: 2.06e8, nu: 0.30 }; }
     if (key === "C40") { return { label: "C40", E: 3.25e7, nu: 0.20 }; }
     return { label: "C30", E: 3.0e7, nu: 0.20 };
   }
@@ -1522,7 +1522,7 @@
       global.FrameModelUI.ensureLibraries();
       return global.FrameModelUI.matOptionsHTML(cur || "C30", false);
     }
-    var list = ["C30", "C40", "Q235", "Q345", "AL6061"];
+    var list = ["C30", "C40", "Q235", "Q345", "Q355", "AL6061"];
     return list.map(function (k) {
       return '<option value="' + k + '"' + (cur === k ? " selected" : "") + '>' + k + '</option>';
     }).join("");
@@ -1745,12 +1745,23 @@
     if ($("yjk-exit-create")) {
       $("yjk-exit-create").addEventListener("click", function () { setTool("select"); });
     }
+    function autoSyncSteelMat(sec, selId, syncDefault) {
+      if (!sec || (sec.type !== "I" && sec.type !== "box" && sec.type !== "pipe")) { return; }
+      var sel = $(selId);
+      if (!sel) { return; }
+      if (/(?:^|[^A-Z0-9])C\d{2}|混凝土/i.test(String(sel.value || ""))) {
+        var targetMat = Array.prototype.some.call(sel.options || [], function (o) { return o.value === "Q355"; }) ? "Q355" : "Q345";
+        sel.value = targetMat;
+        if (syncDefault) { ui.defaults.matKey = targetMat; }
+      }
+    }
     if (global.FrameModelUI && typeof global.FrameModelUI.bindCompactSecEvents === "function") {
       if ($("yd-col-sec")) {
         global.FrameModelUI.bindCompactSecEvents("yd-col", {
           onChange: function (sec) {
             ui.defaults.colSec = cloneSecObj(sec, 0.5, 0.5);
             if (sec.type === "rect") { ui.defaults.colB = sec.b; ui.defaults.colH = sec.h; }
+            autoSyncSteelMat(sec, "yd-mat", true);
           }
         });
       }
@@ -1759,25 +1770,32 @@
           onChange: function (sec) {
             ui.defaults.beamSec = cloneSecObj(sec, 0.3, 0.6);
             if (sec.type === "rect") { ui.defaults.beamB = sec.b; ui.defaults.beamH = sec.h; }
+            autoSyncSteelMat(sec, "yd-mat", true);
           }
         });
       }
       if ($("yd-brace-sec")) {
         global.FrameModelUI.bindCompactSecEvents("yd-brace", {
-          onChange: function (sec) { ui.defaults.braceSec = cloneSecObj(sec, 0.2, 0.3); }
+          onChange: function (sec) {
+            ui.defaults.braceSec = cloneSecObj(sec, 0.2, 0.3);
+            autoSyncSteelMat(sec, "yd-mat", true);
+          }
         });
       }
       if ($("yd-spmem-sec")) {
         global.FrameModelUI.bindCompactSecEvents("yd-spmem", {
-          onChange: function (sec) { ui.defaults.spaceSec = cloneSecObj(sec, 0.14, 0.14); }
+          onChange: function (sec) {
+            ui.defaults.spaceSec = cloneSecObj(sec, 0.14, 0.14);
+            autoSyncSteelMat(sec, "yd-mat", false);
+          }
         });
       }
-      if ($("yp-col-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-col", {}); }
-      if ($("yp-bm-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bm", {}); }
-      if ($("yp-br-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-br", {}); }
-      if ($("yp-bcol-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bcol", {}); }
-      if ($("yp-bbm-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bbm", {}); }
-      if ($("ysp-ed-sec")) { global.FrameModelUI.bindCompactSecEvents("ysp-ed", {}); }
+      if ($("yp-col-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-col", { onChange: function (sec) { autoSyncSteelMat(sec, "yp-mat", false); } }); }
+      if ($("yp-bm-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bm", { onChange: function (sec) { autoSyncSteelMat(sec, "yp-mat", false); } }); }
+      if ($("yp-br-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-br", { onChange: function (sec) { autoSyncSteelMat(sec, "yp-mat", false); } }); }
+      if ($("yp-bcol-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bcol", { onChange: function (sec) { autoSyncSteelMat(sec, "yp-bmat", false); } }); }
+      if ($("yp-bbm-sec")) { global.FrameModelUI.bindCompactSecEvents("yp-bbm", { onChange: function (sec) { autoSyncSteelMat(sec, "yp-bmat", false); } }); }
+      if ($("ysp-ed-sec")) { global.FrameModelUI.bindCompactSecEvents("ysp-ed", { onChange: function (sec) { autoSyncSteelMat(sec, "ysp-ed-mat", false); } }); }
     }
     var bSpSaveMem = $("ysp-save-mem");
     if (bSpSaveMem) {

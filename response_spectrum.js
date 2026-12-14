@@ -292,7 +292,7 @@
   }
   function matUnitWeight(mat) {
     var lb = String((mat && mat.label) || "").toUpperCase();
-    if (/^Q\d/.test(lb) || lb.indexOf("STEEL") >= 0) { return 78.5; }
+    if (/(?:^|[^A-Z0-9])Q\d{3}|STEEL|钢/.test(lb)) { return 78.5; }
     if (lb.indexOf("AL") >= 0) { return 27.0; }
     return 25.0;
   }
