@@ -516,7 +516,8 @@
       l0x: 6.0,    // 面内计算长度 m
       l0y: 3.0,    // 面外计算长度（受压翼缘无侧撑长度 l1）m
       usePlastic: true,
-      betaMx: 1.0, // 等效弯矩系数
+      betaMx: 1.0, // 绕强轴等效弯矩系数 βmx
+      betaMy: null, // 绕弱轴等效弯矩系数 βmy（默认同 βmx）
       betaB: 1.07, // 梁整体稳定等效弯矩系数（GB50017 附录C）
       lamLim: 150  // 长细比限值
     };
@@ -663,8 +664,10 @@
       phiB = phiBRaw > 0.6 ? Math.min(1.0, 1.07 - 0.282 / phiBRaw) : clamp(phiBRaw, 0.05, 1.0);
     }
 
-    var betaMx = clamp(num(p.betaMx, 1.0), 0.5, 1.2);
+    var betaMx = clamp(num(p.betaMx, 1.0), 0.4, 1.2);
+    var betaMy = clamp(p.betaMy != null ? num(p.betaMy, betaMx) : betaMx, 0.4, 1.2);
     var betaTx = betaMx;
+    var betaTy = betaMy;
     var etaSec = sec.open ? 1.0 : 0.7; // GB 50017 §8.2.2 开口 1.0，闭口 0.7
     var NExP = (Math.PI * Math.PI * mat.E * sec.A) / (1.1 * Math.max(lamX * lamX, 1));
     var NEyP = (Math.PI * Math.PI * mat.E * sec.A) / (1.1 * Math.max(lamYZ * lamYZ, 1));
@@ -688,12 +691,12 @@
       inTerms = [
         N_N / Math.max(phiX * useA * mat.f, 1),
         (betaMx * Mx_Nmm) / Math.max(gammaX * useWx * ampX * mat.f, 1),
-        etaSec * (betaTx * My_Nmm) / Math.max(useWy * mat.f, 1)
+        etaSec * (betaTy * My_Nmm) / Math.max(useWy * mat.f, 1)
       ];
       outTerms = [
         N_N / Math.max(phiY * useA * mat.f, 1),
         etaSec * (betaTx * Mx_Nmm) / Math.max(phiB * useWx * mat.f, 1),
-        (betaMx * My_Nmm) / Math.max(gammaY * useWy * ampY * mat.f, 1)
+        (betaMy * My_Nmm) / Math.max(gammaY * useWy * ampY * mat.f, 1)
       ];
       etaStabIn = inTerms[0] + inTerms[1] + inTerms[2];
       etaStabOut = outTerms[0] + outTerms[1] + outTerms[2];
@@ -757,7 +760,7 @@
         phiX: phiX, phiY: phiY, phiXInfo: phiXInfo, phiYInfo: phiYInfo,
         phiB: phiB, phiBRaw: phiBRaw, Mcr: Mcr_kNm, termW: termW, termT: termT, skipPhiB: skipPhiB,
         NExP: NExP / 1000, NEyP: NEyP / 1000, ampX: ampX, ampY: ampY,
-        betaMx: betaMx, betaB: betaB, etaSec: etaSec,
+        betaMx: betaMx, betaMy: betaMy, betaB: betaB, etaSec: etaSec,
         inTerms: inTerms, outTerms: outTerms,
         etaIn: etaStabIn, etaOut: etaStabOut, okIn: okStabIn, okOut: okStabOut,
         etaMax: etaStability, ok: stabilityOk

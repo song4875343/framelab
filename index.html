@@ -2512,8 +2512,10 @@
               <div class="sec-body">
                 <select id="sc-type">
                   <option value="rect" data-i18n="opt.secRect">矩形</option>
-                  <option value="circle" data-i18n="opt.secCircle">圆形</option>
-                  <option value="I" data-i18n="opt.secI">工字形</option>
+                  <option value="circle" data-i18n="opt.secCircle">实心圆</option>
+                  <option value="I" data-i18n="opt.secI">工字形 H</option>
+                  <option value="box">矩形钢管 □</option>
+                  <option value="pipe">圆钢管 Ø×t</option>
                 </select>
                 <div id="sc-rect" class="pp-grid2" style="margin-top:5px">
                   <label>宽 b (m)<input type="number" id="sc-b" value="0.3" step="0.05" /></label>
@@ -2524,9 +2526,13 @@
                 </div>
                 <div id="sc-I" class="pp-grid2 hidden" style="margin-top:5px">
                   <label>高 h (m)<input type="number" id="sc-Ih" value="0.4" step="0.05" /></label>
-                  <label>翼缘宽 b (m)<input type="number" id="sc-Ib" value="0.2" step="0.05" /></label>
-                  <label>腹板厚 tw<input type="number" id="sc-Itw" value="0.008" step="0.002" /></label>
-                  <label>翼缘厚 tf<input type="number" id="sc-Itf" value="0.012" step="0.002" /></label>
+                  <label>宽 b (m)<input type="number" id="sc-Ib" value="0.2" step="0.05" /></label>
+                  <label>腹板/侧壁 tw<input type="number" id="sc-Itw" value="0.010" step="0.002" /></label>
+                  <label>翼缘/顶底 tf<input type="number" id="sc-Itf" value="0.012" step="0.002" /></label>
+                </div>
+                <div id="sc-pipe" class="pp-grid2 hidden" style="margin-top:5px">
+                  <label>外径 D (m)<input type="number" id="sc-pd" value="0.299" step="0.02" /></label>
+                  <label>壁厚 t (m)<input type="number" id="sc-pt" value="0.010" step="0.002" /></label>
                 </div>
                 <div class="pp-sel" id="sc-info">—</div>
               </div>
@@ -3073,6 +3079,19 @@
       var A3 = 2 * b * tf + (h - 2 * tf) * tw;
       var I3 = (b * Math.pow(h, 3) - (b - tw) * Math.pow(h - 2 * tf, 3)) / 12;
       return { A: A3, I: I3, As: h * tw };
+    }
+    if (sec.type === "box") {
+      var hb = sec.h, bb = sec.b, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      var Ab = bb * hb - bi * hi;
+      var Ib = (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12;
+      return { A: Ab, I: Ib, As: 2 * hb * twb };
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      var Ap = Math.PI * (dp * dp - di * di) / 4;
+      var Ip = Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64;
+      return { A: Ap, I: Ip, As: 0.5 * Ap };
     }
     return null;
   }
@@ -5425,11 +5444,11 @@
         // 截面轮廓（局部 y-z 平面，单位 m，中心为原点，CCW）
         function secOutline(sec, mtype) {
           function num(v, d) { v = parseFloat(v); return (isFinite(v) && v > 1e-6) ? v : d; }
-          if (!sec || sec.type === "rect") {
+          if (!sec || sec.type === "rect" || sec.type === "box") {
             var b = num(sec && sec.b, mtype === "col" ? 0.4 : 0.3), h = num(sec && sec.h, mtype === "col" ? 0.4 : 0.5);
             return [[-h / 2, -b / 2], [h / 2, -b / 2], [h / 2, b / 2], [-h / 2, b / 2]];
           }
-          if (sec.type === "circle") {
+          if (sec.type === "circle" || sec.type === "pipe") {
             var d = num(sec.d, 0.4), r = d / 2, out = [], k;
             for (k = 0; k < 8; k++) { var a = k * Math.PI / 4; out.push([r * Math.cos(a), r * Math.sin(a)]); }
             return out;
@@ -8657,6 +8676,8 @@
     if (!sec) { return ""; }
     if (sec.type === "rect") { return "矩" + fmtDim(sec.b) + "x" + fmtDim(sec.h); }
     if (sec.type === "circle") { return "圆φ" + fmtDim(sec.d); }
+    if (sec.type === "box") { return "□" + fmtDim(sec.h) + "x" + fmtDim(sec.b) + "x" + fmtDim(sec.tw || sec.t || 0.01); }
+    if (sec.type === "pipe") { return "Ø" + fmtDim(sec.d) + "x" + fmtDim(sec.t || 0.008); }
     return "工" + fmtDim(sec.h) + "x" + fmtDim(sec.b);
   }
   function drawMatSec(ctx, small) {
@@ -11862,10 +11883,12 @@
         $("sc-type").value = ss.type;
         if (ss.type === "rect") { $("sc-b").value = roundN(lenO(ss.b), 4); $("sc-h").value = roundN(lenO(ss.h), 4); }
         else if (ss.type === "circle") { $("sc-d").value = roundN(lenO(ss.d), 4); }
-        else { $("sc-Ih").value = roundN(lenO(ss.h), 4); $("sc-Ib").value = roundN(lenO(ss.b), 4); $("sc-Itw").value = roundN(lenO(ss.tw), 4); $("sc-Itf").value = roundN(lenO(ss.tf), 4); }
+        else if (ss.type === "pipe") { $("sc-pd").value = roundN(lenO(ss.d), 4); $("sc-pt").value = roundN(lenO(ss.t || 0.008), 4); }
+        else { $("sc-Ih").value = roundN(lenO(ss.h), 4); $("sc-Ib").value = roundN(lenO(ss.b), 4); $("sc-Itw").value = roundN(lenO(ss.tw || ss.t || 0.01), 4); $("sc-Itf").value = roundN(lenO(ss.tf || ss.t || ss.tw || 0.01), 4); }
         $("sc-rect").classList.toggle("hidden", ss.type !== "rect");
         $("sc-circle").classList.toggle("hidden", ss.type !== "circle");
-        $("sc-I").classList.toggle("hidden", ss.type !== "I");
+        $("sc-I").classList.toggle("hidden", ss.type !== "I" && ss.type !== "box");
+        if ($("sc-pipe")) { $("sc-pipe").classList.toggle("hidden", ss.type !== "pipe"); }
       }
       updateSecInfo();
       // 杆件细分预填
@@ -12607,6 +12630,14 @@
     var t = $("sc-type").value;
     if (t === "rect") { return { type: "rect", b: scv("sc-b", 0.3), h: scv("sc-h", 0.5) }; }
     if (t === "circle") { return { type: "circle", d: scv("sc-d", 0.4) }; }
+    if (t === "pipe") {
+      var dp = scv("sc-pd", 0.299);
+      return { type: "pipe", d: dp, t: Math.min(dp * 0.45, scv("sc-pt", 0.010)) };
+    }
+    if (t === "box") {
+      var twb = scv("sc-Itw", 0.010);
+      return { type: "box", h: scv("sc-Ih", 0.3), b: scv("sc-Ib", 0.3), tw: twb, tf: scv("sc-Itf", twb) };
+    }
     return { type: "I", h: scv("sc-Ih", 0.4), b: scv("sc-Ib", 0.2), tw: scv("sc-Itw", 0.008), tf: scv("sc-Itf", 0.012) };
   }
   function updateSecInfo() {
@@ -12633,10 +12664,11 @@
     var t = $("sc-type").value;
     $("sc-rect").classList.toggle("hidden", t !== "rect");
     $("sc-circle").classList.toggle("hidden", t !== "circle");
-    $("sc-I").classList.toggle("hidden", t !== "I");
+    $("sc-I").classList.toggle("hidden", t !== "I" && t !== "box");
+    if ($("sc-pipe")) { $("sc-pipe").classList.toggle("hidden", t !== "pipe"); }
     updateSecInfo();
   });
-  ["sc-b", "sc-h", "sc-d", "sc-Ih", "sc-Ib", "sc-Itw", "sc-Itf"].forEach(function (id) { $(id).addEventListener("input", updateSecInfo); });
+  ["sc-b", "sc-h", "sc-d", "sc-Ih", "sc-Ib", "sc-Itw", "sc-Itf", "sc-pd", "sc-pt"].forEach(function (id) { if ($(id)) { $(id).addEventListener("input", updateSecInfo); } });
   $("sc-apply").addEventListener("click", function () {
     var sec = readSec();
     Object.keys(selMembers).forEach(function (k) { memSec[+k] = JSON.parse(JSON.stringify(sec)); delete memStiff[+k]; });
@@ -13364,6 +13396,7 @@
       liveColReduce: !!(D.overallCfg && D.overallCfg.liveColReduce),
       v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
       structSys: (D.overallCfg && D.overallCfg.structSys) || "frame",
+      steelSwayMode: (D.overallCfg && D.overallCfg.steelSwayMode) || "sway",
       secForces: secForces
     });
     dirtyFlags.design = false;
@@ -13422,6 +13455,7 @@
         liveColReduce: !!(D.overallCfg && D.overallCfg.liveColReduce),
         v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
         structSys: (D.overallCfg && D.overallCfg.structSys) || "frame",
+        steelSwayMode: (D.overallCfg && D.overallCfg.steelSwayMode) || "sway",
         secForces: secForces
       };
       var overallArgs = window.FrameOverallReport ? {
@@ -13997,11 +14031,12 @@
 
     var rNew = window.FrameDesign.designMember(mid, m.type || "user", m.L || 4, sec, mat, rb, ctrl,
       D.designConc, D.designSteel, sf, {
-        member: m, nodesMap: nodesMap,
+        member: m, model: model, nodesMap: nodesMap, memMat: memMat, memSec: memSec,
         manualKind: manualKind,
         profile: prof, elasticDeflK_mm: elDeflK,
         envId: ov.envId || D.designEnv || "1",
         seismicId: effSeismic,
+        steelSwayMode: (D.overallCfg && D.overallCfg.steelSwayMode) || "sway",
         l0Factor: ov.l0Factor || 1.0,
         overrides: ov
       });
@@ -15047,8 +15082,8 @@
     if (!ctrl && ana && window.FrameDesign && window.FrameDesign.ctrlForces) {
       ctrl = window.FrameDesign.ctrlForces(ana)[mid] || null;
     }
-    var b = sec.type === "circle" ? (sec.d || 0.3) : (sec.b || 0.3);
-    var h = sec.type === "circle" ? (sec.d || 0.5) : (sec.h || 0.5);
+    var b = (sec.type === "circle" || sec.type === "pipe") ? (sec.d || 0.3) : (sec.b || 0.3);
+    var h = (sec.type === "circle" || sec.type === "pipe") ? (sec.d || 0.5) : (sec.h || 0.5);
     return {
       id: mid, kind: m.type || "beam", L: m.L || 6,
       b: b, h: h, sec: sec, conc: mat, rebar: rb,

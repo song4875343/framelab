@@ -94,7 +94,10 @@
         { id: "B300x600", name: "B300×600", type: "rect", b: 0.3, h: 0.6 },
         { id: "B300x500", name: "B300×500", type: "rect", b: 0.3, h: 0.5 },
         { id: "H400x200", name: "H400×200×8×12", type: "I", h: 0.4, b: 0.2, tw: 0.008, tf: 0.012 },
-        { id: "D300",     name: "Ø300", type: "circle", d: 0.3 }
+        { id: "BOX300x10", name: "□300×300×10", type: "box", h: 0.3, b: 0.3, tw: 0.010, tf: 0.010 },
+        { id: "BOX400x250x10", name: "□400×250×10", type: "box", h: 0.4, b: 0.25, tw: 0.010, tf: 0.010 },
+        { id: "PIPE299x10", name: "Ø299×10", type: "pipe", d: 0.299, t: 0.010 },
+        { id: "D300",     name: "Ø300(实心)", type: "circle", d: 0.3 }
       ];
     }
     if (!Array.isArray(D.areaLib) || !D.areaLib.length) {
@@ -143,6 +146,13 @@
     if (!s) { return "—"; }
     if (s.type === "rect") { return Math.round(s.b * 1000) + "×" + Math.round(s.h * 1000) + "mm"; }
     if (s.type === "circle") { return "Ø" + Math.round(s.d * 1000) + "mm"; }
+    if (s.type === "box") {
+      var twB = Math.round((s.tw || s.t || 0.01) * 1000), tfB = Math.round((s.tf || s.t || s.tw || 0.01) * 1000);
+      return "□" + Math.round(s.h * 1000) + "×" + Math.round(s.b * 1000) + "×" + (twB === tfB ? twB : (twB + "×" + tfB));
+    }
+    if (s.type === "pipe") {
+      return "Ø" + Math.round(s.d * 1000) + "×" + Math.round((s.t || 0.008) * 1000);
+    }
     return "H" + Math.round(s.h * 1000) + "×" + Math.round(s.b * 1000) + "×" + Math.round(s.tw * 1000) + "×" + Math.round(s.tf * 1000);
   }
 
@@ -158,6 +168,10 @@
       if (s.type === "circle" && Math.abs(s.d - secObj.d) < eps) { return s.id; }
       if (s.type === "I" && Math.abs(s.h - secObj.h) < eps && Math.abs(s.b - secObj.b) < eps &&
           Math.abs(s.tw - secObj.tw) < eps && Math.abs(s.tf - secObj.tf) < eps) { return s.id; }
+      if (s.type === "box" && Math.abs(s.h - secObj.h) < eps && Math.abs(s.b - secObj.b) < eps &&
+          Math.abs((s.tw || s.t || 0) - (secObj.tw || secObj.t || 0)) < eps &&
+          Math.abs((s.tf || s.t || s.tw || 0) - (secObj.tf || secObj.t || secObj.tw || 0)) < eps) { return s.id; }
+      if (s.type === "pipe" && Math.abs(s.d - secObj.d) < eps && Math.abs((s.t || 0) - (secObj.t || 0)) < eps) { return s.id; }
     }
     return "";
   }
@@ -190,6 +204,8 @@
   function makeMemSecPayload(s) {
     if (s.type === "rect") { return { type: "rect", b: s.b, h: s.h, libId: s.id }; }
     if (s.type === "circle") { return { type: "circle", d: s.d, libId: s.id }; }
+    if (s.type === "box") { return { type: "box", h: s.h, b: s.b, tw: s.tw || s.t || 0.01, tf: s.tf || s.t || s.tw || 0.01, libId: s.id }; }
+    if (s.type === "pipe") { return { type: "pipe", d: s.d, t: s.t || 0.008, libId: s.id }; }
     return { type: "I", h: s.h, b: s.b, tw: s.tw, tf: s.tf, libId: s.id };
   }
 
@@ -359,8 +375,8 @@
 
     if (ui.defEditSec) {
       var es = ui.defEditSec === "__new__"
-        ? { id: "", name: "", type: "rect", b: 0.3, h: 0.5, d: 0.4, tw: 0.008, tf: 0.012 }
-        : Object.assign({ b: 0.3, h: 0.5, d: 0.4, tw: 0.008, tf: 0.012 }, findSec(ui.defEditSec) || D.secLib[0]);
+        ? { id: "", name: "", type: "rect", b: 0.3, h: 0.5, d: 0.4, tw: 0.010, tf: 0.012, t: 0.010 }
+        : Object.assign({ b: 0.3, h: 0.5, d: 0.4, tw: 0.010, tf: 0.012, t: 0.010 }, findSec(ui.defEditSec) || D.secLib[0]);
       h.push('<div class="mui-form-box">');
       h.push('<div class="mui-form-ttl">' + (ui.defEditSec === "__new__" ? "新增截面" : ("编辑截面 · " + esc(es.name))) + '</div>');
       h.push('<div class="pp-grid2">' +
@@ -368,7 +384,9 @@
         '<label>形状<select id="mui-sf-type">' +
           '<option value="rect"' + (es.type === "rect" ? " selected" : "") + '>矩形 b×h</option>' +
           '<option value="I"' + (es.type === "I" ? " selected" : "") + '>工字形 H</option>' +
-          '<option value="circle"' + (es.type === "circle" ? " selected" : "") + '>圆形 Ø</option>' +
+          '<option value="box"' + (es.type === "box" ? " selected" : "") + '>矩形钢管 □</option>' +
+          '<option value="pipe"' + (es.type === "pipe" ? " selected" : "") + '>圆钢管 Ø×t</option>' +
+          '<option value="circle"' + (es.type === "circle" ? " selected" : "") + '>实心圆 Ø</option>' +
         '</select></label>' +
       '</div>');
       h.push('<div id="mui-sf-rect" class="pp-grid2' + (es.type !== "rect" ? " hidden" : "") + '" style="margin-top:4px">' +
@@ -378,11 +396,15 @@
       h.push('<div id="mui-sf-circle" class="pp-grid2' + (es.type !== "circle" ? " hidden" : "") + '" style="margin-top:4px">' +
         '<label>直径 d (m)<input type="number" id="mui-sf-d" step="0.05" value="' + es.d + '" /></label>' +
       '</div>');
-      h.push('<div id="mui-sf-I" class="pp-grid2' + (es.type !== "I" ? " hidden" : "") + '" style="margin-top:4px">' +
+      h.push('<div id="mui-sf-I" class="pp-grid2' + (es.type !== "I" && es.type !== "box" ? " hidden" : "") + '" style="margin-top:4px">' +
         '<label>高 h (m)<input type="number" id="mui-sf-Ih" step="0.05" value="' + es.h + '" /></label>' +
-        '<label>翼宽 b (m)<input type="number" id="mui-sf-Ib" step="0.02" value="' + es.b + '" /></label>' +
-        '<label>腹板 tw<input type="number" id="mui-sf-Itw" step="0.002" value="' + es.tw + '" /></label>' +
-        '<label>翼厚 tf<input type="number" id="mui-sf-Itf" step="0.002" value="' + es.tf + '" /></label>' +
+        '<label>宽 b (m)<input type="number" id="mui-sf-Ib" step="0.02" value="' + es.b + '" /></label>' +
+        '<label>腹板/侧壁 tw<input type="number" id="mui-sf-Itw" step="0.002" value="' + es.tw + '" /></label>' +
+        '<label>翼缘/顶底 tf<input type="number" id="mui-sf-Itf" step="0.002" value="' + es.tf + '" /></label>' +
+      '</div>');
+      h.push('<div id="mui-sf-pipe" class="pp-grid2' + (es.type !== "pipe" ? " hidden" : "") + '" style="margin-top:4px">' +
+        '<label>外径 D (m)<input type="number" id="mui-sf-pd" step="0.02" value="' + es.d + '" /></label>' +
+        '<label>壁厚 t (m)<input type="number" id="mui-sf-pt" step="0.002" value="' + (es.t || 0.010) + '" /></label>' +
       '</div>');
       h.push('<div class="mui-form-acts">' +
         '<button type="button" class="ibtn pri" id="mui-sf-save">保存截面</button>' +
@@ -508,7 +530,8 @@
         var t = $("mui-sf-type").value;
         $("mui-sf-rect").classList.toggle("hidden", t !== "rect");
         $("mui-sf-circle").classList.toggle("hidden", t !== "circle");
-        $("mui-sf-I").classList.toggle("hidden", t !== "I");
+        $("mui-sf-I").classList.toggle("hidden", t !== "I" && t !== "box");
+        if ($("mui-sf-pipe")) { $("mui-sf-pipe").classList.toggle("hidden", t !== "pipe"); }
       };
     }
     if ($("mui-sf-cancel")) { $("mui-sf-cancel").onclick = function () { ui.defEditSec = null; renderDefineTab(); }; }
@@ -521,11 +544,14 @@
           spec.h = Math.max(0.01, numVal($("mui-sf-h").value, 0.5));
         } else if (t === "circle") {
           spec.d = Math.max(0.01, numVal($("mui-sf-d").value, 0.4));
+        } else if (t === "pipe") {
+          spec.d = Math.max(0.02, numVal($("mui-sf-pd").value, 0.299));
+          spec.t = Math.max(0.002, Math.min(spec.d * 0.45, numVal($("mui-sf-pt").value, 0.010)));
         } else {
-          spec.h = Math.max(0.02, numVal($("mui-sf-Ih").value, 0.4));
-          spec.b = Math.max(0.02, numVal($("mui-sf-Ib").value, 0.2));
-          spec.tw = Math.max(0.002, numVal($("mui-sf-Itw").value, 0.008));
-          spec.tf = Math.max(0.002, numVal($("mui-sf-Itf").value, 0.012));
+          spec.h = Math.max(0.02, numVal($("mui-sf-Ih").value, t === "box" ? 0.3 : 0.4));
+          spec.b = Math.max(0.02, numVal($("mui-sf-Ib").value, t === "box" ? 0.3 : 0.2));
+          spec.tw = Math.max(0.002, numVal($("mui-sf-Itw").value, 0.010));
+          spec.tf = Math.max(0.002, numVal($("mui-sf-Itf").value, t === "box" ? spec.tw : 0.012));
         }
         var name = ($("mui-sf-name").value || "").trim() || secDesc(spec);
         if (ui.defEditSec === "__new__") {
@@ -535,7 +561,7 @@
           var item = findSec(ui.defEditSec);
           if (item) {
             item.name = name; item.type = spec.type;
-            item.b = spec.b; item.h = spec.h; item.d = spec.d; item.tw = spec.tw; item.tf = spec.tf;
+            item.b = spec.b; item.h = spec.h; item.d = spec.d; item.tw = spec.tw; item.tf = spec.tf; item.t = spec.t;
             // 联动更新已引用该截面的所有杆件
             var maps = B.getMaps();
             Object.keys(maps.memSec).forEach(function (k) {
@@ -647,14 +673,15 @@
   /* -------------------- 紧凑内联截面参数表（模型模式 & YJK 模式共用） -------------------- */
   function normalizeSecObj(secObj) {
     var s = secObj || {};
-    var type = (s.type === "I" || s.type === "circle") ? s.type : "rect";
+    var type = (s.type === "I" || s.type === "circle" || s.type === "box" || s.type === "pipe") ? s.type : "rect";
     return {
       type: type,
       b: numVal(s.b, type === "I" ? 0.20 : 0.30),
-      h: numVal(s.h, type === "I" ? 0.40 : 0.50),
-      d: numVal(s.d, 0.40),
-      tw: numVal(s.tw, 0.008),
-      tf: numVal(s.tf, 0.012)
+      h: numVal(s.h, type === "I" ? 0.40 : (type === "box" ? 0.30 : 0.50)),
+      d: numVal(s.d, type === "pipe" ? 0.299 : 0.40),
+      tw: numVal(s.tw, 0.010),
+      tf: numVal(s.tf, type === "box" ? numVal(s.tw, 0.010) : 0.012),
+      t: numVal(s.t, 0.010)
     };
   }
 
@@ -679,7 +706,9 @@
       '<select id="' + esc(prefix) + '-stype" class="mui-sec-type">' +
         '<option value="rect"' + (s.type === "rect" ? ' selected' : '') + '>矩形 b×h</option>' +
         '<option value="I"' + (s.type === "I" ? ' selected' : '') + '>工字 H</option>' +
-        '<option value="circle"' + (s.type === "circle" ? ' selected' : '') + '>圆形 Ø</option>' +
+        '<option value="box"' + (s.type === "box" ? ' selected' : '') + '>矩形钢管 □</option>' +
+        '<option value="pipe"' + (s.type === "pipe" ? ' selected' : '') + '>圆钢管 Ø×t</option>' +
+        '<option value="circle"' + (s.type === "circle" ? ' selected' : '') + '>实心圆 Ø</option>' +
       '</select>' +
       (showSaveBtn ? '<button type="button" class="mui-sec-savebtn" id="' + esc(prefix) + '-ssave" title="将当前参数保存到「定义」截面库">＋存库</button>' : '') +
     '</div>');
@@ -690,11 +719,15 @@
     h.push('<div class="mui-sec-dims mui-sec-dims1" id="' + esc(prefix) + '-dims-circle"' + (s.type !== "circle" ? ' style="display:none"' : '') + '>' +
       '<label>直径 d(m)<input type="number" step="0.05" min="0.02" id="' + esc(prefix) + '-sd" value="' + s.d + '" /></label>' +
     '</div>');
-    h.push('<div class="mui-sec-dims mui-sec-dims4" id="' + esc(prefix) + '-dims-I"' + (s.type !== "I" ? ' style="display:none"' : '') + '>' +
+    h.push('<div class="mui-sec-dims mui-sec-dims4" id="' + esc(prefix) + '-dims-I"' + (s.type !== "I" && s.type !== "box" ? ' style="display:none"' : '') + '>' +
       '<label>h(m)<input type="number" step="0.05" min="0.05" id="' + esc(prefix) + '-sIh" value="' + s.h + '" /></label>' +
       '<label>b(m)<input type="number" step="0.02" min="0.03" id="' + esc(prefix) + '-sIb" value="' + s.b + '" /></label>' +
       '<label>tw<input type="number" step="0.002" min="0.002" id="' + esc(prefix) + '-sItw" value="' + s.tw + '" /></label>' +
       '<label>tf<input type="number" step="0.002" min="0.002" id="' + esc(prefix) + '-sItf" value="' + s.tf + '" /></label>' +
+    '</div>');
+    h.push('<div class="mui-sec-dims" id="' + esc(prefix) + '-dims-pipe"' + (s.type !== "pipe" ? ' style="display:none"' : '') + '>' +
+      '<label>D(m)<input type="number" step="0.02" min="0.03" id="' + esc(prefix) + '-spd" value="' + s.d + '" /></label>' +
+      '<label>t(m)<input type="number" step="0.002" min="0.002" id="' + esc(prefix) + '-spt" value="' + s.t + '" /></label>' +
     '</div>');
     h.push('</div></div>');
     return h.join("");
@@ -711,11 +744,14 @@
       sec.h = Math.max(0.02, numVal($(prefix + "-sh") && $(prefix + "-sh").value, 0.5));
     } else if (type === "circle") {
       sec.d = Math.max(0.02, numVal($(prefix + "-sd") && $(prefix + "-sd").value, 0.4));
+    } else if (type === "pipe") {
+      sec.d = Math.max(0.03, numVal($(prefix + "-spd") && $(prefix + "-spd").value, 0.299));
+      sec.t = Math.max(0.002, Math.min(sec.d * 0.45, numVal($(prefix + "-spt") && $(prefix + "-spt").value, 0.010)));
     } else {
-      sec.h = Math.max(0.05, numVal($(prefix + "-sIh") && $(prefix + "-sIh").value, 0.4));
-      sec.b = Math.max(0.03, numVal($(prefix + "-sIb") && $(prefix + "-sIb").value, 0.2));
-      sec.tw = Math.max(0.002, numVal($(prefix + "-sItw") && $(prefix + "-sItw").value, 0.008));
-      sec.tf = Math.max(0.002, numVal($(prefix + "-sItf") && $(prefix + "-sItf").value, 0.012));
+      sec.h = Math.max(0.05, numVal($(prefix + "-sIh") && $(prefix + "-sIh").value, type === "box" ? 0.3 : 0.4));
+      sec.b = Math.max(0.03, numVal($(prefix + "-sIb") && $(prefix + "-sIb").value, type === "box" ? 0.3 : 0.2));
+      sec.tw = Math.max(0.002, numVal($(prefix + "-sItw") && $(prefix + "-sItw").value, 0.010));
+      sec.tf = Math.max(0.002, numVal($(prefix + "-sItf") && $(prefix + "-sItf").value, type === "box" ? sec.tw : 0.012));
     }
     var sv = selEl ? selEl.value : "";
     if (sv && sv !== "__custom__" && sv !== "__mixed__") {
@@ -730,7 +766,8 @@
     if ($(prefix + "-stype")) { $(prefix + "-stype").value = s.type; }
     if ($(prefix + "-dims-rect")) { $(prefix + "-dims-rect").style.display = s.type === "rect" ? "" : "none"; }
     if ($(prefix + "-dims-circle")) { $(prefix + "-dims-circle").style.display = s.type === "circle" ? "" : "none"; }
-    if ($(prefix + "-dims-I")) { $(prefix + "-dims-I").style.display = s.type === "I" ? "" : "none"; }
+    if ($(prefix + "-dims-I")) { $(prefix + "-dims-I").style.display = (s.type === "I" || s.type === "box") ? "" : "none"; }
+    if ($(prefix + "-dims-pipe")) { $(prefix + "-dims-pipe").style.display = s.type === "pipe" ? "" : "none"; }
     if ($(prefix + "-sb")) { $(prefix + "-sb").value = s.b; }
     if ($(prefix + "-sh")) { $(prefix + "-sh").value = s.h; }
     if ($(prefix + "-sd")) { $(prefix + "-sd").value = s.d; }
@@ -738,6 +775,8 @@
     if ($(prefix + "-sIb")) { $(prefix + "-sIb").value = s.b; }
     if ($(prefix + "-sItw")) { $(prefix + "-sItw").value = s.tw; }
     if ($(prefix + "-sItf")) { $(prefix + "-sItf").value = s.tf; }
+    if ($(prefix + "-spd")) { $(prefix + "-spd").value = s.d; }
+    if ($(prefix + "-spt")) { $(prefix + "-spt").value = s.t; }
   }
 
   function bindCompactSecEvents(prefix, opts) {
@@ -768,14 +807,15 @@
         var tp = this.value;
         if ($(prefix + "-dims-rect")) { $(prefix + "-dims-rect").style.display = tp === "rect" ? "" : "none"; }
         if ($(prefix + "-dims-circle")) { $(prefix + "-dims-circle").style.display = tp === "circle" ? "" : "none"; }
-        if ($(prefix + "-dims-I")) { $(prefix + "-dims-I").style.display = tp === "I" ? "" : "none"; }
+        if ($(prefix + "-dims-I")) { $(prefix + "-dims-I").style.display = (tp === "I" || tp === "box") ? "" : "none"; }
+        if ($(prefix + "-dims-pipe")) { $(prefix + "-dims-pipe").style.display = tp === "pipe" ? "" : "none"; }
         var sec = readCompactSec(prefix);
         var mid = matchSecIdForObj(sec);
         if (selEl) { selEl.value = mid || "__custom__"; }
         fireChange(mid || null);
       });
     }
-    ["-sb", "-sh", "-sd", "-sIh", "-sIb", "-sItw", "-sItf"].forEach(function (suf) {
+    ["-sb", "-sh", "-sd", "-sIh", "-sIb", "-sItw", "-sItf", "-spd", "-spt"].forEach(function (suf) {
       var el = $(prefix + suf);
       if (el) {
         el.addEventListener("change", function () {
@@ -793,7 +833,7 @@
         var id = ensureSecInLib({
           name: secDesc(sec),
           type: sec.type,
-          b: sec.b, h: sec.h, d: sec.d, tw: sec.tw, tf: sec.tf
+          b: sec.b, h: sec.h, d: sec.d, tw: sec.tw, tf: sec.tf, t: sec.t
         });
         if (selEl) {
           var optsHtml = '<option value="__custom__">(零星修改 / 自定义)</option>';

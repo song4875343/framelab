@@ -57,6 +57,15 @@
       var h = sec.h, b = sec.b, tw = sec.tw, tf = sec.tf;
       return { A: 2 * b * tf + (h - 2 * tf) * tw, I: (b * Math.pow(h, 3) - (b - tw) * Math.pow(h - 2 * tf, 3)) / 12 };
     }
+    if (sec.type === "box") {
+      var hb = sec.h, bb = sec.b, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      return { A: bb * hb - bi * hi, I: (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12 };
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      return { A: Math.PI * (dp * dp - di * di) / 4, I: Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64 };
+    }
     return null;
   }
   function clampInt(v, lo, hi) { v = Math.round(v); return v < lo ? lo : (v > hi ? hi : v); }
@@ -181,7 +190,7 @@
     members.forEach(function (m) {
       if (m.type !== "col") { return; }
       var sec = memSec[m.id] || { type: "rect", b: 0.4, h: 0.4 };
-      var sz = sec.type === "circle" ? (sec.d || 0.4) : Math.max(sec.b || 0.4, sec.h || 0.4);
+      var sz = (sec.type === "circle" || sec.type === "pipe") ? (sec.d || 0.4) : Math.max(sec.b || 0.4, sec.h || 0.4);
       colSizeAtNode[m.a] = Math.max(colSizeAtNode[m.a] || 0, sz);
       colSizeAtNode[m.b] = Math.max(colSizeAtNode[m.b] || 0, sz);
     });
@@ -945,6 +954,22 @@
         Iz: (b2 * Math.pow(h2, 3) - (b2 - tw) * Math.pow(h2 - 2 * tf, 3)) / 12,
         J: (2 * b2 * Math.pow(tf, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 3
       };
+    }
+    if (sec.type === "box") {
+      var hb2 = sec.h, bb2 = sec.b, twb2 = sec.tw || sec.t || 0.01, tfb2 = sec.tf || sec.t || twb2;
+      var bi2 = Math.max(0, bb2 - 2 * twb2), hi2 = Math.max(0, hb2 - 2 * tfb2);
+      var bm2 = Math.max(1e-6, bb2 - twb2), hm2 = Math.max(1e-6, hb2 - tfb2);
+      return {
+        A: bb2 * hb2 - bi2 * hi2,
+        Iy: (hb2 * Math.pow(bb2, 3) - hi2 * Math.pow(bi2, 3)) / 12,
+        Iz: (bb2 * Math.pow(hb2, 3) - bi2 * Math.pow(hi2, 3)) / 12,
+        J: (2 * twb2 * tfb2 * bm2 * bm2 * hm2 * hm2) / Math.max(bb2 * twb2 + hb2 * tfb2 - twb2 * twb2 - tfb2 * tfb2, 1e-12)
+      };
+    }
+    if (sec.type === "pipe") {
+      var dp2 = sec.d, tp2 = Math.min(sec.t || 0.008, dp2 * 0.49), di2 = Math.max(0, dp2 - 2 * tp2);
+      var Ip2 = Math.PI * (Math.pow(dp2, 4) - Math.pow(di2, 4)) / 64;
+      return { A: Math.PI * (dp2 * dp2 - di2 * di2) / 4, Iy: Ip2, Iz: Ip2, J: 2 * Ip2 };
     }
     return null;
   }
@@ -2469,6 +2494,14 @@
     if (sec.type === "I") {
       var h = sec.h || 0.4, b = sec.b || 0.2, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
       return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
+    }
+    if (sec.type === "box") {
+      var hb3 = sec.h || 0.3, bb3 = sec.b || 0.3, tw3 = sec.tw || sec.t || 0.01, tf3 = sec.tf || sec.t || tw3;
+      return Math.max(0, bb3 * hb3 - Math.max(0, bb3 - 2 * tw3) * Math.max(0, hb3 - 2 * tf3));
+    }
+    if (sec.type === "pipe") {
+      var dp3 = sec.d || 0.219, tp3 = Math.min(sec.t || 0.008, dp3 * 0.49), di3 = Math.max(0, dp3 - 2 * tp3);
+      return Math.max(0, Math.PI * (dp3 * dp3 - di3 * di3) / 4);
     }
     return 0.12;
   }

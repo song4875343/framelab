@@ -151,6 +151,19 @@
       var A = 2 * b * tf + (h - 2 * tf) * tw;
       return { b: b, h: h, Ishape: true, A: A, I: I, W: I / (h / 2) };
     }
+    if (sec.type === "box") {
+      var hb = sec.h, bb = sec.b, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      var Ab = bb * hb - bi * hi;
+      var Ib = (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12;
+      return { b: bb, h: hb, box: true, A: Ab, I: Ib, W: Ib / Math.max(hb / 2, 1e-6) };
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      var Ap = Math.PI * (dp * dp - di * di) / 4;
+      var Ip = Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64;
+      return { b: dp, h: dp, circle: true, pipe: true, A: Ap, I: Ip, W: Ip / Math.max(dp / 2, 1e-6) };
+    }
     return null;
   }
   function sectionA(sec) {
@@ -158,13 +171,294 @@
     if (sec.type === "rect") { return sec.b * sec.h; }
     if (sec.type === "circle") { return Math.PI * sec.d * sec.d / 4; }
     if (sec.type === "I") { return 2 * sec.b * sec.tf + (sec.h - 2 * sec.tf) * sec.tw; }
+    if (sec.type === "box") {
+      var twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      return Math.max(0, sec.b * sec.h - Math.max(0, sec.b - 2 * twb) * Math.max(0, sec.h - 2 * tfb));
+    }
+    if (sec.type === "pipe") {
+      var tp = Math.min(sec.t || 0.008, sec.d * 0.49), di = Math.max(0, sec.d - 2 * tp);
+      return Math.max(0, Math.PI * (sec.d * sec.d - di * di) / 4);
+    }
     return 0;
+  }
+  function sectionInertia3D(sec) {
+    if (!sec) { return { A: 0.01, Iy: 1e-4, Iz: 1e-4 }; }
+    if (sec.type === "rect") {
+      return { A: sec.b * sec.h, Iy: sec.h * Math.pow(sec.b, 3) / 12, Iz: sec.b * Math.pow(sec.h, 3) / 12 };
+    }
+    if (sec.type === "circle") {
+      var d = sec.d, I2 = Math.PI * Math.pow(d, 4) / 64;
+      return { A: Math.PI * d * d / 4, Iy: I2, Iz: I2 };
+    }
+    if (sec.type === "I") {
+      var h = sec.h, b = sec.b, tw = sec.tw, tf = sec.tf;
+      return {
+        A: 2 * b * tf + (h - 2 * tf) * tw,
+        Iy: (2 * tf * Math.pow(b, 3) + (h - 2 * tf) * Math.pow(tw, 3)) / 12,
+        Iz: (b * Math.pow(h, 3) - (b - tw) * Math.pow(h - 2 * tf, 3)) / 12
+      };
+    }
+    if (sec.type === "box") {
+      var hb = sec.h, bb = sec.b, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      return {
+        A: bb * hb - bi * hi,
+        Iy: (hb * Math.pow(bb, 3) - hi * Math.pow(bi, 3)) / 12,
+        Iz: (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12
+      };
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      var Ip = Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64;
+      return { A: Math.PI * (dp * dp - di * di) / 4, Iy: Ip, Iz: Ip };
+    }
+    return { A: 0.01, Iy: 1e-4, Iz: 1e-4 };
+  }
+  function steelSecToToolbox(sec) {
+    if (!sec) { return null; }
+    if (sec.type === "I") {
+      return { secType: "H", H: sec.h * 1000, B: sec.b * 1000, tw: sec.tw * 1000, tf: sec.tf * 1000 };
+    }
+    if (sec.type === "box") {
+      var twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      return { secType: "box", H: sec.h * 1000, B: sec.b * 1000, tw: twb * 1000, tf: tfb * 1000 };
+    }
+    if (sec.type === "pipe") {
+      return { secType: "pipe", D: sec.d * 1000, t: (sec.t || 0.008) * 1000 };
+    }
+    return null;
   }
   function steelW(sec) {
     var wh = rectWH(sec) || { b: 0.2, h: 0.4 };
     if (wh.W) { return wh.W; }
-    if (sec.type === "circle") { return Math.PI * Math.pow(sec.d, 3) / 32; }
+    if (sec && sec.type === "circle") { return Math.PI * Math.pow(sec.d, 3) / 32; }
     return (wh.b || 0.2) * Math.pow(wh.h || 0.4, 2) / 6;
+  }
+  function steelGradeFromLabel(matLabel) {
+    var s = String(matLabel || "Q355").toUpperCase();
+    if (s.indexOf("460") >= 0) { return "Q460"; }
+    if (s.indexOf("420") >= 0) { return "Q420"; }
+    if (s.indexOf("390") >= 0) { return "Q390"; }
+    if (s.indexOf("355") >= 0) { return "Q355"; }
+    if (s.indexOf("345") >= 0) { return "Q345"; }
+    return "Q235";
+  }
+  function steelFyFromGrade(grade) {
+    var mp = { Q235: 235, Q345: 345, Q355: 355, Q390: 390, Q420: 420, Q460: 460 };
+    return mp[grade] || 235;
+  }
+  function steelColSlenderLim(seismicId, grade) {
+    var fy = steelFyFromGrade(grade);
+    var epsK = Math.sqrt(235 / fy);
+    if (seismicId === "g1") { return Math.round(60 * epsK); }
+    if (seismicId === "g2") { return Math.round(80 * epsK); }
+    if (seismicId === "g3") { return Math.round(100 * epsK); }
+    if (seismicId === "g4") { return Math.round(120 * epsK); }
+    return 150;
+  }
+
+  /* ---------------- 3b. 钢框架柱计算长度（GB 50017-2017 §8.3.1 & 附录E） ---------------- */
+  function solveMuNonSway(K1, K2) {
+    K1 = Math.max(0, Math.min(isFinite(K1) ? K1 : 0, 1e4));
+    K2 = Math.max(0, Math.min(isFinite(K2) ? K2 : 0, 1e4));
+    if (K1 < 1e-6 && K2 < 1e-6) { return 1.0; }
+    var lo = Math.PI + 1e-7, hi = 2 * Math.PI - 1e-7;
+    for (var it = 0; it < 60; it++) {
+      var mid = 0.5 * (lo + hi);
+      var sn = Math.sin(mid), cs = Math.cos(mid);
+      var f = 4 * K1 * K2 * (2 * (1 - cs) - mid * sn) + 2 * (K1 + K2) * mid * (sn - mid * cs) + mid * mid * mid * sn;
+      if (f > 0) { lo = mid; } else { hi = mid; }
+    }
+    return Math.PI / (0.5 * (lo + hi));
+  }
+  function solveMuSway(K1, K2) {
+    K1 = Math.max(0, Math.min(isFinite(K1) ? K1 : 0, 1e4));
+    K2 = Math.max(0, Math.min(isFinite(K2) ? K2 : 0, 1e4));
+    if (K1 < 1e-6 && K2 < 1e-6) { return 99.0; }
+    var lo = 1e-7, hi = Math.PI - 1e-7;
+    for (var it = 0; it < 60; it++) {
+      var mid = 0.5 * (lo + hi);
+      var f = (36 * K1 * K2 - mid * mid) * Math.sin(mid) + 6 * (K1 + K2) * mid * Math.cos(mid);
+      if (f > 0) { lo = mid; } else { hi = mid; }
+    }
+    return Math.PI / (0.5 * (lo + hi));
+  }
+  function computeSteelFrameEffectiveLength(m, model, nodesMap, memMat, memSec, swayMode, overrides) {
+    overrides = overrides || {};
+    var L = Math.max(0.1, (m && m.L) || 4.0);
+    var mode = overrides.swayMode || swayMode || "sway";
+    var isSway = (mode !== "nonsway");
+    var hasMan = (overrides.l0Factor != null && overrides.l0Factor > 0 && Math.abs(overrides.l0Factor - 1.0) > 1e-6) ||
+                 (overrides.l0FactorX != null && overrides.l0FactorX > 0) ||
+                 (overrides.l0FactorY != null && overrides.l0FactorY > 0);
+    if (hasMan) {
+      var muXM = overrides.l0FactorX || overrides.l0Factor || 1.0;
+      var muYM = overrides.l0FactorY || overrides.l0Factor || 1.0;
+      return {
+        swayMode: isSway ? "sway" : "nonsway",
+        swayLabel: isSway ? "有侧移框架（手动覆盖）" : "无侧移框架（手动覆盖）",
+        manual: true, mechanism: false,
+        K1x: null, K2x: null, K1y: null, K2y: null,
+        muX: muXM, muY: muYM, l0x: muXM * L, l0y: muYM * L,
+        note: "采用用户手动覆写计算长度系数 μx=" + muXM.toFixed(2) + "、μy=" + muYM.toFixed(2)
+      };
+    }
+    if (!m || !model || !Array.isArray(model.members) || !nodesMap) {
+      var defMu = isSway ? 1.25 : 0.80;
+      return {
+        swayMode: isSway ? "sway" : "nonsway",
+        swayLabel: isSway ? "有侧移框架（GB50017 表E.0.2）" : "无侧移框架（GB50017 表E.0.1）",
+        manual: false, mechanism: false,
+        K1x: null, K2x: null, K1y: null, K2y: null,
+        muX: defMu, muY: defMu, l0x: defMu * L, l0y: defMu * L,
+        note: "缺少拓扑上下文，按常规钢框架柱估算 μ=" + defMu.toFixed(2)
+      };
+    }
+    var nA = nodesMap[m.a], nB = nodesMap[m.b];
+    if (!nA || !nB) {
+      return { swayMode: isSway ? "sway" : "nonsway", swayLabel: isSway ? "有侧移框架" : "无侧移框架", manual: false, mechanism: false, K1x: 0, K2x: 0, K1y: 0, K2y: 0, muX: 1.0, muY: 1.0, l0x: L, l0y: L, note: "节点缺失，回退 μ=1.00" };
+    }
+    var is3D = isFinite(nA.z) && isFinite(nB.z);
+    var zA = is3D ? nA.z : (nA.y || 0), zB = is3D ? nB.z : (nB.y || 0);
+    // 确定柱底节点 nBot 与柱顶节点 nTop，以及两端是否铰接释放
+    var botId = (zA <= zB) ? m.a : m.b;
+    var topId = (zA <= zB) ? m.b : m.a;
+    var colRelBot = (zA <= zB) ? !!m.relStart : !!m.relEnd;
+    var colRelTop = (zA <= zB) ? !!m.relEnd : !!m.relStart;
+
+    function getE(mid) {
+      var mt = memMat && memMat[mid];
+      return (mt && mt.E > 0) ? mt.E : 2.06e8;
+    }
+    function getSecInert(mid) {
+      var sc = memSec && memSec[mid];
+      return sectionInertia3D(sc);
+    }
+    function nodeMembers(nid) {
+      var arr = [];
+      for (var i = 0; i < model.members.length; i++) {
+        var om = model.members[i];
+        if (om.a === nid || om.b === nid) { arr.push(om); }
+      }
+      return arr;
+    }
+
+    // 某节点处沿强轴弯曲平面 (x: 局部 y 方向，即整体 X) 和弱轴弯曲平面 (y: 局部 z 方向，即整体 Y) 的 K 值
+    function calcNodeK(nid, isColRelHere, isBottom) {
+      if (isColRelHere) { return { Kx: 0, Ky: 0, fixNote: "柱端铰接 (K=0)" }; }
+      var nd = nodesMap[nid];
+      var bc = (nd && nd.bc) || {};
+      var adj = nodeMembers(nid);
+      var sumColX = 0, sumColY = 0;
+      var sumBeamX = 0, sumBeamY = 0;
+      var otherColCnt = 0;
+      for (var i = 0; i < adj.length; i++) {
+        var om = adj[i];
+        var clsO = classifyMember(om, nodesMap);
+        var oL = Math.max(0.1, om.L || 1);
+        var oE = getE(om.id);
+        var oI = getSecInert(om.id);
+        var nearRel = (om.a === nid) ? !!om.relStart : !!om.relEnd;
+        var farRel  = (om.a === nid) ? !!om.relEnd   : !!om.relStart;
+        var farNid  = (om.a === nid) ? om.b : om.a;
+        var farNd   = nodesMap[farNid];
+        var farBc   = (farNd && farNd.bc) || {};
+
+        if (clsO.kind === "col") {
+          if (om.id !== m.id) { otherColCnt++; }
+          // 若另一根柱在本端铰接，不计入刚度分配（本柱始终计入）
+          if (om.id === m.id || !nearRel) {
+            sumColX += oE * oI.Iz / oL;
+            sumColY += oE * oI.Iy / oL;
+          }
+        } else if (clsO.kind === "beam") {
+          if (nearRel) { continue; } // 梁近端铰接，对节点无约束
+          // GB 50017 表 8.3.1 注：梁远端铰接/固接修正系数
+          var etaB = 1.0;
+          var farAdj = nodeMembers(farNid);
+          var farRotFix = is3D ? !!(farBc.rx || farBc.ry) : !!farBc.rz;
+          var farPinSup = !farRotFix && !!(farBc.ux || farBc.uy || farBc.uz) && farAdj.length === 1;
+          if (farRel || farPinSup) {
+            etaB = isSway ? 0.5 : 1.5;
+          } else if (farRotFix && farAdj.length === 1) {
+            etaB = isSway ? (2 / 3) : 2.0;
+          }
+          var kb = etaB * oE * oI.Iz / oL; // 梁在竖向弯曲平面内的线刚度
+          var fA = nodesMap[om.a], fB = nodesMap[om.b];
+          if (is3D && fA && fB) {
+            var bdx = fB.x - fA.x, bdy = (fB.y || 0) - (fA.y || 0);
+            var bh = Math.hypot(bdx, bdy) || 1;
+            var cx = bdx / bh, cy = bdy / bh;
+            // 柱强轴弯曲平面 (局部 y = 整体 X) 对应梁沿 X 方向投影 cos^2；弱轴平面对应 Y 方向投影 sin^2
+            sumBeamX += kb * cx * cx;
+            sumBeamY += kb * cy * cy;
+          } else {
+            sumBeamX += kb;
+          }
+        }
+      }
+      var Kx = sumColX > 1e-12 ? (sumBeamX / sumColX) : 0;
+      var Ky = sumColY > 1e-12 ? (sumBeamY / sumColY) : 0;
+      var fixNote = "";
+      // 检查支座转动约束（底层柱脚等）
+      var hasTransSup = !!(bc.ux || bc.uy || bc.uz);
+      var rotFixX = is3D ? !!bc.ry : !!(bc.rz || bc.ry);
+      var rotFixY = is3D ? !!bc.rx : !!(bc.rx || bc.rz);
+      if (rotFixX) {
+        Kx = Math.max(Kx, 10.0);
+        fixNote = isBottom ? "刚接柱脚 (K2=10)" : "刚接支座 (K1=10)";
+      } else if (hasTransSup && otherColCnt === 0 && sumBeamX < 1e-9) {
+        Kx = 0;
+        fixNote = isBottom ? "铰接柱脚 (K2=0)" : "铰接支座 (K1=0)";
+      }
+      if (is3D) {
+        if (rotFixY) { Ky = Math.max(Ky, 10.0); }
+        else if (hasTransSup && otherColCnt === 0 && sumBeamY < 1e-9) { Ky = 0; }
+      }
+      return { Kx: Kx, Ky: Ky, fixNote: fixNote, sumBeamY: sumBeamY };
+    }
+
+    var topK = calcNodeK(topId, colRelTop, false);
+    var botK = calcNodeK(botId, colRelBot, true);
+    var K1x = topK.Kx, K2x = botK.Kx;
+    var K1y = is3D ? topK.Ky : null, K2y = is3D ? botK.Ky : null;
+
+    var muX = isSway ? solveMuSway(K1x, K2x) : solveMuNonSway(K1x, K2x);
+    var muY;
+    var noteY = "";
+    if (!is3D) {
+      // 2D 平面模型不含面外梁，面外默认按层高（有侧向系杆/楼板拉结）取 μy = 1.0
+      muY = 1.0;
+      noteY = "2D 模型面外默认按楼层侧向支承取 μy=1.00";
+    } else if (K1y < 1e-6 && K2y < 1e-6 && isSway) {
+      // 3D 模型中若该柱面外方向无框架梁连接但并非无支承机构（例如纯平面框架放在3D中），给出提示并按 1.0 或实算提示
+      muY = solveMuSway(K1y, K2y);
+      noteY = "面外方向上下端均无抗弯约束（K1y=K2y=0）";
+    } else {
+      muY = isSway ? solveMuSway(K1y, K2y) : solveMuNonSway(K1y, K2y);
+    }
+
+    var mechX = isSway && K1x < 1e-6 && K2x < 1e-6;
+    var mechY = is3D && isSway && K1y < 1e-6 && K2y < 1e-6;
+    if (mechX) { muX = 2.0; } // 保守兜底避免无穷大 NaN，同时打上 mechanism 标记
+    if (mechY) { muY = 2.0; }
+
+    var notes = [];
+    if (botK.fixNote) { notes.push("下端：" + botK.fixNote); }
+    if (topK.fixNote) { notes.push("上端：" + topK.fixNote); }
+    if (noteY) { notes.push(noteY); }
+    if (mechX || mechY) { notes.push("⚠ 检测到有侧移状态下某主轴两端 K1=K2=0（几何可变），请增设框架梁或支撑！"); }
+
+    return {
+      swayMode: isSway ? "sway" : "nonsway",
+      swayLabel: isSway ? "有侧移框架（GB 50017 表E.0.2）" : "无侧移 / 强支撑框架（GB 50017 表E.0.1）",
+      manual: false,
+      mechanism: mechX || mechY,
+      K1x: K1x, K2x: K2x, K1y: K1y, K2y: K2y,
+      muX: muX, muY: muY,
+      l0x: muX * L, l0y: muY * L,
+      note: notes.join("；") || "按节点上下端梁柱线刚度比 K1/K2 精确求解附录E超越方程"
+    };
   }
 
   // 计算梁钢筋排布（最多 2 排，自动校验 GB50010 §9.2.1 净距）
@@ -990,10 +1284,57 @@
       if (!bestAx) { bestAx = bestCtrl; }
       if (!bestV) { bestV = { Vx: 0, Vy: 0, V: 0, x: df.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" }; }
 
+      var ulsCands = [];
+      var seenU = {};
+      function pushUC(tag, obj) {
+        if (!obj) { return; }
+        var k = (obj.comboId || "") + "@" + (obj.x != null ? obj.x.toFixed(3) : "0");
+        if (seenU[k]) { seenU[k].tags.push(tag); return; }
+        var cp = Object.assign({ Vx: 0, Vy: 0, V: 0, T: 0, tags: [tag] }, obj);
+        seenU[k] = cp;
+        ulsCands.push(cp);
+      }
+      pushUC("压弯最不利", bestCtrl);
+      pushUC("最大轴压", bestAx);
+      // 补充遍历 st.uls 捕获最小轴压、最大 Mx/My 与最大剪力同期完整内力
+      if (allSt && allSt.length) {
+        var stBot = allSt[0], stTop = allSt[allSt.length - 1];
+        var bMinAx = null, bMaxMx = null, bMaxMy = null, bMaxVFull = null;
+        for (var si2 = 0; si2 < nAll; si2++) {
+          var st2 = allSt[si2];
+          if (st2.ratio < df.r0 - 1e-6 || st2.ratio > df.r1 + 1e-6) { continue; }
+          var ua2 = st2.uls;
+          if (!ua2 || !ua2.length) { continue; }
+          for (var ui2 = 0; ui2 < ua2.length; ui2++) {
+            var v2 = ua2[ui2];
+            var Nd2 = -(v2.N || 0), Mx2 = Math.abs(v2.Mz != null ? v2.Mz : (v2.M || 0)), My2 = Math.abs(v2.My || 0);
+            var Vw2 = Math.abs(v2.Vy != null ? v2.Vy : (v2.V || 0)), Vf2 = Math.abs(v2.Vz || 0), Vt2 = Math.hypot(Vw2, Vf2);
+            var T2 = Math.abs(v2.T || 0);
+            var uBot = stBot.uls && stBot.uls[ui2], uTop = stTop.uls && stTop.uls[ui2];
+            var candObj = {
+              Nd: Nd2, Mx: Mx2, My: My2, Vx: Vf2, Vy: Vw2, V: Vt2, T: T2,
+              M1x: uBot ? (uBot.Mz != null ? uBot.Mz : (uBot.M || 0)) : 0,
+              M2x: uTop ? (uTop.Mz != null ? uTop.Mz : (uTop.M || 0)) : 0,
+              M1y: uBot ? (uBot.My || 0) : 0,
+              M2y: uTop ? (uTop.My || 0) : 0,
+              x: st2.x, comboId: v2.comboId, comboName: v2.comboName, formula: v2.formula
+            };
+            if (!bMinAx || Nd2 < bMinAx.Nd) { bMinAx = candObj; }
+            if (!bMaxMx || Mx2 > bMaxMx.Mx) { bMaxMx = candObj; }
+            if (!bMaxMy || My2 > bMaxMy.My) { bMaxMy = candObj; }
+            if (!bMaxVFull || Vt2 > bMaxVFull.V) { bMaxVFull = candObj; }
+          }
+        }
+        pushUC("最小轴压/轴拉", bMinAx);
+        pushUC("最大强轴弯矩", bMaxMx);
+        pushUC("最大弱轴弯矩", bMaxMy);
+        pushUC("最大剪力", bMaxVFull);
+      }
       outZones[di] = {
         key: df.key, name: df.name, rangeText: df.rangeText,
         xRange: [df.r0 * L_m, df.r1 * L_m], sampleCount: cnt,
-        ctrl: bestCtrl, axialMax: bestAx, shear: bestV
+        ctrl: bestCtrl, axialMax: bestAx, shear: bestV,
+        steelCandidates: ulsCands
       };
     }
     return outZones;
@@ -1038,17 +1379,142 @@
     function effM(s) { return Math.max(Math.abs(s.M || 0), Math.abs(s.My || 0), Math.abs(s.Mz || 0)); }
     var S3raw = (secs && secs.length === 3) ? secs : [f || { N: 0, V: 0, M: 0 }, f || { N: 0, V: 0, M: 0 }, f || { N: 0, V: 0, M: 0 }];
 
-    /* ========== A. 钢构件三区段设计 ========== */
-    if (isS || (!isC && sec && sec.type === "I")) {
+    /* ========== A. 钢构件三区段设计（区分钢柱双向压弯与钢梁受弯，支持 H / box / pipe） ========== */
+    if (isS || (!isC && sec && (sec.type === "I" || sec.type === "box" || sec.type === "pipe"))) {
       var A = sectionA(sec), W = steelW(sec);
       var fdes = steelF(matLabel, codeSteel);
-      var steelZonesIn = extractBeamZones(profile, L, S3raw);
+      var gradeS = steelGradeFromLabel(matLabel);
+      var tbSec = steelSecToToolbox(sec);
       var steelEng = getSteelEngine();
+      var isSteelCol = (kind === "col" || kind === "brace");
 
+      if (isSteelCol) {
+        var whSC = rectWH(sec) || { b: 0.3, h: 0.3 };
+        var bSC = (whSC.b || 0.3) * 1000, hSC = (whSC.h || 0.3) * 1000;
+        var colZonesSC = extractColZones(profile, L, bSC, hSC, S3raw);
+        var effLen = (kind === "col")
+          ? computeSteelFrameEffectiveLength(mObj, opts.model, opts.nodesMap, opts.memMat, opts.memSec, opts.steelSwayMode || "sway", ov)
+          : {
+              swayMode: "nonsway", swayLabel: "斜撑/拉压杆（取 μ=1.00）", manual: false, mechanism: false,
+              K1x: null, K2x: null, K1y: null, K2y: null, muX: 1.0, muY: 1.0, l0x: L, l0y: L,
+              note: "斜撑构件按两端铰接取 l0x=l0y=L"
+            };
+        var lamLimSC = steelColSlenderLim(opts.seismicId || "none", gradeS);
+        var isSwayCol = (effLen.swayMode === "sway");
+
+        function calcBetaM(M1, M2, isSwayFlag) {
+          if (isSwayFlag) { return 1.0; }
+          var a1 = Math.abs(M1 || 0), a2 = Math.abs(M2 || 0);
+          var maxM = Math.max(a1, a2);
+          if (maxM < 1e-6) { return 1.0; }
+          // 单曲率同号为正，双曲率反弯为负；|M2| <= |M1|
+          var ratioM = (a1 >= a2) ? ((M2 || 0) / (M1 || 1)) : ((M1 || 0) / (M2 || 1));
+          return Math.max(0.4, Math.min(1.0, 0.65 + 0.35 * ratioM));
+        }
+
+        var zonesSC = colZonesSC.map(function (zi) {
+          var cands = (zi.steelCandidates && zi.steelCandidates.length) ? zi.steelCandidates : [
+            Object.assign({ Vx: 0, Vy: 0, V: 0, T: 0, tags: ["压弯最不利"] }, zi.ctrl || { Nd: 0, Mx: 0, My: 0, x: 0, comboId: "U1", comboName: "当前内力", formula: "—" }),
+            Object.assign({ Vx: 0, Vy: 0, V: 0, T: 0, tags: ["最大轴压"] }, zi.axialMax || zi.ctrl || { Nd: 0, Mx: 0, My: 0, x: 0, comboId: "U1", comboName: "当前内力", formula: "—" })
+          ];
+          var bestRes = null, bestCand = null, bestEta = -1;
+          var bestBetaMx = 1.0, bestBetaMy = 1.0;
+          var candSummary = [];
+
+          for (var ci = 0; ci < cands.length; ci++) {
+            var cd = cands[ci];
+            var NdC = cd.Nd || 0; // 压+ 拉-
+            var MxC = Math.abs(cd.Mx || 0), MyC = Math.abs(cd.My || 0);
+            var VyC = Math.abs(cd.Vy != null ? cd.Vy : (zi.shear ? (zi.shear.Vweb != null ? zi.shear.Vweb : zi.shear.Vx || 0) : 0));
+            var VxC = Math.abs(cd.Vx != null ? cd.Vx : (zi.shear ? (zi.shear.Vflg != null ? zi.shear.Vflg : zi.shear.Vy || 0) : 0));
+            var TC  = Math.abs(cd.T || 0);
+            var bMx = calcBetaM(cd.M1x, cd.M2x, isSwayCol);
+            var bMy = calcBetaM(cd.M1y, cd.M2y, isSwayCol);
+            var tbC = null, etaC = 0;
+
+            if (steelEng && tbSec) {
+              try {
+                tbC = steelEng.calcSteel(Object.assign({
+                  code: codeSteel, grade: gradeS,
+                  L: L, l0x: effLen.l0x, l0y: effLen.l0y,
+                  N: NdC, Mx: MxC, My: MyC, Vy: VyC, Vx: VxC, T: TC,
+                  betaMx: bMx, betaMy: bMy, lamLim: lamLimSC
+                }, tbSec));
+                if (tbC && isFinite(tbC.etaMax)) { etaC = tbC.etaMax; }
+              } catch (e) {}
+            } else {
+              var sN = Math.abs(NdC) * 1000 / Math.max(A, 1e-9) / 1e6;
+              var sM = Math.hypot(MxC, MyC) * 1000 / Math.max(W, 1e-9) / 1e6;
+              var tV = Math.hypot(VxC, VyC) * 1000 / Math.max(A * 0.6, 1e-9) / 1e6;
+              etaC = Math.max((sN + sM) / fdes, tV / (fdes * 0.58));
+            }
+            candSummary.push({
+              tags: (cd.tags || []).join("/"),
+              comboId: cd.comboId || "U", comboName: cd.comboName || "基本组合", formula: cd.formula || "",
+              N: NdC, Mx: MxC, My: MyC, Vx: VxC, Vy: VyC, T: TC, betaMx: bMx, betaMy: bMy, eta: etaC
+            });
+            if (etaC > bestEta || !bestCand) {
+              bestEta = etaC; bestCand = cd; bestRes = tbC; bestBetaMx = bMx; bestBetaMy = bMy;
+            }
+          }
+
+          var Nctrl = bestCand.Nd || 0; // 压+ 拉-
+          var MxCtrl = Math.abs(bestCand.Mx || 0), MyCtrl = Math.abs(bestCand.My || 0);
+          var VyCtrl = Math.abs(bestCand.Vy != null ? bestCand.Vy : (zi.shear ? (zi.shear.Vweb != null ? zi.shear.Vweb : zi.shear.Vx || 0) : 0));
+          var VxCtrl = Math.abs(bestCand.Vx != null ? bestCand.Vx : (zi.shear ? (zi.shear.Vflg != null ? zi.shear.Vflg : zi.shear.Vy || 0) : 0));
+          var Vctrl = Math.hypot(VxCtrl, VyCtrl);
+          var Tctrl = Math.abs(bestCand.T || 0);
+          var sigmaN = bestRes ? bestRes.strength.sigN : (Math.abs(Nctrl) * 1000 / Math.max(A, 1e-9) / 1e6);
+          var sigmaM = bestRes ? (bestRes.strength.sigMx + bestRes.strength.sigMy) : (Math.hypot(MxCtrl, MyCtrl) * 1000 / Math.max(W, 1e-9) / 1e6);
+          var sigma  = bestRes ? bestRes.strength.sigTotal : (sigmaN + sigmaM);
+          var tau    = bestRes ? bestRes.strength.tauMax : (Vctrl * 1000 / Math.max(A * 0.6, 1e-9) / 1e6);
+          var fvUse  = bestRes ? bestRes.strength.fvEff : (fdes * 0.58);
+          var etaNrm = bestRes ? bestRes.strength.etaNormal : (sigma / fdes);
+          var etaShr = bestRes ? bestRes.strength.etaShear : (tau / fvUse);
+          var zoneOk = bestRes ? (!!bestRes.ok && !effLen.mechanism) : (bestEta <= 1.0 + 1e-6 && !effLen.mechanism);
+
+          return {
+            key: zi.key, name: zi.name, rangeText: zi.rangeText,
+            xRange: zi.xRange, sampleCount: zi.sampleCount,
+            N: Nctrl, M: Math.max(MxCtrl, MyCtrl), Mx: MxCtrl, My: MyCtrl,
+            V: Vctrl, Vx: VxCtrl, Vy: VyCtrl, T: Tctrl,
+            betaMx: bestBetaMx, betaMy: bestBetaMy,
+            xM: bestCand.x, comboId: bestCand.comboId || "U", comboM: bestCand.comboName || "基本组合", formulaM: bestCand.formula || "",
+            xV: zi.shear ? zi.shear.x : bestCand.x, comboV: zi.shear ? zi.shear.comboName : (bestCand.comboName || "基本组合"),
+            sigmaN: sigmaN, sigmaM: sigmaM, sigma: sigma, tau: tau, fv: fvUse,
+            etaNormal: etaNrm, etaShear: etaShr, ratio: bestEta,
+            candidates: candSummary,
+            tbRes: bestRes, ok: zoneOk
+          };
+        });
+
+        var ratios3SC = zonesSC.map(function (z) { return z.ratio; });
+        var worstSC = zonesSC.reduce(function (a, b2) { return b2.ratio > a.ratio ? b2 : a; }, zonesSC[0]);
+        var okSC = zonesSC.every(function (z) { return z.ok; });
+        return {
+          mid: mid, type: "steel", mat: matLabel, kind: kind, cls: cls, L: L,
+          sec: sec, codeConc: codeConc, codeSteel: codeSteel, seismic: seismic,
+          effLen: effLen, lamLim: lamLimSC,
+          ctrl: { N: worstSC.N, V: worstSC.V, M: worstSC.M, Mx: worstSC.Mx, My: worstSC.My, Vx: worstSC.Vx, Vy: worstSC.Vy, T: worstSC.T },
+          zones: zonesSC, profile: compactProfile(profile, "col", colZonesSC),
+          secs: zonesSC.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, Mx: z.Mx, My: z.My, sigma: z.sigma, ratio: z.ratio }; }),
+          ratios3: ratios3SC, yjkEta: yjkEta(ratios3SC),
+          stress: worstSC.sigma, allow: (worstSC.tbRes && worstSC.tbRes.mat) ? worstSC.tbRes.mat.f : fdes,
+          ratio: worstSC.ratio,
+          asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
+          defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
+          ok: okSC, margin: 1 - worstSC.ratio,
+          note: "钢柱双向压弯三区段包络 η=" + yjkEta(ratios3SC) + "（μx=" + effLen.muX.toFixed(2) + ", μy=" + effLen.muY.toFixed(2) + "）"
+        };
+      }
+
+      // 钢梁三区段设计（同步支持 H / box / pipe）
+      var steelZonesIn = extractBeamZones(profile, L, S3raw);
       var zonesS = steelZonesIn.map(function (zi) {
         var Mabs = Math.max(zi.top.Md, zi.bot.Md);
         var Msrc = zi.top.Md >= zi.bot.Md ? zi.top : zi.bot;
-        var Nabs = Math.abs(Msrc.N || 0);
+        var NdBeam = -(Msrc.N || 0); // solver 拉+压- → steel_toolbox 压+拉-
+        var Nabs = Math.abs(NdBeam);
         var Vabs = Math.abs(zi.shear.Vd || 0);
         var sigmaN = Nabs * 1000 / Math.max(A, 1e-9) / 1e6;
         var sigmaM = Mabs * 1000 / Math.max(W, 1e-9) / 1e6;
@@ -1059,26 +1525,34 @@
         var etaShear = tau / fv;
         var eta = Math.max(etaNormal, etaShear);
         var tbRes = null;
-        if (steelEng && sec && sec.type === "I") {
+        if (steelEng && tbSec) {
           try {
-            tbRes = steelEng.calcSteel({
-              code: codeSteel, grade: matLabel.toUpperCase().indexOf("355") >= 0 ? "Q355" : (matLabel.toUpperCase().indexOf("345") >= 0 ? "Q345" : "Q235"),
-              secType: "H", H: sec.h * 1000, B: sec.b * 1000, tw: sec.tw * 1000, tf: sec.tf * 1000,
+            tbRes = steelEng.calcSteel(Object.assign({
+              code: codeSteel, grade: gradeS,
               L: L, l0x: L, l0y: L,
-              N: -(Msrc.N || 0), Mx: Mabs, My: 0, Vx: Vabs, Vy: 0
-            });
-            if (tbRes && isFinite(tbRes.etaMax)) { eta = tbRes.etaMax; }
+              N: NdBeam, Mx: Mabs, My: 0, Vy: Vabs, Vx: 0
+            }, tbSec));
+            if (tbRes && isFinite(tbRes.etaMax)) {
+              eta = tbRes.etaMax;
+              sigmaN = tbRes.strength.sigN;
+              sigmaM = tbRes.strength.sigMx + tbRes.strength.sigMy;
+              sigma = tbRes.strength.sigTotal;
+              tau = tbRes.strength.tauMax;
+              fv = tbRes.strength.fvEff;
+              etaNormal = tbRes.strength.etaNormal;
+              etaShear = tbRes.strength.etaShear;
+            }
           } catch (e) {}
         }
         return {
           key: zi.key, name: zi.name, rangeText: zi.rangeText,
           xRange: zi.xRange, sampleCount: zi.sampleCount,
-          N: Msrc.N || 0, M: Mabs, V: Vabs,
+          N: NdBeam, M: Mabs, Mx: Mabs, My: 0, V: Vabs, Vy: Vabs, Vx: 0,
           xM: Msrc.x, comboM: Msrc.comboName, formulaM: Msrc.formula,
           xV: zi.shear.x, comboV: zi.shear.comboName,
           sigmaN: sigmaN, sigmaM: sigmaM, sigma: sigma, tau: tau, fv: fv,
           etaNormal: etaNormal, etaShear: etaShear, ratio: eta,
-          tbRes: tbRes, ok: eta <= 1.0 + 1e-6
+          tbRes: tbRes, ok: tbRes ? !!tbRes.ok : (eta <= 1.0 + 1e-6)
         };
       });
       var ratios3 = zonesS.map(function (z) { return z.ratio; });
@@ -1091,11 +1565,11 @@
         zones: zonesS, profile: compactProfile(profile, "steel", steelZonesIn),
         secs: zonesS.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, sigma: z.sigma, ratio: z.ratio }; }),
         ratios3: ratios3, yjkEta: yjkEta(ratios3),
-        stress: worst.sigma, allow: fdes, ratio: worst.ratio,
+        stress: worst.sigma, allow: (worst.tbRes && worst.tbRes.mat) ? worst.tbRes.mat.f : fdes, ratio: worst.ratio,
         asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
         defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
         ok: okS, margin: 1 - worst.ratio,
-        note: "钢构件三区段包络应力比 η=" + yjkEta(ratios3)
+        note: "钢梁三区段包络应力比 η=" + yjkEta(ratios3)
       };
     }
 
@@ -1490,12 +1964,18 @@
     var zCnt = [0, 0, 0];
     var bTop, bBot, bSh;
     var cCtrl, cScore, cAx, cMaxComp, cV, cMaxV;
+    var sMinAx, sMinAxVal, sMaxMx, sMaxMxVal, sMaxMy, sMaxMyVal;
     var hm = Math.max(h_mm / 1000, 0.2), bm = Math.max(b_mm / 1000, 0.2);
+    // 预取柱两端站位索引，用于记录同一组合下的柱底/柱顶弯矩 (M1, M2) 以计算等效弯矩系数 βm
+    var siBot = 0, siTop = Math.max(0, nSt - 1);
 
     if (isCol) {
       cCtrl = [null, null, null]; cScore = [-1, -1, -1];
       cAx = [null, null, null]; cMaxComp = [-1e18, -1e18, -1e18];
       cV = [null, null, null]; cMaxV = [-1, -1, -1];
+      sMinAx = [null, null, null]; sMinAxVal = [1e18, 1e18, 1e18];
+      sMaxMx = [null, null, null]; sMaxMxVal = [-1, -1, -1];
+      sMaxMy = [null, null, null]; sMaxMyVal = [-1, -1, -1];
     } else {
       bTop = [
         { Md: 0, x: 0, comboId: "—", comboName: "无负弯矩", formula: "—", Mk: 0, Mq: 0, N: 0 },
@@ -1546,25 +2026,52 @@
         if (isCol) {
           var Nd = -Nv;
           var MxA = Math.abs(Mz), MyA = Math.abs(My);
-          var VxA = aV, VyA = Math.abs(Vz);
-          var Vtot = Math.hypot(VxA, VyA);
+          // 注意：solver 局部坐标系中 Vy 为沿强轴腹板主剪力，Vz 为沿弱轴翼缘剪力
+          var Vweb = aV, Vflg = Math.abs(Vz);
+          var Vtot = Math.hypot(Vweb, Vflg);
           var score = MxA / hm + MyA / bm + (Nd < 0 ? Math.abs(Nd) * 1.2 : Nd * 0.12);
+          function makeColCand(udObj) {
+            var oBot = siBot * nUls * 6 + ui * 6;
+            var oTop = siTop * nUls * 6 + ui * 6;
+            return {
+              Nd: Nd, Mx: MxA, My: MyA, Vx: Vflg, Vy: Vweb, V: Vtot, T: aT,
+              M1x: ulsVals[oBot + 4], M2x: ulsVals[oTop + 4],
+              M1y: ulsVals[oBot + 3], M2y: ulsVals[oTop + 3],
+              x: x, comboId: udObj.id, comboName: udObj.name, formula: udObj.formula
+            };
+          }
           for (var ziC = 0; ziC < 3; ziC++) {
             if ((ziC === 0 && !inL) || (ziC === 1 && !inM) || (ziC === 2 && !inR)) { continue; }
             if (score > cScore[ziC]) {
               cScore[ziC] = score;
-              var udC = ulsDefs[ui];
-              cCtrl[ziC] = { Nd: Nd, Mx: MxA, My: MyA, x: x, comboId: udC.id, comboName: udC.name, formula: udC.formula };
+              cCtrl[ziC] = makeColCand(ulsDefs[ui]);
             }
             if (Nd > cMaxComp[ziC]) {
               cMaxComp[ziC] = Nd;
-              var udA = ulsDefs[ui];
-              cAx[ziC] = { Nd: Nd, Mx: MxA, My: MyA, x: x, comboId: udA.id, comboName: udA.name, formula: udA.formula };
+              cAx[ziC] = makeColCand(ulsDefs[ui]);
+            }
+            if (Nd < sMinAxVal[ziC]) {
+              sMinAxVal[ziC] = Nd;
+              sMinAx[ziC] = makeColCand(ulsDefs[ui]);
+            }
+            if (MxA > sMaxMxVal[ziC]) {
+              sMaxMxVal[ziC] = MxA;
+              sMaxMx[ziC] = makeColCand(ulsDefs[ui]);
+            }
+            if (MyA > sMaxMyVal[ziC]) {
+              sMaxMyVal[ziC] = MyA;
+              sMaxMy[ziC] = makeColCand(ulsDefs[ui]);
             }
             if (Vtot > cMaxV[ziC]) {
               cMaxV[ziC] = Vtot;
               var udV = ulsDefs[ui];
-              cV[ziC] = { Vx: VxA, Vy: VyA, V: Vtot, x: x, comboId: udV.id, comboName: udV.name, formula: udV.formula };
+              cV[ziC] = {
+                Vx: Vweb, Vy: Vflg, Vweb: Vweb, Vflg: Vflg, V: Vtot, T: aT,
+                Nd: Nd, Mx: MxA, My: MyA,
+                M1x: ulsVals[siBot * nUls * 6 + ui * 6 + 4], M2x: ulsVals[siTop * nUls * 6 + ui * 6 + 4],
+                M1y: ulsVals[siBot * nUls * 6 + ui * 6 + 3], M2y: ulsVals[siTop * nUls * 6 + ui * 6 + 3],
+                x: x, comboId: udV.id, comboName: udV.name, formula: udV.formula
+              };
             }
           }
         }
@@ -1625,12 +2132,34 @@
       for (var zc = 0; zc < 3; zc++) {
         var dfC = zDefs[zc];
         var ctrlZ = cCtrl[zc] || { Nd: 0, Mx: 0, My: 0, x: dfC.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" };
+        var shZ = cV[zc] || { Vx: 0, Vy: 0, Vweb: 0, Vflg: 0, V: 0, T: 0, Nd: 0, Mx: 0, My: 0, x: dfC.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" };
+        var candList = [];
+        var seenKey = {};
+        [
+          { tag: "压弯最不利", obj: ctrlZ },
+          { tag: "最大轴压", obj: cAx[zc] },
+          { tag: "最小轴压/轴拉", obj: sMinAx[zc] },
+          { tag: "最大强轴弯矩", obj: sMaxMx[zc] },
+          { tag: "最大弱轴弯矩", obj: sMaxMy[zc] },
+          { tag: "最大剪力", obj: cV[zc] ? { Nd: shZ.Nd || 0, Mx: shZ.Mx || 0, My: shZ.My || 0, Vx: shZ.Vflg || 0, Vy: shZ.Vweb || 0, V: shZ.V || 0, T: shZ.T || 0, M1x: shZ.M1x || 0, M2x: shZ.M2x || 0, M1y: shZ.M1y || 0, M2y: shZ.M2y || 0, x: shZ.x, comboId: shZ.comboId, comboName: shZ.comboName, formula: shZ.formula } : null }
+        ].forEach(function (it) {
+          if (!it.obj) { return; }
+          var k = (it.obj.comboId || "") + "@" + (it.obj.x != null ? it.obj.x.toFixed(3) : "0");
+          if (seenKey[k]) {
+            seenKey[k].tags.push(it.tag);
+          } else {
+            var cp = Object.assign({ tags: [it.tag] }, it.obj);
+            seenKey[k] = cp;
+            candList.push(cp);
+          }
+        });
         colZones[zc] = {
           key: dfC.key, name: dfC.name, rangeText: dfC.rangeText,
           xRange: [dfC.r0 * L_m, dfC.r1 * L_m], sampleCount: Math.max(1, zCnt[zc]),
           ctrl: ctrlZ,
           axialMax: cAx[zc] || ctrlZ,
-          shear: cV[zc] || { Vx: 0, Vy: 0, V: 0, x: dfC.r0 * L_m, comboId: "—", comboName: "无荷载", formula: "—" }
+          shear: shZ,
+          steelCandidates: candList
         };
       }
       out._colZones = colZones;
@@ -2729,13 +3258,15 @@
         });
       }
       var r = designMember(m.id, m.type || "user", m.L || 4, sec, mat, rb, f, codeConc, codeSteel, sf, {
-        member: m, nodesMap: nodesMap, manualKind: manualKind,
+        member: m, model: model, nodesMap: nodesMap, memMat: args.memMat, memSec: args.memSec,
+        manualKind: manualKind,
         profile: adjRes.profile, elasticDeflK_mm: elDeflK,
         envId: overrides.envId || args.envId || "1",
         beamCover: args.beamCover,
         colCover: args.colCover,
         crackLim: args.crackLim,
         seismicId: effSeismic,
+        steelSwayMode: args.steelSwayMode || "sway",
         l0Factor: overrides.l0Factor || 1.0,
         overrides: overrides
       });
@@ -3029,6 +3560,9 @@
     BEAM_DIAS: BEAM_DIAS, COL_DIAS: COL_DIAS, STIR_DIAS: STIR_DIAS, STIR_GAPS: STIR_GAPS,
     isConcrete: isConcrete, isSteel: isSteel, concOf: concOf, rebarOf: rebarOf,
     classifyMember: classifyMember,
+    solveMuNonSway: solveMuNonSway,
+    solveMuSway: solveMuSway,
+    computeSteelFrameEffectiveLength: computeSteelFrameEffectiveLength,
     layoutBeamBars: layoutBeamBars,
     makeBeamBarSpec: makeBeamBarSpec,
     makeStirrupSpec: makeStirrupSpec,

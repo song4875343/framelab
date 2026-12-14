@@ -507,6 +507,9 @@
           help: "GB 50011 表6.3.6：框架柱一级0.65、二级0.75、三级0.85、四级0.90、非抗震1.00，直接参与整体指标轴压比校核。" },
         { key: "shearCapRatioLim", label: "楼层受剪承载力比限值", type: "number", unit: "", min: 0.50, max: 1.00, step: 0.05,
           help: "GB 50011 §3.4.3 / JGJ 3 §3.5.3：楼层抗侧力构件受剪承载力不宜小于相邻上一层的 80%（A级高规不应小于 65%）。" },
+        { key: "steelSwayMode", label: "钢框架柱侧移类型（计算长度）", type: "select",
+          options: [["sway", "有侧移框架（纯钢框架默认，GB50017 表E.0.2）"], ["nonsway", "无侧移 / 强支撑框架（GB50017 表E.0.1）"]],
+          help: "GB 50017-2017 §8.3.1 & 附录E：自动按节点上下端梁柱线刚度比 K1/K2 求解钢框架柱双向计算长度系数 μx、μy。" },
         { key: "steelNetGross", label: "钢构件净截面与毛截面比 An/A", type: "number", unit: "", min: 0.70, max: 1.00, step: 0.05,
           help: "GB 50017：考虑高强螺栓孔削弱后的受拉净截面比，常规取 0.85。" }
       ]
@@ -595,7 +598,7 @@
       beamStiffAmp: 2.00, beamTorReduce: 0.40, cbStiffReduce: 0.70, beamEndMReduce: 0.85,
       weakStoryAmp: 1.25, strongColCoef: 1.00, shearWeightAdj: true, v02qAdj: false,
       codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "none",
-      wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelNetGross: 0.85,
+      wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelSwayMode: "sway", steelNetGross: 0.85,
       beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
       beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
       soilM: 0, soilStiffRatio: 3.0, baseEmbedRatioLim: 2.0, outdoorElev: -0.45, soilGamma: 18.0, soilK0: 0.50,

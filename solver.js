@@ -576,6 +576,19 @@
       var I3 = (b * Math.pow(h, 3) - (b - tw) * Math.pow(h - 2 * tf, 3)) / 12;
       return { A: A3, I: I3, As: h * tw };
     }
+    if (sec.type === "box") {
+      var hb = sec.h, bb = sec.b, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
+      var Ab = bb * hb - bi * hi;
+      var Ib = (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12;
+      return { A: Ab, I: Ib, As: 2 * hb * twb };
+    }
+    if (sec.type === "pipe") {
+      var dp = sec.d, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
+      var Ap = Math.PI * (dp * dp - di * di) / 4;
+      var Ip = Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64;
+      return { A: Ap, I: Ip, As: 0.5 * Ap };
+    }
     return null;
   }
   /* 3D 截面特性：双向抗弯 Iy/Iz + 抗扭 J（内置 3D 杆系用；Iz 为 2D 面内弯曲惯性矩，保持与 2D 一致） */
@@ -599,6 +612,22 @@
       var Iy3 = (2 * tf * Math.pow(b2, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 12;
       var J3 = (2 * b2 * Math.pow(tf, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 3;
       return { A: A3, Iy: Iy3, Iz: Iz3, J: J3, As: h2 * tw };
+    }
+    if (sec.type === "box") {
+      var hb2 = sec.h, bb2 = sec.b, twb2 = sec.tw || sec.t || 0.01, tfb2 = sec.tf || sec.t || twb2;
+      var bi2 = Math.max(0, bb2 - 2 * twb2), hi2 = Math.max(0, hb2 - 2 * tfb2);
+      var Ab2 = bb2 * hb2 - bi2 * hi2;
+      var Izb = (bb2 * Math.pow(hb2, 3) - bi2 * Math.pow(hi2, 3)) / 12;
+      var Iyb = (hb2 * Math.pow(bb2, 3) - hi2 * Math.pow(bi2, 3)) / 12;
+      var bm2 = Math.max(1e-6, bb2 - twb2), hm2 = Math.max(1e-6, hb2 - tfb2);
+      var Jb = (2 * twb2 * tfb2 * bm2 * bm2 * hm2 * hm2) / Math.max(bb2 * twb2 + hb2 * tfb2 - twb2 * twb2 - tfb2 * tfb2, 1e-12);
+      return { A: Ab2, Iy: Iyb, Iz: Izb, J: Jb, As: 2 * hb2 * twb2 };
+    }
+    if (sec.type === "pipe") {
+      var dp2 = sec.d, tp2 = Math.min(sec.t || 0.008, dp2 * 0.49), di2 = Math.max(0, dp2 - 2 * tp2);
+      var Ap2 = Math.PI * (dp2 * dp2 - di2 * di2) / 4;
+      var Ip2 = Math.PI * (Math.pow(dp2, 4) - Math.pow(di2, 4)) / 64;
+      return { A: Ap2, Iy: Ip2, Iz: Ip2, J: 2 * Ip2, As: 0.5 * Ap2 };
     }
     return null;
   }
@@ -989,7 +1018,7 @@
     members.forEach(function (m) {
       if (m.type !== "col") { return; }
       var sec = C.memSec[m.id] || { type: "rect", b: 0.4, h: 0.4 };
-      var sz = sec.type === "circle" ? (sec.d || 0.4) : Math.max(sec.b || 0.4, sec.h || 0.4);
+      var sz = (sec.type === "circle" || sec.type === "pipe") ? (sec.d || 0.4) : Math.max(sec.b || 0.4, sec.h || 0.4);
       colSizeAtNode[m.a] = Math.max(colSizeAtNode[m.a] || 0, sz);
       colSizeAtNode[m.b] = Math.max(colSizeAtNode[m.b] || 0, sz);
     });

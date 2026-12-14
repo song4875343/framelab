@@ -582,6 +582,14 @@
       var h = num(sec.h, 0), b = num(sec.b, 0), tw = num(sec.tw, 0), tf = num(sec.tf, 0);
       return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
     }
+    if (sec.type === "box") {
+      var hb = num(sec.h, 0), bb = num(sec.b, 0), twb = num(sec.tw || sec.t, 0), tfb = num(sec.tf || sec.t, twb);
+      return Math.max(0, bb * hb - Math.max(0, bb - 2 * twb) * Math.max(0, hb - 2 * tfb));
+    }
+    if (sec.type === "pipe") {
+      var dp = num(sec.d, 0), tp = num(sec.t, 0), di = Math.max(0, dp - 2 * tp);
+      return Math.max(0, Math.PI * (dp * dp - di * di) / 4);
+    }
     return 0;
   }
 
@@ -597,6 +605,14 @@
       return "H" + Math.round(num(sec.h, 0.4) * 1000) + "×" + Math.round(num(sec.b, 0.2) * 1000) +
         "×" + Math.round(num(sec.tw, 0.008) * 1000) + "×" + Math.round(num(sec.tf, 0.012) * 1000);
     }
+    if (sec.type === "box") {
+      var twB = Math.round(num(sec.tw || sec.t, 0.01) * 1000), tfB = Math.round(num(sec.tf || sec.t, num(sec.tw, 0.01)) * 1000);
+      return "□" + Math.round(num(sec.h, 0.3) * 1000) + "×" + Math.round(num(sec.b, 0.3) * 1000) +
+        "×" + (twB === tfB ? twB : (twB + "×" + tfB));
+    }
+    if (sec.type === "pipe") {
+      return "Ø" + Math.round(num(sec.d, 0.219) * 1000) + "×" + Math.round(num(sec.t, 0.008) * 1000);
+    }
     return String(sec.type || "自定义");
   }
 
@@ -604,14 +620,16 @@
     if (!sec) { return 0.5; }
     if (sec.type === "rect") { return Math.max(num(sec.b, 0), num(sec.h, 0)); }
     if (sec.type === "circle") { return num(sec.d, 0); }
-    if (sec.type === "I") { return Math.max(num(sec.b, 0), num(sec.h, 0)); }
+    if (sec.type === "I" || sec.type === "box") { return Math.max(num(sec.b, 0), num(sec.h, 0)); }
+    if (sec.type === "pipe") { return num(sec.d, 0); }
     return 0.5;
   }
   function sectionMinDim(sec) {
     if (!sec) { return 0.3; }
     if (sec.type === "rect") { return Math.min(num(sec.b, 0), num(sec.h, 0)); }
     if (sec.type === "circle") { return num(sec.d, 0); }
-    if (sec.type === "I") { return Math.min(num(sec.b, 0), num(sec.h, 0)); }
+    if (sec.type === "I" || sec.type === "box") { return Math.min(num(sec.b, 0), num(sec.h, 0)); }
+    if (sec.type === "pipe") { return num(sec.d, 0); }
     return 0.3;
   }
 
@@ -1937,6 +1955,8 @@
         if (sec.type === "rect" && (!(num(sec.b) > 0) || !(num(sec.h) > 0))) { secOk = false; }
         else if (sec.type === "circle" && !(num(sec.d) > 0)) { secOk = false; }
         else if (sec.type === "I" && (!(num(sec.h) > 0) || !(num(sec.b) > 0) || !(num(sec.tw) > 0) || !(num(sec.tf) > 0) || 2 * num(sec.tf) >= num(sec.h) || num(sec.tw) >= num(sec.b))) { secOk = false; }
+        else if (sec.type === "box" && (!(num(sec.h) > 0) || !(num(sec.b) > 0) || !(num(sec.tw || sec.t) > 0) || !(num(sec.tf || sec.t) > 0) || 2 * num(sec.tf || sec.t) >= num(sec.h) || 2 * num(sec.tw || sec.t) >= num(sec.b))) { secOk = false; }
+        else if (sec.type === "pipe" && (!(num(sec.d) > 0) || !(num(sec.t) > 0) || 2 * num(sec.t) >= num(sec.d))) { secOk = false; }
       }
       if (mat && (!(num(mat.E) > 0) || !(num(mat.nu, 0.2) > 0 && num(mat.nu, 0.2) < 0.5))) { matOk = false; }
       if (!secOk || !matOk) { badPropMems.push(m.id); return; }
@@ -1944,7 +1964,7 @@
       var role = detectMemberRole(m, pA, pB, memDesignKind);
       if (sec && L > 0.5) {
         if (role === "beam" && L >= 1.5) {
-          var hBeam = sec.type === "circle" ? num(sec.d) : num(sec.h);
+          var hBeam = (sec.type === "circle" || sec.type === "pipe") ? num(sec.d) : num(sec.h);
           if (hBeam > 0 && (hBeam / L < 1 / 24 || hBeam / L > 1 / 2.5)) {
             ratioWarnMems.push(m.id);
           }
@@ -2318,8 +2338,8 @@
       var isSteel = /^Q\d|STEEL|钢/.test(lblMat);
       var isConc = !isSteel && (/^C\d/i.test(lblMat) || materialUnitWeight(mat) === 25.0);
       var cGrade = concreteGradeNum(mat);
-      var hSec = sec.type === "circle" ? num(sec.d, 0.4) : num(sec.h, 0.5);
-      var bSec = sec.type === "circle" ? num(sec.d, 0.4) : num(sec.b, 0.3);
+      var hSec = (sec.type === "circle" || sec.type === "pipe") ? num(sec.d, 0.4) : num(sec.h, 0.5);
+      var bSec = (sec.type === "circle" || sec.type === "pipe") ? num(sec.d, 0.4) : num(sec.b, 0.3);
       var minDim = sectionMinDim(sec), maxDim = sectionMaxDim(sec);
       var spanToDepth = (hSec > 1e-6) ? (L / hSec) : 0;
       var depthToWidth = (bSec > 1e-6) ? (hSec / bSec) : 0;
@@ -2407,8 +2427,8 @@
       var pA = nCoord[m.a], pB = nCoord[m.b];
       if (!pA || !pB || detectMemberRole(m, pA, pB, memDesignKind) !== "beam") { return; }
       var sec = memSec[m.id] || { type: "rect", b: 0.3, h: 0.5 };
-      var bBeam = sec.type === "circle" ? num(sec.d) : num(sec.b, 0.3);
-      var hBeam = sec.type === "circle" ? num(sec.d) : num(sec.h, 0.5);
+      var bBeam = (sec.type === "circle" || sec.type === "pipe") ? num(sec.d) : num(sec.b, 0.3);
+      var hBeam = (sec.type === "circle" || sec.type === "pipe") ? num(sec.d) : num(sec.h, 0.5);
       var colsEnd = (colsByNode[m.a] || []).concat(colsByNode[m.b] || []);
       for (var ci = 0; ci < colsEnd.length; ci++) {
         var col = colsEnd[ci];
@@ -3108,7 +3128,7 @@
       var rel = (ctx.memReleases && ctx.memReleases[id]) || {};
       var ecc = (ctx.memEcc && ctx.memEcc[id]) || null;
       var role = detectMemberRole(m, pA, pB, ctx.memDesignKind);
-      var hVal = sec.type === "circle" ? num(sec.d) : num(sec.h);
+      var hVal = (sec.type === "circle" || sec.type === "pipe") ? num(sec.d) : num(sec.h);
       var loadsByCase = {};
       CASE_IDS.forEach(function (cid) {
         var arr = ctx.loadCaseStore && ctx.loadCaseStore[cid] && ctx.loadCaseStore[cid].memLoads && ctx.loadCaseStore[cid].memLoads[id];
