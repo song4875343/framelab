@@ -401,7 +401,10 @@
 
   function renderBeamZoneEditor(z) {
     var dias = [12, 14, 16, 18, 20, 22, 25, 28, 32];
-    var counts = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+    var counts = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 45, 50];
+    if (z && z.top && z.top.bar && z.top.bar.n && counts.indexOf(z.top.bar.n) < 0) { counts.push(z.top.bar.n); }
+    if (z && z.bot && z.bot.bar && z.bot.bar.n && counts.indexOf(z.bot.bar.n) < 0) { counts.push(z.bot.bar.n); }
+    counts.sort(function (a, b) { return a - b; });
     var sDias = [6, 8, 10, 12];
     var sGaps = [100, 120, 150, 200];
     function optsNum(arr, val, prefix, suffix) {
@@ -447,7 +450,10 @@
       lines.push('计算需求：<code>x = ' + fx(side.x, 1) + ' mm</code>，<code>As,calc = ' + fx(side.asCalc, 0) + ' mm²</code>，<code>As,min = ' + fx(side.asMin, 0) + ' mm²</code> → <code>As,need = <b>' + fx(side.asNeed, 0) + ' mm²</b></code>');
     }
 
-    lines.push('实配纵筋：<b>' + esc(side.bar.text) + '</b>（实配面积 <code>As,real = <b>' + fx(side.bar.area, 1) + ' mm²</b></code>，配筋率 <code>ρ = ' + fx(side.rhoReal * 100, 2) + '%</code>，排布：' + (side.bar.rowCount > 1 ? ("双排 " + side.bar.rowText) : "单排") + '，净距 sn=' + fx(side.bar.sn, 1) + 'mm ' + (side.bar.spacingOk ? "≥" : "＜") + ' ' + fx(side.bar.snMin, 0) + 'mm）');
+    var slsTag = side.slsControlled === "crack+defl" ? ' <span class="cb-badge ok">按裂缝+挠度控制优选</span>'
+      : (side.slsControlled === "crack" ? ' <span class="cb-badge ok">按裂缝控制优选</span>'
+      : (side.slsControlled === "defl" ? ' <span class="cb-badge ok">按挠度控制优选</span>' : ''));
+    lines.push('实配纵筋：<b>' + esc(side.bar.text) + '</b>' + slsTag + '（实配面积 <code>As,real = <b>' + fx(side.bar.area, 1) + ' mm²</b></code>，配筋率 <code>ρ = ' + fx(side.rhoReal * 100, 2) + '%</code>，排布：' + (side.bar.rowCount === 3 ? ("三排 " + side.bar.rowText) : (side.bar.rowCount === 2 ? ("双排 " + side.bar.rowText) : (side.bar.rowCount > 3 ? (side.bar.rowCount + "排 " + side.bar.rowText) : "单排"))) + '，净距 sn=' + fx(side.bar.sn, 1) + 'mm ' + (side.bar.spacingOk ? "≥" : "＜") + ' ' + fx(side.bar.snMin, 0) + 'mm）');
     lines.push('实配承载力反算：<code>x实 = ' + fx(side.xReal, 1) + ' mm</code> → <code>Mu = <b>' + fx(side.Mu, 2) + ' kN·m</b></code> ' + (side.capOk ? "≥" : "＜") + ' <code>|Md| = ' + fx(side.Md, 2) + ' kN·m</code>（利用比 <b>ηM = ' + fx(side.etaM, 3) + '</b>，富裕度 ' + fx(side.margin * 100, 1) + '%） ' + badge(side.ok));
     return eqStep(sideCn, "GB 50010 §6.2.10 / §8.5.1", lines);
   }

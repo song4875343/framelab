@@ -337,5 +337,142 @@ console.log("\n## 3. 全仓库渲染、平面视图、配筋图/DXF 导出与自
     rBeamRectZhSteel.type === "steel" && rBeamConc.type === "conc" && rBeamConc.asCalc > 0,
     `steel=${rBeamRectZhSteel.type}, conc=${rBeamConc.type} (As=${rBeamConc.asCalc.toFixed(0)})`);
 
+
+console.log("\n## 4. 梁三排/50根选筋、总信息最大最小钢筋直径约束与多楼板批量荷载修改验证");
+{
+  // 4.1 梁三排排布与 50 根上限
+  const lay3 = Design.layoutBeamBars(18, 25, 450, 25, 10, true);
+  check("大梁 18C25 自动排成 3 排且满足 GB50010 净距要求",
+    lay3.rowCount === 3 && lay3.rows.length === 3 && (lay3.rows[0] + lay3.rows[1] + lay3.rows[2] === 18) && lay3.spacingOk && lay3.rowText.split("/").length === 3,
+    `rows=${lay3.rowText}, sn=${lay3.sn.toFixed(1)}>=${lay3.snMin}, as=${lay3.asDist.toFixed(1)}mm`);
+
+  const lay50 = Design.layoutBeamBars(50, 20, 1200, 25, 10, false);
+  check("超大截面梁支持最多 50 根钢筋三排排布",
+    lay50.n === 50 && lay50.rowCount <= 3 && lay50.spacingOk,
+    `n=${lay50.n}, rows=${lay50.rowText}, sn=${lay50.sn.toFixed(1)}mm`);
+
+  const bigPick = Design.pickBeamBars(9000, "C", 500, 25, 10, true, { minBarDia: 16, maxBarDia: 25 });
+  check("大配筋需求自动突破 10 根/2 排限制，选出 3 排且直径落在 [16,25] 内",
+    bigPick.n > 10 && bigPick.n <= 50 && bigPick.rowCount === 3 && bigPick.spacingOk && bigPick.area >= 9000 && bigPick.d >= 16 && bigPick.d <= 25,
+    `pick=${bigPick.text} (${bigPick.rowText}, As=${bigPick.area.toFixed(0)}mm²)`);
+
+  // 4.2 总信息 minBarDia / maxBarDia 配置项与梁柱全链路生效
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const Overall = require("../overall_report.js");
+  const defCfg = Overall.defaultConfig();
+  const tabs = Overall.CONFIG_TABS || Overall.TABS || Overall.CONFIG_SCHEMA || [];
+  const rebarTab = tabs.find(t => t.id === "rebar");
+  const ovSrc = fs.readFileSync(path.join(root, "overall_report.js"), "utf8");
+  const hasMinField = (rebarTab && rebarTab.fields && rebarTab.fields.some(f => f.key === "minBarDia")) || ovSrc.includes('key: "minBarDia"');
+  const hasMaxField = (rebarTab && rebarTab.fields && rebarTab.fields.some(f => f.key === "maxBarDia")) || ovSrc.includes('key: "maxBarDia"');
+  check("总信息「8. 配筋与裂缝信息」已配置最小/最大钢筋直径 (minBarDia / maxBarDia)",
+    defCfg.minBarDia === 12 && defCfg.maxBarDia === 32 && hasMinField && hasMaxField,
+    `default=[${defCfg.minBarDia}, ${defCfg.maxBarDia}]`);
+
+  const rBeamLim = Design.designMember(910, "beam", 6.0, { type: "rect", b: 0.35, h: 0.7 }, "C35", { grade: "HRB400" },
+    { N: 0, V: 120, M: 320 }, "GB50010-2020", "GB50017-2017", null, { minBarDia: 18, maxBarDia: 22 });
+  const beamDiasUsed = rBeamLim.zones.flatMap(z => [z.top.bar.d, z.bot.bar.d]);
+  check("混凝土梁选筋严格遵守总信息 [18, 22] 直径上下限",
+    beamDiasUsed.every(d => d >= 18 && d <= 22),
+    `beamDias=${beamDiasUsed.join(",")}`);
+
+  const rColLim = Design.designMember(911, "col", 3.6, { type: "rect", b: 0.5, h: 0.5 }, "C35", { grade: "HRB400" },
+    { N: -1200, V: 60, M: 160 }, "GB50010-2020", "GB50017-2017", null, { minBarDia: 18, maxBarDia: 22 });
+  const colCornerD = rColLim.cage && rColLim.cage.cornerDia;
+  const colSideD = rColLim.cage && rColLim.cage.sideDia;
+  check("混凝土柱选筋严格遵守总信息 [18, 22] 直径上下限",
+    colCornerD >= 18 && colCornerD <= 22 && colSideD >= 18 && colSideD <= 22,
+    `colDias=corner:${colCornerD}, side:${colSideD}`);
+
+  // 4.3 calcbook.js、index.html 与 yjk_ui.js 联动核验
+  const calcSrc = fs.readFileSync(path.join(root, "calcbook.js"), "utf8");
+  check("calcbook.js 梁微调下拉支持至 50 根且计算书支持三排显示",
+    calcSrc.includes("45, 50") && calcSrc.includes('"三排 "'),
+    "calcbook 3-row & 50-bar ok");
+
+  const idxSrc = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const minCnt = (idxSrc.match(/minBarDia:/g) || []).length;
+  const maxCnt = (idxSrc.match(/maxBarDia:/g) || []).length;
+  check("index.html 全部 3 处设计入口均透传总信息 minBarDia / maxBarDia",
+    minCnt >= 3 && maxCnt >= 3,
+    `minBarDia=${minCnt}, maxBarDia=${maxCnt}`);
+
+  const yjkSrc = fs.readFileSync(path.join(root, "yjk_ui.js"), "utf8");
+  check("yjk_ui.js 荷载页与属性页支持多块楼板批量修改荷载/板厚/导荷及全选板/跨板框选",
+    yjkSrc.includes("批量楼板荷载") && yjkSrc.includes("选本层全部板") && yjkSrc.includes('data-qsel="slabs"') &&
+    yjkSrc.includes("targets.forEach(function (sl)") && yjkSrc.includes('ui.panelTab !== "loads"'),
+    "yjk_ui multi-slab batch load edit ok");
+}
+
+
+console.log("\n## 5. 总信息「按裂缝与挠度控制自动选筋」梁/板正反对比验证");
+{
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const Overall = require("../overall_report.js");
+
+  // 5.1 总信息默认开启 slsControlRebar 且 8 号页含该勾选项
+  const defCfg = Overall.defaultConfig();
+  const ovSrc = fs.readFileSync(path.join(root, "overall_report.js"), "utf8");
+  check("总信息「8. 配筋与裂缝信息」默认开启按裂缝与挠度控制自动选筋 (slsControlRebar=true)",
+    defCfg.slsControlRebar === true && ovSrc.includes('key: "slsControlRebar"'),
+    `default=${defCfg.slsControlRebar}`);
+
+  // 5.2 梁裂缝控制选筋：二a类环境 [w]=0.20mm 下，关闭时裂缝超限泛红，开启后自动优选通过
+  const profCrack = [
+    { x: 0.0, uls: { M: -175, V: 110, N: 0 }, slsK: { M: -130, V: 80, N: 0 }, slsQ: { M: -115, V: 70, N: 0 } },
+    { x: 3.0, uls: { M: 165,  V: 10,  N: 0 }, slsK: { M: 122,  V: 8,  N: 0 }, slsQ: { M: 108,  V: 6,  N: 0 } },
+    { x: 6.0, uls: { M: -175, V: -110, N: 0 }, slsK: { M: -130, V: -80, N: 0 }, slsQ: { M: -115, V: -70, N: 0 } }
+  ];
+  const rBeamCrackOff = Design.designMember(920, "beam", 6.0, { type: "rect", b: 0.30, h: 0.55 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 110, M: 175 }, "GB50010-2020", "GB50017-2017", null,
+    { profile: profCrack, envId: "2a", crackLim: 0.20, slsControlRebar: false });
+  const rBeamCrackOn = Design.designMember(920, "beam", 6.0, { type: "rect", b: 0.30, h: 0.55 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 110, M: 175 }, "GB50010-2020", "GB50017-2017", null,
+    { profile: profCrack, envId: "2a", crackLim: 0.20, slsControlRebar: true });
+  check("梁裂缝控制选筋：关闭时仅按承载力选筋导致裂缝超限，开启后自动优选使 wmax <= 0.20mm 通过",
+    !rBeamCrackOff.crackOk && rBeamCrackOn.crackOk && rBeamCrackOn.crack <= 0.20 + 1e-6 &&
+    rBeamCrackOn.zones.some(z => z.top.slsControlled === "crack" || z.bot.slsControlled === "crack"),
+    `OFF: w=${rBeamCrackOff.crack.toFixed(3)}mm(${rBeamCrackOff.zones[0].top.bar.text}) -> ON: w=${rBeamCrackOn.crack.toFixed(3)}mm(${rBeamCrackOn.zones[0].top.bar.text})`);
+
+  // 5.3 梁挠度控制选筋：7.8m 跨梁关闭时挠度超限，开启后自动增配跨中底筋使挠度通过
+  const profDefl = [
+    { x: 0.0, uls: { M: -80, V: 95, N: 0 }, slsK: { M: -60, V: 70, N: 0 }, slsQ: { M: -50, V: 60, N: 0 } },
+    { x: 3.9, uls: { M: 165, V: 5,  N: 0 }, slsK: { M: 132, V: 4,  N: 0 }, slsQ: { M: 112, V: 3,  N: 0 } },
+    { x: 7.8, uls: { M: -80, V: -95, N: 0 }, slsK: { M: -60, V: -70, N: 0 }, slsQ: { M: -50, V: -60, N: 0 } }
+  ];
+  const rBeamDeflOff = Design.designMember(921, "beam", 7.8, { type: "rect", b: 0.30, h: 0.50 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 95, M: 165 }, "GB50010-2020", "GB50017-2017", null,
+    { profile: profDefl, envId: "1", crackLim: 0.30, slsControlRebar: false });
+  const rBeamDeflOn = Design.designMember(921, "beam", 7.8, { type: "rect", b: 0.30, h: 0.50 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 95, M: 165 }, "GB50010-2020", "GB50017-2017", null,
+    { profile: profDefl, envId: "1", crackLim: 0.30, slsControlRebar: true });
+  check("梁挠度控制选筋：关闭时挠度超限，开启后自动增配跨中底筋使 f <= [f] 通过",
+    !rBeamDeflOff.deflOk && rBeamDeflOn.deflOk && rBeamDeflOn.ok &&
+    rBeamDeflOn.zones[1].bot.bar.area > rBeamDeflOff.zones[1].bot.bar.area,
+    `OFF: f=${rBeamDeflOff.defl.toFixed(1)}/${rBeamDeflOff.deflAllow.toFixed(1)}mm(${rBeamDeflOff.zones[1].bot.bar.text}) -> ON: f=${rBeamDeflOn.defl.toFixed(1)}mm(${rBeamDeflOn.zones[1].bot.bar.text})`);
+
+  // 5.4 楼板按挠度/裂缝控制选筋：5.0x5.5m 板关闭时挠度超限泛红，开启后自动优选板筋使挠度与裂缝均通过
+  const slabSpec = {
+    lx: 5.0, ly: 5.5, t: 0.15, mat: { label: "C30" }, loadMode: "twoWay",
+    loads: { D: -7.0, L: -4.0 }, fixedEdges: { L: false, R: false, B: false, T: false }
+  };
+  const rSlOff = Design.designClassicSlab(slabSpec, { envId: "1", slsControlRebar: false });
+  const rSlOn = Design.designClassicSlab(slabSpec, { envId: "1", slsControlRebar: true });
+  check("楼板按挠度/裂缝控制选筋：关闭时板挠度超限，开启后自动优选板筋使挠度与裂缝均通过",
+    !rSlOff.deflOk && rSlOn.deflOk && rSlOn.crackOk && rSlOn.ok,
+    `OFF: f=${rSlOff.deflDetail.val.toFixed(1)}/${rSlOff.deflDetail.lim.toFixed(1)}mm(${rSlOff.specX.text}) -> ON: f=${rSlOn.deflDetail.val.toFixed(1)}mm(${rSlOn.specX.text})`);
+
+  // 5.5 index.html 与 calcbook.js 全链路接线核验
+  const idxSrc = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const calcHtml = CalcBook.renderHtml({ id: 920, L: 6.0 }, rBeamCrackOn, { detailMode: "detail" });
+  check("index.html 全部设计入口与总信息脏标记均已接线 slsControlRebar，且计算书标注按裂缝控制优选",
+    (idxSrc.match(/slsControlRebar/g) || []).length >= 5 && calcHtml.includes("按裂缝控制优选"),
+    `indexRefs=${(idxSrc.match(/slsControlRebar/g) || []).length}`);
+}
+
 console.log(`\n========================================\n结果：${pass} PASS / ${fail} FAIL`);
 if (fail > 0) { process.exit(1); }

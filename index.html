@@ -13040,7 +13040,10 @@
       Number(next.beamEndMReduce) !== Number(prev.beamEndMReduce) ||
       Number(next.beamCover) !== Number(prev.beamCover) ||
       Number(next.colCover) !== Number(prev.colCover) ||
-      Number(next.crackLim) !== Number(prev.crackLim);
+      Number(next.crackLim) !== Number(prev.crackLim) ||
+      Number(next.minBarDia) !== Number(prev.minBarDia) ||
+      Number(next.maxBarDia) !== Number(prev.maxBarDia) ||
+      (next.slsControlRebar !== false) !== (prev.slsControlRebar !== false);
     D.overallCfg = next;
     D.designConc = next.codeConc;
     D.designSteel = next.codeSteel;
@@ -13476,6 +13479,10 @@
       beamNegFactor: D.beamNegFactor != null ? D.beamNegFactor : 0.85,
       beamCover: (D.overallCfg && D.overallCfg.beamCover != null) ? Number(D.overallCfg.beamCover) : undefined,
       colCover: (D.overallCfg && D.overallCfg.colCover != null) ? Number(D.overallCfg.colCover) : undefined,
+      minBarDia: (D.overallCfg && D.overallCfg.minBarDia != null) ? Number(D.overallCfg.minBarDia) : undefined,
+      maxBarDia: (D.overallCfg && D.overallCfg.maxBarDia != null) ? Number(D.overallCfg.maxBarDia) : undefined,
+      slsControlRebar: !(D.overallCfg && D.overallCfg.slsControlRebar === false),
+      beamMaxRho: (D.overallCfg && D.overallCfg.beamMaxRho != null) ? Number(D.overallCfg.beamMaxRho) : undefined,
       crackLim: (D.overallCfg && D.overallCfg.crackLim != null) ? Number(D.overallCfg.crackLim) : undefined,
       liveColReduce: !!(D.overallCfg && D.overallCfg.liveColReduce),
       v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
@@ -13535,6 +13542,10 @@
         beamNegFactor: D.beamNegFactor != null ? D.beamNegFactor : 0.85,
         beamCover: (D.overallCfg && D.overallCfg.beamCover != null) ? Number(D.overallCfg.beamCover) : undefined,
         colCover: (D.overallCfg && D.overallCfg.colCover != null) ? Number(D.overallCfg.colCover) : undefined,
+        minBarDia: (D.overallCfg && D.overallCfg.minBarDia != null) ? Number(D.overallCfg.minBarDia) : undefined,
+        maxBarDia: (D.overallCfg && D.overallCfg.maxBarDia != null) ? Number(D.overallCfg.maxBarDia) : undefined,
+        slsControlRebar: !(D.overallCfg && D.overallCfg.slsControlRebar === false),
+        beamMaxRho: (D.overallCfg && D.overallCfg.beamMaxRho != null) ? Number(D.overallCfg.beamMaxRho) : undefined,
         crackLim: (D.overallCfg && D.overallCfg.crackLim != null) ? Number(D.overallCfg.crackLim) : undefined,
         liveColReduce: !!(D.overallCfg && D.overallCfg.liveColReduce),
         v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
@@ -14121,6 +14132,11 @@
         envId: ov.envId || D.designEnv || "1",
         seismicId: effSeismic,
         steelSwayMode: (D.overallCfg && D.overallCfg.steelSwayMode) || "sway",
+        minBarDia: (D.overallCfg && D.overallCfg.minBarDia != null) ? Number(D.overallCfg.minBarDia) : undefined,
+        maxBarDia: (D.overallCfg && D.overallCfg.maxBarDia != null) ? Number(D.overallCfg.maxBarDia) : undefined,
+        slsControlRebar: !(D.overallCfg && D.overallCfg.slsControlRebar === false),
+        beamMaxRho: (D.overallCfg && D.overallCfg.beamMaxRho != null) ? Number(D.overallCfg.beamMaxRho) : undefined,
+        crackLim: (D.overallCfg && D.overallCfg.crackLim != null) ? Number(D.overallCfg.crackLim) : undefined,
         l0Factor: ov.l0Factor || 1.0,
         overrides: ov
       });
@@ -14518,7 +14534,7 @@
       loadMode: sl.loadMode || "twoWay",
       loads: sl.loads || { D: -5, L: -2 },
       fixedEdges: sl.fixedEdges || (sl.r && sl.r.fixedEdges) || { L: false, R: false, B: false, T: false }
-    }, { envId: envId, codeConc: codeConc, overrides: ov });
+    }, { envId: envId, codeConc: codeConc, crackLim: (D.overallCfg && D.overallCfg.crackLim != null) ? Number(D.overallCfg.crackLim) : undefined, slsControlRebar: !(D.overallCfg && D.overallCfg.slsControlRebar === false), overrides: ov });
     sl.r = resCls; sl.pi = resCls.planInfo; sl.ok = resCls.ok;
     return resCls;
   }

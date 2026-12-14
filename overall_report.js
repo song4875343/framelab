@@ -533,7 +533,15 @@
         { key: "crackLim", label: "梁最大裂缝宽度限值 [w]", type: "number", unit: "mm", min: 0.15, max: 0.40, step: 0.05,
           help: "GB 50010 表3.4.5：一类环境取 0.30mm，二a/二b/三a类环境取 0.20mm。" },
         { key: "deflLimDen", label: "梁挠度允许限值 L/n", type: "number", unit: "", min: 150, max: 500, step: 50,
-          help: "GB 50010 表3.4.3：跨度 <7m 取 L/200，7~9m 取 L/250，>9m 取 L/300。" }
+          help: "GB 50010 表3.4.3：跨度 <7m 取 L/200，7~9m 取 L/250，>9m 取 L/300。" },
+        { key: "minBarDia", label: "纵筋最小选用直径 dmin", type: "select",
+          options: [[12, "12 mm"], [14, "14 mm"], [16, "16 mm"], [18, "18 mm"], [20, "20 mm"], [22, "22 mm"], [25, "25 mm"]],
+          help: "限制梁、柱自动选筋的纵筋直径下限，避免选用过细或工程不常用直径。" },
+        { key: "maxBarDia", label: "纵筋最大选用直径 dmax", type: "select",
+          options: [[18, "18 mm"], [20, "20 mm"], [22, "22 mm"], [25, "25 mm"], [28, "28 mm"], [32, "32 mm"]],
+          help: "限制梁、柱自动选筋的纵筋直径上限（避免选用不常用特大直径）；大梁配筋自动支持最多 3 排、50 根。" },
+        { key: "slsControlRebar", label: "按裂缝与挠度控制自动选筋", type: "checkbox",
+          help: "开启后，梁、板自动选筋在满足受弯承载力基础上，同步优选满足最大裂缝宽度 [w] 与挠度限值 L/n 的最经济配筋（细直径密布或适度增配），避免仅按承载力选筋导致正常使用极限状态泛红超限；关闭则仅按承载力选筋并独立校核。" }
       ]
     },
     {
@@ -600,7 +608,7 @@
       codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "none",
       wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelSwayMode: "sway", steelNetGross: 0.85,
       beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
-      beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
+      beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250, minBarDia: 12, maxBarDia: 32, slsControlRebar: true,
       soilM: 0, soilStiffRatio: 3.0, baseEmbedRatioLim: 2.0, outdoorElev: -0.45, soilGamma: 18.0, soilK0: 0.50,
       loadCode: "GB55001", driftLimDen: 550, dispRatioLim: 1.20, stiffRatioLim: 0.70,
       massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
