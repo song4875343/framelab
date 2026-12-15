@@ -1354,23 +1354,7 @@
       ctx.setLineDash([]);
 
       if (!layers.beam) { ctx.restore(); return; }
-
-      // 杆端铰接释放 ○ 符号
-      var rawAng = Math.atan2(y2 - y1, x2 - x1);
-      var ux = Math.cos(rawAng), uy = Math.sin(rawAng);
-      var hingeR = Math.max(2.2, Math.min(10, +(3.6 * symK).toFixed(1)));
-      var hingeOff = Math.min(12 * Math.max(0.7, Math.min(1.8, symK)), len * 0.22);
-      if (b.releaseA && len > 22) {
-        ctx.fillStyle = light ? "#ffffff" : "#14171d";
-        ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(x1 + ux * hingeOff, y1 + uy * hingeOff, hingeR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
-      if (b.releaseB && len > 22) {
-        ctx.fillStyle = light ? "#ffffff" : "#14171d";
-        ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(x2 - ux * hingeOff, y2 - uy * hingeOff, hingeR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
-
+      // 杆端铰接释放 ○ 符号统一延后至步骤 5（柱绘制）之后按柱边净距绘制，避免被柱子遮挡
       if (lod === 0 && b.ok && !isSel) { ctx.restore(); return; }
 
       var bt = formatBeamTexts(b, mode, scene.isEnvelope);
@@ -1424,12 +1408,19 @@
 
     // 5) 柱（按真实截面绘制：rect / circle / I / box 空心矩形管 / pipe 空心圆管）
     var colBgRP = light ? "#ffffff" : "#0f172a";
+    var colBoxRP = {};
+    function colPosKeyRP(px, py) { return Math.round(px * 100) + "," + Math.round(py * 100); }
     (scene.columns || []).forEach(function (c) {
       var cx = toX(c.x), cy = toY(c.y);
       var isSel = layers.col && opts.selMemberId != null && c.memberId === opts.selMemberId;
       var st = (c.sec && c.sec.type) || "rect";
       var bw = Math.max(10, Math.min(28, num(c.sec && (c.sec.b || c.sec.d), 0.5) * bs));
       var bh = Math.max(10, Math.min(28, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
+      var pkRP = colPosKeyRP(c.x, c.y);
+      var prevRP = colBoxRP[pkRP];
+      if (!prevRP || bw * bh > prevRP.bw * prevRP.bh) {
+        colBoxRP[pkRP] = { bw: bw, bh: bh, isRound: (st === "circle" || st === "pipe") };
+      }
       var etaC = (c.pi && c.pi.maxEta) || 0;
       var fillC = !layers.col
         ? (light ? "rgba(100,116,139,0.42)" : "rgba(148,163,184,0.38)")
@@ -1493,6 +1484,41 @@
       }
       ctx.restore();
     });
+
+    // 5A) 杆端铰接释放 ○ 符号（绘制于柱之后，按柱边净距外推避免被柱截面遮挡）
+    if (layers.beam) {
+      var hingeR5 = Math.max(2.2, Math.min(10, +(3.6 * symK).toFixed(1)));
+      var hingeBase5 = 10 * Math.max(0.7, Math.min(1.8, symK));
+      function colEdgeRP(box, ux, uy) {
+        if (!box) { return 0; }
+        if (box.isRound) { return Math.max(box.bw, box.bh) * 0.5; }
+        var hw = box.bw * 0.5, hh = box.bh * 0.5;
+        var dX = Math.abs(ux) > 1e-6 ? (hw / Math.abs(ux)) : 1e9;
+        var dY = Math.abs(uy) > 1e-6 ? (hh / Math.abs(uy)) : 1e9;
+        return Math.min(dX, dY);
+      }
+      (scene.beams || []).forEach(function (b) {
+        if (!b.releaseA && !b.releaseB) { return; }
+        var x1 = toX(b.ax), y1 = toY(b.ay), x2 = toX(b.bx), y2 = toY(b.by);
+        var len = Math.hypot(x2 - x1, y2 - y1);
+        if (len < 14) { return; }
+        var ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+        ctx.save();
+        ctx.fillStyle = light ? "#ffffff" : "#14171d";
+        ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.6;
+        if (b.releaseA) {
+          var eA = colEdgeRP(colBoxRP[colPosKeyRP(b.ax, b.ay)], ux, uy);
+          var oA = Math.min(eA > 0 ? (eA + hingeR5 + 2.5) : hingeBase5, len * 0.42);
+          ctx.beginPath(); ctx.arc(x1 + ux * oA, y1 + uy * oA, hingeR5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        if (b.releaseB) {
+          var eB = colEdgeRP(colBoxRP[colPosKeyRP(b.bx, b.by)], -ux, -uy);
+          var oB = Math.min(eB > 0 ? (eB + hingeR5 + 2.5) : hingeBase5, len * 0.42);
+          ctx.beginPath(); ctx.arc(x2 - ux * oB, y2 - uy * oB, hingeR5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      });
+    }
 
     // 5B) 楼板配筋开启时置于梁柱轮廓之上绘制，确保跨梁支座负筋清晰醒目不被梁线截断
     if (layers.slab) {

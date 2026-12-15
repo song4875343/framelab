@@ -35,13 +35,13 @@
     "3a": { label: "三a类（严寒氯盐/近海）", cSlab: 30, cBeam: 40, cCol: 40, wLim: 0.20 }
   };
 
-  // 抗震等级对应框架柱轴压比限值（GB50011 表6.3.6）及全部纵筋最小配筋率（表6.3.7 中柱）
+  // 抗震等级对应框架柱轴压比限值（GB50011 表6.3.6）、全部纵筋最小配筋率（表6.3.7 中柱）及框架梁端抗震控制（§6.3.3）
   var SEISMIC_COL = {
-    none: { label: "非抗震", muLim: 1.00, rhoAllMin: 0.006, rhoSideMin: 0.002 },
-    g4:   { label: "四级抗震", muLim: 0.90, rhoAllMin: 0.006, rhoSideMin: 0.002 },
-    g3:   { label: "三级抗震", muLim: 0.85, rhoAllMin: 0.007, rhoSideMin: 0.002 },
-    g2:   { label: "二级抗震", muLim: 0.75, rhoAllMin: 0.008, rhoSideMin: 0.002 },
-    g1:   { label: "一级抗震", muLim: 0.65, rhoAllMin: 0.009, rhoSideMin: 0.002 }
+    none: { id: "none", label: "非抗震",   muLim: 1.00, rhoAllMin: 0.006, rhoSideMin: 0.002, beamXiLim: null, beamRhoMax: 0.025, beamBotTopMin: 0 },
+    g4:   { id: "g4",   label: "四级抗震", muLim: 0.90, rhoAllMin: 0.006, rhoSideMin: 0.002, beamXiLim: null, beamRhoMax: 0.025, beamBotTopMin: 0 },
+    g3:   { id: "g3",   label: "三级抗震", muLim: 0.85, rhoAllMin: 0.007, rhoSideMin: 0.002, beamXiLim: 0.35, beamRhoMax: 0.025, beamBotTopMin: 0.30 },
+    g2:   { id: "g2",   label: "二级抗震", muLim: 0.75, rhoAllMin: 0.008, rhoSideMin: 0.002, beamXiLim: 0.35, beamRhoMax: 0.025, beamBotTopMin: 0.30 },
+    g1:   { id: "g1",   label: "一级抗震", muLim: 0.65, rhoAllMin: 0.009, rhoSideMin: 0.002, beamXiLim: 0.25, beamRhoMax: 0.025, beamBotTopMin: 0.50 }
   };
 
   // 双向板弹性弯矩系数（《建筑结构静力计算手册》泊松比 ν=0 基础系数，后续叠加 ν=0.2）
@@ -309,12 +309,20 @@
       if (r2 === 1 && r1 >= 3) { r1 -= 1; r2 += 1; }
       rowCounts = [r1, r2];
     } else {
-      var rem = n;
       var capRows = Math.min(rows, maxRows);
-      for (var k = 0; k < capRows; k++) {
-        var take = (k === capRows - 1) ? rem : Math.min(nMax1, rem);
-        rowCounts.push(take);
-        rem -= take;
+      if (rows > maxRows) {
+        // 超 maxRows 上限时仍按外排优先排满（r0 >= r1 >= r2），绝不外排少内排多
+        var baseR = Math.floor(n / capRows), remR = n % capRows;
+        for (var k = 0; k < capRows; k++) {
+          rowCounts.push(baseR + (k < remR ? 1 : 0));
+        }
+      } else {
+        var rem = n;
+        for (var k2 = 0; k2 < capRows; k2++) {
+          var take = (k2 === capRows - 1) ? rem : Math.min(nMax1, rem);
+          rowCounts.push(take);
+          rem -= take;
+        }
       }
       if (rows <= maxRows && rowCounts.length >= 2 && rowCounts[rowCounts.length - 1] === 1) {
         for (var j = rowCounts.length - 2; j >= 0; j--) {
@@ -791,19 +799,19 @@
     };
   }
 
-  // 正截面单筋/双筋/T形受弯配筋通用内核
-  function solveFlexSection(M_kNm, b, h, h0, asP, cc, rb, xiB, bf, hf) {
+  // 正截面单筋/双筋/T形受弯配筋通用内核（支持抗震受压区高度限值 xiLim）
+  function solveFlexSection(M_kNm, b, h, h0, asP, cc, rb, xiLim, bf, hf) {
     var M = Math.abs(M_kNm) * 1e6; // N·mm
     var a1fc = cc.a1 * cc.fc;
     var isT = (bf > b && hf > 0);
     var tType = 0; // 0: rect, 1: T-type I, 2: T-type II
     var alphaS = 0, xi = 0, x = 0, asCalc = 0, asComp = 0;
-    var alphaSmax = xiB * (1 - 0.5 * xiB);
+    var alphaSmax = xiLim * (1 - 0.5 * xiLim);
     var isDouble = false, overMax = false;
 
     var Mf = 0, M1 = 0, M2 = M, MuLim = 0, bEff = b;
     if (M <= 1e-3) {
-      return { M: 0, isT: isT, tType: isT ? 1 : 0, bEff: b, Mf: 0, M1: 0, M2: 0, MuLim: 0, alphaS: 0, alphaSmax: alphaSmax, xi: 0, x: 0, asCalc: 0, asComp: 0, isDouble: false, overMax: false };
+      return { M: 0, isT: isT, tType: isT ? 1 : 0, bEff: b, Mf: 0, M1: 0, M2: 0, MuLim: 0, alphaS: 0, alphaSmax: alphaSmax, xiLim: xiLim, xi: 0, x: 0, asCalc: 0, asComp: 0, isDouble: false, overMax: false };
     }
 
     if (isT) {
@@ -818,7 +826,7 @@
           asCalc = a1fc * bf * x / rb.fy;
         } else {
           isDouble = true;
-          xi = xiB; x = xiB * h0;
+          xi = xiLim; x = xiLim * h0;
           asComp = (M - MuLim) / (rb.fyp * Math.max(h0 - asP, 20));
           asCalc = (a1fc * bf * x + rb.fyp * asComp) / rb.fy;
         }
@@ -834,7 +842,7 @@
           asCalc = (a1fc * b * x + a1fc * (bf - b) * hf) / rb.fy;
         } else {
           isDouble = true;
-          xi = xiB; x = xiB * h0;
+          xi = xiLim; x = xiLim * h0;
           asComp = (M2 - MuLim) / (rb.fyp * Math.max(h0 - asP, 20));
           asCalc = (a1fc * b * x + a1fc * (bf - b) * hf + rb.fyp * asComp) / rb.fy;
         }
@@ -849,15 +857,15 @@
         asCalc = a1fc * b * x / rb.fy;
       } else {
         isDouble = true;
-        xi = xiB; x = xiB * h0;
+        xi = xiLim; x = xiLim * h0;
         asComp = (M - MuLim) / (rb.fyp * Math.max(h0 - asP, 20));
         asCalc = (a1fc * b * x + rb.fyp * asComp) / rb.fy;
       }
     }
-    if (asComp > 0.025 * b * h || asCalc > 0.035 * b * h) { overMax = true; }
+    if (asCalc / Math.max(b * h0, 1e-9) > 0.025 + 1e-6) { overMax = true; }
     return {
       M: M, isT: isT, tType: tType, bEff: bEff, Mf: Mf, M1: M1, M2: M2, MuLim: MuLim,
-      alphaS: alphaS, alphaSmax: alphaSmax,
+      alphaS: alphaS, alphaSmax: alphaSmax, xiLim: xiLim,
       xi: xi, x: x, asCalc: asCalc, asComp: asComp, isDouble: isDouble, overMax: overMax
     };
   }
@@ -956,6 +964,8 @@
       rebar: "HRB400",
       stirrupGrade: "HPB300",
       env: "1",
+      seismic: "none",   // 抗震等级：none | g4 | g3 | g2 | g1
+      isEndZone: true,   // 抗震时是否按梁端塑性铰区控制受压区高度（一级0.25/二三级0.35）
       c: 25,             // 保护层厚度 mm
       // 配筋与验算控制
       autoBar: true,
@@ -1100,7 +1110,9 @@
       return (5 / 48) * (MkCtrl * 1e6) * l0mm * l0mm / Math.max(B_val, 1);
     }
 
-    // 2. 截面有效高度、正截面配筋与多排自洽迭代（GB50010 §6.2 & §9.2.1）
+    // 2. 截面有效高度、正截面配筋与多排自洽迭代（GB50010 §6.2 / GB50011 §6.3.3 & §9.2.1）
+    var seismic = SEISMIC_COL[p.seismic] || SEISMIC_COL.none;
+    var isEndZone = (p.isEndZone !== false);
     var dStirEst = 8;
     var minDia = Math.min(num(p.minDia, 14), num(p.maxDia, 25));
     var maxDia = Math.max(num(p.minDia, 14), num(p.maxDia, 25));
@@ -1109,24 +1121,27 @@
     var asP = c + dStirEst + (p.autoBar ? minDia / 2 : num(p.compDia, 14) / 2);
     var h0 = Math.max(50, h - asEst);
     var xiB = calcXiB(cc, rb);
+    var xiLim = (isEndZone && seismic.beamXiLim && seismic.beamXiLim > 0) ? Math.min(xiB, seismic.beamXiLim) : xiB;
+    var xiLimSeismic = !!(isEndZone && seismic.beamXiLim && xiLim < xiB - 1e-6);
+    var a1fc = cc.a1 * cc.fc;
     var effBf = (ctrlSide === "bottom" && p.useT) ? bf : b;
     var effHf = (ctrlSide === "bottom" && p.useT) ? hf : 0;
 
     var rhoMin = calcRhoMinFlex(cc, rb, p.codeConc);
     var asMin = rhoMin * b * h;
-    var rhoMax = 0.025; // 2.5% 抗震/常规梁最大配筋率限值
+    var rhoMax = 0.025; // GB 50011 §6.3.3 / JGJ 3 §6.3.2：2.5% 最大有效配筋率限值
     var flex, flexOther = null, asDesign = 0, minControlled = false, mainBar, compBar;
 
-    // 迭代至承载力多排形心与 h0 收敛
-    for (var iter = 0; iter < 4; iter++) {
+    // 迭代至承载力多排形心 as、受压筋形心 as' 与 h0 完全收敛
+    for (var iter = 0; iter < 6; iter++) {
       h0 = Math.max(50, h - asEst);
-      flex = solveFlexSection(MdCtrl, b, h, h0, asP, cc, rb, xiB, effBf, effHf);
+      flex = solveFlexSection(MdCtrl, b, h, h0, asP, cc, rb, xiLim, effBf, effHf);
       flexOther = null;
       if (p.inputMode === "load" && MdPos > 0 && MdNeg > 0) {
         var mOther = (ctrlSide === "top") ? MdPos : MdNeg;
         var oBf = (ctrlSide === "top" && p.useT) ? bf : b;
         var oHf = (ctrlSide === "top" && p.useT) ? hf : 0;
-        flexOther = solveFlexSection(mOther, b, h, h0, asP, cc, rb, xiB, oBf, oHf);
+        flexOther = solveFlexSection(mOther, b, h, h0, asP, cc, rb, xiLim, oBf, oHf);
       }
       asDesign = Math.max(flex.asCalc, asMin);
       minControlled = asMin > flex.asCalc;
@@ -1135,19 +1150,27 @@
         mainBar = autoPickBeamBars(asDesign, b, c, dStirEst, rb, { minDia: minDia, maxDia: maxDia, isTop: isTopMain });
       } else {
         var bd = clamp(num(p.barDia, 20), 8, 36);
-        var bn = clamp(Math.round(num(p.barNum, 3)), 2, 18);
+        var bn = clamp(Math.round(num(p.barNum, 3)), 2, 36);
         var layM = layoutMultiRowBars(bn, bd, b, c, dStirEst, { isTop: isTopMain, isCol: false, maxRows: 3 });
         mainBar = makeBarResult(bn, bd, rb, layM);
       }
 
       var otherMin = 2 * Math.PI * minDia * minDia / 4;
-      var otherNeed = Math.max(flex.asComp, flexOther ? flexOther.asCalc : 0, otherMin);
+      var compForXi = 0;
+      if (MdCtrl > 1e-4) {
+        var cFlange = (flex.isT && flex.tType === 2) ? (a1fc * (effBf - b) * effHf) : 0;
+        var bCompXi = (flex.isT && flex.tType === 1) ? effBf : b;
+        compForXi = Math.max(0, (rb.fy * mainBar.area - a1fc * bCompXi * xiLim * h0 - cFlange) / Math.max(rb.fyp, 1e-9));
+      }
+      var botTopSeisNeed = (isEndZone && seismic.beamBotTopMin > 0 && MdCtrl > 1e-4 && (ctrlSide === "top" || p.inputMode === "force"))
+        ? (seismic.beamBotTopMin * mainBar.area) : 0;
+      var otherNeed = Math.max(flex.asComp, compForXi, botTopSeisNeed, flexOther ? flexOther.asCalc : 0, otherMin);
       if (flexOther) { otherNeed = Math.max(otherNeed, asMin); }
       if (p.autoBar) {
         compBar = autoPickBeamBars(otherNeed, b, c, dStirEst, rb, { minDia: minDia, maxDia: maxDia, isTop: !isTopMain });
       } else {
         var cd = clamp(num(p.compDia, 14), 8, 36);
-        var cn = clamp(Math.round(num(p.compNum, 2)), 2, 12);
+        var cn = clamp(Math.round(num(p.compNum, 2)), 2, 36);
         var layC = layoutMultiRowBars(cn, cd, b, c, dStirEst, { isTop: !isTopMain, isCol: false, maxRows: 3 });
         compBar = makeBarResult(cn, cd, rb, layC);
       }
@@ -1160,8 +1183,35 @@
       }
       asEst = nextAs; asP = nextAsP;
     }
+    // 按最终重心复核一次，确保 asDesign 与实配一致
+    h0 = Math.max(50, h - mainBar.asDist);
+    asEst = mainBar.asDist;
+    asP = compBar.asDist;
+    flex = solveFlexSection(MdCtrl, b, h, h0, asP, cc, rb, xiLim, effBf, effHf);
+    asDesign = Math.max(flex.asCalc, asMin);
+    minControlled = asMin > flex.asCalc;
+    if (p.autoBar && mainBar.area + 1e-6 < asDesign) {
+      mainBar = autoPickBeamBars(asDesign, b, c, dStirEst, rb, { minDia: minDia, maxDia: maxDia, isTop: isTopMain });
+      asEst = mainBar.asDist;
+      h0 = Math.max(50, h - asEst);
+      flex = solveFlexSection(MdCtrl, b, h, h0, asP, cc, rb, xiLim, effBf, effHf);
+      asDesign = Math.max(flex.asCalc, asMin);
+      minControlled = asMin > flex.asCalc;
+      var compForXi2 = MdCtrl > 1e-4
+        ? Math.max(0, (rb.fy * mainBar.area - a1fc * ((flex.isT && flex.tType === 1) ? effBf : b) * xiLim * h0 - ((flex.isT && flex.tType === 2) ? a1fc * (effBf - b) * effHf : 0)) / Math.max(rb.fyp, 1e-9))
+        : 0;
+      var botTopSeis2 = (isEndZone && seismic.beamBotTopMin > 0 && MdCtrl > 1e-4 && (ctrlSide === "top" || p.inputMode === "force"))
+        ? (seismic.beamBotTopMin * mainBar.area) : 0;
+      var otherNeed2 = Math.max(flex.asComp, compForXi2, botTopSeis2, flexOther ? flexOther.asCalc : 0, 2 * Math.PI * minDia * minDia / 4);
+      if (otherNeed2 > compBar.area + 1e-6) {
+        compBar = autoPickBeamBars(otherNeed2, b, c, dStirEst, rb, { minDia: minDia, maxDia: maxDia, isTop: !isTopMain });
+        asP = compBar.asDist;
+        flex = solveFlexSection(MdCtrl, b, h, h0, asP, cc, rb, xiLim, effBf, effHf);
+        asDesign = Math.max(flex.asCalc, asMin);
+      }
+    }
 
-    // 2.5 可选：选筋自动满足挠度 / 裂缝（在直径范围与 ≤3排、ρ≤2.5% 内寻全局最优解）
+    // 2.5 可选：选筋自动满足挠度 / 裂缝（在直径范围与 ≤3排、ρeff≤2.5%、x≤ξlim·h0 内寻全局最优解）
     var serviceControlled = false, serviceOptFailed = false, serviceControlLabel = "";
     if (p.autoBar && (p.satisfyDefl || p.satisfyCrack)) {
       var svc0 = solveServiceFlex({
@@ -1184,10 +1234,13 @@
             var candLay = layoutMultiRowBars(on, od, b, c, dStirEst, { isTop: isTopMain, isCol: false, maxRows: 3 });
             if (!candLay.layoutOk) { continue; }
             var candH0 = Math.max(50, h - candLay.asDist);
-            var candFlex = solveFlexSection(MdCtrl, b, h, candH0, asP, cc, rb, xiB, effBf, effHf);
-            var candNeed = Math.max(candFlex.asCalc, asMin);
             var candArea = on * oa1;
+            if (candArea / Math.max(b * candH0, 1e-9) > rhoMax + 1e-6) { break; }
+            var candFlex = solveFlexSection(MdCtrl, b, h, candH0, asP, cc, rb, xiLim, effBf, effHf);
+            var candNeed = Math.max(candFlex.asCalc, asMin);
             if (candArea + 1e-6 < candNeed) { continue; }
+            var candXRaw = (rb.fy * candArea - rb.fyp * compBar.area - ((candFlex.isT && candFlex.tType === 2) ? a1fc * (effBf - b) * effHf : 0)) / Math.max(a1fc * ((candFlex.isT && candFlex.tType === 1) ? effBf : b), 1e-9);
+            if (MdCtrl > 1e-4 && candXRaw > xiLim * candH0 + 0.5) { continue; }
             var candSvc = solveServiceFlex({
               Mk_kNm: MkCtrl, Mq_kNm: MqCtrl, b: b, h: h, h0: candH0,
               bf: effBf, hf: effHf, c: c, dBar: od,
@@ -1220,9 +1273,70 @@
     }
     var h0Actual = h0;
 
+    // 3. 实配正截面受弯承载力精确反算（计入双筋受压筋 As' 与真实重心 as'）及抗震最大配筋率双控验算
+    var xLim = xiLim * h0;
+    var xRaw, xReal, MuProv, shallowCompMode = false;
+    if (flex.isT && flex.tType === 2) {
+      var Cf = a1fc * (effBf - b) * effHf;
+      var MfPart = Cf * (h0 - 0.5 * effHf);
+      xRaw = (rb.fy * mainBar.area - rb.fyp * compBar.area - Cf) / Math.max(a1fc * b, 1e-9);
+      if (xRaw >= 2 * asP && xRaw <= xLim) {
+        xReal = xRaw;
+        MuProv = (MfPart + a1fc * b * xReal * (h0 - 0.5 * xReal) + rb.fyp * compBar.area * (h0 - asP)) / 1e6;
+      } else if (xRaw < 2 * asP) {
+        var xS2 = Math.min(xLim, Math.max(0, (rb.fy * mainBar.area - Cf) / Math.max(a1fc * b, 1e-9)));
+        var MuS2 = (MfPart + a1fc * b * xS2 * (h0 - 0.5 * xS2)) / 1e6;
+        var MuArm2 = compBar.area > 1e-6 ? ((rb.fy * mainBar.area * Math.max(h0 - asP, 0)) / 1e6) : 0;
+        if (MuArm2 >= MuS2) {
+          shallowCompMode = true;
+          xReal = Math.max(0, xRaw);
+          MuProv = MuArm2;
+        } else {
+          xReal = xS2;
+          MuProv = MuS2;
+        }
+      } else {
+        xReal = xLim;
+        MuProv = (MfPart + a1fc * b * xLim * (h0 - 0.5 * xLim) + rb.fyp * compBar.area * (h0 - asP)) / 1e6;
+      }
+    } else {
+      var bCap = (flex.isT && flex.tType === 1) ? effBf : b;
+      xRaw = (rb.fy * mainBar.area - rb.fyp * compBar.area) / Math.max(a1fc * bCap, 1e-9);
+      if (xRaw >= 2 * asP && xRaw <= xLim) {
+        xReal = xRaw;
+        MuProv = (a1fc * bCap * xReal * (h0 - 0.5 * xReal) + rb.fyp * compBar.area * (h0 - asP)) / 1e6;
+      } else if (xRaw < 2 * asP) {
+        // 受压区浅（x < 2as'）：按 GB 50010 §6.2.10-4 对受压筋合力点取矩 Mu = fy·As·(h0 - as')，并与不计受压筋的单筋承载力取大
+        var xS1 = Math.min(xLim, (rb.fy * mainBar.area) / Math.max(a1fc * bCap, 1e-9));
+        var MuS1 = (a1fc * bCap * xS1 * (h0 - 0.5 * xS1)) / 1e6;
+        var MuArm1 = compBar.area > 1e-6 ? ((rb.fy * mainBar.area * Math.max(h0 - asP, 0)) / 1e6) : 0;
+        if (MuArm1 >= MuS1) {
+          shallowCompMode = true;
+          xReal = Math.max(0, xRaw);
+          MuProv = MuArm1;
+        } else {
+          xReal = xS1;
+          MuProv = MuS1;
+        }
+      } else {
+        xReal = xLim;
+        MuProv = (a1fc * bCap * xLim * (h0 - 0.5 * xLim) + rb.fyp * compBar.area * (h0 - asP)) / 1e6;
+      }
+    }
+    var etaM = MdCtrl > 1e-6 ? (MdCtrl / Math.max(MuProv, 1e-9)) : 0;
+    var capOk = (MuProv + 1e-6 >= MdCtrl);
+
     var rhoActual = mainBar.area / (b * h);
     var rhoActualH0 = mainBar.area / (b * h0);
-    var rebarOk = (mainBar.area + 1e-6 >= asDesign) && (!flex.isDouble || compBar.area + 1e-6 >= flex.asComp);
+    var rhoCompH0 = compBar.area / (b * h0);
+    var rhoMaxSeisSingle = (a1fc * xiLim) / Math.max(rb.fy, 1e-9);
+    var rhoMaxSeis = rhoMaxSeisSingle + (rb.fyp / Math.max(rb.fy, 1e-9)) * rhoCompH0;
+    var xiLimOk = (MdCtrl <= 1e-4) || (xRaw <= xLim + 0.5);
+    var rhoMax25Ok = (rhoActualH0 <= rhoMax + 1e-6);
+    var botTopMin = (isEndZone && seismic.beamBotTopMin > 0 && MdCtrl > 1e-4 && (ctrlSide === "top" || p.inputMode === "force")) ? seismic.beamBotTopMin : 0;
+    var botTopRatio = compBar.area / Math.max(mainBar.area, 1e-9);
+    var botTopOk = !(botTopMin > 0) || (botTopRatio + 1e-6 >= botTopMin);
+    var rebarOk = capOk && (mainBar.area + 1e-6 >= asMin);
 
     // 4. 斜截面受剪计算（GB50010 §6.3）
     var V_N = Vd * 1000;
@@ -1241,14 +1355,14 @@
     var VuShear = (0.7 * cc.ft * b * h0 + rbS.fy * stirrup.ratio * h0) / 1000;
     var shearOk = shearSecOk && (VuShear + 1e-6 >= Vd) && (rhoSvActual + 1e-9 >= rhoSvMin);
 
-    // 5. 构造项汇总检查（含排数 ≤ 3 排与规范水平净距）
+    // 5. 构造项汇总检查（含排数 ≤ 3 排、抗震受压区高度、抗震最大配筋率与 2.5% 双控、保护层）
     var coverMin = ev.cBeam;
     var coverOk = c >= coverMin;
     var rhoMinOk = rhoActual + 1e-9 >= rhoMin;
-    var rhoMaxOk = rhoActual <= rhoMax;
+    var rhoMaxOk = rhoMax25Ok && xiLimOk;
     var rowsOk = mainBar.rowsOk;
     var clearOk = mainBar.clearOk;
-    var detailingOk = coverOk && rhoMinOk && rhoMaxOk && mainBar.layoutOk;
+    var detailingOk = coverOk && rhoMinOk && rhoMax25Ok && xiLimOk && botTopOk && mainBar.layoutOk;
 
     // 6. 挠度与裂缝验算（GB50010 §7.1 & §7.2）
     var svc = solveServiceFlex({
@@ -1273,9 +1387,9 @@
     var crackOk = svc.wmax <= wLim + 1e-6;
 
     var checks = [
-      { id: "moment", name: "正截面受弯承载力", ok: rebarOk && !flex.overMax },
+      { id: "moment", name: "正截面受弯承载力", ok: capOk && rebarOk },
       { id: "shear",  name: "斜截面受剪承载力", ok: shearOk },
-      { id: "detail", name: "构造要求（配筋率/排布/保护层）", ok: detailingOk },
+      { id: "detail", name: "构造与抗震配筋率（ξlim/2.5%/排布/保护层）", ok: detailingOk },
       { id: "defl",   name: "挠度验算", ok: deflOk },
       { id: "crack",  name: "裂缝宽度验算", ok: crackOk }
     ];
@@ -1284,35 +1398,40 @@
     // 工程建议
     var advices = [];
     if (serviceControlled) { advices.push("已按「" + serviceControlLabel + "」自动优选实配纵筋 " + mainBar.text + "，使正常使用验算一次通过。"); }
-    if (serviceOptFailed) { advices.push("已勾选满足挠度/裂缝选筋，但在 Φ" + minDia + "~Φ" + maxDia + "、≤3排及 ρ≤2.5% 约束内无法仅靠增配钢筋满足，建议增大梁高 h。"); }
+    if (serviceOptFailed) { advices.push("已勾选满足挠度/裂缝选筋，但在 Φ" + minDia + "~Φ" + maxDia + "、≤3排及 ρeff≤2.5% 约束内无法仅靠增配钢筋满足，建议增大梁高 h。"); }
     if (!rowsOk) { advices.push("当前纵筋需排布 " + mainBar.rows + " 排，已超过一般不超过 3 排的构造限制！建议增大梁宽 b、梁高 h 或放宽最大直径 dmax。"); }
     else if (!clearOk) { advices.push("纵筋水平净距不满足规范最小净距 " + fx(mainBar.snMin, 0) + "mm 要求，建议增大梁宽 b 或选用更大直径。"); }
     else if (mainBar.rows > 1) { advices.push("单排净距不足（单排最多 " + mainBar.nMax1 + " 根），已按规范自动排为 " + mainBar.rows + " 排（" + mainBar.pingfaRows + "），并按实际形心 as=" + fx(asEst, 1) + "mm 折减 h₀=" + fx(h0, 1) + "mm 复核。"); }
-    if (flex.isDouble) { advices.push("受压区高度 ξ > ξb，已按双筋截面配置受压纵筋；如条件允许建议适当增大梁高 h。"); }
-    if (!rebarOk) { advices.push("当前实配纵筋面积小于计算需求，请增大直径或根数，或开启「自动选筋」。"); }
+    if (flex.isDouble) { advices.push("受压区高度超过限值 ξlim=" + fx(xiLim, 3) + "（" + seismic.label + "），已按双筋截面配置受压纵筋；如条件允许建议适当增大梁高 h。"); }
+    if (!capOk || !rebarOk) { advices.push("当前实配纵筋抗弯承载力或面积小于计算需求，请增大直径/根数，或开启「自动选筋」。"); }
+    if (!xiLimOk) { advices.push("计入受压筋后的受压区高度 x实=" + fx(Math.max(0, xRaw), 1) + "mm 超过 " + seismic.label + " 限值 ξlim·h₀=" + fx(xLim, 1) + "mm（对应最大配筋率 ρmax,抗震=" + fx(rhoMaxSeis * 100, 2) + "%），建议增配受压筋或增大梁截面。"); }
+    if (!rhoMax25Ok) { advices.push("有效配筋率 ρeff = As/(b·h₀) = " + fx(rhoActualH0 * 100, 2) + "% 超过规范 2.50% 上限（GB 50011 §6.3.3），建议加大梁截面尺寸。"); }
+    if (!botTopOk) { advices.push("梁端底顶纵筋面积比 As'/As = " + fx(botTopRatio, 2) + " 小于 " + seismic.label + " 限值 " + fx(botTopMin, 2) + "（GB 50011 §6.3.3），建议增大受压/底筋面积。"); }
     if (!shearSecOk) { advices.push("剪力超过截面限制条件 V > " + fx(Vmax, 1) + " kN，必须增大梁截面尺寸或提高混凝土等级。"); }
     if (!coverOk) { advices.push("保护层厚度 c=" + c + "mm 小于 " + ev.label + " 最小要求 " + coverMin + "mm。"); }
-    if (!rhoMaxOk) { advices.push("实际配筋率 ρ=" + fx(rhoActual * 100, 2) + "% 超过 2.5% 上限，建议加大梁截面。"); }
     if (!deflOk) { advices.push("挠度超限（" + fx(defl, 2) + " > " + fx(deflAllow, 2) + "mm），最有效措施为增大梁高 h 或勾选「满足挠度」自动增配纵筋。"); }
     if (!crackOk) { advices.push("裂缝宽度超限（" + fx(svc.wmax, 3) + " > " + fx(wLim, 2) + "mm），建议勾选「满足裂缝」自动优选小直径密排钢筋或增大面积。"); }
     if (!advices.length) {
       advices.push(minControlled
         ? "各项承载力及正常使用验算均满足规范要求（纵筋由构造最小配筋率控制）。"
-        : "各项承载力、构造要求、挠度及裂缝验算均满足规范要求。");
+        : "各项承载力、抗震配筋率、构造要求、挠度及裂缝验算均满足规范要求。");
     }
 
     return {
-      memberType: "beam", params: p, cc: cc, rb: rb, rbS: rbS, ev: ev,
+      memberType: "beam", params: p, cc: cc, rb: rb, rbS: rbS, ev: ev, seismic: seismic, isEndZone: isEndZone,
       geom: { b: b, h: h, l0: l0, l0mm: l0mm, c: c, bf: effBf, hf: effHf, h0: h0, h0Actual: h0Actual, asEst: asEst, asP: asP, spans: spans, spanLengths: spanLengths, totalL: totalL, bcL: bcL, bcR: bcR, isCont: isCont, hasFreeEnd: hasFreeEnd },
       loads: { sw: sw, gkTot: gkTot, qk: qk, Pk: Pk, qd: qd, qkComb: qkComb, qqComb: qqComb, Pd: Pd, Pq: Pq, gammaG: gG, gammaQ: gQ, psiQ: psiQ },
       forces: { MdPos: MdPos, MdNeg: MdNeg, MdCtrl: MdCtrl, MkCtrl: MkCtrl, MqCtrl: MqCtrl, Vd: Vd, ctrlSide: ctrlSide, mFormulaDesc: mFormulaDesc },
       beamAna: beamAnaD,
-      flex: flex, flexOther: flexOther, xiB: xiB,
+      flex: flex, flexOther: flexOther, xiB: xiB, xiLim: xiLim, xiLimSeismic: xiLimSeismic, xLim: xLim,
       rebar: {
-        rhoMin: rhoMin, rhoMax: rhoMax, asMin: asMin, asDesign: asDesign, minControlled: minControlled,
+        rhoMin: rhoMin, rhoMax: rhoMax, rhoMaxSeisSingle: rhoMaxSeisSingle, rhoMaxSeis: rhoMaxSeis,
+        asMin: asMin, asDesign: asDesign, minControlled: minControlled,
         serviceControlled: serviceControlled, serviceControlLabel: serviceControlLabel,
         minDia: minDia, maxDia: maxDia,
-        mainBar: mainBar, compBar: compBar, rhoActual: rhoActual, rhoActualH0: rhoActualH0,
+        mainBar: mainBar, compBar: compBar, rhoActual: rhoActual, rhoActualH0: rhoActualH0, rhoCompH0: rhoCompH0,
+        xRaw: xRaw, xReal: xReal, MuProv: MuProv, etaM: etaM, capOk: capOk, shallowCompMode: shallowCompMode,
+        botTopMin: botTopMin, botTopRatio: botTopRatio, botTopOk: botTopOk,
         margin: (mainBar.area / Math.max(asDesign, 1e-6) - 1) * 100, rebarOk: rebarOk
       },
       shear: {
@@ -1320,7 +1439,7 @@
         asvCalcPerMm: asvCalcPerMm, rhoSvMin: rhoSvMin, asvMinPerMm: asvMinPerMm, asvDesignPerMm: asvDesignPerMm,
         stirrup: stirrup, rhoSvActual: rhoSvActual, shearSecOk: shearSecOk, shearOk: shearOk
       },
-      detailing: { coverMin: coverMin, coverOk: coverOk, rhoMinOk: rhoMinOk, rhoMaxOk: rhoMaxOk, rowsOk: rowsOk, clearOk: clearOk, layoutOk: mainBar.layoutOk, ok: detailingOk },
+      detailing: { coverMin: coverMin, coverOk: coverOk, rhoMinOk: rhoMinOk, rhoMaxOk: rhoMaxOk, rhoMax25Ok: rhoMax25Ok, xiLimOk: xiLimOk, botTopOk: botTopOk, rowsOk: rowsOk, clearOk: clearOk, layoutOk: mainBar.layoutOk, ok: detailingOk },
       service: svc,
       defl: { val: defl, allow: deflAllow, denom: deflDenom, effSpan: deflEffSpan, ratio: defl / Math.max(deflAllow, 1e-6), formula: deflFormula, ok: deflOk },
       crack: { val: svc.wmax, allow: wLim, ratio: svc.wmax / Math.max(wLim, 1e-6), ok: crackOk },
@@ -2724,9 +2843,9 @@
     var items = [];
     if (res.memberType === "beam") {
       items = [
-        { sec: "sec-moment", label: "弯矩计算值", val: fx(res.forces.MdCtrl, 1) + " kN·m", sub: "Mk=" + fx(res.forces.MkCtrl, 1) + " | V=" + fx(res.forces.Vd, 1) + "kN", ok: res.shear.shearSecOk },
+        { sec: "sec-moment", label: "弯矩计算值", val: fx(res.forces.MdCtrl, 1) + " kN·m", sub: "Mu=" + fx(res.rebar.MuProv, 1) + " | V=" + fx(res.forces.Vd, 1) + "kN", ok: res.rebar.capOk && res.shear.shearSecOk },
         { sec: "sec-rebar",  label: "配筋计算/实配", val: res.rebar.mainBar.text, sub: "算" + fx(res.flex.asCalc, 0) + " / 实" + fx(res.rebar.mainBar.area, 0) + " mm²", ok: res.rebar.rebarOk },
-        { sec: "sec-detail", label: "构造配筋率", val: fx(res.rebar.rhoActual * 100, 2) + "%", sub: "限值 " + fx(res.rebar.rhoMin * 100, 2) + "~2.50%", ok: res.detailing.ok },
+        { sec: "sec-detail", label: "有效配筋率 ρeff", val: fx(res.rebar.rhoActualH0 * 100, 2) + "%", sub: (res.seismic ? res.seismic.label + " " : "") + "限≤" + fx(Math.min(res.rebar.rhoMax, res.rebar.rhoMaxSeis || res.rebar.rhoMax) * 100, 2) + "%", ok: res.detailing.ok },
         { sec: "sec-defl",   label: "挠度验算", val: fx(res.defl.val, 2) + " mm", sub: "限值 " + fx(res.defl.allow, 2) + " mm (l₀/" + res.defl.denom + ")", ok: res.defl.ok },
         { sec: "sec-crack",  label: "裂缝验算", val: fx(res.crack.val, 3) + " mm", sub: "限值 " + fx(res.crack.allow, 2) + " mm", ok: res.crack.ok }
       ];
@@ -2799,7 +2918,12 @@
     var isDetail = (mode === "detail");
     var titlePrefix = isDetail ? "钢筋混凝土受弯梁详细计算书" : "钢筋混凝土受弯梁简明计算书";
 
-    h.push('<div class="tbx-doc-title"><h2>' + titlePrefix + '</h2><span class="tbx-doc-code">' + esc(r.params.codeConc) + ' · ' + esc(r.ev.label) + '</span></div>');
+    var seisB = r.seismic || SEISMIC_COL.none;
+    var xiLimB = r.xiLim || r.xiB;
+    var xLimB = r.xLim || (xiLimB * g.h0);
+    var posLblB = (r.isEndZone !== false) ? "梁端" : "跨中";
+
+    h.push('<div class="tbx-doc-title"><h2>' + titlePrefix + '</h2><span class="tbx-doc-code">' + esc(r.params.codeConc) + ' · ' + esc(seisB.label) + ' · ' + esc(r.ev.label) + '</span></div>');
 
     if (!isDetail) {
       // === 简化版 ===
@@ -2807,11 +2931,11 @@
       h.push('<div class="tbx-kv-grid">' +
         '<div><span>截面尺寸</span><b>' + g.b + ' × ' + g.h + ' mm' + (g.bf > g.b ? (' (T形 bf=' + g.bf + ', hf=' + g.hf + ')') : '') + '</b></div>' +
         '<div><span>计算跨度 l₀</span><b>' + (g.isCont ? (g.spanLengths.map(function (v) { return fx(v, 1); }).join(" + ") + ' m（' + g.spans + '跨连续）') : (fx(g.l0, 2) + ' m（' + esc(r.params.inputMode === "load" ? BEAM_BC_LABELS[r.params.bc] : "直接内力") + '）')) + '</b></div>' +
-        '<div><span>材料强度</span><b>' + esc(r.params.conc) + ' (fc=' + r.cc.fc + ', ft=' + r.cc.ft + ') / ' + esc(r.params.rebar) + ' (fy=' + r.rb.fy + ')</b></div>' +
+        '<div><span>材料 / 抗震</span><b>' + esc(r.params.conc) + ' / ' + esc(r.params.rebar) + ' · ' + esc(seisB.label) + (r.xiLimSeismic ? (' (x≤' + fx(xiLimB, 2) + 'h₀)') : ' (x≤ξbh₀)') + '</b></div>' +
         '<div><span>保护层 / h₀</span><b>c = ' + g.c + ' mm / h₀ = ' + fx(g.h0, 0) + ' mm</b></div>' +
         '</div>');
       h.push('<table class="tbx-tbl"><thead><tr><th>内力项</th><th>基本组合设计值</th><th>标准组合值</th><th>准永久组合值</th><th>计算说明</th></tr></thead><tbody>' +
-        '<tr><td>控制弯矩 M</td><td><b>' + fx(f.MdCtrl, 2) + ' kN·m</b></td><td>' + fx(f.MkCtrl, 2) + ' kN·m</td><td>' + fx(f.MqCtrl, 2) + ' kN·m</td><td>' + esc(f.mFormulaDesc) + '</td></tr>' +
+        '<tr><td>控制弯矩 M</td><td><b>' + fx(f.MdCtrl, 2) + ' kN·m</b></td><td>' + fx(f.MkCtrl, 2) + ' kN·m</td><td>' + fx(f.MqCtrl, 2) + ' kN·m</td><td>' + esc(f.mFormulaDesc) + ' · 实配 Mu=' + fx(rb.MuProv, 1) + ' kN·m ' + badge(rb.capOk, "承载力满足", "承载力不足") + '</td></tr>' +
         (f.MdPos > 0 && f.MdNeg > 0 ? ('<tr><td>跨中/支座分项</td><td colspan="3">正弯矩 M跨=' + fx(f.MdPos, 2) + ' kN·m，负弯矩 M支=' + fx(f.MdNeg, 2) + ' kN·m</td><td>控制侧：' + (f.ctrlSide === "top" ? "上部受拉" : "下部受拉") + '</td></tr>') : '') +
         '<tr><td>控制剪力 V</td><td><b>' + fx(f.Vd, 2) + ' kN</b></td><td>—</td><td>—</td><td>截面限值 0.25βcfcbh₀=' + fx(sh.Vmax, 1) + ' kN ' + badge(sh.shearSecOk) + '</td></tr>' +
         '</tbody></table></div>');
@@ -2823,9 +2947,12 @@
         '<tr><td>抗剪箍筋 Asv/s</td><td>' + fx(sh.asvCalcPerMm * 1000, 0) + ' mm²/m</td><td>' + fx(sh.asvMinPerMm * 1000, 0) + ' mm²/m (' + fx(sh.rhoSvMin * 100, 2) + '%)</td><td>' + fx(sh.asvDesignPerMm * 1000, 0) + ' mm²/m</td><td><b>' + esc(sh.stirrup.text) + '</b> (Vu=' + fx(sh.VuShear, 1) + ' kN)</td><td>' + badge(sh.shearOk) + '</td></tr>' +
         '</tbody></table></div>');
 
-      h.push('<div class="tbx-card" id="sec-detail"><h3>3. 构造要求、挠度与裂缝验算汇总</h3>');
+      var xiRatioB = Math.max(0, rb.xRaw) / Math.max(xLimB, 1e-6);
+      h.push('<div class="tbx-card" id="sec-detail"><h3>3. 抗震最大配筋率、构造、挠度与裂缝验算汇总</h3>');
       h.push('<table class="tbx-tbl"><thead><tr><th>验算项目</th><th>计算结果</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>' +
-        '<tr><td>纵筋最小/最大配筋率 ρ</td><td>' + fx(rb.rhoActual * 100, 2) + '%</td><td>' + fx(rb.rhoMin * 100, 2) + '% ≤ ρ ≤ 2.50%</td><td>' + barMeter(rb.rhoActual / rb.rhoMax, dt.rhoMinOk && dt.rhoMaxOk) + '</td><td>' + badge(dt.rhoMinOk && dt.rhoMaxOk) + '</td></tr>' +
+        '<tr><td>抗震受压区高度 / 对应最大配筋率</td><td><b>x/h₀ = ' + fx(Math.max(0, rb.xRaw) / Math.max(g.h0, 1), 3) + '</b>（ρmax,抗震=' + fx(rb.rhoMaxSeis * 100, 2) + '%）</td><td>≤ ' + fx(xiLimB, 3) + '（' + esc(seisB.label) + posLblB + '）</td><td>' + barMeter(xiRatioB, dt.xiLimOk) + '</td><td>' + badge(dt.xiLimOk, "满足", "受压区超限") + '</td></tr>' +
+        '<tr><td>纵筋最小 / 2.5% 最大配筋率</td><td>ρ=' + fx(rb.rhoActual * 100, 2) + '% · <b>ρeff=' + fx(rb.rhoActualH0 * 100, 2) + '%</b></td><td>ρ≥' + fx(rb.rhoMin * 100, 2) + '% 且 ρeff≤2.50%</td><td>' + barMeter(rb.rhoActualH0 / rb.rhoMax, dt.rhoMinOk && dt.rhoMax25Ok) + '</td><td>' + badge(dt.rhoMinOk && dt.rhoMax25Ok, "满足", !dt.rhoMax25Ok ? "超2.5%限值" : "不足") + '</td></tr>' +
+        (rb.botTopMin > 0 ? ('<tr><td>梁端底顶纵筋面积比（GB 50011 §6.3.3）</td><td><b>As\'/As = ' + fx(rb.botTopRatio, 2) + '</b></td><td>≥ ' + fx(rb.botTopMin, 2) + '（' + esc(seisB.label) + '）</td><td>' + barMeter(rb.botTopMin / Math.max(rb.botTopRatio, 1e-6), dt.botTopOk) + '</td><td>' + badge(dt.botTopOk) + '</td></tr>') : '') +
         '<tr><td>排布与水平净距（≤3排）</td><td><b>' + rb.mainBar.rows + '排</b>（sn=' + fx(rb.mainBar.clear, 1) + 'mm，as=' + fx(g.asEst, 0) + 'mm）</td><td>≤3排，sn ≥ ' + fx(rb.mainBar.snMin, 0) + ' mm（Φ' + rb.minDia + '~' + rb.maxDia + '）</td><td>' + barMeter(rb.mainBar.rows / 3, dt.layoutOk) + '</td><td>' + badge(dt.layoutOk, rb.mainBar.rows + "排满足", rb.mainBar.rows > 3 ? "超3排" : "净距不足") + '</td></tr>' +
         '<tr><td>保护层厚度 c</td><td>' + g.c + ' mm</td><td>≥ ' + dt.coverMin + ' mm（' + esc(r.ev.label.slice(0, 3)) + '）</td><td>—</td><td>' + badge(dt.coverOk) + '</td></tr>' +
         '<tr id="sec-defl"><td>长期挠度 f（B=' + fx(sv.B / 1e12, 2) + '×10¹²）</td><td><b>' + fx(r.defl.val, 2) + ' mm</b></td><td>[f] = ' + fx(r.defl.allow, 2) + ' mm (l₀/' + r.defl.denom + ')</td><td>' + barMeter(r.defl.ratio, r.defl.ok) + '</td><td>' + badge(r.defl.ok) + '</td></tr>' +
@@ -2839,7 +2966,7 @@
       var asv1B = Math.PI * sh.stirrup.d * sh.stirrup.d / 4;
       var a1fcB = r.cc.a1 * r.cc.fc;
 
-      h.push(auditHeaderHtml("《混凝土结构设计规范》" + r.params.codeConc, "环境类别：" + r.ev.label + " · 审核校对级详细计算书"));
+      h.push(auditHeaderHtml("《混凝土结构设计规范》" + r.params.codeConc + " / 《建筑抗震设计规范》GB 50011", "抗震等级：" + seisB.label + "（" + posLblB + "） · 环境类别：" + r.ev.label + " · 审核校对级详细计算书"));
 
       // 一、设计依据、材料指标与截面几何参数
       var rowAsParts = [];
@@ -2853,10 +2980,11 @@
           '混凝土 <b>' + esc(r.params.conc) + '</b>：fcu,k = ' + r.cc.fcu + ' MPa，fc = ' + r.cc.fc + ' MPa，ft = ' + r.cc.ft + ' MPa，ftk = ' + r.cc.ftk + ' MPa，Ec = ' + r.cc.Ec + ' MPa，α₁ = ' + r.cc.a1 + '，β₁ = ' + r.cc.b1 + '，βc = ' + r.cc.bc,
           '受拉纵筋 <b>' + esc(r.params.rebar) + '</b>：fy = ' + r.rb.fy + ' MPa，fy\' = ' + r.rb.fyp + ' MPa，Es = ' + r.rb.Es + ' MPa，相对粘结系数 ν = ' + (r.rb.nu || 1.0) + '；箍筋 <b>' + esc(r.params.stirrupGrade) + '</b>：fyv = ' + r.rbS.fy + ' MPa'
         ]) +
-        eqStep("2. 界限相对受压区高度 ξb 与极限系数 αs,max", "GB 50010 §6.2.7", [
+        eqStep("2. 界限相对受压区高度 ξb、抗震限值 ξlim 与极限系数 αs,max", "GB 50010 §6.2.7 / GB 50011 §6.3.3", [
           '混凝土极限压应变：<code>εcu = 0.0033 - (fcu,k - 50)×10⁻⁵ ≤ 0.0033</code> → εcu = <b>' + fx(ecuB, 5) + '</b>',
           '<code>ξb = β₁ / [1 + fy / (Es·εcu)]</code> = ' + r.cc.b1 + ' / [1 + ' + r.rb.fy + ' / (' + r.rb.Es + ' × ' + fx(ecuB, 5) + ')] = <b>' + fx(r.xiB, 4) + '</b>',
-          '<code>αs,max = ξb·(1 - 0.5ξb)</code> = ' + fx(r.xiB, 4) + ' × (1 - 0.5×' + fx(r.xiB, 4) + ') = <b>' + fx(r.flex.alphaSmax, 4) + '</b>'
+          '受压区控制限值（' + esc(seisB.label) + ' · ' + posLblB + '）：' + (r.xiLimSeismic ? ('按 GB 50011 §6.3.3 取 <code>ξlim = <b>' + fx(xiLimB, 3) + '</b></code> ≤ ξb = ' + fx(r.xiB, 4)) : ('取界限值 <code>ξlim = ξb = <b>' + fx(xiLimB, 4) + '</b></code>')),
+          '<code>αs,max = ξlim·(1 - 0.5ξlim)</code> = ' + fx(xiLimB, 4) + ' × (1 - 0.5×' + fx(xiLimB, 4) + ') = <b>' + fx(r.flex.alphaSmax, 4) + '</b>'
         ]) +
         eqStep("3. 截面几何与多排纵筋合力点计算", "GB 50010 §9.2.1", [
           '截面尺寸：b = ' + g.b + ' mm，h = ' + g.h + ' mm' + (g.bf > g.b ? ('，T形翼缘 bf\' = ' + g.bf + ' mm，hf\' = ' + g.hf + ' mm') : '（矩形截面）') + '；保护层 c = ' + g.c + ' mm，箍筋估取 dsv = ' + dStirB + ' mm',
@@ -2914,11 +3042,11 @@
         ]));
       }
       var mNumTxt = r.flex.tType === 2 ? fx(r.flex.M2 / 1e6, 2) : fx(f.MdCtrl, 2);
-      flexSteps.push(eqStep((r.flex.isT ? "2" : "1") + ". 截面受压区系数 αs、ξ 与受压区高度 x", "GB 50010 §6.2.10", [
+      flexSteps.push(eqStep((r.flex.isT ? "2" : "1") + ". 截面受压区系数 αs、ξ 与受压区高度 x", "GB 50010 §6.2.10 / GB 50011 §6.3.3", [
         '<code>αs = ' + (r.flex.tType === 2 ? 'M₂' : 'M') + ' / (α₁·fc·' + (r.flex.tType === 1 ? 'bf\'' : 'b') + '·h₀²)</code> = (' + mNumTxt + '×10⁶) / (' + r.cc.a1 + '×' + r.cc.fc + '×' + r.flex.bEff + '×' + fx(g.h0, 1) + '²) = <b>' + fx(r.flex.alphaS, 4) + '</b>',
         r.flex.isDouble
-          ? ('αs = ' + fx(r.flex.alphaS, 4) + ' ＞ αs,max = ' + fx(r.flex.alphaSmax, 4) + ' → 超出单筋界限，按<b>双筋截面</b>计算，取 ξ = ξb = <b>' + fx(r.xiB, 4) + '</b>，x = ξb·h₀ = <b>' + fx(r.flex.x, 1) + ' mm</b>')
-          : ('αs = ' + fx(r.flex.alphaS, 4) + ' ≤ αs,max = ' + fx(r.flex.alphaSmax, 4) + '（适筋单筋截面 ✔）；<code>ξ = 1 - √(1 - 2αs)</code> = 1 - √(1 - 2×' + fx(r.flex.alphaS, 4) + ') = <b>' + fx(r.flex.xi, 4) + '</b> ≤ ξb = ' + fx(r.xiB, 4)),
+          ? ('αs = ' + fx(r.flex.alphaS, 4) + ' ＞ αs,max = ' + fx(r.flex.alphaSmax, 4) + ' → 超出单筋/抗震受压区限值，按<b>双筋截面</b>计算，取 ξ = ξlim = <b>' + fx(xiLimB, 4) + '</b>，x = ξlim·h₀ = <b>' + fx(r.flex.x, 1) + ' mm</b>')
+          : ('αs = ' + fx(r.flex.alphaS, 4) + ' ≤ αs,max = ' + fx(r.flex.alphaSmax, 4) + '（适筋单筋截面 ✔）；<code>ξ = 1 - √(1 - 2αs)</code> = 1 - √(1 - 2×' + fx(r.flex.alphaS, 4) + ') = <b>' + fx(r.flex.xi, 4) + '</b> ≤ ξlim = ' + fx(xiLimB, 4)),
         '受压区高度：<code>x = ξ·h₀</code> = ' + fx(r.flex.xi, 4) + ' × ' + fx(g.h0, 1) + ' = <b>' + fx(r.flex.x, 1) + ' mm</b>'
       ]));
 
@@ -2936,9 +3064,11 @@
       var baseRhoB = r.params.codeConc === "GB50010-2020" ? 0.22 : 0.20;
       asEqLines.push('最小配筋率（GB 50010 §8.5.1）：<code>ρmin = max(' + baseRhoB + '%, ' + Math.round(kRhoB * 100) + '·ft/fy)</code> = max(' + baseRhoB + '%, ' + fx(kRhoB * r.cc.ft / r.rb.fy * 100, 3) + '%) = <b>' + fx(rb.rhoMin * 100, 3) + '%</b> → <code>As,min = ρmin·b·h</code> = ' + fx(rb.rhoMin, 5) + '×' + g.b + '×' + g.h + ' = <b>' + fx(rb.asMin, 1) + ' mm²</b>');
       asEqLines.push('控制配筋面积：<code>As,req = max(As,calc, As,min)</code> = max(' + fx(r.flex.asCalc, 1) + ', ' + fx(rb.asMin, 1) + ') = <b>' + fx(rb.asDesign, 1) + ' mm²</b>');
-      var xProvB = (r.rb.fy * rb.mainBar.area) / (a1fcB * r.flex.bEff);
-      var MuProvB = (r.rb.fy * rb.mainBar.area * (g.h0 - Math.min(xProvB, r.xiB * g.h0) / 2)) / 1e6;
-      asEqLines.push('实配主筋：<b>' + esc(rb.mainBar.text) + '</b>，单根面积 As1 = π×' + rb.mainBar.d + '²/4 = ' + fx(as1Main, 1) + ' mm² → 实配 <code>As = ' + rb.mainBar.n + '×' + fx(as1Main, 1) + '</code> = <b>' + fx(rb.mainBar.area, 1) + ' mm²</b>（富裕度 +' + fx(rb.margin, 1) + '%），复核抗弯 Mu ≈ ' + fx(MuProvB, 1) + ' kN·m ≥ M = ' + fx(f.MdCtrl, 1) + ' kN·m ' + badge(rb.rebarOk));
+      asEqLines.push('实配主筋：<b>' + esc(rb.mainBar.text) + '</b>，单根面积 As1 = π×' + rb.mainBar.d + '²/4 = ' + fx(as1Main, 1) + ' mm² → 实配 <code>As = ' + rb.mainBar.n + '×' + fx(as1Main, 1) + '</code> = <b>' + fx(rb.mainBar.area, 1) + ' mm²</b>（富裕度 +' + fx(rb.margin, 1) + '%）；对侧受压/架立筋 <b>' + esc(rb.compBar.text) + '</b>（As\' = ' + fx(rb.compBar.area, 1) + ' mm²，as\' = ' + fx(g.asP, 1) + ' mm）');
+      var capFormulaB = rb.shallowCompMode
+        ? ('<code>x = ' + fx(rb.xReal, 1) + ' mm ＜ 2as\' = ' + fx(2 * g.asP, 1) + ' mm</code>（受压筋充足，按 GB 50010 §6.2.10-4 对受压筋取矩 <code>Mu = fy·As·(h₀ - as\')</code>）')
+        : ('<code>x实 = ' + fx(rb.xReal, 1) + ' mm</code>');
+      asEqLines.push('实配承载力精确反算：' + capFormulaB + ' → <code>Mu = <b>' + fx(rb.MuProv, 2) + ' kN·m</b></code> ' + (rb.capOk ? "≥" : "＜") + ' <code>M = ' + fx(f.MdCtrl, 2) + ' kN·m</code>（利用比 ηM = ' + fx(rb.etaM, 3) + '） ' + badge(rb.capOk, "承载力满足", "承载力不足"));
       flexSteps.push(eqStep((r.flex.isT ? "3" : "2") + ". 理论配筋、最小配筋与实配校核", "GB 50010 §6.2.10 / §8.5.1", asEqLines));
       h.push('<div class="tbx-sec" id="sec-rebar"><h3>三、正截面受弯承载力与配筋计算</h3><div class="tbx-formula-box">' + flexSteps.join("") + '</div></div>');
 
@@ -2959,12 +3089,18 @@
         ]) +
         '</div></div>');
 
-      // 五、构造要求逐项核对
+      // 五、构造与抗震最大配筋率逐项核对
       var maxRowCntB = Math.max.apply(null, rcArr);
-      h.push('<div class="tbx-sec" id="sec-detail"><h3>五、构造要求逐项核对</h3><div class="tbx-formula-box">' +
-        eqStep("1. 纵筋配筋率上下限核对", "GB 50010 §8.5.1", [
-          '<code>ρ = As / (b·h)</code> = ' + fx(rb.mainBar.area, 1) + ' / (' + g.b + '×' + g.h + ') = <b>' + fx(rb.rhoActual * 100, 3) + '%</b> ∈ [ρmin=' + fx(rb.rhoMin * 100, 3) + '%, ρmax=2.500%] ' + badge(dt.rhoMinOk && dt.rhoMaxOk)
-        ]) +
+      var rhoStepLines = [
+        '最小配筋率（GB 50010 §8.5.1）：<code>ρ = As / (b·h)</code> = ' + fx(rb.mainBar.area, 1) + ' / (' + g.b + '×' + g.h + ') = <b>' + fx(rb.rhoActual * 100, 3) + '%</b> ' + (dt.rhoMinOk ? "≥" : "＜") + ' ρmin = ' + fx(rb.rhoMin * 100, 3) + '% ' + badge(dt.rhoMinOk),
+        '① 抗震等级对应最大配筋率（' + esc(seisB.label) + ' · ' + posLblB + '，ξlim = ' + fx(xiLimB, 3) + '）：<code>ρmax,抗震 = α₁·fc·ξlim/fy + (fy\'/fy)·ρ\'</code> = ' + fx(rb.rhoMaxSeisSingle * 100, 2) + '% + ' + fx((rb.rhoMaxSeis - rb.rhoMaxSeisSingle) * 100, 2) + '% = <b>' + fx(rb.rhoMaxSeis * 100, 2) + '%</b>（等价 <code>x实 = ' + fx(Math.max(0, rb.xRaw), 1) + ' mm ' + (dt.xiLimOk ? "≤" : "＞") + ' ξlim·h₀ = ' + fx(xLimB, 1) + ' mm</code>） ' + badge(dt.xiLimOk, "满足", "受压区超限"),
+        '② 规范 2.5% 最大配筋率限值（GB 50011 §6.3.3 / JGJ 3 §6.3.2）：<code>ρeff = As / (b·h₀)</code> = ' + fx(rb.mainBar.area, 1) + ' / (' + g.b + '×' + fx(g.h0, 1) + ') = <b>' + fx(rb.rhoActualH0 * 100, 3) + '%</b> ' + (dt.rhoMax25Ok ? "≤" : "＞") + ' 2.500% ' + badge(dt.rhoMax25Ok, "满足", "超2.5%限值")
+      ];
+      if (rb.botTopMin > 0) {
+        rhoStepLines.push('③ 梁端底顶纵筋面积比（GB 50011 §6.3.3-3，' + esc(seisB.label) + '）：<code>As\' / As = <b>' + fx(rb.botTopRatio, 3) + '</b></code> ' + (dt.botTopOk ? "≥" : "＜") + ' ' + fx(rb.botTopMin, 2) + ' ' + badge(dt.botTopOk, "满足", "底顶比不足"));
+      }
+      h.push('<div class="tbx-sec" id="sec-detail"><h3>五、构造与抗震最大配筋率逐项核对</h3><div class="tbx-formula-box">' +
+        eqStep("1. 纵筋最小配筋率、抗震等级对应最大配筋率与 2.5% 双控验算", "GB 50010 §8.5.1 / GB 50011 §6.3.3", rhoStepLines) +
         eqStep("2. 混凝土保护层与多排净距核对", "GB 50010 §8.2.1 / §9.2.1", [
           '保护层厚度：c = <b>' + g.c + ' mm</b> ' + (dt.coverOk ? "≥" : "＜") + ' cmin = ' + dt.coverMin + ' mm（' + esc(r.ev.label) + '）' + badge(dt.coverOk),
           '箍筋内净宽：<code>bnet = b - 2c - 2dsv</code> = ' + g.b + ' - 2×' + g.c + ' - 2×' + dStirB + ' = <b>' + fx(bNetB, 0) + ' mm</b>；规范最小水平净距 sn,min = <b>' + fx(rb.mainBar.snMin, 1) + ' mm</b>',
@@ -3694,6 +3830,7 @@
           '<div class="tbx-group-head"><span>截面与材料</span>' +
             '<div class="tbx-head-right">' +
               '<label class="tbx-inline-chk"><input type="checkbox" data-k="useT"' + (p.useT ? ' checked' : '') + '/>T形翼缘</label>' +
+              ((p.seismic && p.seismic !== "none") ? ('<label class="tbx-inline-chk" title="按 GB 50011 §6.3.3 梁端塑性铰区控制受压区高度（一级≤0.25h0，二/三级≤0.35h0）"><input type="checkbox" data-k="isEndZone"' + (p.isEndZone !== false ? ' checked' : '') + '/>梁端截面</label>') : '') +
               matChip +
             '</div></div>' +
           '<div class="tbx-fgrid4">' +
@@ -3711,7 +3848,8 @@
           '<div class="tbx-fgrid4">' +
             selField("rebar", "纵筋牌号", REBAR_OPTS, p.rebar) +
             selField("stirrupGrade", "箍筋牌号", ["HPB300", "HRB400"], p.stirrupGrade) +
-            selField("env", "环境类别", ENV_OPTS, p.env, "span2") +
+            selField("env", "环境类别", ENV_OPTS, p.env) +
+            selField("seismic", "抗震等级", SEISMIC_OPTS, p.seismic || "none") +
           '</div>' +
         '</div>' +
 
@@ -3733,9 +3871,9 @@
           (!p.autoBar ? (
             '<div class="tbx-fgrid4">' +
               selField("barDia", "受拉直径", diaOpts(bRangeDias.indexOf(p.barDia) >= 0 ? bRangeDias : BEAM_DIAS), p.barDia) +
-              numField("barNum", "受拉根数", p.barNum, "根", 1, 2, 18) +
+              numField("barNum", "受拉根数", p.barNum, "根", 1, 2, 36) +
               selField("compDia", "受压直径", bDiaOpts, p.compDia) +
-              numField("compNum", "受压根数", p.compNum, "根", 1, 2, 12) +
+              numField("compNum", "受压根数", p.compNum, "根", 1, 2, 36) +
             '</div>'
           ) : '') +
         '</div>'
@@ -4633,6 +4771,7 @@
         p.Mk = Number((p.Md / 1.3).toFixed(2));
         p.Mq = Number((p.Md / 1.5).toFixed(2));
         p.Vd = Number(Math.abs(info.V || 0).toFixed(2));
+        if (info.seismic && SEISMIC_COL[info.seismic]) { p.seismic = info.seismic; }
       } else {
         p.H0 = Number((info.L || 4).toFixed(2));
         p.Nd = Number(Math.abs(info.N || 0).toFixed(1));

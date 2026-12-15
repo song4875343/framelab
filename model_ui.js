@@ -82,9 +82,11 @@
     if (!Array.isArray(D.matLib) || !D.matLib.length) {
       D.matLib = [
         { id: "C30",   name: "C30",   E: 3.00e7, nu: 0.20, isConc: true,  rebar: "HRB400" },
+        { id: "C35",   name: "C35",   E: 3.15e7, nu: 0.20, isConc: true,  rebar: "HRB400" },
         { id: "C40",   name: "C40",   E: 3.25e7, nu: 0.20, isConc: true,  rebar: "HRB400" },
         { id: "Q235",  name: "Q235",  E: 2.06e8, nu: 0.30, isConc: false, rebar: "" },
         { id: "Q345",  name: "Q345",  E: 2.06e8, nu: 0.30, isConc: false, rebar: "" },
+        { id: "Q355",  name: "Q355",  E: 2.06e8, nu: 0.30, isConc: false, rebar: "" },
         { id: "AL6061",name: "AL6061",E: 6.90e7, nu: 0.33, isConc: false, rebar: "" }
       ];
     }
@@ -214,7 +216,28 @@
   }
 
   function makeMatPayload(m) {
-    return { label: m.name, E: m.E, nu: m.nu, libId: m.id };
+    var out = { label: m.name, E: m.E, nu: m.nu, libId: m.id, isConc: !!m.isConc };
+    if (Number(m.fc) > 0) { out.fc = Number(m.fc); }
+    if (Number(m.ft) > 0) { out.ft = Number(m.ft); }
+    if (Number(m.ftk) > 0) { out.ftk = Number(m.ftk); }
+    if (Number(m.f) > 0) { out.f = Number(m.f); }
+    return out;
+  }
+
+  function matDesignPreview(m) {
+    var fd = global.FrameDesign;
+    if (!fd) { return ""; }
+    if (m.isConc) {
+      var cc = fd.concOf(m.name, m);
+      var custTag = (Number(m.fc) > 0 || Number(m.ft) > 0) ? "自定义" : "GB 50010 自动";
+      return custTag + "：fc=" + cc.fc + " · ft=" + cc.ft + " · ftk=" + cc.ftk + " MPa";
+    }
+    if (fd.steelF && (/(?:^|[^A-Z0-9])Q\d{3}|钢|STEEL/i.test(m.name) || Number(m.f) > 0)) {
+      var fVal = fd.steelF(m.name, "GB50017-2017", m);
+      var sTag = (Number(m.f) > 0) ? "自定义" : "GB 50017 自动";
+      return sTag + "：强度设计值 f=" + fVal + " MPa";
+    }
+    return "非标准结构材料（仅弹性分析）";
   }
 
   function ensureSecInLib(spec) {
@@ -334,9 +357,17 @@
     h.push('<div class="mui-lib-list">');
     D.matLib.forEach(function (m) {
       var act = ui.defEditMat === m.id ? " active" : "";
+      var fd = global.FrameDesign;
+      var strengthTag = "";
+      if (fd && m.isConc) {
+        var ccM = fd.concOf(m.name, m);
+        strengthTag = " · fc=" + ccM.fc;
+      } else if (fd && fd.steelF && (/(?:^|[^A-Z0-9])Q\d{3}|钢|STEEL/i.test(m.name) || Number(m.f) > 0)) {
+        strengthTag = " · f=" + fd.steelF(m.name, "GB50017-2017", m);
+      }
       h.push('<div class="mui-lib-row' + act + '" data-mat-id="' + esc(m.id) + '">' +
         '<span class="mui-lib-name">' + esc(m.name) + '</span>' +
-        '<span class="mui-lib-meta">E=' + (m.E / 1e6).toFixed(1) + 'G · ν=' + m.nu + '</span>' +
+        '<span class="mui-lib-meta">E=' + (m.E / 1e6).toFixed(1) + 'G · ν=' + m.nu + strengthTag + '</span>' +
         '<span class="mui-lib-acts">' +
           '<button type="button" class="mui-icbtn mui-mat-edit" data-id="' + esc(m.id) + '" title="编辑材料">✎</button>' +
           (D.matLib.length > 1 ? '<button type="button" class="mui-icbtn del mui-mat-del" data-id="' + esc(m.id) + '" title="删除">×</button>' : '') +
@@ -346,12 +377,12 @@
 
     if (ui.defEditMat) {
       var em = ui.defEditMat === "__new__"
-        ? { id: "", name: "Q355", E: 2.06e8, nu: 0.30, isConc: false, rebar: "HRB400" }
+        ? { id: "", name: "C35", E: 3.15e7, nu: 0.20, isConc: true, rebar: "HRB400" }
         : (findMat(ui.defEditMat) || D.matLib[0]);
       h.push('<div class="mui-form-box">');
       h.push('<div class="mui-form-ttl">' + (ui.defEditMat === "__new__" ? "新增材料" : ("编辑材料 · " + esc(em.name))) + '</div>');
       h.push('<div class="pp-grid2">' +
-        '<label>名称<input type="text" id="mui-mf-name" value="' + esc(em.name) + '" /></label>' +
+        '<label>名称<input type="text" id="mui-mf-name" placeholder="如 C35 / C50 / Q355" value="' + esc(em.name) + '" /></label>' +
         '<label>类型<select id="mui-mf-conc">' +
           '<option value="1"' + (em.isConc ? " selected" : "") + '>混凝土</option>' +
           '<option value="0"' + (!em.isConc ? " selected" : "") + '>钢材/其他</option>' +
@@ -359,6 +390,14 @@
         '<label>E (kPa)<input type="number" id="mui-mf-E" step="1e6" value="' + em.E + '" /></label>' +
         '<label>泊松比 ν<input type="number" id="mui-mf-nu" step="0.01" value="' + em.nu + '" /></label>' +
       '</div>');
+      h.push('<div id="mui-mf-conc-str" class="pp-grid2' + (!em.isConc ? ' hidden' : '') + '" style="margin-top:4px">' +
+        '<label title="留空即按牌号（C20~C80）自动查 GB 50010 规范表或线性插值；填写则覆盖设计值">fc (MPa, 可选)<input type="number" id="mui-mf-fc" step="0.1" placeholder="自动查表" value="' + (Number(em.fc) > 0 ? em.fc : '') + '" /></label>' +
+        '<label title="留空即按牌号自动查 GB 50010 规范表；填写则覆盖设计值">ft (MPa, 可选)<input type="number" id="mui-mf-ft" step="0.01" placeholder="自动查表" value="' + (Number(em.ft) > 0 ? em.ft : '') + '" /></label>' +
+      '</div>');
+      h.push('<div id="mui-mf-steel-str" class="pp-grid2' + (em.isConc ? ' hidden' : '') + '" style="margin-top:4px">' +
+        '<label title="留空即按牌号（Q235~Q460）自动查 GB 50017 规范表；填写则覆盖设计值">强度 f (MPa, 可选)<input type="number" id="mui-mf-f" step="5" placeholder="自动查表" value="' + (Number(em.f) > 0 ? em.f : '') + '" /></label>' +
+      '</div>');
+      h.push('<div id="mui-mf-preview" style="margin-top:4px;font-size:11px;color:var(--muted,#94a3b8);line-height:1.4">' + esc(matDesignPreview(em)) + '</div>');
       h.push('<div class="mui-form-acts">' +
         '<button type="button" class="ibtn pri" id="mui-mf-save">保存材料</button>' +
         '<button type="button" class="ibtn ghost" id="mui-mf-cancel">取消</button>' +
@@ -488,20 +527,75 @@
       };
     });
     if ($("mui-mf-cancel")) { $("mui-mf-cancel").onclick = function () { ui.defEditMat = null; renderDefineTab(); }; }
+    function refreshMatFormPreview() {
+      var prevEl = $("mui-mf-preview");
+      if (!prevEl) { return; }
+      var isC = $("mui-mf-conc") && $("mui-mf-conc").value === "1";
+      if ($("mui-mf-conc-str")) { $("mui-mf-conc-str").classList.toggle("hidden", !isC); }
+      if ($("mui-mf-steel-str")) { $("mui-mf-steel-str").classList.toggle("hidden", isC); }
+      var fcV = $("mui-mf-fc") ? parseFloat($("mui-mf-fc").value) : NaN;
+      var ftV = $("mui-mf-ft") ? parseFloat($("mui-mf-ft").value) : NaN;
+      var fV = $("mui-mf-f") ? parseFloat($("mui-mf-f").value) : NaN;
+      var ev = $("mui-mf-E") ? parseFloat($("mui-mf-E").value) : NaN;
+      var mock = {
+        name: ($("mui-mf-name") ? $("mui-mf-name").value : "").trim() || "C30",
+        isConc: isC,
+        E: isFinite(ev) && ev > 0 ? ev : undefined,
+        fc: isFinite(fcV) && fcV > 0 ? fcV : undefined,
+        ft: isFinite(ftV) && ftV > 0 ? ftV : undefined,
+        f: isFinite(fV) && fV > 0 ? fV : undefined
+      };
+      prevEl.textContent = matDesignPreview(mock);
+    }
+    if ($("mui-mf-name")) {
+      $("mui-mf-name").oninput = function () {
+        var nm = ($("mui-mf-name").value || "").trim().toUpperCase();
+        var fd = global.FrameDesign;
+        if (ui.defEditMat === "__new__" && fd) {
+          if (/^C\d{2}$/.test(nm)) {
+            var ccAuto = fd.concOf(nm);
+            if ($("mui-mf-conc")) { $("mui-mf-conc").value = "1"; }
+            if ($("mui-mf-E")) { $("mui-mf-E").value = ccAuto.Ec * 1000; }
+            if ($("mui-mf-nu")) { $("mui-mf-nu").value = 0.20; }
+          } else if (/^Q\d{3}$/.test(nm)) {
+            if ($("mui-mf-conc")) { $("mui-mf-conc").value = "0"; }
+            if ($("mui-mf-E")) { $("mui-mf-E").value = 2.06e8; }
+            if ($("mui-mf-nu")) { $("mui-mf-nu").value = 0.30; }
+          }
+        }
+        refreshMatFormPreview();
+      };
+    }
+    ["mui-mf-conc", "mui-mf-fc", "mui-mf-ft", "mui-mf-f", "mui-mf-E"].forEach(function (id) {
+      if ($(id)) { $(id).oninput = refreshMatFormPreview; $(id).onchange = refreshMatFormPreview; }
+    });
     if ($("mui-mf-save")) {
       $("mui-mf-save").onclick = function () {
         var name = ($("mui-mf-name").value || "").trim() || "MAT";
         var E = Math.max(1, numVal($("mui-mf-E").value, 3e7));
         var nu = Math.max(0, Math.min(0.49, numVal($("mui-mf-nu").value, 0.2)));
         var isConc = $("mui-mf-conc").value === "1";
+        var fcRaw = $("mui-mf-fc") ? parseFloat($("mui-mf-fc").value) : NaN;
+        var ftRaw = $("mui-mf-ft") ? parseFloat($("mui-mf-ft").value) : NaN;
+        var fRaw = $("mui-mf-f") ? parseFloat($("mui-mf-f").value) : NaN;
+        var fcVal = (isConc && isFinite(fcRaw) && fcRaw > 0) ? fcRaw : undefined;
+        var ftVal = (isConc && isFinite(ftRaw) && ftRaw > 0) ? ftRaw : undefined;
+        var fVal = (!isConc && isFinite(fRaw) && fRaw > 0) ? fRaw : undefined;
         if (ui.defEditMat === "__new__") {
           var nid = name.replace(/\s+/g, "_");
           if (findMat(nid)) { nid += "_" + (D.matLib.length + 1); }
-          D.matLib.push({ id: nid, name: name, E: E, nu: nu, isConc: isConc, rebar: isConc ? "HRB400" : "" });
+          var newMat = { id: nid, name: name, E: E, nu: nu, isConc: isConc, rebar: isConc ? "HRB400" : "" };
+          if (fcVal !== undefined) { newMat.fc = fcVal; }
+          if (ftVal !== undefined) { newMat.ft = ftVal; }
+          if (fVal !== undefined) { newMat.f = fVal; }
+          D.matLib.push(newMat);
         } else {
           var item = findMat(ui.defEditMat);
           if (item) {
             item.name = name; item.E = E; item.nu = nu; item.isConc = isConc;
+            if (fcVal !== undefined) { item.fc = fcVal; } else { delete item.fc; }
+            if (ftVal !== undefined) { item.ft = ftVal; } else { delete item.ft; }
+            if (fVal !== undefined) { item.f = fVal; } else { delete item.f; }
             // 联动更新已引用该材料的杆件与面
             var maps = B.getMaps();
             Object.keys(maps.memMat).forEach(function (k) {

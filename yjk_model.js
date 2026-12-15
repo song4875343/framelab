@@ -622,6 +622,9 @@
         return ex;
       }
     }
+    var initLoads = opts.loads
+      ? Object.assign({ D: 0, L: 0 }, clone(opts.loads))
+      : { D: -5.0, L: -2.0 };
     var slab = {
       id: opts.id || nextId("S", sf.slabs),
       nodeIds: ids,
@@ -629,27 +632,222 @@
       mat: clone(opts.mat || DEFAULT_MAT_CONC),
       loadMode: opts.loadMode || "twoWay",
       diaphragm: opts.diaphragm || "inherit",
-      loads: Object.assign({ D: -5.0, L: -2.0 }, opts.loads || {})
+      loads: initLoads
     };
     sf.slabs.push(slab);
     return slab;
   }
 
-  // 自动识别由梁/墙围合的最小闭合平面房间（3/4 边形）并生成楼板
+  // 2D 两线段严格内交点（不含端点接触）
+  function segProperIntersect2D(A, B, C, D, tol) {
+    tol = num(tol, 0.02);
+    var dx1 = B.x - A.x, dy1 = B.y - A.y;
+    var dx2 = D.x - C.x, dy2 = D.y - C.y;
+    var L1 = Math.hypot(dx1, dy1), L2 = Math.hypot(dx2, dy2);
+    if (L1 < 1e-6 || L2 < 1e-6) { return null; }
+    var denom = dx1 * dy2 - dy1 * dx2;
+    if (Math.abs(denom) <= 1e-9 * L1 * L2) { return null; }
+    var rx = C.x - A.x, ry = C.y - A.y;
+    var t = (rx * dy2 - ry * dx2) / denom;
+    var u = (rx * dy1 - ry * dx1) / denom;
+    var epsT = tol / L1, epsU = tol / L2;
+    if (t > epsT && t < 1 - epsT && u > epsU && u < 1 - epsU) {
+      return { x: round3(A.x + t * dx1), y: round3(A.y + t * dy1) };
+    }
+    return null;
+  }
+
+  // 2D 点是否严格在简单多边形内部（排除边界 eps 容差内）
+  function pointInPoly2D(px, py, pts, eps) {
+    eps = num(eps, 1e-3);
+    var n = pts.length;
+    if (n < 3) { return false; }
+    var inside = false;
+    for (var i = 0, j = n - 1; i < n; j = i++) {
+      var xi = pts[i].x, yi = pts[i].y;
+      var xj = pts[j].x, yj = pts[j].y;
+      var dx = xi - xj, dy = yi - yj, l2 = dx * dx + dy * dy;
+      if (l2 > 1e-12) {
+        var tt = Math.max(0, Math.min(1, ((px - xj) * dx + (py - yj) * dy) / l2));
+        if (Math.hypot(px - (xj + tt * dx), py - (yj + tt * dy)) <= eps) { return false; }
+      }
+      var intersect = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-15) + xi);
+      if (intersect) { inside = !inside; }
+    }
+    return inside;
+  }
+
+  // 获取简单多边形（CCW）的严格内点（凸多边形取形心，凹多边形如 L 形取凸耳内点）
+  function polyInteriorPoint2D(pts) {
+    var n = pts.length;
+    if (n < 3) { return null; }
+    var cx = 0, cy = 0;
+    for (var i = 0; i < n; i++) { cx += pts[i].x; cy += pts[i].y; }
+    cx /= n; cy /= n;
+    if (pointInPoly2D(cx, cy, pts, 1e-4)) { return { x: cx, y: cy }; }
+    for (var k = 0; k < n; k++) {
+      var pPrev = pts[(k - 1 + n) % n], pCur = pts[k], pNext = pts[(k + 1) % n];
+      var cr = (pCur.x - pPrev.x) * (pNext.y - pCur.y) - (pCur.y - pPrev.y) * (pNext.x - pCur.x);
+      if (cr > 1e-6) {
+        var mx = (pPrev.x + pCur.x + pNext.x) / 3;
+        var my = (pPrev.y + pCur.y + pNext.y) / 3;
+        if (pointInPoly2D(mx, my, pts, 1e-4)) { return { x: mx, y: my }; }
+        var shrinkX = pCur.x + (mx - pCur.x) * 0.25;
+        var shrinkY = pCur.y + (my - pCur.y) * 0.25;
+        if (pointInPoly2D(shrinkX, shrinkY, pts, 1e-4)) { return { x: shrinkX, y: shrinkY }; }
+      }
+    }
+    return { x: cx, y: cy };
+  }
+
+  // 将标准层梁/墙拓扑平面化：自动补全交叉次梁交点、按梁上已有 T 形节点打断梁与无洞墙，保证半边识别与结构编译拓扑严格连通
+  function planarizeStdFloorEdges(sf, tol) {
+    if (!sf) { return { addedNodes: 0, splitBeams: 0, splitWalls: 0 }; }
+    tol = num(tol, 0.02);
+    var addedNodes = 0, splitBeams = 0, splitWalls = 0;
+    var nMap = {};
+    (sf.nodes || []).forEach(function (n) { nMap[n.id] = n; });
+
+    // 1. 识别所有梁/墙的严格内交点（如十字交叉次梁未先放交点时）并补建标准层节点
+    var segs = [];
+    (sf.beams || []).forEach(function (b) {
+      if (nMap[b.a] && nMap[b.b] && b.a !== b.b) { segs.push({ a: b.a, b: b.b }); }
+    });
+    (sf.walls || []).forEach(function (w) {
+      if (nMap[w.a] && nMap[w.b] && w.a !== w.b) { segs.push({ a: w.a, b: w.b }); }
+    });
+    for (var i = 0; i < segs.length; i++) {
+      var s1 = segs[i], A = nMap[s1.a], B = nMap[s1.b];
+      for (var j = i + 1; j < segs.length; j++) {
+        var s2 = segs[j];
+        if (s1.a === s2.a || s1.a === s2.b || s1.b === s2.a || s1.b === s2.b) { continue; }
+        var C = nMap[s2.a], D = nMap[s2.b];
+        var ip = segProperIntersect2D(A, B, C, D, tol);
+        if (ip) {
+          var beforeN = (sf.nodes || []).length;
+          var ndI = findOrAddStdNode(sf, ip.x, ip.y, {}, 1e-3);
+          if (ndI) {
+            nMap[ndI.id] = ndI;
+            if ((sf.nodes || []).length > beforeN) { addedNodes++; }
+          }
+        }
+      }
+    }
+
+    // 2. 将内部落有中间节点（T 形次梁端或十字交点）的梁自动打断为共节点子梁
+    var beamsOrig = (sf.beams || []).slice();
+    var toReplaceBeams = [];
+    beamsOrig.forEach(function (bm) {
+      var chain = pointsOnSegmentNodes(sf, bm.a, bm.b, tol);
+      if (chain.length > 2) {
+        toReplaceBeams.push({ bm: bm, chain: chain });
+      }
+    });
+    if (toReplaceBeams.length) {
+      var rmB = {};
+      toReplaceBeams.forEach(function (it) { rmB[it.bm.id] = true; });
+      sf.beams = (sf.beams || []).filter(function (b) { return !rmB[b.id]; });
+      toReplaceBeams.forEach(function (it) {
+        var bm = it.bm, chain = it.chain;
+        var pA = nMap[bm.a], pB = nMap[bm.b];
+        var Ltot = (pA && pB) ? (Math.hypot(pB.x - pA.x, pB.y - pA.y) || 1) : 1;
+        var dzA0 = num(bm.dzA, 0), dzB0 = num(bm.dzB, 0);
+        for (var k = 0; k < chain.length - 1; k++) {
+          var n1 = nMap[chain[k]], n2 = nMap[chain[k + 1]];
+          var t1 = (pA && n1) ? Math.max(0, Math.min(1, Math.hypot(n1.x - pA.x, n1.y - pA.y) / Ltot)) : (k / (chain.length - 1));
+          var t2 = (pA && n2) ? Math.max(0, Math.min(1, Math.hypot(n2.x - pA.x, n2.y - pA.y) / Ltot)) : ((k + 1) / (chain.length - 1));
+          addStdBeam(sf, chain[k], chain[k + 1], {
+            role: bm.role,
+            dzA: round3(dzA0 + (dzB0 - dzA0) * t1),
+            dzB: round3(dzA0 + (dzB0 - dzA0) * t2),
+            mat: bm.mat,
+            sec: bm.sec,
+            rebar: bm.rebar,
+            loads: bm.loads,
+            releaseA: k === 0 ? !!bm.releaseA : false,
+            releaseB: k === chain.length - 2 ? !!bm.releaseB : false
+          });
+        }
+        splitBeams++;
+      });
+    }
+
+    // 3. 将内部落有中间节点的无洞口剪力墙自动打断（带洞口剪力墙保留原对象，生板时在临时拓扑图中分段）
+    var wallsOrig = (sf.walls || []).slice();
+    var toReplaceWalls = [];
+    wallsOrig.forEach(function (wl) {
+      if (wl.openings && wl.openings.length) { return; }
+      var chain = pointsOnSegmentNodes(sf, wl.a, wl.b, tol);
+      if (chain.length > 2) {
+        toReplaceWalls.push({ wl: wl, chain: chain });
+      }
+    });
+    if (toReplaceWalls.length) {
+      var rmW = {};
+      toReplaceWalls.forEach(function (it) { rmW[it.wl.id] = true; });
+      sf.walls = (sf.walls || []).filter(function (w) { return !rmW[w.id]; });
+      toReplaceWalls.forEach(function (it) {
+        var wl = it.wl, chain = it.chain;
+        for (var k = 0; k < chain.length - 1; k++) {
+          addStdWall(sf, chain[k], chain[k + 1], {
+            t: wl.t, mat: wl.mat, etype: wl.etype,
+            dzBot: wl.dzBot, dzTop: wl.dzTop, loads: wl.loads
+          });
+        }
+        splitWalls++;
+      });
+    }
+    return { addedNodes: addedNodes, splitBeams: splitBeams, splitWalls: splitWalls };
+  }
+
+  // 自动识别由梁/墙围合的最小闭合平面房间（支持先自动打断 T 形/十字交叉次梁、剔除悬挑死端、替换被次梁细分的旧大板）
   function autoDetectSlabs(sf, opts) {
     opts = opts || {};
+    var tol = num(opts.tol, 0.02);
+    if (opts.planarize !== false) {
+      planarizeStdFloorEdges(sf, tol);
+    }
     var nMap = {};
-    sf.nodes.forEach(function (n) { nMap[n.id] = n; });
+    (sf.nodes || []).forEach(function (n) { nMap[n.id] = n; });
     var adj = {};
+    var activeEdges = [];
     function link(u, v) {
       if (u === v || !nMap[u] || !nMap[v]) { return; }
       if (!adj[u]) { adj[u] = []; }
       if (!adj[v]) { adj[v] = []; }
-      if (adj[u].indexOf(v) < 0) { adj[u].push(v); }
+      if (adj[u].indexOf(v) < 0) {
+        adj[u].push(v);
+        activeEdges.push([u, v]);
+      }
       if (adj[v].indexOf(u) < 0) { adj[v].push(u); }
     }
-    (sf.beams || []).forEach(function (b) { link(b.a, b.b); });
-    (sf.walls || []).forEach(function (w) { link(w.a, w.b); });
+    function linkChain(aId, bId) {
+      var chain = pointsOnSegmentNodes(sf, aId, bId, tol);
+      for (var k = 0; k < chain.length - 1; k++) {
+        link(chain[k], chain[k + 1]);
+      }
+    }
+    (sf.beams || []).forEach(function (b) { linkChain(b.a, b.b); });
+    (sf.walls || []).forEach(function (w) { linkChain(w.a, w.b); });
+
+    // 迭代剥离度为 1 的悬挑/死端顶点（仅在临时识别图上剥离，不删模型构件），避免悬挑次梁干扰相邻闭合房间识别
+    var pruned = true;
+    while (pruned) {
+      pruned = false;
+      Object.keys(adj).forEach(function (u) {
+        if (adj[u] && adj[u].length === 1) {
+          var v = adj[u][0];
+          delete adj[u];
+          if (adj[v]) {
+            var ix = adj[v].indexOf(u);
+            if (ix >= 0) { adj[v].splice(ix, 1); }
+          }
+          pruned = true;
+        } else if (adj[u] && adj[u].length === 0) {
+          delete adj[u];
+        }
+      });
+    }
 
     // 平面图的半边左手面追踪算法（最小逆时针内面）
     var halfEdges = [];
@@ -664,17 +862,19 @@
     });
 
     var visited = {};
-    var created = [];
+    var detected = [];
+    var detectedByKey = {};
     halfEdges.forEach(function (he) {
       if (visited[he]) { return; }
       var parts = he.split(">"), u0 = parts[0], v0 = parts[1];
       var face = [u0];
       var curU = u0, curV = v0, guard = 0;
-      while (guard++ < 32) {
+      var closed = false;
+      while (guard++ < 64) {
         var key = curU + ">" + curV;
         if (visited[key]) { break; }
         visited[key] = true;
-        if (curV === u0) { break; }
+        if (curV === u0) { closed = true; break; }
         face.push(curV);
         var nbrs = adj[curV];
         if (!nbrs || nbrs.length < 2) { face = []; break; }
@@ -685,42 +885,117 @@
         curU = curV;
         curV = nextV;
       }
-      if (face.length >= 3) {
-        // 剔除直线边上的共线中间节点（如先打断梁再识别板时，矩形房间的 5+ 节点环可还原为 4 角点）
-        var simplified = face.slice();
-        var changedCol = true;
-        while (changedCol && simplified.length > 3) {
-          changedCol = false;
-          for (var si = 0; si < simplified.length; si++) {
-            var pPrev = nMap[simplified[(si - 1 + simplified.length) % simplified.length]];
-            var pCur = nMap[simplified[si]];
-            var pNext = nMap[simplified[(si + 1) % simplified.length]];
-            if (!pPrev || !pCur || !pNext) { continue; }
-            var vx1 = pCur.x - pPrev.x, vy1 = pCur.y - pPrev.y;
-            var vx2 = pNext.x - pCur.x, vy2 = pNext.y - pCur.y;
-            var l1 = Math.hypot(vx1, vy1), l2 = Math.hypot(vx2, vy2);
-            if (l1 > 1e-6 && l2 > 1e-6) {
-              var cross = Math.abs(vx1 * vy2 - vy1 * vx2) / (l1 * l2);
-              var dot = (vx1 * vx2 + vy1 * vy2) / (l1 * l2);
-              if (cross <= 1e-3 && dot > 0) {
-                simplified.splice(si, 1);
-                changedCol = true;
-                break;
-              }
+      if (!closed || face.length < 3) { return; }
+      // 剔除直线边上的共线中间节点（如先打断梁再识别板时，矩形房间的 5+ 节点环可还原为 4 角点）
+      var simplified = face.slice();
+      var changedCol = true;
+      while (changedCol && simplified.length > 3) {
+        changedCol = false;
+        for (var si = 0; si < simplified.length; si++) {
+          var pPrev = nMap[simplified[(si - 1 + simplified.length) % simplified.length]];
+          var pCur = nMap[simplified[si]];
+          var pNext = nMap[simplified[(si + 1) % simplified.length]];
+          if (!pPrev || !pCur || !pNext) { continue; }
+          var vx1 = pCur.x - pPrev.x, vy1 = pCur.y - pPrev.y;
+          var vx2 = pNext.x - pCur.x, vy2 = pNext.y - pCur.y;
+          var l1 = Math.hypot(vx1, vy1), l2 = Math.hypot(vx2, vy2);
+          if (l1 > 1e-6 && l2 > 1e-6) {
+            var cross = Math.abs(vx1 * vy2 - vy1 * vx2) / (l1 * l2);
+            var dot = (vx1 * vx2 + vy1 * vy2) / (l1 * l2);
+            if (cross <= 1e-3 && dot > 0) {
+              simplified.splice(si, 1);
+              changedCol = true;
+              break;
             }
           }
         }
-        if (simplified.length === 3 || simplified.length === 4) {
-          var pts = simplified.map(function (id) { return nMap[id]; });
-          var area = polySignedArea2D(pts);
-          if (area > 0.05) {
-            var before = sf.slabs.length;
-            var sl = addStdSlab(sf, simplified, opts);
-            if (sl && sf.slabs.length > before) { created.push(sl); }
+      }
+      // 校验简单多边形：无重复顶点、边数 3~12、逆时针面积 > 0.05 m²（外围无限面面积为负，自动剔除）
+      if (simplified.length < 3 || simplified.length > 12) { return; }
+      var uniq = {};
+      for (var ui = 0; ui < simplified.length; ui++) {
+        if (uniq[simplified[ui]]) { return; }
+        uniq[simplified[ui]] = true;
+      }
+      var pts = simplified.map(function (id) { return nMap[id]; });
+      var area = polySignedArea2D(pts);
+      if (area <= 0.05) { return; }
+      var fKey = simplified.slice().sort().join("|");
+      if (detectedByKey[fKey]) { return; }
+      var rec = {
+        ids: simplified,
+        pts: pts,
+        area: area,
+        key: fKey,
+        interiorPt: polyInteriorPoint2D(pts),
+        inheritFrom: null
+      };
+      detectedByKey[fKey] = rec;
+      detected.push(rec);
+    });
+
+    // 若原楼板已被新增次梁/内墙严格细分为多块最小子板，则自动移除过时的外包旧大板，并将原板厚/荷载属性继承给新子板
+    var supersededIds = {};
+    var replacedCount = 0;
+    if (opts.replaceSubdivided !== false && detected.length) {
+      (sf.slabs || []).forEach(function (ex) {
+        var exIds = ex.nodeIds || [];
+        var exKey = exIds.slice().sort().join("|");
+        if (detectedByKey[exKey]) { return; }
+        var exPts = exIds.map(function (id) { return nMap[id]; }).filter(Boolean);
+        if (exPts.length < 3) { return; }
+        var exArea = Math.abs(polySignedArea2D(exPts));
+        if (exArea <= 0.05) { return; }
+        var insideFaces = [];
+        var sumInsideArea = 0;
+        for (var fi = 0; fi < detected.length; fi++) {
+          var df = detected[fi];
+          if (df.interiorPt && pointInPoly2D(df.interiorPt.x, df.interiorPt.y, exPts, 1e-3)) {
+            insideFaces.push(df);
+            sumInsideArea += df.area;
           }
         }
+        var hasInteriorCut = false;
+        for (var ei = 0; ei < activeEdges.length; ei++) {
+          var ep1 = nMap[activeEdges[ei][0]], ep2 = nMap[activeEdges[ei][1]];
+          if (ep1 && ep2 && pointInPoly2D(0.5 * (ep1.x + ep2.x), 0.5 * (ep1.y + ep2.y), exPts, 1e-3)) {
+            hasInteriorCut = true;
+            break;
+          }
+        }
+        if (insideFaces.length >= 2 && sumInsideArea >= exArea * 0.80 && sumInsideArea <= exArea * 1.05) {
+          supersededIds[ex.id] = true;
+          replacedCount++;
+          insideFaces.forEach(function (df) { if (!df.inheritFrom) { df.inheritFrom = ex; } });
+        } else if (hasInteriorCut && insideFaces.length >= 1 && insideFaces.every(function (df) { return df.area < exArea * 0.98; }) && sumInsideArea >= exArea * 0.80) {
+          supersededIds[ex.id] = true;
+          replacedCount++;
+          insideFaces.forEach(function (df) { if (!df.inheritFrom) { df.inheritFrom = ex; } });
+        }
+      });
+      if (replacedCount > 0) {
+        sf.slabs = (sf.slabs || []).filter(function (s) { return !supersededIds[s.id]; });
       }
+    }
+
+    var created = [];
+    detected.forEach(function (df) {
+      var slOpts = opts;
+      if (df.inheritFrom && !opts.overrideInherited) {
+        var par = df.inheritFrom;
+        slOpts = Object.assign({}, opts, {
+          t: par.t,
+          mat: par.mat,
+          loadMode: par.loadMode,
+          diaphragm: par.diaphragm,
+          loads: par.loads ? clone(par.loads) : opts.loads
+        });
+      }
+      var before = sf.slabs.length;
+      var sl = addStdSlab(sf, df.ids, slOpts);
+      if (sl && sf.slabs.length > before) { created.push(sl); }
     });
+    created.replacedCount = replacedCount;
     return created;
   }
 
@@ -879,6 +1154,8 @@
       mat: clone(opts.mat || DEFAULT_MAT_STEEL),
       sec: clone(opts.sec || DEFAULT_BRACE_SEC),
       rebar: opts.rebar ? clone(opts.rebar) : null,
+      releaseA: !!opts.releaseA,
+      releaseB: !!opts.releaseB,
       loads: opts.loads ? clone(opts.loads) : emptyCaseLoads()
     };
     proj.spaceLayer.members.push(m);
@@ -892,6 +1169,7 @@
       id: opts.id || nextId("SPA", proj.spaceLayer.areas),
       nodeRefs: clone(nodeRefs),
       etype: opts.etype || "shell",
+      loadMode: opts.loadMode || null,
       mat: clone(opts.mat || DEFAULT_MAT_CONC),
       sec: clone(opts.sec || { kind: "shell-thin", t: num(opts.t, 0.15) }),
       rebar: opts.rebar ? clone(opts.rebar) : null,
@@ -1010,10 +1288,40 @@
     return hits.map(function (h) { return h.id; });
   }
 
+  // 在新加线段 (aId, bId) 时双向处理交叉与 T 形打断：自动补建交叉节点并打断被其落点/穿越的既有梁与无洞墙
+  function splitExistingAtNewSegment(sf, aId, bId, tol) {
+    if (!sf || !aId || !bId || aId === bId) { return; }
+    tol = num(tol, 0.02);
+    var nMap = {};
+    (sf.nodes || []).forEach(function (n) { nMap[n.id] = n; });
+    var A = nMap[aId], B = nMap[bId];
+    if (!A || !B) { return; }
+    // 1. 寻找新线段与既有梁/墙的严格内交点，补建交点节点
+    var checkSegs = [];
+    (sf.beams || []).forEach(function (bm) { checkSegs.push(bm); });
+    (sf.walls || []).forEach(function (wl) { checkSegs.push(wl); });
+    checkSegs.forEach(function (sg) {
+      if (sg.a === aId || sg.a === bId || sg.b === aId || sg.b === bId) { return; }
+      var C = nMap[sg.a], D = nMap[sg.b];
+      if (!C || !D) { return; }
+      var ip = segProperIntersect2D(A, B, C, D, tol);
+      if (ip) {
+        var ndI = findOrAddStdNode(sf, ip.x, ip.y, {}, 1e-3);
+        if (ndI) { nMap[ndI.id] = ndI; }
+      }
+    });
+    // 2. 将被端点或新交点穿过的既有梁/无洞墙打断
+    planarizeStdFloorEdges(sf, tol);
+  }
+
   function addStdBeamAutoSplit(sf, aId, bId, opts) {
     if (!sf || !aId || !bId || aId === bId) { return []; }
     opts = opts || {};
-    var chain = (opts.autoSplit !== false) ? pointsOnSegmentNodes(sf, aId, bId, num(opts.tol, 0.02)) : [aId, bId];
+    var tol = num(opts.tol, 0.02);
+    if (opts.autoSplit !== false) {
+      splitExistingAtNewSegment(sf, aId, bId, tol);
+    }
+    var chain = (opts.autoSplit !== false) ? pointsOnSegmentNodes(sf, aId, bId, tol) : [aId, bId];
     var out = [];
     for (var i = 0; i < chain.length - 1; i++) {
       var segOpts = Object.assign({}, opts, {
@@ -1029,7 +1337,11 @@
   function addStdWallAutoSplit(sf, aId, bId, opts) {
     if (!sf || !aId || !bId || aId === bId) { return []; }
     opts = opts || {};
-    var chain = (opts.autoSplit !== false) ? pointsOnSegmentNodes(sf, aId, bId, num(opts.tol, 0.02)) : [aId, bId];
+    var tol = num(opts.tol, 0.02);
+    if (opts.autoSplit !== false) {
+      splitExistingAtNewSegment(sf, aId, bId, tol);
+    }
+    var chain = (opts.autoSplit !== false) ? pointsOnSegmentNodes(sf, aId, bId, tol) : [aId, bId];
     var out = [];
     for (var i = 0; i < chain.length - 1; i++) {
       var wl = addStdWall(sf, chain[i], chain[i + 1], opts);
@@ -1137,7 +1449,25 @@
     sf.walls = filterOut(sf.walls || [], sel.walls);
     sf.braces = filterOut(sf.braces || [], sel.braces);
     sf.slabs = filterOut(sf.slabs || [], sel.slabs);
-    if (sel.nodes.length) { count += deleteStdNodes(sf, sel.nodes); }
+    if (sel.nodes.length) {
+      var hasMemberSel = (sel.cols.length + sel.beams.length + sel.walls.length + sel.braces.length + sel.slabs.length) > 0;
+      if (hasMemberSel) {
+        // 混合框选（同时选了构件与节点）删除时，仅删除不再被未选中构件引用的节点，避免误删框外相连构件
+        var stillUsed = {};
+        (sf.columns || []).forEach(function (c) { stillUsed[c.nodeId] = true; });
+        (sf.beams || []).forEach(function (b) { stillUsed[b.a] = true; stillUsed[b.b] = true; });
+        (sf.walls || []).forEach(function (w) { stillUsed[w.a] = true; stillUsed[w.b] = true; });
+        (sf.braces || []).forEach(function (br) {
+          if (br.a) { stillUsed[br.a.nodeId] = true; }
+          if (br.b) { stillUsed[br.b.nodeId] = true; }
+        });
+        (sf.slabs || []).forEach(function (sl) { (sl.nodeIds || []).forEach(function (id) { stillUsed[id] = true; }); });
+        var safeNodes = sel.nodes.filter(function (id) { return !stillUsed[id]; });
+        if (safeNodes.length) { count += deleteStdNodes(sf, safeNodes); }
+      } else {
+        count += deleteStdNodes(sf, sel.nodes);
+      }
+    }
     return count;
   }
 
@@ -1219,29 +1549,44 @@
       }
     });
 
-    // 原地移动节点（直接选中的节点或仅属选中构件的节点）；若目标位置已有其他节点则自动合并
+    // 先同步平移全部原地移动节点（避免按开间等距平移时与同批尚未移动的相邻节点发生误合并），再与静止节点查重合并
+    var inPlaceSet = {};
+    inPlaceIds.forEach(function (nid) {
+      inPlaceSet[nid] = true;
+      var n = nMap[nid];
+      if (!n) { return; }
+      n.x = round6(n.x + dx);
+      n.y = round6(n.y + dy);
+    });
     var mergedAway = [];
+    var mergeMap = {};
     inPlaceIds.forEach(function (nid) {
       var n = nMap[nid];
       if (!n) { return; }
-      var nx = round6(n.x + dx), ny = round6(n.y + dy);
       var hit = null;
       for (var i = 0; i < sf.nodes.length; i++) {
         var o = sf.nodes[i];
-        if (o.id !== nid && Math.hypot(o.x - nx, o.y - ny) <= 1e-3 && Math.abs(num(o.dzTop, 0) - num(n.dzTop, 0)) <= 1e-3) {
+        if (o.id !== nid && !inPlaceSet[o.id] && Math.hypot(o.x - n.x, o.y - n.y) <= 1e-3 && Math.abs(num(o.dzTop, 0) - num(n.dzTop, 0)) <= 1e-3) {
           hit = o; break;
         }
       }
       if (hit) {
         remapStdNodeId(sf, nid, hit.id);
         mergedAway.push(nid);
-      } else {
-        n.x = nx; n.y = ny;
+        mergeMap[nid] = hit.id;
       }
     });
     if (mergedAway.length) {
       var maSet = {}; mergedAway.forEach(function (id) { maSet[id] = true; });
       sf.nodes = sf.nodes.filter(function (n) { return !maSet[n.id]; });
+      if (rawSel && Array.isArray(rawSel.nodes) && rawSel.nodes.length) {
+        var nextN = [], seenN = {};
+        rawSel.nodes.forEach(function (id) {
+          var mapped = mergeMap[id] || id;
+          if (!seenN[mapped]) { seenN[mapped] = true; nextN.push(mapped); }
+        });
+        rawSel.nodes = nextN;
+      }
     }
 
     // 把被分离节点的选中构件指向新节点
@@ -2671,7 +3016,12 @@
           { source: "space", spaceMemberId: sm.id },
           { storyNo: 0, storyId: null, isSpace: true, kind: kind }
         );
-        if (m) { spaceMemberIds.push(m.id); }
+        if (m) {
+          if (sm.releaseA || sm.releaseB) {
+            memReleases[m.id] = { startM: !!sm.releaseA, endM: !!sm.releaseB };
+          }
+          spaceMemberIds.push(m.id);
+        }
       });
 
       (sl.areas || []).forEach(function (sa) {
@@ -2713,7 +3063,10 @@
           { source: "space", spaceAreaId: sa.id },
           { storyNo: 0, storyId: null, isSpace: true, kind: "spaceArea" }
         );
-        if (a) { spaceAreaIds.push(a.id); }
+        if (a) {
+          if (sa.loadMode) { a.loadMode = sa.loadMode; }
+          spaceAreaIds.push(a.id);
+        }
       });
 
       CASE_IDS.forEach(function (cid) {
@@ -3036,11 +3389,11 @@
       }
     });
 
-    // 统计每层水平梁数、支座数
+    // 统计每层水平梁数、水平楼板数、支座数
     var candidateLevels = clusters.map(function (c, idx) {
       var nSet = {};
       c.nodeIds.forEach(function (id) { nSet[id] = true; });
-      var hBeams = 0, supCount = 0;
+      var hBeams = 0, hSlabs = 0, supCount = 0;
       c.nodeIds.forEach(function (id) {
         var bc = nMap[id] && nMap[id].bc;
         if (bc && (bc.ux || bc.uy || bc.uz)) { supCount++; }
@@ -3048,13 +3401,19 @@
       (model.members || []).forEach(function (m) {
         if (nSet[m.a] && nSet[m.b]) { hBeams++; }
       });
+      (model.areas || []).forEach(function (a) {
+        if (Array.isArray(a.nodes) && a.nodes.length >= 3 && a.nodes.every(function (nid) { return !!nSet[nid]; })) {
+          hSlabs++;
+        }
+      });
       var isBase = (idx === 0);
-      // 自动选中规则：底层 或 存在水平梁 或 节点数 >= 4（排除网架孤立顶点等非楼层标高）
-      var selected = isBase || hBeams > 0 || (c.nodeIds.length >= 4 && clusters.length <= 20);
+      // 自动选中规则：底层 或 存在水平梁/水平楼板 或 节点数 >= 4（排除网架孤立顶点等非楼层标高）
+      var selected = isBase || hBeams > 0 || hSlabs > 0 || (c.nodeIds.length >= 4 && clusters.length <= 20);
       return {
         z: round6(c.z),
         nodeCount: c.nodeIds.length,
         horizBeamCount: hBeams,
+        horizSlabCount: hSlabs,
         supportCount: supCount,
         isBase: isBase,
         selected: selected
@@ -3095,8 +3454,10 @@
     }).sort();
     var beams = sf.beams.map(function (b) {
       var p1 = ptKey(b.a), p2 = ptKey(b.b);
-      var edge = p1 < p2 ? (p1 + "-" + p2) : (p2 + "-" + p1);
-      return edge + "|" + b.role + "|" + secKey(b.sec) + "|" + matKey(b.mat) + "|" + loadsKey(b.loads);
+      var flip = !(p1 < p2);
+      var edge = flip ? (p2 + "-" + p1) : (p1 + "-" + p2);
+      var relSig = flip ? ((b.releaseB ? "1" : "0") + (b.releaseA ? "1" : "0")) : ((b.releaseA ? "1" : "0") + (b.releaseB ? "1" : "0"));
+      return edge + "|" + b.role + "|" + secKey(b.sec) + "|" + matKey(b.mat) + "|" + relSig + "|" + loadsKey(b.loads);
     }).sort();
     var walls = sf.walls.map(function (w) {
       var p1 = ptKey(w.a), p2 = ptKey(w.b);
@@ -3107,7 +3468,7 @@
       return ptKey(br.a.nodeId) + ":" + br.a.zEnd + "-" + ptKey(br.b.nodeId) + ":" + br.b.zEnd + "|" + secKey(br.sec) + "|" + matKey(br.mat);
     }).sort();
     var slabs = sf.slabs.map(function (s) {
-      return s.nodeIds.map(ptKey).sort().join("+") + "|" + round3(s.t) + "|" + s.loadMode + "|" + JSON.stringify(s.loads || {});
+      return s.nodeIds.map(ptKey).sort().join("+") + "|" + round3(s.t) + "|" + matKey(s.mat) + "|" + s.loadMode + "|" + JSON.stringify(s.loads || {});
     }).sort();
     var nloads = [];
     CASE_IDS.forEach(function (c) {
@@ -3123,21 +3484,22 @@
     });
   }
 
-  function extractMemberLoadsByCase(mid, store, fallbackMemLoads) {
+  function extractMemberLoadsByCase(mid, store, fallbackMemLoads, skipFromSlab) {
     var out = emptyCaseLoads();
     var found = false;
+    function keepLoad(x) { return x && !x._selfWeight && !(skipFromSlab && x._fromSlab); }
     if (store) {
       CASE_IDS.forEach(function (cid) {
         var arr = store[cid] && store[cid].memLoads && store[cid].memLoads[mid];
         if (Array.isArray(arr) && arr.length) {
-          // 排除自重临时项
-          out[cid] = clone(arr.filter(function (x) { return x && !x._selfWeight; }));
+          // 排除自重临时项（当模型已带导荷板对象时同时排除冗余的 _fromSlab 导出项，避免二次导荷叠加）
+          out[cid] = clone(arr.filter(keepLoad));
           if (out[cid].length) { found = true; }
         }
       });
     }
     if (!found && fallbackMemLoads && Array.isArray(fallbackMemLoads[mid]) && fallbackMemLoads[mid].length) {
-      out.D = clone(fallbackMemLoads[mid].filter(function (x) { return x && !x._selfWeight; }));
+      out.D = clone(fallbackMemLoads[mid].filter(keepLoad));
     }
     return out;
   }
@@ -3222,8 +3584,19 @@
     var levelZs;
     if (Array.isArray(opts.selectedZs) && opts.selectedZs.length >= 2) {
       levelZs = opts.selectedZs.map(Number).filter(isFinite).sort(function (a, b) { return a - b; });
+    } else if (Array.isArray(opts.selectedZs) && opts.selectedZs.length === 1 && isFinite(Number(opts.selectedZs[0]))) {
+      levelZs = [Number(opts.selectedZs[0])];
     } else {
       levelZs = analysis.candidateLevels.filter(function (c) { return c.selected; }).map(function (c) { return c.z; });
+    }
+    // 单层水平模型（仅 1 个标高平面，如单层楼盖/纯平面板梁格）：在其下方补建默认 3.6m 底层标高，避免所有梁板被丢进空间层导致标准层空白
+    if (levelZs.length === 1) {
+      var hasHorizAt0 = analysis.candidateLevels.some(function (c) {
+        return Math.abs(c.z - levelZs[0]) <= zTol && (c.horizBeamCount > 0 || c.horizSlabCount > 0);
+      });
+      if (hasHorizAt0) {
+        levelZs = [round6(levelZs[0] - 3.6), levelZs[0]];
+      }
     }
 
     var nMap = {};
@@ -3263,9 +3636,14 @@
     }
 
     var memMat = state.memMat || {}, memSec = state.memSec || {}, memRebar = state.memRebar || {}, memStiff = state.memStiff || {};
+    var memReleases = state.memReleases || {};
     var areaMat = state.areaMat || {}, areaSec = state.areaSec || {}, areaRebar = state.areaRebar || {};
     var store = state.loadCaseStore || null;
     var fbMemLoads = state.memLoads || {}, fbNodeLoads = state.nodeLoads || {}, fbAreaLoads = state.areaLoads || {};
+    var hasFreeTransferSlabs = (model.areas || []).some(function (a) { return a && a.etype === "slab"; });
+    var projAutoSlabSW = (opts.autoSlabSelfWeight !== undefined)
+      ? !!opts.autoSlabSelfWeight
+      : (state.autoSlabSelfWeight !== undefined ? !!state.autoSlabSelfWeight : hasFreeTransferSlabs);
 
     var spaceMembersRaw = [];
     var spaceAreasRaw = [];
@@ -3301,7 +3679,8 @@
       var zA = nodeZOf(A, hasZ), zB = nodeZOf(B, hasZ);
       var yA = nodeYOf(A, hasZ), yB = nodeYOf(B, hasZ);
       var lA = levelIndexOf(zA), lB = levelIndexOf(zB);
-      var mLoads = extractMemberLoadsByCase(m.id, store, fbMemLoads);
+      var mLoads = extractMemberLoadsByCase(m.id, store, fbMemLoads, hasFreeTransferSlabs);
+      var mRel = memReleases[m.id] || null;
 
       // (1) 水平梁：两端在同一自然层顶标高 (lA === lB >= 1)
       if (lA >= 1 && lA === lB && nStories > 0) {
@@ -3313,6 +3692,8 @@
           mat: memMat[m.id] || DEFAULT_MAT_CONC,
           sec: memSec[m.id] || DEFAULT_BEAM_SEC,
           rebar: memRebar[m.id] || null,
+          releaseA: !!(mRel && mRel.startM),
+          releaseB: !!(mRel && mRel.endM),
           loads: mLoads
         });
         nFloorMembers++;
@@ -3380,17 +3761,28 @@
       if (lvls.every(function (lv) { return lv >= 1 && lv === lvls[0]; })) {
         var sIdxS = lvls[0] - 1;
         var snIds = cNodes.map(function (n) { return registerFloorNode(sIdxS, n, "top").id; });
-        var secA = areaSec[a.id] || { t: 0.12 };
-        var slabLoads = {};
+        var secA = areaSec[a.id] || { t: num(a.t, 0.12) };
+        var matA = areaMat[a.id] || DEFAULT_MAT_CONC;
+        var tSlab = Math.max(0.05, num(secA.t, 0.12));
+        // 严格保留导荷模式（自由模式导荷板 etype==="slab" 保留 twoWay/oneWayX/oneWayY，壳板保留 femShell）
+        var slLoadMode = (a.etype === "slab") ? (a.loadMode || "twoWay") : "femShell";
+        // 严格保留各工况荷载（含显式 0，避免被默认 -5/-2 篡改；若源面载已含板自重且开启自动板自重，剥离板自重避免双计）
+        var slabLoads = { D: 0, L: 0 };
         CASE_IDS.forEach(function (cid) {
-          if (aLoads[cid] && Math.abs(num(aLoads[cid].qz, 0)) > 1e-12) {
-            slabLoads[cid] = num(aLoads[cid].qz, 0);
+          var alC = aLoads[cid];
+          if (!alC) { return; }
+          var qRaw = (alC.qz != null && isFinite(Number(alC.qz))) ? Number(alC.qz) : (alC.qy != null && isFinite(Number(alC.qy)) ? Number(alC.qy) : 0);
+          if (cid === "D" && projAutoSlabSW && alC._includesSlabSW) {
+            qRaw = round6(qRaw - slabSelfWeight({ t: tSlab, mat: matA }));
+          }
+          if (cid === "D" || cid === "L" || Math.abs(qRaw) > 1e-12) {
+            slabLoads[cid] = round6(qRaw);
           }
         });
         addStdSlab(rawStdFloors[sIdxS], snIds, {
-          t: num(secA.t, 0.12),
-          mat: areaMat[a.id] || DEFAULT_MAT_CONC,
-          loadMode: "femShell",
+          t: tSlab,
+          mat: matA,
+          loadMode: slLoadMode,
           loads: slabLoads
         });
         nFloorAreas++;
@@ -3527,6 +3919,7 @@
 
     var proj = {
       ver: 1,
+      autoSlabSelfWeight: projAutoSlabSW,
       activeViewTarget: { kind: "std", id: finalStdFloors[0].id },
       activeStoryId: rawStories[0].id,
       grids: [inferredGrid],
@@ -3561,11 +3954,14 @@
       var bRef = makeRefForOrigNode(m.b);
       if (!aRef || !bRef) { return; }
       var dk = (state.memDesignKind && state.memDesignKind[m.id]) || (m.type === "col" ? "col" : (m.type === "beam" ? "beam" : "brace"));
+      var spRel = memReleases[m.id] || null;
       addSpaceMember(proj, aRef, bRef, {
         kind: dk,
         mat: memMat[m.id] || DEFAULT_MAT_CONC,
         sec: memSec[m.id] || DEFAULT_BEAM_SEC,
         rebar: memRebar[m.id] || null,
+        releaseA: !!(spRel && spRel.startM),
+        releaseB: !!(spRel && spRel.endM),
         loads: item.loads
       });
     });
@@ -3576,6 +3972,7 @@
       if (refs.length < 3) { return; }
       addSpaceArea(proj, refs, {
         etype: a.etype || "shell",
+        loadMode: a.loadMode || null,
         mat: areaMat[a.id] || DEFAULT_MAT_CONC,
         sec: areaSec[a.id] || { kind: "shell-thin", t: 0.2 },
         rebar: areaRebar[a.id] || null,
@@ -3745,6 +4142,7 @@
     addWallOpening: addWallOpening,
     addStdBrace: addStdBrace,
     addStdSlab: addStdSlab,
+    planarizeStdFloorEdges: planarizeStdFloorEdges,
     autoDetectSlabs: autoDetectSlabs,
     populateStdFloorFromGrid: populateStdFloorFromGrid,
     deleteStdNodes: deleteStdNodes,

@@ -20,6 +20,7 @@
     selSet: emptySelSet(),    // 多选/框选集合
     boxSel: null,             // 左键框选 { sx, sy, cx, cy, wx0, wy0, wx1, wy1, mode }
     pendingPt: null,          // 两点工具起点 { stdNodeId, x, y } 或 空间层 { ref, nid }
+    pendingSlabPts: [],       // 手动添板待闭合角点列表 [{ x, y, stdNodeId }]
     hoverPt: null,            // 当前鼠标捕捉点 { x, y, snapKind, stdNodeId, label }
     cam: { zoom: 1, px: 0, py: 0 },
     pan: null,                // 拖拽平移状态
@@ -187,6 +188,7 @@
       host.setProject(JSON.parse(prevStr));
       clearSelSet();
       ui.pendingPt = null;
+      ui.pendingSlabPts = [];
       ui.lastSummaryMsg = "已撤销上一步操作。";
       syncUndoButtons();
       recompileAndSync();
@@ -205,6 +207,7 @@
       host.setProject(JSON.parse(nextStr));
       clearSelSet();
       ui.pendingPt = null;
+      ui.pendingSlabPts = [];
       ui.lastSummaryMsg = "已重做操作。";
       syncUndoButtons();
       recompileAndSync();
@@ -438,13 +441,24 @@
   function matFromKey(key) {
     if (global.FrameModelUI && typeof global.FrameModelUI.findMat === "function") {
       var fm = global.FrameModelUI.findMat(key);
-      if (fm) { return { label: fm.name || fm.id || key, E: fm.E, nu: fm.nu }; }
+      if (fm) {
+        var outM = { label: fm.name || fm.id || key, E: fm.E, nu: fm.nu, isConc: !!fm.isConc };
+        if (Number(fm.fc) > 0) { outM.fc = Number(fm.fc); }
+        if (Number(fm.ft) > 0) { outM.ft = Number(fm.ft); }
+        if (Number(fm.ftk) > 0) { outM.ftk = Number(fm.ftk); }
+        if (Number(fm.f) > 0) { outM.f = Number(fm.f); }
+        return outM;
+      }
     }
     var mats = (host && host.getMaterials && host.getMaterials()) || {};
     var m = mats[key];
     if (m) { return { label: key, E: m.E, nu: m.nu }; }
     if (key === "Q355" || key === "Q345" || key === "Q235") { return { label: key, E: 2.06e8, nu: 0.30 }; }
+    if (key === "C25") { return { label: "C25", E: 2.80e7, nu: 0.20 }; }
+    if (key === "C35") { return { label: "C35", E: 3.15e7, nu: 0.20 }; }
     if (key === "C40") { return { label: "C40", E: 3.25e7, nu: 0.20 }; }
+    if (key === "C45") { return { label: "C45", E: 3.35e7, nu: 0.20 }; }
+    if (key === "C50") { return { label: "C50", E: 3.45e7, nu: 0.20 }; }
     return { label: "C30", E: 3.0e7, nu: 0.20 };
   }
 
@@ -616,6 +630,12 @@
       var bLbl = braceBtn.querySelector(".yjk-fl-lbl");
       if (bLbl) { bLbl.textContent = showSpaceMem ? "🌐 空间杆" : "╱ 撑"; }
     }
+    var slabBtn = $("yjk-rib-autoslab");
+    if (slabBtn) {
+      var sLbl = slabBtn.querySelector(".yjk-fl-lbl");
+      if (sLbl) { sLbl.textContent = (ui.tool === "slabDraw") ? "⬠ 添板" : "▣ 板"; }
+      slabBtn.classList.toggle("active", ui.tool === "slab" || ui.tool === "slabDraw");
+    }
 
     var tBtns = document.querySelectorAll("#yjkRibStrip button[data-ytool], #yjkLoadStrip button[data-ytool], #yjkManagerCard button[data-ytool]");
     for (var j = 0; j < tBtns.length; j++) {
@@ -649,7 +669,7 @@
     var nextTool = tool || "select";
     var proj = getProj();
     var tgt = getActiveTarget();
-    var planToolsList = ["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad"];
+    var planToolsList = ["axis", "node", "col", "beam", "wall", "brace", "slab", "slabDraw", "slabLoad"];
     var editToolsList = ["move", "copy", "mirror"];
     var spaceToolsList = ["spaceNode", "spaceMember"];
 
@@ -676,12 +696,13 @@
 
     ui.tool = nextTool;
     ui.pendingPt = null;
+    ui.pendingSlabPts = [];
     ui.boxSel = null;
     ui.spaceHoverNid = null;
     ui.selSpace = null;
     if (isSpaceEditActive()) { syncSpaceCompiledSelection(null); }
     // 上下文自动切页：点绘建工具自动切到「属性」页，点移动/拷贝/镜像自动切到「编辑」页
-    if (["axis", "node", "col", "beam", "wall", "brace", "slab", "slabLoad", "spaceNode", "spaceMember"].indexOf(ui.tool) >= 0) {
+    if (["axis", "node", "col", "beam", "wall", "brace", "slab", "slabDraw", "slabLoad", "spaceNode", "spaceMember"].indexOf(ui.tool) >= 0) {
       ui.panelTab = "prop";
     } else if (["move", "copy", "mirror"].indexOf(ui.tool) >= 0) {
       ui.panelTab = "edit";
@@ -715,6 +736,7 @@
       D2.winAssign = ["persp", "plan", "secX", "secY"];
     }
     ui.pendingPt = null;
+    ui.pendingSlabPts = [];
     ui.boxSel = null;
     ui.spaceHoverNid = null;
     clearSelSet();
@@ -816,6 +838,7 @@
       wall: "布剪力墙：依次点击两点生成全层高剪力墙（真 6DOF 壳，遇中间节点自动打断）",
       brace: "布层内斜撑：点击起点(层底)与终点(层顶)生成斜撑",
       slab: "生成楼板：点击梁/墙围合房间内部自动识别生成楼板，或点顶部「板」",
+      slabDraw: "手动添板：依次点击 3+ 个角点（已点 " + (ui.pendingSlabPts ? ui.pendingSlabPts.length : 0) + " 点），点击起点 / 双击 / 右键 / Enter 闭合生成楼板；Backspace 撤回一点，Esc 取消",
       slabLoad: "楼面荷载：点击楼板施加当前恒/活载（自动按 45°/单向板导荷到梁，或选有限元壳板）",
       move: "移动选中对象：在画布点击基点→目标点（或在左侧「编辑」页输入 Δx, Δy 精确移动）",
       copy: "拷贝/阵列选中对象：在画布点击基点→目标点（可在左侧设置份数 N 连续阵列）",
@@ -872,11 +895,14 @@
       hl.push('<label>' + dLbl + '<input type="number" step="0.5" id="yd-slabd" value="' + ui.defaults.slabD + '"></label>');
       hl.push('<label>活载 L(kN/m²)<input type="number" step="0.5" id="yd-slabl" value="' + ui.defaults.slabL + '"></label>');
       hl.push('</div>');
-      if (sfCur && sfCur.slabs && sfCur.slabs.length > 0) {
+      if (sfCur && ((sfCur.slabs && sfCur.slabs.length > 0) || (sfCur.beams && sfCur.beams.length > 0))) {
         hl.push('<div class="yjk-pill-row" style="margin-top:5px">' +
-          '<button type="button" class="yjk-pill ysel-quick" data-qsel="slabs">选本层全部板 (' + sfCur.slabs.length + ')</button>' +
+          (sfCur.slabs && sfCur.slabs.length > 0 ? '<button type="button" class="yjk-pill ysel-quick" data-qsel="slabs">选本层全部板 (' + sfCur.slabs.length + ')</button>' : '') +
+          (sfCur.beams && sfCur.beams.length > 0 ? '<button type="button" class="yjk-pill ysel-quick" data-qsel="beams">选本层全部梁 (' + sfCur.beams.length + ')</button>' : '') +
           '<span class="yjk-ctx-sub" style="margin-left:4px">Shift+点选/框选批量改载</span>' +
         '</div>');
+      }
+      if (sfCur && sfCur.slabs && sfCur.slabs.length > 0) {
         // 恒活组合分色图例（按附加恒载 + 活载分组，与板自重无关；点色块吸取刷载，点「选」选中同组）
         var grpInfo = buildSlabLoadGroups(sfCur);
         if (grpInfo.list.length) {
@@ -897,10 +923,13 @@
           hl.push('</div></div>');
         }
       }
-      // 若平面已选中一块或多块楼板（或单根梁），允许就地批量修改其荷载
+      // 若平面已选中一块或多块楼板，以及/或一根或多根梁，允许就地批量修改其荷载
       var selSlabIdsL = (sfCur && ui.selSet && ui.selSet.slabs && ui.selSet.slabs.length)
         ? ui.selSet.slabs
         : ((ui.sel && sfCur && ui.sel.kind === "slab") ? [ui.sel.id] : []);
+      var selBeamIdsL = (sfCur && ui.selSet && ui.selSet.beams && ui.selSet.beams.length)
+        ? ui.selSet.beams
+        : ((ui.sel && sfCur && ui.sel.kind === "beam") ? [ui.sel.id] : []);
       if (selSlabIdsL.length > 0 && sfCur) {
         var slL = sfCur.slabs.filter(function (s) { return s.id === selSlabIdsL[0]; })[0];
         if (slL) {
@@ -925,17 +954,38 @@
           hl.push('</div><button type="button" class="ibtn pri" id="yp-apply-sl" style="width:100%;margin-top:5px">' +
             (isMultiSl ? ('批量应用到 ' + selSlabIdsL.length + ' 块楼板') : '应用楼板荷载') + '</button></div>');
         }
-      } else if (ui.sel && sfCur && ui.sel.kind === "beam") {
-        var bmL = sfCur.beams.filter(function (b) { return b.id === ui.sel.id; })[0];
+      }
+      if (selBeamIdsL.length > 0 && sfCur) {
+        var selBmsL = sfCur.beams.filter(function (b) { return selBeamIdsL.indexOf(b.id) >= 0; });
+        var bmL = selBmsL[0];
         if (bmL) {
-          var qDbm = (bmL.loads && bmL.loads.D && bmL.loads.D[0] && bmL.loads.D[0].type === "udl") ? bmL.loads.D[0].q : 0;
-          var qLbm = (bmL.loads && bmL.loads.L && bmL.loads.L[0] && bmL.loads.L[0].type === "udl") ? bmL.loads.L[0].q : 0;
-          hl.push('<div class="yjk-ctx-box" style="margin-top:6px"><div class="yjk-ctx-ttl">已选梁荷载 · ' + esc(bmL.id) + '</div>');
+          var isMultiBm = selBmsL.length > 1;
+          var getBmUdl = function (b, cid) {
+            var arr = b && b.loads && b.loads[cid];
+            if (!Array.isArray(arr)) { return 0; }
+            for (var ui2 = 0; ui2 < arr.length; ui2++) {
+              if (arr[ui2] && arr[ui2].type === "udl") { return num(arr[ui2].q, 0); }
+            }
+            return 0;
+          };
+          var qDbm = getBmUdl(bmL, "D");
+          var qLbm = getBmUdl(bmL, "L");
+          var mixedBm = isMultiBm && selBmsL.some(function (b) {
+            return Math.abs(getBmUdl(b, "D") - qDbm) > 1e-6 || Math.abs(getBmUdl(b, "L") - qLbm) > 1e-6;
+          });
+          hl.push('<div class="yjk-ctx-box" style="margin-top:6px"><div class="yjk-ctx-ttl">' +
+            (isMultiBm ? ('批量梁附加荷载（已选 ' + selBmsL.length + ' 根）') : ('已选梁荷载 · ' + esc(bmL.id))) + '</div>');
+          if (mixedBm) {
+            hl.push('<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:4px">所选梁当前荷载不一致（已预填首根 ' + esc(bmL.id) + '），点击应用将统一赋值。</div>');
+          }
           hl.push('<div class="grid2">');
           hl.push('<label>附加恒载 qD(kN/m)<input type="number" step="1" id="yp-bml-qd" value="' + num(qDbm, 0) + '"></label>');
           hl.push('<label>附加活载 qL(kN/m)<input type="number" step="1" id="yp-bml-ql" value="' + num(qLbm, 0) + '"></label>');
-          hl.push('</div><button type="button" class="ibtn pri" id="yp-apply-bm-load" style="width:100%;margin-top:5px">应用梁附加荷载</button>');
-          hl.push(renderBeamSlabTransferHTML(sfCur, bmL));
+          hl.push('</div><button type="button" class="ibtn pri" id="yp-apply-bm-load" style="width:100%;margin-top:5px">' +
+            (isMultiBm ? ('批量应用到 ' + selBmsL.length + ' 根梁') : '应用梁附加荷载') + '</button>');
+          if (!isMultiBm) {
+            hl.push(renderBeamSlabTransferHTML(sfCur, bmL));
+          }
           hl.push('</div>');
         }
       }
@@ -1279,8 +1329,8 @@
         h.push('</div>');
         h.push('<label class="chk" style="margin-top:5px"><input type="checkbox" id="yd-autosplit"' + (ui.autoSplit ? " checked" : "") + '> 遇中间节点自动打断</label>');
         h.push('</div></div>');
-      } else if (ui.tool === "slab" || ui.tool === "slabLoad") {
-        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">楼板与导荷默认参数</div>');
+      } else if (ui.tool === "slab" || ui.tool === "slabDraw" || ui.tool === "slabLoad") {
+        h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">' + (ui.tool === "slabDraw" ? "⬠ 手动添板与导荷默认参数" : "楼板与导荷默认参数") + '</div>');
         h.push('<div class="grid2">');
         h.push('<label>板厚 t (m)<input type="number" step="0.01" id="yd-slabt" value="' + ui.defaults.slabT + '"></label>');
         h.push('<label>导荷模式<select id="yd-slabm">' +
@@ -1292,7 +1342,18 @@
         h.push('<label>板恒 D(kN/m²)<input type="number" step="0.5" id="yd-slabd" value="' + ui.defaults.slabD + '"></label>');
         h.push('<label>板活 L(kN/m²)<input type="number" step="0.5" id="yd-slabl" value="' + ui.defaults.slabL + '"></label>');
         h.push('</div>');
-        h.push('<button type="button" class="ibtn pri" id="yl-autoslab" style="width:100%;margin-top:6px">▣ 自动识别闭合梁格生成楼板</button>');
+        if (ui.tool === "slabDraw") {
+          var nPtsS = (ui.pendingSlabPts || []).length;
+          h.push('<div class="yjk-ctx-sub" style="margin-top:5px">在平面依次点击 3 个以上角点（已点 <b>' + nPtsS + '</b> 点），点击起点 / 双击 / 右键 / Enter 闭合生成楼板；Backspace 撤回一点，Esc 取消。</div>');
+          h.push('<div class="inline-row" style="margin-top:5px;gap:4px">');
+          h.push('<button type="button" class="ibtn pri" id="yl-commit-slab" style="flex:1"' + (nPtsS < 3 ? ' disabled' : '') + '>✓ 闭合生成楼板 (' + nPtsS + '点)</button>');
+          h.push('<button type="button" class="ibtn" id="yl-clear-slab-pts"' + (nPtsS === 0 ? ' disabled' : '') + '>清空</button>');
+          h.push('</div>');
+        }
+        h.push('<div class="inline-row" style="margin-top:6px;gap:4px">');
+        h.push('<button type="button" class="ibtn' + (ui.tool !== "slabDraw" ? ' pri' : '') + '" id="yl-autoslab" style="flex:1">▣ 自动生板</button>');
+        h.push('<button type="button" class="ibtn' + (ui.tool === "slabDraw" ? ' pri' : '') + '" id="yl-manualslab" style="flex:1">⬠ 手动添板</button>');
+        h.push('</div>');
         h.push('</div></div>');
       } else if (ui.tool === "spaceNode" || ui.tool === "spaceMember") {
         h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">🌐 空间层' + (ui.tool === "spaceNode" ? "节点" : "连杆") + '参数</div>');
@@ -1435,10 +1496,17 @@
       h.push('<button type="button" class="ibtn pri" id="yp-apply-bcol" style="width:100%;margin-top:6px">批量应用到 ' + s.cols.length + ' 根柱</button></div>');
     } else if (s.beams.length > 0 && s.cols.length === 0 && s.walls.length === 0 && s.braces.length === 0 && s.slabs.length === 0) {
       var b0 = sf.beams.filter(function (b) { return b.id === s.beams[0]; })[0];
+      var qDb0 = (b0 && b0.loads && b0.loads.D && b0.loads.D[0] && b0.loads.D[0].type === "udl") ? b0.loads.D[0].q : 0;
+      var qLb0 = (b0 && b0.loads && b0.loads.L && b0.loads.L[0] && b0.loads.L[0].type === "udl") ? b0.loads.L[0].q : 0;
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">批量梁属性 (' + s.beams.length + ' 根)</div>');
       h.push(yjkCompactSecHTML("yp-bbm", (b0 && b0.sec) || ui.defaults.beamSec, { label: "截面" }));
       h.push('<label class="mui-row-lab" style="margin-top:4px">材料<select id="yp-bmat">' + matOptionsHTML((b0 && b0.mat && b0.mat.label) || ui.defaults.matKey) + '</select></label>');
       h.push('<button type="button" class="ibtn pri" id="yp-apply-bbm" style="width:100%;margin-top:6px">批量应用到 ' + s.beams.length + ' 根梁</button></div>');
+      h.push('<div class="yjk-ctx-box" style="margin-top:6px"><div class="yjk-ctx-ttl">批量梁附加荷载 (' + s.beams.length + ' 根)</div>');
+      h.push('<div class="grid2">');
+      h.push('<label>附加恒载 qD(kN/m)<input type="number" step="1" id="yp-bml-qd" value="' + num(qDb0, 0) + '"></label>');
+      h.push('<label>附加活载 qL(kN/m)<input type="number" step="1" id="yp-bml-ql" value="' + num(qLb0, 0) + '"></label>');
+      h.push('</div><button type="button" class="ibtn pri" id="yp-apply-bm-load" style="width:100%;margin-top:6px">批量应用荷载到 ' + s.beams.length + ' 根梁</button></div>');
     } else if (s.slabs.length > 0 && s.cols.length === 0 && s.beams.length === 0 && s.walls.length === 0 && s.braces.length === 0) {
       var sl0 = sf.slabs.filter(function (x) { return x.id === s.slabs[0]; })[0];
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">批量楼板荷载与属性 (' + s.slabs.length + ' 块)</div>');
@@ -1541,7 +1609,10 @@
     h.push('<button type="button" class="ibtn" id="ynd-gen-grid" style="flex:1">⚡ 轴交点生点</button>');
     h.push('<button type="button" class="ibtn" id="ynd-prune" style="flex:1">🧹 清理孤立点</button>');
     h.push('</div>');
-    h.push('<button type="button" class="ibtn" id="yl-autoslab" style="width:100%;margin-top:4px">▣ 识别闭合梁格生成楼板</button>');
+    h.push('<div class="inline-row" style="gap:4px;margin-top:4px">');
+    h.push('<button type="button" class="ibtn" id="yl-autoslab" style="flex:1">▣ 自动生板</button>');
+    h.push('<button type="button" class="ibtn" id="yl-manualslab" style="flex:1">⬠ 手动添板</button>');
+    h.push('</div>');
     h.push('</div>');
 
     h.push('</div>');
@@ -1765,7 +1836,7 @@
       global.FrameModelUI.ensureLibraries();
       return global.FrameModelUI.matOptionsHTML(cur || "C30", false);
     }
-    var list = ["C30", "C40", "Q235", "Q345", "Q355", "AL6061"];
+    var list = ["C25", "C30", "C35", "C40", "C45", "C50", "Q235", "Q345", "Q355", "AL6061"];
     return list.map(function (k) {
       return '<option value="' + k + '"' + (cur === k ? " selected" : "") + '>' + k + '</option>';
     }).join("");
@@ -2284,15 +2355,28 @@
     var bAutoSl = $("yl-autoslab");
     if (bAutoSl) {
       bAutoSl.addEventListener("click", function () {
-        var sf = getActiveStdFloor();
-        if (!sf) { return; }
-        pushUndo();
-        var added = FrameYJK.autoDetectSlabs(sf, {
-          t: ui.defaults.slabT, mat: matFromKey(ui.defaults.matKey),
-          loadMode: ui.defaults.slabMode, loads: { D: ui.defaults.slabD, L: ui.defaults.slabL }
-        });
-        ui.lastSummaryMsg = added.length ? ("已自动识别生成 " + added.length + " 块楼板。") : "当前闭合梁格均已有楼板。";
-        recompileAndSync();
+        runAutoDetectSlabs();
+      });
+    }
+    var bManSl = $("yl-manualslab");
+    if (bManSl) {
+      bManSl.addEventListener("click", function () {
+        setTool("slabDraw");
+      });
+    }
+    var bCommitSl = $("yl-commit-slab");
+    if (bCommitSl) {
+      bCommitSl.addEventListener("click", function () {
+        commitPendingSlab(getProj(), getActiveStdFloor());
+      });
+    }
+    var bClearSlPts = $("yl-clear-slab-pts");
+    if (bClearSlPts) {
+      bClearSlPts.addEventListener("click", function () {
+        ui.pendingSlabPts = [];
+        updateStatusTip();
+        renderManagerPanel();
+        if (host) { host.draw(); }
       });
     }
 
@@ -2376,6 +2460,7 @@
         if (q === "all") {
           ui.selSet.walls = sf.walls.map(function (w) { return w.id; });
           ui.selSet.braces = sf.braces.map(function (b) { return b.id; });
+          ui.selSet.nodes = sf.nodes.map(function (n) { return n.id; });
         }
         if (q === "nodes") { ui.selSet.nodes = sf.nodes.map(function (n) { return n.id; }); }
         if (q === "axes") { ui.selSet.axes = (proj.axisLines || []).map(function (a) { return a.id; }); }
@@ -2464,7 +2549,8 @@
         bm.releaseB = !!($("yp-bm-rb") && $("yp-bm-rb").checked);
         var qd = num($("yp-bm-qd").value, 0);
         bm.loads = bm.loads || {};
-        bm.loads.D = Math.abs(qd) > 1e-9 ? [{ type: "udl", q: qd }] : [];
+        var nonUdlBmD = Array.isArray(bm.loads.D) ? bm.loads.D.filter(function (ld) { return ld && ld.type !== "udl"; }) : [];
+        bm.loads.D = (Math.abs(qd) > 1e-9 ? [{ type: "udl", q: qd }] : []).concat(nonUdlBmD);
         recompileAndSync();
       });
     }
@@ -2472,14 +2558,25 @@
     if (bAppBmLoad) {
       bAppBmLoad.addEventListener("click", function () {
         var sf = getActiveStdFloor();
-        var bm = sf && ui.sel && sf.beams.filter(function (b) { return b.id === ui.sel.id; })[0];
-        if (!bm) { return; }
+        if (!sf) { return; }
+        var targetIds = (ui.selSet && ui.selSet.beams && ui.selSet.beams.length)
+          ? ui.selSet.beams.slice()
+          : ((ui.sel && ui.sel.kind === "beam") ? [ui.sel.id] : []);
+        var targets = sf.beams.filter(function (b) { return targetIds.indexOf(b.id) >= 0; });
+        if (!targets.length) { return; }
         pushUndo();
         var qd = num($("yp-bml-qd") && $("yp-bml-qd").value, 0);
         var ql = num($("yp-bml-ql") && $("yp-bml-ql").value, 0);
-        bm.loads = bm.loads || {};
-        bm.loads.D = Math.abs(qd) > 1e-9 ? [{ type: "udl", q: qd }] : [];
-        bm.loads.L = Math.abs(ql) > 1e-9 ? [{ type: "udl", q: ql }] : [];
+        targets.forEach(function (bm) {
+          bm.loads = bm.loads || {};
+          var nonUdlD = Array.isArray(bm.loads.D) ? bm.loads.D.filter(function (ld) { return ld && ld.type !== "udl"; }) : [];
+          var nonUdlL = Array.isArray(bm.loads.L) ? bm.loads.L.filter(function (ld) { return ld && ld.type !== "udl"; }) : [];
+          bm.loads.D = (Math.abs(qd) > 1e-9 ? [{ type: "udl", q: qd }] : []).concat(nonUdlD);
+          bm.loads.L = (Math.abs(ql) > 1e-9 ? [{ type: "udl", q: ql }] : []).concat(nonUdlL);
+        });
+        if (targets.length > 1) {
+          ui.lastSummaryMsg = "已批量修改 " + targets.length + " 根梁附加荷载（qD=" + qd + ", qL=" + ql + " kN/m）。";
+        }
         recompileAndSync();
         if (host && host.ensureGravityEditCase) { host.ensureGravityEditCase({ forceIfNotDL: true }); }
         if (host) { host.draw(); }
@@ -3109,21 +3206,9 @@
       ctx.lineWidth = isSel ? 5 : Math.max(cmBmCol ? 3.2 : 2.2, Math.min(7, (bm.sec && (bm.sec.b || bm.sec.d) || 0.3) * bs * 0.45));
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
 
-      // 端部铰接释放空心圆指示（随全局显示比例缩放）
+      // 端部铰接释放空心圆统一延后至步骤 6b（柱绘制之后）按柱边净距绘制，避免被柱截面遮挡
       var blen = Math.hypot(x2 - x1, y2 - y1) || 1;
       var uxB = (x2 - x1) / blen, uyB = (y2 - y1) / blen;
-      var relR = clamp(4.2 * symK, 2.5, 11);
-      var relOff = Math.min(14 * clamp(symK, 0.7, 1.8), blen * 0.22);
-      if (bm.releaseA && blen > 24) {
-        ctx.fillStyle = light ? "#ffffff" : "#14171d";
-        ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.8;
-        ctx.beginPath(); ctx.arc(x1 + uxB * relOff, y1 + uyB * relOff, relR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
-      if (bm.releaseB && blen > 24) {
-        ctx.fillStyle = light ? "#ffffff" : "#14171d";
-        ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.8;
-        ctx.beginPath(); ctx.arc(x2 - uxB * relOff, y2 - uyB * relOff, relR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
 
       // 梁截面 / 编号标注（严格受截面-梁开关控制；非荷载态选中时兜底显示）
       var showBmSec = isSecOn("beam") || (!isLoadScene && isSel);
@@ -3278,6 +3363,7 @@
 
     // 6. 柱（按真实截面类型绘制：实心矩/实心圆/H型钢/空心矩形钢管/空心圆钢管）
     var planBgCol = light ? "#f8fafc" : "#14171d";
+    var colBoxByNodeId = {};
     (sf.columns || []).forEach(function (col) {
       var N = nMap[col.nodeId];
       if (!N) { return; }
@@ -3288,6 +3374,12 @@
       var fillC = isSel ? "#ef4444" : (cmColC || (light ? "#0f172a" : "#f8fafc"));
       var strokeC = isSel ? "#fca5a5" : (cmColC || (light ? "#3b82f6" : "#38bdf8"));
       var dimBox = drawPlanColShape(ctx, cx, cy, col.sec, bs, fillC, strokeC, isSel ? 2.2 : 1.2, planBgCol);
+      var colSt = (col.sec && col.sec.type) || "rect";
+      var isRoundCol = (colSt === "circle" || colSt === "pipe");
+      var prevBox = colBoxByNodeId[col.nodeId];
+      if (!prevBox || (dimBox.bw * dimBox.bh > prevBox.bw * prevBox.bh)) {
+        colBoxByNodeId[col.nodeId] = { bw: dimBox.bw, bh: dimBox.bh, isRound: isRoundCol };
+      }
       var showColSec = isSecOn("col") || isSel;
       var showColId = !!D.showIds;
       if (showColSec || showColId) {
@@ -3297,6 +3389,48 @@
         ctx.fillStyle = light ? "#0f172a" : "#f1f5f9";
         ctx.font = bmFont + "px Consolas"; ctx.textAlign = "left";
         ctx.fillText(colParts.join(" "), cx + dimBox.bw / 2 + 4, cy - dimBox.bh / 2);
+      }
+      ctx.restore();
+    });
+
+    // 6b. 梁端铰接释放空心圆 ○（绘制于柱之上，并按柱截面边界精确外推至柱边，绝不被柱子遮挡）
+    function colEdgeDistPx(box, ux, uy) {
+      if (!box) { return 0; }
+      if (box.isRound) { return Math.max(box.bw, box.bh) * 0.5; }
+      var hw = box.bw * 0.5, hh = box.bh * 0.5;
+      var dX = Math.abs(ux) > 1e-6 ? (hw / Math.abs(ux)) : 1e9;
+      var dY = Math.abs(uy) > 1e-6 ? (hh / Math.abs(uy)) : 1e9;
+      return Math.min(dX, dY);
+    }
+    var relR2 = clamp(4.2 * symK, 2.5, 11);
+    var relBaseOff2 = 10 * clamp(symK, 0.7, 1.8);
+    (sf.beams || []).forEach(function (bm) {
+      if (!bm.releaseA && !bm.releaseB) { return; }
+      var A = nMap[bm.a], B = nMap[bm.b];
+      if (!A || !B) { return; }
+      var x1 = toX(A.x), y1 = toY(A.y), x2 = toX(B.x), y2 = toY(B.y);
+      var blen = Math.hypot(x2 - x1, y2 - y1);
+      if (blen < 14) { return; }
+      var uxB = (x2 - x1) / blen, uyB = (y2 - y1) / blen;
+      ctx.save();
+      ctx.fillStyle = light ? "#ffffff" : "#14171d";
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 1.8;
+      if (bm.releaseA) {
+        var edgeA = colEdgeDistPx(colBoxByNodeId[bm.a], uxB, uyB);
+        var offA = edgeA > 0 ? (edgeA + relR2 + 2.5) : relBaseOff2;
+        offA = Math.min(offA, blen * 0.42);
+        ctx.beginPath();
+        ctx.arc(x1 + uxB * offA, y1 + uyB * offA, relR2, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+      }
+      if (bm.releaseB) {
+        var edgeB = colEdgeDistPx(colBoxByNodeId[bm.b], -uxB, -uyB);
+        var offB = edgeB > 0 ? (edgeB + relR2 + 2.5) : relBaseOff2;
+        offB = Math.min(offB, blen * 0.42);
+        ctx.beginPath();
+        ctx.arc(x2 - uxB * offB, y2 - uyB * offB, relR2, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
       }
       ctx.restore();
     });
@@ -3443,6 +3577,51 @@
         ctx.fillStyle = pCol;
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(lblL, mxL, myL - rbH / 2 - 2);
+      }
+      ctx.restore();
+    }
+    // 9b. 手动添板（slabDraw）多边形预览与闭合高亮
+    if (ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length) {
+      var sPts = ui.pendingSlabPts;
+      var canClose = sPts.length >= 3 && ui.hoverPt && Math.hypot(ui.hoverPt.x - sPts[0].x, ui.hoverPt.y - sPts[0].y) < 0.25;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(toX(sPts[0].x), toY(sPts[0].y));
+      for (var siP = 1; siP < sPts.length; siP++) {
+        ctx.lineTo(toX(sPts[siP].x), toY(sPts[siP].y));
+      }
+      if (ui.hoverPt && !canClose) {
+        ctx.lineTo(toX(ui.hoverPt.x), toY(ui.hoverPt.y));
+      }
+      if (sPts.length >= 2) {
+        ctx.closePath();
+        ctx.fillStyle = canClose
+          ? (light ? "rgba(16,185,129,0.22)" : "rgba(52,211,153,0.22)")
+          : (light ? "rgba(37,99,235,0.16)" : "rgba(56,189,248,0.18)");
+        ctx.fill();
+      }
+      ctx.strokeStyle = canClose ? "#10b981" : (light ? "#2563eb" : "#38bdf8");
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      var ptR = clamp(4.2 * symK, 2.8, 10);
+      for (var vi = 0; vi < sPts.length; vi++) {
+        var vx = toX(sPts[vi].x), vy = toY(sPts[vi].y);
+        ctx.beginPath();
+        ctx.arc(vx, vy, vi === 0 && canClose ? ptR * 1.45 : ptR, 0, Math.PI * 2);
+        ctx.fillStyle = vi === 0 ? "#10b981" : "#2563eb";
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      if (canClose) {
+        var cFont = +(clamp(10.5 * clamp(gScale, 0.75, 2.0), 7, 20)).toFixed(1);
+        ctx.font = "600 " + cFont + "px Segoe UI, Microsoft YaHei";
+        ctx.fillStyle = "#10b981";
+        ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+        ctx.fillText("点击闭合生成板", toX(sPts[0].x) + ptR + 5, toY(sPts[0].y) - 4);
       }
       ctx.restore();
     }
@@ -3694,17 +3873,90 @@
       }
       if (isCrossing ? hitCross : allIn) { addSelItem("slabs", sl.id); }
     });
-    // 若框内未选中任何杆件/柱/墙，则收录框内节点（方便框选孤立节点移动/删除）
-    var hasMembers = ui.selSet.cols.length + ui.selSet.beams.length + ui.selSet.walls.length + ui.selSet.braces.length + ui.selSet.slabs.length > 0;
-    if (!hasMembers) {
-      (sf.nodes || []).forEach(function (n) {
-        if (ptIn(n.x, n.y)) { addSelItem("nodes", n.id); }
-      });
-    }
+    // 始终收录框内节点（与自由 3D 框选及常规 CAD/YJK 一致），确保框选移动/拷贝/镜像时框内所有节点（含孤立节点及边界节点）一次同步移动
+    (sf.nodes || []).forEach(function (n) {
+      if (ptIn(n.x, n.y)) { addSelItem("nodes", n.id); }
+    });
     syncLegacySel();
     syncSelBar();
     if (hasAnySel()) { if (ui.panelTab !== "edit" && ui.panelTab !== "loads") { ui.panelTab = "prop"; } syncYJKChrome(); }
     else { renderManagerPanel(); }
+  }
+
+  function runAutoDetectSlabs() {
+    var sf = getActiveStdFloor();
+    if (!sf) { return []; }
+    pushUndo();
+    var added = FrameYJK.autoDetectSlabs(sf, {
+      t: ui.defaults.slabT,
+      mat: matFromKey(ui.defaults.matKey),
+      loadMode: ui.defaults.slabMode,
+      loads: { D: ui.defaults.slabD, L: ui.defaults.slabL }
+    });
+    var rep = added && added.replacedCount ? added.replacedCount : 0;
+    if (added.length && rep > 0) {
+      ui.lastSummaryMsg = "已替换 " + rep + " 块被次梁划分的旧大板，并自动生成 " + added.length + " 块最小子板。";
+    } else if (added.length) {
+      ui.lastSummaryMsg = "已自动识别生成 " + added.length + " 块楼板。";
+    } else {
+      ui.lastSummaryMsg = "当前闭合梁格均已有楼板。";
+    }
+    recompileAndSync();
+    return added;
+  }
+
+  function commitPendingSlab(proj, sf) {
+    if (!sf || !ui.pendingSlabPts || ui.pendingSlabPts.length < 3) { return null; }
+    pushUndo();
+    var ids = [];
+    ui.pendingSlabPts.forEach(function (pt) {
+      var nd = FrameYJK.findOrAddStdNode(sf, pt.x, pt.y);
+      if (nd && (!ids.length || ids[ids.length - 1] !== nd.id)) {
+        ids.push(nd.id);
+      }
+    });
+    if (ids.length > 1 && ids[ids.length - 1] === ids[0]) { ids.pop(); }
+    // 去重非连续重复顶点并校验面积
+    var uniqIds = [];
+    ids.forEach(function (id) { if (uniqIds.indexOf(id) < 0) { uniqIds.push(id); } });
+    if (uniqIds.length < 3) {
+      ui.lastSummaryMsg = "手动添板至少需要 3 个不重合角点。";
+      ui.pendingSlabPts = [];
+      updateStatusTip();
+      renderManagerPanel();
+      if (host) { host.draw(); }
+      return null;
+    }
+    var nMap = {};
+    (sf.nodes || []).forEach(function (n) { nMap[n.id] = n; });
+    var pts = uniqIds.map(function (id) { return nMap[id]; }).filter(Boolean);
+    var area2 = 0;
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i], q = pts[(i + 1) % pts.length];
+      area2 += p.x * q.y - q.x * p.y;
+    }
+    if (Math.abs(area2) * 0.5 <= 0.05) {
+      ui.lastSummaryMsg = "所点角点共线或面积过小，未生成楼板。";
+      ui.pendingSlabPts = [];
+      updateStatusTip();
+      renderManagerPanel();
+      if (host) { host.draw(); }
+      return null;
+    }
+    var sl = FrameYJK.addStdSlab(sf, uniqIds, {
+      t: ui.defaults.slabT,
+      mat: matFromKey(ui.defaults.matKey),
+      loadMode: ui.defaults.slabMode,
+      loads: { D: ui.defaults.slabD, L: ui.defaults.slabL }
+    });
+    ui.pendingSlabPts = [];
+    if (sl) {
+      setSingleSel("slabs", sl.id);
+      ui.lastSummaryMsg = "已手动添加楼板 " + sl.id + "（" + uniqIds.length + " 边形，h=" + Math.round((sl.t || 0.12) * 1000) + "mm）。";
+    }
+    updateStatusTip();
+    recompileAndSync();
+    return sl;
   }
 
   function handlePlanMouseDown(ev) {
@@ -3713,8 +3965,19 @@
     var r = cv.getBoundingClientRect();
     var px = ev.clientX - r.left, py = ev.clientY - r.top;
 
-    // 中键或右键：平移或取消当前两点工具
+    // 中键或右键：平移或取消/结束当前绘建工具
     if (ev.button === 1 || ev.button === 2) {
+      if (ev.button === 2 && ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length) {
+        if (ui.pendingSlabPts.length >= 3) {
+          commitPendingSlab(getProj(), getActiveStdFloor());
+        } else {
+          ui.pendingSlabPts = [];
+          updateStatusTip();
+          renderManagerPanel();
+          host.draw();
+        }
+        return true;
+      }
       if (ev.button === 2 && ui.pendingPt) {
         ui.pendingPt = null;
         host.draw();
@@ -3782,21 +4045,32 @@
       return true;
     }
 
-    // 3. 楼板识别
+    // 3. 楼板识别（自动生板）
     if (ui.tool === "slab") {
-      pushUndo();
-      var added = FrameYJK.autoDetectSlabs(sf, {
-        t: ui.defaults.slabT,
-        mat: matFromKey(ui.defaults.matKey),
-        loadMode: ui.defaults.slabMode,
-        loads: { D: ui.defaults.slabD, L: ui.defaults.slabL }
-      });
-      if (added.length) {
-        ui.lastSummaryMsg = "自动识别并新增 " + added.length + " 块楼板。";
-        recompileAndSync();
-      } else {
+      var added = runAutoDetectSlabs();
+      if (!added.length) {
         var hitSl = pickPlanItem(proj, sf, px, py);
         if (hitSl) { setSingleSel(hitSl.kind, hitSl.id); } else { clearSelSet(); }
+        renderManagerPanel();
+        host.draw();
+      }
+      return true;
+    }
+
+    // 3b. 手动添板（逐点点击角点形成多边形楼板，类似自由模式添面）
+    if (ui.tool === "slabDraw") {
+      var lastSlPt = ui.pendingSlabPts.length ? ui.pendingSlabPts[ui.pendingSlabPts.length - 1] : null;
+      var spSl = snapPlanPoint(proj, sf, wx, wy, ev.shiftKey ? lastSlPt : null);
+      if (ui.pendingSlabPts.length >= 3) {
+        var firstSlPt = ui.pendingSlabPts[0];
+        if (Math.hypot(spSl.x - firstSlPt.x, spSl.y - firstSlPt.y) < 0.25) {
+          commitPendingSlab(proj, sf);
+          return true;
+        }
+      }
+      if (!lastSlPt || Math.hypot(spSl.x - lastSlPt.x, spSl.y - lastSlPt.y) >= 0.05) {
+        ui.pendingSlabPts.push({ x: spSl.x, y: spSl.y, stdNodeId: spSl.stdNodeId || null });
+        updateStatusTip();
         renderManagerPanel();
         host.draw();
       }
@@ -3977,13 +4251,16 @@
     }
     var proj = getProj(), sf = getActiveStdFloor();
     if (!proj || !sf) { return false; }
-    ui.hoverPt = snapPlanPoint(proj, sf, wx, wy, ev.shiftKey ? ui.pendingPt : null);
+    var orthoBase = (ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length)
+      ? ui.pendingSlabPts[ui.pendingSlabPts.length - 1]
+      : ui.pendingPt;
+    ui.hoverPt = snapPlanPoint(proj, sf, wx, wy, ev.shiftKey ? orthoBase : null);
     var coord = $("status-coord");
     if (coord) {
       var tagMap = { grid: " [轴交点]", node: " [节点]", mid: " [中点]", axis: " [轴线]" };
       coord.textContent = "X " + ui.hoverPt.x.toFixed(2) + "m　Y " + ui.hoverPt.y.toFixed(2) + "m" + (tagMap[ui.hoverPt.snapKind] || "");
     }
-    if (ui.tool !== "select" || ui.pendingPt) { host.draw(); }
+    if (ui.tool !== "select" || ui.pendingPt || (ui.pendingSlabPts && ui.pendingSlabPts.length)) { host.draw(); }
     return true;
   }
 
@@ -4590,7 +4867,8 @@
       var rev = FrameYJK.fromFreeModel(freeState, {
         selectedZs: selZs,
         mergeStdFloors: mask.querySelector("#yr-merge").checked,
-        bracesInFloor: mask.querySelector("#yr-braces").checked
+        bracesInFloor: mask.querySelector("#yr-braces").checked,
+        autoSlabSelfWeight: freeState.autoSlabSelfWeight
       });
       var sm = rev.summary;
       var msg = "已识别 " + sm.nStdFloors + " 个标准层并组装为 " + sm.nStories + " 个自然层；" +
@@ -4653,6 +4931,10 @@
       brace: [
         { tool: "brace", icon: "╱", label: "层内斜撑", desc: "标准层柱间/梁间斜撑" },
         { tool: "spaceMember", icon: "🌐", label: "空间杆", desc: "空间层连杆（锚定主体节点联动）" }
+      ],
+      slab: [
+        { tool: "autoSlab", icon: "▣", label: "自动生板", desc: "自动识别闭合梁格（遇次梁自动打断并细分旧大板）" },
+        { tool: "slabDraw", icon: "⬠", label: "手动添板", desc: "逐点点击 3+ 个角点手动画板（闭合/双击/右键/Enter完成）" }
       ]
     };
     var _flyoutHideTimer = null;
@@ -4690,7 +4972,11 @@
           ev.stopPropagation();
           var tl = this.getAttribute("data-fltool");
           closeToolFlyout();
-          setTool(tl);
+          if (tl === "autoSlab") {
+            runAutoDetectSlabs();
+          } else {
+            setTool(tl);
+          }
         });
       });
     }
@@ -4741,17 +5027,15 @@
       });
       var bAutoSlab = $("yjk-rib-autoslab");
       if (bAutoSlab) {
+        bAutoSlab.addEventListener("mouseenter", function () { openToolFlyout("slab", bAutoSlab); });
+        bAutoSlab.addEventListener("mouseleave", scheduleCloseFlyout);
         bAutoSlab.addEventListener("click", function () {
           closeToolFlyout();
-          var sf = getActiveStdFloor();
-          if (!sf) { return; }
-          pushUndo();
-          var added = FrameYJK.autoDetectSlabs(sf, {
-            t: ui.defaults.slabT, mat: matFromKey(ui.defaults.matKey),
-            loadMode: ui.defaults.slabMode, loads: { D: ui.defaults.slabD, L: ui.defaults.slabL }
-          });
-          ui.lastSummaryMsg = added.length ? ("已自动识别生成 " + added.length + " 块楼板。") : "当前闭合梁格均已有楼板。";
-          recompileAndSync();
+          if (ui.tool === "slabDraw") {
+            setTool("slabDraw");
+          } else {
+            runAutoDetectSlabs();
+          }
         });
       }
       // 撤销/重做统一使用 Ctrl+Z / Ctrl+Y 快捷键，已移除工具条按钮
@@ -4837,7 +5121,13 @@
         if (isPlan2DActive()) { ev.preventDefault(); }
       }, true);
       cv.addEventListener("dblclick", function (ev) {
-        if (isPlan2DActive()) { fitPlanView(); host.draw(); ev.stopImmediatePropagation(); }
+        if (!isPlan2DActive()) { return; }
+        if (ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length >= 3) {
+          commitPendingSlab(getProj(), getActiveStdFloor());
+          ev.stopImmediatePropagation();
+          return;
+        }
+        fitPlanView(); host.draw(); ev.stopImmediatePropagation();
       }, true);
     }
 
@@ -4846,6 +5136,7 @@
       var inInput = /INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "");
       if (ev.key === "Escape") {
         if (ui.boxSel) { ui.boxSel = null; host.draw(); }
+        else if (ui.pendingSlabPts && ui.pendingSlabPts.length) { ui.pendingSlabPts = []; updateStatusTip(); renderManagerPanel(); host.draw(); }
         else if (ui.pendingPt) { ui.pendingPt = null; updateStatusTip(); host.draw(); }
         else if (ui.tool !== "select") { setTool("select"); }
         else if (isSpaceEditActive() && ui.selSpace) { ui.selSpace = null; syncSpaceCompiledSelection(null); renderManagerPanel(); host.draw(); }
@@ -4853,6 +5144,19 @@
         return;
       }
       if (inInput) { return; }
+      if (ev.key === "Enter" && isPlan2DActive() && ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length >= 3) {
+        ev.preventDefault();
+        commitPendingSlab(getProj(), getActiveStdFloor());
+        return;
+      }
+      if (ev.key === "Backspace" && isPlan2DActive() && ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length) {
+        ev.preventDefault();
+        ui.pendingSlabPts.pop();
+        updateStatusTip();
+        renderManagerPanel();
+        host.draw();
+        return;
+      }
       if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
         var lk = (ev.key || "").toLowerCase();
         if (lk === "z" && !ev.shiftKey) { ev.preventDefault(); performUndo(); return; }

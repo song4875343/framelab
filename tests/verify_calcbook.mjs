@@ -385,6 +385,113 @@ for (const isLight of [false, true]) {
   });
 }
 
+// ---------- 6. 双筋矩形截面自洽收敛 + 抗震等级对应最大配筋率 + 2.5% 双控验算 ----------
+{
+  const overallMod = require(path.join(root, "overall_report.js"));
+  // 总信息第 1 页（结构总体信息）与第 7 页（设计信息）均包含抗震等级（框架）且汇总条显示抗震等级
+  const tab1 = overallMod.PARAM_TABS.find((t) => t.id === "general");
+  const tab7 = overallMod.PARAM_TABS.find((t) => t.id === "design");
+  assert.ok(tab1 && tab1.fields.some((f) => f.key === "frameSeismicGrade"), "总信息第1页应包含抗震等级（框架）");
+  assert.ok(tab7 && tab7.fields.some((f) => f.key === "frameSeismicGrade"), "总信息第7页应包含框架抗震等级");
+  assert.ok(overallMod.summaryText({ frameSeismicGrade: "g2" }).includes("二级抗震"), "总信息摘要应显示抗震等级");
+
+  // 复现真实高弯矩大梁 b=400, h=900, c=20, C30, HRB400, Md=1970.48 kN·m（双筋截面）
+  const s3Big = [{ N: 0, V: 1060.4, M: -1970.48 }, { N: 0, V: 0, M: 300 }, { N: 0, V: -1060.4, M: -1970.48 }];
+  const rNone = design.designMember(801, "beam", 6, { type: "rect", b: 0.4, h: 0.9 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 1060.4, M: -1970.48 }, "GB50010-2010", "GB50017-2017", s3Big,
+    { member: { id: 801, type: "beam" }, envId: "1", seismicId: "none", slsControlRebar: false });
+  const zNone = rNone.zones[0];
+  assert.equal(zNone.top.isDouble, true, "High moment beam must trigger double reinforcement");
+  assert.equal(zNone.top.capOk, true, "Auto-selected doubly-reinforced beam must satisfy Mu >= Md (no false capacity failure)");
+  assert.ok(zNone.top.Mu >= zNone.top.Md && zNone.top.etaM <= 1.0 + 1e-6, `Expected Mu>=Md, got Mu=${zNone.top.Mu}, Md=${zNone.top.Md}`);
+  assert.equal(zNone.top.xiLimOk, true, "Auto-selected doubly-reinforced beam must satisfy xRaw <= xiLim*h0");
+  assert.ok(zNone.top.rhoEffReal > 0.025, `Expected rhoEff > 2.5%, got ${(zNone.top.rhoEffReal * 100).toFixed(2)}%`);
+  assert.equal(zNone.top.rhoMax25Ok, false, "rhoEff > 2.5% must fail the 2.5% max rebar ratio check");
+  assert.equal(zNone.top.ok, false, "Section exceeding 2.5% max rebar ratio must fail overall ok");
+  assert.equal(rNone.bendCapOk, true, "Beam flexural capacity flag bendCapOk must remain true");
+
+  // 二/三级抗震梁端：ξlim = 0.35，底顶比 ≥ 0.30；跨中仍取 ξb
+  const rG3 = design.designMember(802, "beam", 6, { type: "rect", b: 0.4, h: 0.9 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 1060.4, M: -1970.48 }, "GB50010-2010", "GB50017-2017", s3Big,
+    { member: { id: 802, type: "beam" }, envId: "1", seismicId: "g3", slsControlRebar: false });
+  assert.equal(rG3.zones[0].top.xiLim, 0.35, "g3 beam end must use xiLim=0.35");
+  assert.ok(rG3.zones[1].bot.xiLim > 0.50, "g3 mid-span must still use xiB");
+  assert.equal(rG3.zones[0].top.capOk, true);
+  assert.equal(rG3.zones[0].top.xiLimOk, true);
+  assert.equal(rG3.zones[0].top.rhoMax25Ok, true);
+  assert.ok(rG3.zones[0].botTopRatio >= 0.30 - 1e-6 && rG3.zones[0].botTopOk, "g3 beam end bot/top >= 0.30");
+
+  // 一级抗震梁端：ξlim = 0.25，底顶比 ≥ 0.50
+  const rG1 = design.designMember(803, "beam", 6, { type: "rect", b: 0.4, h: 0.9 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 1060.4, M: -1970.48 }, "GB50010-2010", "GB50017-2017", s3Big,
+    { member: { id: 803, type: "beam" }, envId: "1", seismicId: "g1", slsControlRebar: false });
+  assert.equal(rG1.zones[0].top.xiLim, 0.25, "g1 beam end must use xiLim=0.25");
+  assert.equal(rG1.zones[0].top.capOk, true);
+  assert.equal(rG1.zones[0].top.xiLimOk, true);
+  assert.equal(rG1.zones[0].top.rhoMax25Ok, true);
+  assert.ok(rG1.zones[0].botTopRatio >= 0.50 - 1e-6 && rG1.zones[0].botTopOk, "g1 beam end bot/top >= 0.50");
+
+  // 手动调小一级抗震梁端受压底筋 => 必须准确检出受压区超限与底顶比不足
+  const rG1Bad = design.designMember(804, "beam", 6, { type: "rect", b: 0.4, h: 0.9 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 1060.4, M: -1970.48 }, "GB50010-2010", "GB50017-2017", s3Big,
+    {
+      member: { id: 804, type: "beam" }, envId: "1", seismicId: "g1", slsControlRebar: false,
+      overrides: { zones: { L: { topN: 16, topD: 25, botN: 2, botD: 16, stirLegs: 4, stirD: 12, stirS: 100 } } }
+    });
+  assert.equal(rG1Bad.zones[0].top.xiLimOk, false, "Undersized compression steel under g1 must fail xiLimOk");
+  assert.equal(rG1Bad.zones[0].botTopOk, false, "Undersized bottom steel under g1 must fail botTopOk");
+
+  // 对称加大受压筋（xRaw = 0 < 2as'）必须按 GB 50010 §6.2.10-4 取 Mu = fy·As·(h0 - as')，不可被单筋承载力错误截断；
+  // 且超 3 排上限排布必须始终外排优先排满（r0>=r1>=r2，如 6/5/5 而非 5/5/6），最紧排净距与判定一致；
+  // 且微调底筋时，自动选出的箍筋直径已同步，顶筋排布与 h0 绝不发生跳变！
+  const rSym16 = design.designMember(805, "beam", 6, { type: "rect", b: 0.4, h: 0.9 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 1207.3, M: -1979.17 }, "GB50010-2010", "GB50017-2017",
+    [{ N: 0, V: 1207.3, M: -1979.17 }, { N: 0, V: 0, M: 300 }, { N: 0, V: -1207.3, M: -1979.17 }],
+    {
+      member: { id: 805, type: "beam" }, envId: "1", seismicId: "g3", slsControlRebar: false,
+      overrides: { zones: { L: { topN: 16, topD: 25, botN: 16, botD: 25, stirLegs: 4, stirD: 12, stirS: 100 } } }
+    });
+  const zSym = rSym16.zones[0];
+  assert.deepEqual(zSym.top.bar.rows, [6, 5, 5], "Over-3-row top bars must fill outer rows first (6/5/5, never 5/5/6)");
+  assert.ok(zSym.top.bar.sn < zSym.top.bar.snMin && !zSym.top.bar.spacingOk, "Tightest row spacing must be consistent with spacingOk=false");
+  assert.equal(zSym.top.shallowCompMode, true, "Symmetrical 16C25/16C25 must enter GB 50010 §6.2.10-4 shallow compression branch");
+  assert.equal(zSym.top.xReal, 0, "Symmetrical As=As' must report xReal=0");
+  assert.equal(zSym.top.capOk, true, "Symmetrical 16C25/16C25 Mu = fy*As*(h0-as') must satisfy Md=1979.17 kN·m");
+  assert.ok(zSym.top.Mu > 2000, `Expected Mu > 2000 kN·m via GB 50010 §6.2.10-4, got ${zSym.top.Mu}`);
+
+  // 仅微调自动设计梁的底筋为 16C25：顶筋排布与净距不得因箍筋直径跳变而改变，且抗弯承载力 Mu 应随受压筋增大而提升
+  const zG3Auto = rG3.zones[0];
+  const rG3TuneBot = design.designMember(806, "beam", 6, { type: "rect", b: 0.4, h: 0.9 }, "C30", { grade: "HRB400" },
+    { N: 0, V: 1060.4, M: -1970.48 }, "GB50010-2010", "GB50017-2017", s3Big,
+    {
+      member: { id: 806, type: "beam" }, envId: "1", seismicId: "g3", slsControlRebar: false,
+      overrides: {
+        zones: {
+          L: {
+            topN: zG3Auto.top.bar.n, topD: zG3Auto.top.bar.d,
+            botN: 16, botD: 25,
+            stirLegs: zG3Auto.shear.stir.legs, stirD: zG3Auto.shear.stir.d, stirS: zG3Auto.shear.stir.s
+          }
+        }
+      }
+    });
+  assert.equal(rG3TuneBot.zones[0].top.bar.text, zG3Auto.top.bar.text, "Tuning only bottom bars must never mutate top bar row layout");
+  assert.ok(Math.abs(rG3TuneBot.zones[0].top.h0 - zG3Auto.top.h0) < 1e-6, "Tuning only bottom bars must keep top h0 unchanged");
+  assert.ok(rG3TuneBot.zones[0].top.Mu >= zG3Auto.top.Mu - 1e-6, "Increasing bottom compression bars must not reduce Mu");
+
+  // 验证计算书 HTML（详细/简明）正确输出抗震等级下拉、抗震最大配筋率及 2.5% 验算
+  const detHtml = calcbook.renderHtml({ id: 801, a: 1, b: 2 }, rNone, { isLight: false, detailMode: "detail" });
+  const simHtml = calcbook.renderHtml({ id: 803, a: 1, b: 2 }, rG1, { isLight: true, detailMode: "simple" });
+  const symHtml = calcbook.renderHtml({ id: 805, a: 1, b: 2 }, rSym16, { isLight: false, detailMode: "detail" });
+  assertCleanHtml("double-rebar-detail", detHtml);
+  assertCleanHtml("double-rebar-g1-simple", simHtml);
+  assertCleanHtml("sym-16c25-detail", symHtml);
+  assert.ok(detHtml.includes('data-cb-act="seismic"'), "Beam calcbook toolbar must include seismic grade selector");
+  assert.ok(detHtml.includes("承载力满足") && detHtml.includes("ρmax,抗震") && detHtml.includes("2.50%"), "Detail calcbook must show capacity pass, seismic max rho, and 2.5% check");
+  assert.ok(simHtml.includes("一级抗震") && simHtml.includes("ρmax,抗震") && simHtml.includes("2.50%"), "Simple calcbook must show seismic grade, seismic max rho, and 2.5% check");
+  assert.ok(symHtml.includes("GB 50010 §6.2.10-4") && symHtml.includes("6/5/5"), "Symmetrical detail calcbook must cite GB 50010 §6.2.10-4 and show outer-first 6/5/5");
+}
+
 console.log("✔ verify_calcbook.mjs ALL PASSED:", {
   activeCases: solved.activeIds,
   comboCount: combos.length,

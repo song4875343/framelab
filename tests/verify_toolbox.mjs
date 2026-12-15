@@ -440,4 +440,69 @@ function assertCleanOutput(type, res) {
   new Function(code);
 }
 
+// 11. 梁双筋截面精确承载力反算 + 抗震等级对应最大配筋率与 2.5% 双控专项验证
+{
+  const baseCfg = {
+    inputMode: "force", b: 400, h: 900, c: 20, conc: "C30", rebar: "HRB400",
+    Md: 1970.48, Mk: 1400, Mq: 1000, Vd: 1060.4, minDia: 14, maxDia: 28, isEndZone: true
+  };
+  const rNone = tb.calcBeam({ ...baseCfg, seismic: "none" });
+  assert.equal(rNone.flex.isDouble, true);
+  assert.equal(rNone.rebar.capOk, true, "Toolbox doubly-reinforced beam must satisfy MuProv >= MdCtrl");
+  assert.ok(rNone.rebar.MuProv >= rNone.forces.MdCtrl && rNone.rebar.etaM <= 1.0 + 1e-6);
+  assert.equal(rNone.detailing.xiLimOk, true);
+  assert.equal(rNone.detailing.rhoMax25Ok, false, "rhoEff > 2.5% must fail 2.5% check");
+  assert.equal(rNone.checks[0].ok, true, "Moment capacity check must pass even when max rebar ratio fails");
+  assert.equal(rNone.checks[2].ok, false, "Detailing check must fail when rhoEff > 2.5%");
+  assertCleanOutput("beam", rNone);
+
+  const rG3 = tb.calcBeam({ ...baseCfg, seismic: "g3" });
+  assert.equal(rG3.xiLim, 0.35);
+  assert.equal(rG3.rebar.capOk, true);
+  assert.equal(rG3.detailing.xiLimOk, true);
+  assert.equal(rG3.detailing.rhoMax25Ok, true);
+  assert.ok(rG3.rebar.botTopRatio >= 0.30 - 1e-6 && rG3.detailing.botTopOk);
+  assertCleanOutput("beam", rG3);
+
+  const rG1 = tb.calcBeam({ ...baseCfg, seismic: "g1" });
+  assert.equal(rG1.xiLim, 0.25);
+  assert.equal(rG1.rebar.capOk, true);
+  assert.equal(rG1.detailing.xiLimOk, true);
+  assert.equal(rG1.detailing.rhoMax25Ok, true);
+  assert.ok(rG1.rebar.botTopRatio >= 0.50 - 1e-6 && rG1.detailing.botTopOk);
+  assertCleanOutput("beam", rG1);
+
+  // 手动配筋不足以控制受压区高度时必须报受压区超限
+  const rG1ManualBad = tb.calcBeam({
+    ...baseCfg, seismic: "g1", autoBar: false, barDia: 28, barNum: 12, compDia: 16, compNum: 2
+  });
+  assert.equal(rG1ManualBad.detailing.xiLimOk, false);
+  assert.equal(rG1ManualBad.detailing.botTopOk, false);
+  assert.equal(rG1ManualBad.ok, false);
+  assertCleanOutput("beam", rG1ManualBad);
+
+  // 对称加大受压筋 16C25/16C25（xRaw = 0 < 2as'）：按 GB 50010 §6.2.10-4 对受压筋取矩 Mu = fy·As·(h0 - as')
+  const rSymTb = tb.calcBeam({
+    ...baseCfg, Md: 1979.17, Vd: 1207.3, seismic: "g3", autoBar: false, barDia: 25, barNum: 16, compDia: 25, compNum: 16
+  });
+  assert.equal(rSymTb.rebar.compBar.n, 16, "Manual compNum=16 must not be clamped to 12");
+  assert.equal(rSymTb.rebar.shallowCompMode, true);
+  assert.equal(rSymTb.rebar.xReal, 0);
+  assert.equal(rSymTb.rebar.capOk, true);
+  assert.ok(rSymTb.rebar.MuProv > 2000, `Toolbox symmetrical 16C25/16C25 MuProv should exceed 2000 kN·m, got ${rSymTb.rebar.MuProv}`);
+  assertCleanOutput("beam", rSymTb);
+
+  // 超 3 排上限排布必须外排多内排少（r0 >= r1 >= r2）
+  const layOver = tb.layoutMultiRowBars(16, 25, 400, 20, 12, { isTop: true, maxRows: 3 });
+  assert.deepEqual(layOver.rowCounts, [6, 5, 5], "Toolbox over-3-row bars must fill outer rows first [6,5,5]");
+  assert.ok(layOver.clear < layOver.snMin && !layOver.layoutOk);
+
+  const detHtml = tb.renderCalcHtml("beam", rG1, "detail");
+  const simHtml = tb.renderCalcHtml("beam", rG1, "simple");
+  const symTbHtml = tb.renderCalcHtml("beam", rSymTb, "detail");
+  assert.ok(detHtml.includes("ρmax,抗震") && detHtml.includes("2.500%") && detHtml.includes("一级抗震"));
+  assert.ok(simHtml.includes("ρmax,抗震") && simHtml.includes("2.50%") && simHtml.includes("一级抗震"));
+  assert.ok(symTbHtml.includes("GB 50010 §6.2.10-4"), "Toolbox detail calcbook must cite GB 50010 §6.2.10-4 when x < 2as'");
+}
+
 console.log("ALL TOOLBOX VERIFICATION TESTS PASSED ✔");

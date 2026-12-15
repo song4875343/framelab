@@ -30,8 +30,13 @@
     C45: { fcu: 45, fck: 29.6, fc: 21.1, ftk: 2.51, ft: 1.80, Ec: 33500, a1: 1.00, b1: 0.80, bc: 1.00 },
     C50: { fcu: 50, fck: 32.4, fc: 23.1, ftk: 2.64, ft: 1.89, Ec: 34500, a1: 1.00, b1: 0.80, bc: 1.00 },
     C55: { fcu: 55, fck: 35.5, fc: 25.3, ftk: 2.74, ft: 1.96, Ec: 35500, a1: 0.99, b1: 0.79, bc: 0.97 },
-    C60: { fcu: 60, fck: 38.5, fc: 27.5, ftk: 2.85, ft: 2.04, Ec: 36000, a1: 0.98, b1: 0.78, bc: 0.93 }
+    C60: { fcu: 60, fck: 38.5, fc: 27.5, ftk: 2.85, ft: 2.04, Ec: 36000, a1: 0.98, b1: 0.78, bc: 0.93 },
+    C65: { fcu: 65, fck: 41.5, fc: 29.7, ftk: 2.93, ft: 2.09, Ec: 36500, a1: 0.97, b1: 0.77, bc: 0.90 },
+    C70: { fcu: 70, fck: 44.5, fc: 31.8, ftk: 2.99, ft: 2.14, Ec: 37000, a1: 0.96, b1: 0.76, bc: 0.87 },
+    C75: { fcu: 75, fck: 47.4, fc: 33.8, ftk: 3.05, ft: 2.18, Ec: 37500, a1: 0.95, b1: 0.75, bc: 0.83 },
+    C80: { fcu: 80, fck: 50.2, fc: 35.9, ftk: 3.11, ft: 2.22, Ec: 38000, a1: 0.94, b1: 0.74, bc: 0.80 }
   };
+  var CONC_GRADES_SORTED = [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
 
   var REBAR = {
     HPB300: { name: "HPB300", fyk: 300, fy: 270, fyp: 270, Es: 210000, tag: "A", nu: 0.7 },
@@ -47,16 +52,16 @@
   };
 
   var SEISMIC_COL = {
-    none: { id: "none", label: "非抗震",   muLim: 1.00, rhoAllMin: 0.006, rhoSideMin: 0.002 },
-    g4:   { id: "g4",   label: "四级抗震", muLim: 0.90, rhoAllMin: 0.006, rhoSideMin: 0.002 },
-    g3:   { id: "g3",   label: "三级抗震", muLim: 0.85, rhoAllMin: 0.007, rhoSideMin: 0.002 },
-    g2:   { id: "g2",   label: "二级抗震", muLim: 0.75, rhoAllMin: 0.008, rhoSideMin: 0.002 },
-    g1:   { id: "g1",   label: "一级抗震", muLim: 0.65, rhoAllMin: 0.009, rhoSideMin: 0.002 }
+    none: { id: "none", label: "非抗震",   muLim: 1.00, rhoAllMin: 0.006, rhoSideMin: 0.002, beamXiLim: null, beamRhoMax: 0.025, beamBotTopMin: 0 },
+    g4:   { id: "g4",   label: "四级抗震", muLim: 0.90, rhoAllMin: 0.006, rhoSideMin: 0.002, beamXiLim: null, beamRhoMax: 0.025, beamBotTopMin: 0 },
+    g3:   { id: "g3",   label: "三级抗震", muLim: 0.85, rhoAllMin: 0.007, rhoSideMin: 0.002, beamXiLim: 0.35, beamRhoMax: 0.025, beamBotTopMin: 0.30 },
+    g2:   { id: "g2",   label: "二级抗震", muLim: 0.75, rhoAllMin: 0.008, rhoSideMin: 0.002, beamXiLim: 0.35, beamRhoMax: 0.025, beamBotTopMin: 0.30 },
+    g1:   { id: "g1",   label: "一级抗震", muLim: 0.65, rhoAllMin: 0.009, rhoSideMin: 0.002, beamXiLim: 0.25, beamRhoMax: 0.025, beamBotTopMin: 0.50 }
   };
 
   var STEEL_F = {
-    "GB50017-2003": { Q235: 215, Q345: 315, Q355: 315, Q390: 350 },
-    "GB50017-2017": { Q235: 215, Q345: 310, Q355: 305, Q390: 350 }
+    "GB50017-2003": { Q235: 215, Q345: 315, Q355: 315, Q390: 350, Q420: 380, Q460: 410 },
+    "GB50017-2017": { Q235: 215, Q345: 310, Q355: 305, Q390: 350, Q420: 375, Q460: 405 }
   };
 
   var BEAM_DIAS = [12, 14, 16, 18, 20, 22, 25, 28, 32];
@@ -65,25 +70,89 @@
   var STIR_GAPS = [100, 120, 150, 200];
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-  function isSteel(matLabel) {
-    var s = String(matLabel || "").trim();
+  function isSteel(matLabel, matObj) {
+    if (matObj && matObj.isConc === true) { return false; }
+    var s = String((matObj && (matObj.label || matObj.name)) || matLabel || "").trim();
     return !!s && (/(?:^|[^A-Z0-9])Q\d{3}/i.test(s) || /钢|STEEL/i.test(s));
   }
-  function isConcrete(matLabel) {
-    var s = String(matLabel || "").trim();
+  function isConcrete(matLabel, matObj) {
+    if (matObj && matObj.isConc === true) { return true; }
+    if (matObj && matObj.isConc === false) { return false; }
+    var s = String((matObj && (matObj.label || matObj.name)) || matLabel || "").trim();
     return !!s && !isSteel(s) && (/(?:^|[^A-Z0-9])C\d{2}/i.test(s) || /混凝土|CONC/i.test(s));
   }
-  function concOf(label) {
-    var k = String(label || "C30").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    var m = k.match(/C\d+/);
-    return CONC[m ? m[0] : k] || CONC.C30;
+  function interpConcByFcu(fcuVal) {
+    var v = clamp(Number(fcuVal) || 30, 20, 80);
+    var loG = 20, hiG = 80;
+    for (var i = 0; i < CONC_GRADES_SORTED.length - 1; i++) {
+      var a = CONC_GRADES_SORTED[i], b = CONC_GRADES_SORTED[i + 1];
+      if (v >= a && v <= b) { loG = a; hiG = b; break; }
+    }
+    var cA = CONC["C" + loG], cB = CONC["C" + hiG];
+    if (loG === hiG || Math.abs(v - loG) < 1e-6) { return Object.assign({}, cA); }
+    var t = (v - loG) / (hiG - loG);
+    function lerpf(x, y, d) { var p = Math.pow(10, d); return Math.round((x + (y - x) * t) * p) / p; }
+    return {
+      fcu: Math.round(v * 10) / 10,
+      fck: lerpf(cA.fck, cB.fck, 2),
+      fc:  lerpf(cA.fc,  cB.fc,  2),
+      ftk: lerpf(cA.ftk, cB.ftk, 2),
+      ft:  lerpf(cA.ft,  cB.ft,  2),
+      Ec:  Math.round(cA.Ec + (cB.Ec - cA.Ec) * t),
+      a1:  lerpf(cA.a1,  cB.a1,  3),
+      b1:  lerpf(cA.b1,  cB.b1,  3),
+      bc:  lerpf(cA.bc,  cB.bc,  3)
+    };
+  }
+  function concOf(labelOrObj, matObj) {
+    var obj = (labelOrObj && typeof labelOrObj === "object") ? labelOrObj : matObj;
+    var label = (labelOrObj && typeof labelOrObj === "object")
+      ? (labelOrObj.label || labelOrObj.name || "C30")
+      : (labelOrObj || (obj && (obj.label || obj.name)) || "C30");
+    var k = String(label).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    var m = k.match(/C(\d+)/);
+    var base;
+    if (m && CONC["C" + m[1]]) {
+      base = CONC["C" + m[1]];
+    } else if (m && Number(m[1]) >= 15 && Number(m[1]) <= 100) {
+      base = interpConcByFcu(Number(m[1]));
+    } else if (CONC[k]) {
+      base = CONC[k];
+    } else {
+      base = CONC.C30;
+    }
+    if (!obj) { return base; }
+    var hasCust = (Number(obj.fc) > 0) || (Number(obj.ft) > 0) || (Number(obj.ftk) > 0) || (Number(obj.fck) > 0);
+    if (!hasCust) { return base; }
+    var cc = Object.assign({}, base);
+    if (Number(obj.fc) > 0) {
+      cc.fc = Number(obj.fc);
+      cc.fck = Number(obj.fck) > 0 ? Number(obj.fck) : Math.round(cc.fc * 1.40 * 100) / 100;
+    } else if (Number(obj.fck) > 0) {
+      cc.fck = Number(obj.fck);
+      cc.fc = Math.round((cc.fck / 1.40) * 100) / 100;
+    }
+    if (Number(obj.ft) > 0) {
+      cc.ft = Number(obj.ft);
+      cc.ftk = Number(obj.ftk) > 0 ? Number(obj.ftk) : Math.round(cc.ft * 1.40 * 100) / 100;
+    } else if (Number(obj.ftk) > 0) {
+      cc.ftk = Number(obj.ftk);
+      cc.ft = Math.round((cc.ftk / 1.40) * 100) / 100;
+    }
+    if (Number(obj.E) > 0) {
+      cc.Ec = Math.round(Number(obj.E) / 1000);
+    }
+    return cc;
   }
   function rebarOf(grade) { return REBAR[grade] || REBAR.HRB400; }
   function envOf(envId) { return ENV_INFO[envId] || ENV_INFO["1"]; }
   function seismicOf(sid) { return SEISMIC_COL[sid] || SEISMIC_COL.none; }
-  function steelF(matLabel, codeSteel) {
+  function steelF(matLabel, codeSteel, matObj) {
+    if (matObj && Number(matObj.f) > 0) { return Number(matObj.f); }
     var tab = STEEL_F[codeSteel] || STEEL_F["GB50017-2017"];
-    var k = String(matLabel || "Q235").toUpperCase();
+    var k = String((matObj && (matObj.label || matObj.name)) || matLabel || "Q235").toUpperCase();
+    if (k.indexOf("460") >= 0) { return tab.Q460; }
+    if (k.indexOf("420") >= 0) { return tab.Q420; }
     if (k.indexOf("390") >= 0) { return tab.Q390; }
     if (k.indexOf("355") >= 0) { return tab.Q355; }
     if (k.indexOf("345") >= 0) { return tab.Q345; }
@@ -491,7 +560,7 @@
     return [nearest];
   }
 
-  // 计算梁钢筋排布（最多 3 排、最多 50 根，自动校验 GB50010 §9.2.1 净距）
+  // 计算梁钢筋排布（最多 3 排、最多 50 根，始终外排优先排满 r0>=r1>=r2，自动校验 GB50010 §9.2.1 最紧排净距）
   function layoutBeamBars(n, d, b, c, dStir, isTop) {
     n = clamp(Math.round(n || 2), 2, 50);
     d = Math.max(8, Math.round(d || 16));
@@ -503,20 +572,25 @@
       rows = [n];
     } else if (n <= 2 * maxPerRow) {
       rows = [maxPerRow, n - maxPerRow];
-    } else {
+    } else if (n <= 3 * maxPerRow) {
       rows = [maxPerRow, maxPerRow, n - 2 * maxPerRow];
+    } else {
+      // 超 3 排上限时仍按外排优先排满（r0 >= r1 >= r2），绝不出现外排少内排多
+      var base3 = Math.floor(n / 3), rem3 = n % 3;
+      rows = [base3 + (rem3 > 0 ? 1 : 0), base3 + (rem3 > 1 ? 1 : 0), base3];
     }
     var n1 = rows[0], n2 = rows[1] || 0, n3 = rows[2] || 0;
-    var sn1 = n1 > 1 ? (avail - n1 * d) / (n1 - 1) : avail;
+    var maxInRow = Math.max(n1, n2, n3);
+    var snActual = maxInRow > 1 ? (avail - maxInRow * d) / (maxInRow - 1) : avail;
     var rowGap = Math.max(25, d);
     var y1 = c + dStir + d / 2;
     var y2 = y1 + d + rowGap;
     var y3 = y2 + d + rowGap;
     var asDist = (n1 * y1 + n2 * y2 + n3 * y3) / Math.max(1, n1 + n2 + n3);
-    var spacingOk = (sn1 >= snMin - 1e-6) && (n2 <= maxPerRow) && (n3 <= maxPerRow);
+    var spacingOk = (snActual >= snMin - 1e-6) && (maxInRow <= maxPerRow);
     return {
       n: n, d: d, rows: rows, rowCount: rows.length, maxPerRow: maxPerRow,
-      sn: sn1, snMin: snMin, asDist: asDist,
+      sn: snActual, snMin: snMin, asDist: asDist,
       spacingOk: spacingOk,
       rowText: rows.join("/")
     };
@@ -617,136 +691,189 @@
     return cc.b1 / (1 + fy / (Es * ecu));
   }
 
+  // GB 50011 §6.3.3：梁端抗震受压区相对高度限值（一级 0.25，二/三级 0.35，四级/非抗震及跨中取 ξb）
+  function beamXiLimitOf(seismic, isEndZone, xib) {
+    if (isEndZone && seismic && seismic.beamXiLim && seismic.beamXiLim > 0) {
+      return Math.min(xib, seismic.beamXiLim);
+    }
+    return xib;
+  }
+
   /**
-   * 梁单侧受弯配筋与反算（GB 50010 §6.2.10）
+   * 梁单侧受弯配筋与反算（GB 50010 §6.2.10 / GB 50011 §6.3.3）
    * side: "top" (上部受拉，抵抗负弯矩) | "bot" (下部受拉，抵抗正弯矩)
    */
-  function calcBeamFlexSide(Md_kNm, b, h, c, dStir, cc, rb, codeConc, asCompOtherNeed, overrideSide, isTop, diaOpts) {
+  function calcBeamFlexSide(Md_kNm, b, h, c, dStir, cc, rb, codeConc, asCompOtherNeed, overrideSide, isTop, diaOpts, flexCtx) {
+    flexCtx = flexCtx || {};
     var strict = (codeConc === "GB50010-2020");
     var a1 = cc.a1, fc = cc.fc, ft = cc.ft, fy = rb.fy, fyp = rb.fyp, Es = rb.Es;
     var xib = xiBOf(cc, fy, Es);
-    var alphaSmax = xib * (1 - 0.5 * xib);
+    var seismic = flexCtx.seismic || SEISMIC_COL.none;
+    var isEndZone = !!flexCtx.isEndZone;
+    var xiLim = beamXiLimitOf(seismic, isEndZone, xib);
+    var xiLimSeismic = !!(isEndZone && seismic && seismic.beamXiLim && xiLim < xib - 1e-6);
+    var alphaSmax = xiLim * (1 - 0.5 * xiLim);
     var rhoMin = strict ? Math.max(0.0025, 0.50 * ft / fy) : Math.max(0.0020, 0.45 * ft / fy);
     var asMin = rhoMin * b * h;
+    var rhoMaxLim = (flexCtx.beamMaxRho && flexCtx.beamMaxRho > 0.005) ? flexCtx.beamMaxRho : 0.025;
+    var rhoMaxSeisSingle = (a1 * fc * xiLim) / Math.max(fy, 1e-9);
 
-    // 预估有效高度（若有手动配筋则直接用手动布筋重心）
-    var estAs = c + dStir + 10;
-    if (overrideSide && overrideSide.n > 0 && overrideSide.d > 0) {
-      estAs = layoutBeamBars(overrideSide.n, overrideSide.d, b, c, dStir, isTop).asDist;
-    }
-    var h0 = Math.max(50, h - estAs);
-    var asp = Math.max(25, c + dStir + 10);
-
+    var asp = (flexCtx.aspOverride && flexCtx.aspOverride > 15) ? flexCtx.aspOverride : Math.max(25, c + dStir + 10);
     var M_Nmm = Math.max(0, Md_kNm) * 1e6;
-    var alphaS = M_Nmm / Math.max(a1 * fc * b * h0 * h0, 1e-9);
-    var isDouble = false, overLimit = false;
-    var xi = 0, x = 0, asCalc = 0, asCompReq = 0, M1_kNm = 0, M2_kNm = 0;
 
-    if (M_Nmm <= 1e-3) {
-      xi = 0; x = 0; asCalc = 0;
-    } else if (alphaS <= alphaSmax) {
-      xi = 1 - Math.sqrt(Math.max(0, 1 - 2 * alphaS));
-      x = xi * h0;
-      asCalc = a1 * fc * b * x / fy;
-    } else {
-      // 超出单筋界限受压区，按规范自动转双筋矩形截面（GB 50010 §6.2.10）
-      isDouble = true;
-      xi = xib;
-      x = xib * h0;
-      var M1_Nmm = alphaSmax * a1 * fc * b * h0 * h0;
-      var M2_Nmm = Math.max(0, M_Nmm - M1_Nmm);
-      M1_kNm = M1_Nmm / 1e6;
-      M2_kNm = M2_Nmm / 1e6;
-      asCompReq = M2_Nmm / Math.max(fyp * Math.max(h0 - asp, 20), 1e-9);
-      asCalc = a1 * fc * b * x / fy + (fyp / fy) * asCompReq;
-      // 若计算受拉配筋率超过 2.5% 或受压筋超过受拉筋，标记截面过小预警
-      if (asCalc / (b * h0) > 0.025 || M2_Nmm > M1_Nmm * 0.85) { overLimit = true; }
+    function solveFlexAt(h0Val) {
+      var aS = M_Nmm / Math.max(a1 * fc * b * h0Val * h0Val, 1e-9);
+      var dbl = false, xiV = 0, xV = 0, asC = 0, asCompR = 0, m1k = 0, m2k = 0;
+      if (M_Nmm <= 1e-3) {
+        xiV = 0; xV = 0; asC = 0;
+      } else if (aS <= alphaSmax) {
+        xiV = 1 - Math.sqrt(Math.max(0, 1 - 2 * aS));
+        xV = xiV * h0Val;
+        asC = a1 * fc * b * xV / fy;
+      } else {
+        // 超出单筋/抗震受压区限值，按规范自动转双筋矩形截面（GB 50010 §6.2.10 / GB 50011 §6.3.3）
+        dbl = true;
+        xiV = xiLim;
+        xV = xiLim * h0Val;
+        var m1N = alphaSmax * a1 * fc * b * h0Val * h0Val;
+        var m2N = Math.max(0, M_Nmm - m1N);
+        m1k = m1N / 1e6;
+        m2k = m2N / 1e6;
+        asCompR = m2N / Math.max(fyp * Math.max(h0Val - asp, 20), 1e-9);
+        asC = a1 * fc * b * xV / fy + (fyp / fy) * asCompR;
+      }
+      var need = Math.max(asC, asMin, asCompOtherNeed || 0);
+      var minCtrl = (need <= asMin + 1e-6 && asC < asMin);
+      return {
+        h0: h0Val, alphaS: aS, isDouble: dbl, xi: xiV, x: xV,
+        M1: m1k, M2: m2k, asCompReq: asCompR, asCalc: asC,
+        asNeed: need, minControlled: minCtrl
+      };
     }
 
-    var asNeed = Math.max(asCalc, asMin, asCompOtherNeed || 0);
-    var minControlled = (asNeed <= asMin + 1e-6 && asCalc < asMin);
-
-    // 选筋或采用手动覆盖
-    var bar;
+    var bar, st;
     if (overrideSide && overrideSide.n > 0 && overrideSide.d > 0) {
       bar = makeBeamBarSpec(overrideSide.n, overrideSide.d, rb.tag, b, c, dStir, isTop);
+      st = solveFlexAt(Math.max(50, h - bar.asDist));
     } else {
-      bar = pickBeamBars(asNeed, rb.tag, b, c, dStir, isTop, diaOpts);
-      // 若选出双排筋，用真实 asDist 重新迭代校验一次 h0 与配筋需求
-      if (bar.rowCount > 1 && Math.abs(bar.asDist - estAs) > 3) {
-        h0 = Math.max(50, h - bar.asDist);
-        alphaS = M_Nmm / Math.max(a1 * fc * b * h0 * h0, 1e-9);
-        if (alphaS <= alphaSmax) {
-          isDouble = false; overLimit = false; asCompReq = 0;
-          xi = 1 - Math.sqrt(Math.max(0, 1 - 2 * alphaS));
-          x = xi * h0;
-          asCalc = a1 * fc * b * x / fy;
-        } else {
-          isDouble = true; xi = xib; x = xib * h0;
-          var M1b = alphaSmax * a1 * fc * b * h0 * h0;
-          var M2b = Math.max(0, M_Nmm - M1b);
-          M1_kNm = M1b / 1e6; M2_kNm = M2b / 1e6;
-          asCompReq = M2b / Math.max(fyp * Math.max(h0 - asp, 20), 1e-9);
-          asCalc = a1 * fc * b * x / fy + (fyp / fy) * asCompReq;
-          overLimit = (asCalc / (b * h0) > 0.025 || M2b > M1b * 0.85);
+      // 多排纵筋形心 asDist 与有效高度 h0 自洽迭代至完全收敛（确保计算书 h0/αs/x/As/As' 与实配一致）
+      var estAs = c + dStir + 10;
+      for (var iter = 0; iter < 6; iter++) {
+        var h0Try = Math.max(50, h - estAs);
+        st = solveFlexAt(h0Try);
+        bar = pickBeamBars(st.asNeed, rb.tag, b, c, dStir, isTop, diaOpts);
+        if (Math.abs(bar.asDist - estAs) < 0.5) {
+          estAs = bar.asDist;
+          break;
         }
-        asNeed = Math.max(asCalc, asMin, asCompOtherNeed || 0);
-        if (bar.area + 1e-6 < asNeed) {
-          bar = pickBeamBars(asNeed, rb.tag, b, c, dStir, isTop, diaOpts);
-        }
+        estAs = bar.asDist;
+      }
+      // 按最终实配重心精算一次，若因重心下移导致面积仍不足则再补选并重算
+      st = solveFlexAt(Math.max(50, h - bar.asDist));
+      if (bar.area + 1e-6 < st.asNeed) {
+        bar = pickBeamBars(st.asNeed, rb.tag, b, c, dStir, isTop, diaOpts);
+        st = solveFlexAt(Math.max(50, h - bar.asDist));
       }
     }
 
-    h0 = Math.max(50, h - bar.asDist);
+    var h0 = st.h0;
+    var rhoReal = bar.area / (b * h);
+    var rhoEffReal = bar.area / (b * h0);
+    var rhoMaxOk = (rhoEffReal <= rhoMaxLim + 1e-6);
+    var rhoMax25Ok = (rhoEffReal <= 0.025 + 1e-6);
     return {
       Md: Md_kNm, h0: h0, asDist: bar.asDist, asp: asp,
-      a1: a1, b1: cc.b1, xib: xib, alphaSmax: alphaSmax,
-      alphaS: alphaS, xi: xi, x: x,
-      isDouble: isDouble, overLimit: overLimit,
-      M1: M1_kNm, M2: M2_kNm,
-      asCalc: asCalc, asCompReq: asCompReq,
-      rhoMin: rhoMin, asMin: asMin, asNeed: asNeed,
-      minControlled: minControlled,
+      a1: a1, b1: cc.b1, xib: xib, xiLim: xiLim, xiLimSeismic: xiLimSeismic,
+      seismicId: seismic.id || "none", seismicLabel: seismic.label || "非抗震", isEndZone: isEndZone,
+      alphaSmax: alphaSmax,
+      alphaS: st.alphaS, xi: st.xi, x: st.x,
+      isDouble: st.isDouble, overLimit: !(rhoMaxOk && rhoMax25Ok),
+      M1: st.M1, M2: st.M2,
+      asCalc: st.asCalc, asCompReq: st.asCompReq,
+      rhoMin: rhoMin, asMin: asMin, asNeed: st.asNeed,
+      rhoMaxLim: rhoMaxLim, rhoMaxCode25: 0.025,
+      rhoMaxSeisSingle: rhoMaxSeisSingle, rhoMaxSeis: rhoMaxSeisSingle,
+      minControlled: st.minControlled,
       bar: bar,
-      rhoReal: bar.area / (b * h),
-      rhoEffReal: bar.area / (b * h0),
-      // 反算 Mu 将在上下两面都选好筋后进行（这样双筋时能准确计入另一侧实配受压筋！）
-      Mu: 0, xReal: 0, etaM: 0, ok: true
+      rhoReal: rhoReal,
+      rhoEffReal: rhoEffReal,
+      rhoMaxOk: rhoMaxOk, rhoMax25Ok: rhoMax25Ok, xiLimOk: true,
+      // 反算 Mu 将在上下两面都选好筋后进行（这样双筋时能准确计入另一侧实配受压筋与真实重心 as'！）
+      Mu: 0, xReal: 0, xRaw: 0, xLim: xiLim * h0, etaM: 0, ok: true
     };
   }
 
-  // 反算实配受弯承载力 Mu（计入实际受压筋面积 asCompReal）
-  function evalBeamCapacity(sideRes, asCompReal, b, cc, rb) {
+  // 反算实配受弯承载力 Mu（计入实际受压筋面积 asCompReal 与真实受压筋重心 aspReal，并验算抗震受压区高度及 2.5% 最大配筋率）
+  function evalBeamCapacity(sideRes, asCompReal, aspReal, b, cc, rb) {
+    if (typeof b === "object" && b && b.fc != null) {
+      // 兼容旧 5 参数签名 evalBeamCapacity(sideRes, asCompReal, b, cc, rb)
+      rb = cc; cc = b; b = aspReal; aspReal = sideRes.asp;
+    }
     var a1fc = cc.a1 * cc.fc, fy = rb.fy, fyp = rb.fyp;
-    var h0 = sideRes.h0, asp = sideRes.asp, As = sideRes.bar.area;
-    var xb = sideRes.xib * h0;
+    var h0 = sideRes.h0;
+    var asp = (aspReal && aspReal > 15) ? aspReal : sideRes.asp;
+    sideRes.asp = asp;
+    var As = sideRes.bar.area;
+    var xiLim = sideRes.xiLim || sideRes.xib;
+    var xLim = xiLim * h0;
     // 尝试计入受压筋
     var xRaw = (fy * As - fyp * asCompReal) / Math.max(a1fc * b, 1e-9);
-    var xReal, Mu_Nmm;
-    if (xRaw >= 2 * asp && xRaw <= xb) {
+    var xReal, Mu_Nmm, shallowCompMode = false;
+    if (xRaw >= 2 * asp && xRaw <= xLim) {
       xReal = xRaw;
       Mu_Nmm = a1fc * b * xReal * (h0 - 0.5 * xReal) + fyp * asCompReal * (h0 - asp);
     } else if (xRaw < 2 * asp) {
-      // 受压区很浅，按单筋或对受压筋取矩两者取大（GB 50010 §6.2.10 注）
-      var xSingle = Math.min(xb, fy * As / Math.max(a1fc * b, 1e-9));
+      // 受压区浅（x < 2as'）：按 GB 50010 §6.2.10-4 对受压筋合力点取矩 Mu = fy·As·(h0 - as')，并与不计受压筋的单筋承载力取大
+      var xSingle = Math.min(xLim, fy * As / Math.max(a1fc * b, 1e-9));
       var MuSingle = a1fc * b * xSingle * (h0 - 0.5 * xSingle);
-      var MuArm = fy * As * Math.max(h0 - asp, 0);
-      xReal = xSingle;
-      Mu_Nmm = Math.max(MuSingle, Math.min(MuArm, MuSingle * 1.15));
+      var MuArm = asCompReal > 1e-6 ? (fy * As * Math.max(h0 - asp, 0)) : 0;
+      if (MuArm >= MuSingle) {
+        shallowCompMode = true;
+        xReal = Math.max(0, xRaw);
+        Mu_Nmm = MuArm;
+      } else {
+        xReal = xSingle;
+        Mu_Nmm = MuSingle;
+      }
     } else {
-      // 超界限受压区，按界限受压区 xb 截断保守评定承载力
-      xReal = xb;
-      Mu_Nmm = a1fc * b * xb * (h0 - 0.5 * xb) + fyp * asCompReal * (h0 - asp);
+      // 超界限/抗震受压区限值，按 xLim 截断保守评定承载力
+      xReal = xLim;
+      Mu_Nmm = a1fc * b * xLim * (h0 - 0.5 * xLim) + fyp * asCompReal * (h0 - asp);
     }
     var Mu = Mu_Nmm / 1e6;
     var etaM = sideRes.Md > 1e-6 ? sideRes.Md / Math.max(Mu, 1e-9) : 0;
+    var rhoEffReal = As / Math.max(b * h0, 1e-9);
+    var rhoCompEffReal = asCompReal / Math.max(b * h0, 1e-9);
+    var rhoMaxSeisSingle = (a1fc * xiLim) / Math.max(fy, 1e-9);
+    var rhoMaxSeis = rhoMaxSeisSingle + (fyp / Math.max(fy, 1e-9)) * rhoCompEffReal;
+    var rhoMaxLim = sideRes.rhoMaxLim || 0.025;
+    var rhoMaxCtrl = Math.min(rhoMaxSeis, 0.025, rhoMaxLim);
+    var rhoMaxOk = (rhoEffReal <= rhoMaxLim + 1e-6);
+    var rhoMax25Ok = (rhoEffReal <= 0.025 + 1e-6);
+    var xiLimOk = (sideRes.Md <= 1e-4) || (xRaw <= xLim + 0.5);
+    var rhoMaxSeisOk = xiLimOk;
     var areaOk = As + 1e-6 >= sideRes.asMin;
     var capOk = Mu + 1e-6 >= sideRes.Md;
-    var ok = capOk && areaOk && !sideRes.overLimit;
+    var overLimit = !rhoMaxOk || !rhoMax25Ok || !xiLimOk;
+    var ok = capOk && areaOk && !overLimit;
     sideRes.xReal = xReal;
+    sideRes.xRaw = xRaw;
+    sideRes.xLim = xLim;
+    sideRes.shallowCompMode = shallowCompMode;
+    sideRes.xiReal = xReal / Math.max(h0, 1e-9);
     sideRes.Mu = Mu;
     sideRes.etaM = etaM;
     sideRes.asCompReal = asCompReal;
+    sideRes.rhoEffReal = rhoEffReal;
+    sideRes.rhoCompEffReal = rhoCompEffReal;
+    sideRes.rhoMaxSeisSingle = rhoMaxSeisSingle;
+    sideRes.rhoMaxSeis = rhoMaxSeis;
+    sideRes.rhoMaxCtrl = rhoMaxCtrl;
+    sideRes.rhoMaxOk = rhoMaxOk;
+    sideRes.rhoMax25Ok = rhoMax25Ok;
+    sideRes.rhoMaxSeisOk = rhoMaxSeisOk;
+    sideRes.xiLimOk = xiLimOk;
+    sideRes.overLimit = overLimit;
     sideRes.margin = sideRes.Md > 1e-6 ? (Mu / sideRes.Md - 1) : (As / Math.max(sideRes.asMin, 1e-9) - 1);
     sideRes.capOk = capOk;
     sideRes.areaOk = areaOk;
@@ -777,11 +904,14 @@
     };
   }
 
-  // 按裂缝宽度限值优选最经济纵筋（满足 ULS 承载力、GB50010 净距、延性界限与最大配筋率）
-  function pickBeamBarsForCrack(asNeed, Md_kNm, Mq_kNm, b, h, c, dStir, cc, rb, wLim, isTop, diaOpts, maxRho) {
+  // 按裂缝宽度限值优选最经济纵筋（满足 ULS 承载力、GB50010 净距、抗震受压区延性界限与 2.5% 最大配筋率）
+  function pickBeamBarsForCrack(asNeed, Md_kNm, Mq_kNm, b, h, c, dStir, cc, rb, wLim, isTop, diaOpts, maxRho, flexOpts) {
     var dias = filterBarDias(BEAM_DIAS, diaOpts);
     var xib = xiBOf(cc, rb.fy, rb.Es);
-    var rhoLim = (maxRho && maxRho > 0.005) ? maxRho : 0.025;
+    var xiLim = (flexOpts && flexOpts.xiLim > 0) ? Math.min(xib, flexOpts.xiLim) : xib;
+    var asComp = (flexOpts && flexOpts.asCompReal > 0) ? flexOpts.asCompReal : 0;
+    var aspC = (flexOpts && flexOpts.aspComp > 15) ? flexOpts.aspComp : Math.max(25, c + dStir + 10);
+    var rhoLim = Math.min((maxRho && maxRho > 0.005) ? maxRho : 0.025, 0.025);
     var best = null;
     for (var di = 0; di < dias.length; di++) {
       var d = dias[di];
@@ -789,13 +919,20 @@
       for (var n = 2; n <= 50; n++) {
         var area = a1 * n;
         if (area + 1e-6 < asNeed) { continue; }
-        if (area / Math.max(b * h, 1) > rhoLim + 1e-6) { break; }
         var spec = makeBeamBarSpec(n, d, rb.tag, b, c, dStir, isTop);
         if (!spec.spacingOk) { break; }
         var h0c = Math.max(50, h - spec.asDist);
-        var xR = (rb.fy * spec.area) / Math.max(cc.a1 * cc.fc * b, 1e-9);
-        if (xR > xib * h0c + 1e-6) { break; }
-        var Mu = cc.a1 * cc.fc * b * xR * (h0c - 0.5 * xR) * 1e-6;
+        if (area / Math.max(b * h0c, 1) > rhoLim + 1e-6) { break; }
+        var xRawC = (rb.fy * spec.area - rb.fyp * asComp) / Math.max(cc.a1 * cc.fc * b, 1e-9);
+        if (Math.abs(Md_kNm || 0) > 1e-4 && xRawC > xiLim * h0c + 0.5) { break; }
+        var Mu;
+        if (xRawC >= 2 * aspC) {
+          var xUse = Math.min(xRawC, xiLim * h0c);
+          Mu = (cc.a1 * cc.fc * b * xUse * (h0c - 0.5 * xUse) + rb.fyp * asComp * (h0c - aspC)) * 1e-6;
+        } else {
+          var xS = Math.min(xiLim * h0c, (rb.fy * spec.area) / Math.max(cc.a1 * cc.fc * b, 1e-9));
+          Mu = cc.a1 * cc.fc * b * xS * (h0c - 0.5 * xS) * 1e-6;
+        }
         if (Mu + 1e-6 < Math.abs(Md_kNm || 0)) { continue; }
         var cr = calcCrackWidth(Mq_kNm, b, h, h0c, c, spec, cc, rb, wLim);
         if (cr.ok) {
@@ -810,13 +947,16 @@
     return best;
   }
 
-  // 按梁跨中挠度限值优选最经济底筋（同步保证裂缝与延性满足要求）
+  // 按梁跨中挠度限值优选最经济底筋（同步保证裂缝、延性与 2.5% 最大配筋率满足要求）
   function pickBeamBarsForDefl(L_m, geom, midZone, cc, rb, env, elasticDeflK_mm, diaOpts, maxRho) {
     var b = geom.b, h = geom.h, c = geom.c;
     var dStir = (midZone.shear && midZone.shear.stir && midZone.shear.stir.d) || 8;
     var dias = filterBarDias(BEAM_DIAS, diaOpts);
     var xib = xiBOf(cc, rb.fy, rb.Es);
-    var rhoLim = (maxRho && maxRho > 0.005) ? maxRho : 0.025;
+    var xiLim = (midZone.bot && midZone.bot.xiLim) || xib;
+    var asComp = (midZone.top && midZone.top.bar) ? midZone.top.bar.area : 0;
+    var aspC = (midZone.top && midZone.top.bar) ? midZone.top.bar.asDist : Math.max(25, c + dStir + 10);
+    var rhoLim = Math.min((maxRho && maxRho > 0.005) ? maxRho : 0.025, 0.025);
     var asMinReq = Math.max(midZone.bot.asNeed || 0, midZone.bot.bar ? midZone.bot.bar.area : 0);
     var MdBot = Math.abs(midZone.forces.bot.Md || 0);
     var MqBot = Math.abs(midZone.forces.bot.Mq || 0);
@@ -827,13 +967,20 @@
       for (var n = 2; n <= 50; n++) {
         var area = a1 * n;
         if (area + 1e-6 < asMinReq) { continue; }
-        if (area / Math.max(b * h, 1) > rhoLim + 1e-6) { break; }
         var spec = makeBeamBarSpec(n, d, rb.tag, b, c, dStir, false);
         if (!spec.spacingOk) { break; }
         var h0c = Math.max(50, h - spec.asDist);
-        var xR = (rb.fy * spec.area) / Math.max(cc.a1 * cc.fc * b, 1e-9);
-        if (xR > xib * h0c + 1e-6) { break; }
-        var Mu = cc.a1 * cc.fc * b * xR * (h0c - 0.5 * xR) * 1e-6;
+        if (area / Math.max(b * h0c, 1) > rhoLim + 1e-6) { break; }
+        var xRawC = (rb.fy * spec.area - rb.fyp * asComp) / Math.max(cc.a1 * cc.fc * b, 1e-9);
+        if (MdBot > 1e-4 && xRawC > xiLim * h0c + 0.5) { break; }
+        var Mu;
+        if (xRawC >= 2 * aspC) {
+          var xUse = Math.min(xRawC, xiLim * h0c);
+          Mu = (cc.a1 * cc.fc * b * xUse * (h0c - 0.5 * xUse) + rb.fyp * asComp * (h0c - aspC)) * 1e-6;
+        } else {
+          var xS = Math.min(xiLim * h0c, (rb.fy * spec.area) / Math.max(cc.a1 * cc.fc * b, 1e-9));
+          Mu = cc.a1 * cc.fc * b * xS * (h0c - 0.5 * xS) * 1e-6;
+        }
         if (Mu + 1e-6 < MdBot) { continue; }
         var cr = calcCrackWidth(MqBot, b, h, h0c, c, spec, cc, rb, env.wLim);
         if (!cr.ok) { continue; }
@@ -861,64 +1008,100 @@
     var b = geom.b, h = geom.h, c = geom.c, dStir = (overrideZone && overrideZone.stirD) || 8;
     var ovTop = overrideZone && overrideZone.topN > 0 ? { n: overrideZone.topN, d: overrideZone.topD } : null;
     var ovBot = overrideZone && overrideZone.botN > 0 ? { n: overrideZone.botN, d: overrideZone.botD } : null;
-
+    var seismic = geom.seismic || SEISMIC_COL.none;
     var diaOpts = { minBarDia: geom.minBarDia, maxBarDia: geom.maxBarDia };
-    // 第一轮分别算上部和下部
-    var top1 = calcBeamFlexSide(zInput.top.Md, b, h, c, dStir, cc, rb, codeConc, 0, ovTop, true, diaOpts);
-    var bot1 = calcBeamFlexSide(zInput.bot.Md, b, h, c, dStir, cc, rb, codeConc, 0, ovBot, false, diaOpts);
+    var flexBase = { seismic: seismic, isEndZone: !!isEndZone, beamMaxRho: geom.beamMaxRho };
 
-    // 若一侧双筋需要受压筋，把受压筋需求补到另一侧再确认选筋
-    var top = top1, bot = bot1;
-    if (bot1.asCompReq > top1.asNeed && !ovTop) {
-      top = calcBeamFlexSide(zInput.top.Md, b, h, c, dStir, cc, rb, codeConc, bot1.asCompReq, ovTop, true, diaOpts);
-    }
-    if (top1.asCompReq > bot1.asNeed && !ovBot) {
-      bot = calcBeamFlexSide(zInput.bot.Md, b, h, c, dStir, cc, rb, codeConc, top1.asCompReq, ovBot, false, diaOpts);
+    // 上下纵筋双筋耦合 + 真实重心 as' + 抗震梁端受压区限值与底顶筋比自洽迭代
+    var top, bot, topOtherNeed = 0, botOtherNeed = 0;
+    function solveFlexPair(dStirUse) {
+      var topAsp = Math.max(25, c + dStirUse + 10);
+      var botAsp = Math.max(25, c + dStirUse + 10);
+      topOtherNeed = 0; botOtherNeed = 0;
+      for (var cIter = 0; cIter < 4; cIter++) {
+        top = calcBeamFlexSide(zInput.top.Md, b, h, c, dStirUse, cc, rb, codeConc, topOtherNeed, ovTop, true, diaOpts,
+          Object.assign({}, flexBase, { aspOverride: topAsp }));
+        bot = calcBeamFlexSide(zInput.bot.Md, b, h, c, dStirUse, cc, rb, codeConc, botOtherNeed, ovBot, false, diaOpts,
+          Object.assign({}, flexBase, { aspOverride: botAsp }));
+        var nextTopAsp = bot.bar.asDist;
+        var nextBotAsp = top.bar.asDist;
+        var topCompForXi = (zInput.top.Md > 1e-4)
+          ? Math.max(0, (rb.fy * top.bar.area - cc.a1 * cc.fc * b * top.xiLim * top.h0) / Math.max(rb.fyp, 1e-9))
+          : 0;
+        var botCompForXi = (zInput.bot.Md > 1e-4)
+          ? Math.max(0, (rb.fy * bot.bar.area - cc.a1 * cc.fc * b * bot.xiLim * bot.h0) / Math.max(rb.fyp, 1e-9))
+          : 0;
+        var botSeisMin = (isEndZone && seismic && seismic.beamBotTopMin > 0 && zInput.top.Md > 1e-4)
+          ? (seismic.beamBotTopMin * top.bar.area) : 0;
+        var nextBotOther = Math.max(top.asCompReq || 0, topCompForXi, botSeisMin);
+        var nextTopOther = Math.max(bot.asCompReq || 0, botCompForXi);
+        var needTopUp = !ovTop && (nextTopOther > top.bar.area + 1e-6);
+        var needBotUp = !ovBot && (nextBotOther > bot.bar.area + 1e-6);
+        var aspChanged = (top.isDouble && Math.abs(nextTopAsp - topAsp) >= 0.5) || (bot.isDouble && Math.abs(nextBotAsp - botAsp) >= 0.5);
+        topAsp = nextTopAsp;
+        botAsp = nextBotAsp;
+        topOtherNeed = Math.max(topOtherNeed, nextTopOther);
+        botOtherNeed = Math.max(botOtherNeed, nextBotOther);
+        if (!needTopUp && !needBotUp && !aspChanged) { break; }
+      }
+      // 反算两侧真实承载力（计入对侧实配受压筋面积与真实重心 as'）
+      evalBeamCapacity(top, bot.bar.area, bot.bar.asDist, b, cc, rb);
+      evalBeamCapacity(bot, top.bar.area, top.bar.asDist, b, cc, rb);
     }
 
-    // 反算两侧真实承载力
-    evalBeamCapacity(top, bot.bar.area, b, cc, rb);
-    evalBeamCapacity(bot, top.bar.area, b, cc, rb);
+    solveFlexPair(dStir);
 
     // 斜截面受剪（GB 50010 §6.3.1 & §6.3.4）
-    var h0v = Math.min(top.h0, bot.h0);
-    var Vd = Math.abs(zInput.shear.Vd || 0);
-    var hwRatio = h0v / Math.max(b, 1);
-    var secCoef = hwRatio <= 4 ? 0.25 : (hwRatio >= 6 ? 0.20 : (0.25 - 0.05 * (hwRatio - 4) / 2));
-    var Vlim = secCoef * cc.bc * cc.fc * b * h0v / 1000; // kN
-    var secShearOk = Vd <= Vlim + 1e-6;
-    var Vc = 0.7 * cc.ft * b * h0v / 1000; // kN
-    var fyv = Math.min(rb.fy, 360); // 箍筋设计强度（HRB400 取 360，HPB300 取 270）
-    if (dStir <= 8 && !overrideZone) { fyv = 270; } // 默认 A8 用 HPB300
-    var asvTor = (geom.torsionAst1_s && geom.torsionAst1_s > 0) ? (2 * geom.torsionAst1_s) : 0; // GB 50010 §6.4.4 受扭外圈双肢箍需求
-    var asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0; // mm²/mm
-    var rhoSvMin = 0.24 * cc.ft / fyv;
-    var asvMin = rhoSvMin * b; // mm²/mm
-    var asvNeed = Math.max(asvCalc + asvTor, asvMin);
+    var h0v, Vd, hwRatio, secCoef, Vlim, secShearOk, Vc, fyv, asvTor, asvCalc, rhoSvMin, asvMin, asvNeed, stir;
+    function solveShear() {
+      h0v = Math.min(top.h0, bot.h0);
+      Vd = Math.abs(zInput.shear.Vd || 0);
+      hwRatio = h0v / Math.max(b, 1);
+      secCoef = hwRatio <= 4 ? 0.25 : (hwRatio >= 6 ? 0.20 : (0.25 - 0.05 * (hwRatio - 4) / 2));
+      Vlim = secCoef * cc.bc * cc.fc * b * h0v / 1000; // kN
+      secShearOk = Vd <= Vlim + 1e-6;
+      Vc = 0.7 * cc.ft * b * h0v / 1000; // kN
+      fyv = Math.min(rb.fy, 360); // 箍筋设计强度（HRB400 取 360，HPB300 取 270）
+      if (dStir <= 8 && !overrideZone) { fyv = 270; } // 默认 A8 用 HPB300
+      asvTor = (geom.torsionAst1_s && geom.torsionAst1_s > 0) ? (2 * geom.torsionAst1_s) : 0; // GB 50010 §6.4.4 受扭外圈双肢箍需求
+      asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0; // mm²/mm
+      rhoSvMin = 0.24 * cc.ft / fyv;
+      asvMin = rhoSvMin * b; // mm²/mm
+      asvNeed = Math.max(asvCalc + asvTor, asvMin);
 
-    var stir;
-    if (overrideZone && overrideZone.stirD > 0 && overrideZone.stirS > 0) {
-      stir = makeStirrupSpec(overrideZone.stirLegs || 2, overrideZone.stirD, overrideZone.stirS, rb.tag);
-      fyv = (stir.d <= 8 && stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
-      asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
-      rhoSvMin = 0.24 * cc.ft / fyv;
-      asvMin = rhoSvMin * b;
-      asvNeed = Math.max(asvCalc + asvTor, asvMin);
-    } else {
-      stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
-      fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
-      // 同步按实选箍筋强度重核 asvCalc/asvMin
-      asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
-      rhoSvMin = 0.24 * cc.ft / fyv;
-      asvMin = rhoSvMin * b;
-      asvNeed = Math.max(asvCalc + asvTor, asvMin);
-      if (stir.asv_s + 1e-9 < asvNeed) {
-        stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
-        fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
+      if (overrideZone && overrideZone.stirD > 0 && overrideZone.stirS > 0) {
+        stir = makeStirrupSpec(overrideZone.stirLegs || 2, overrideZone.stirD, overrideZone.stirS, rb.tag);
+        fyv = (stir.d <= 8 && stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
         asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
         rhoSvMin = 0.24 * cc.ft / fyv;
         asvMin = rhoSvMin * b;
         asvNeed = Math.max(asvCalc + asvTor, asvMin);
+      } else {
+        stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
+        fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
+        // 同步按实选箍筋强度重核 asvCalc/asvMin
+        asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
+        rhoSvMin = 0.24 * cc.ft / fyv;
+        asvMin = rhoSvMin * b;
+        asvNeed = Math.max(asvCalc + asvTor, asvMin);
+        if (stir.asv_s + 1e-9 < asvNeed) {
+          stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
+          fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
+          asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
+          rhoSvMin = 0.24 * cc.ft / fyv;
+          asvMin = rhoSvMin * b;
+          asvNeed = Math.max(asvCalc + asvTor, asvMin);
+        }
+      }
+    }
+    solveShear();
+    // 若自动选出的实配箍筋直径（如 C10/C12）与初始估取（8mm）不同，迭代同步真实箍筋直径重算纵筋排布与 h0（至多 2 轮，确保 dStir === stir.d）
+    if (!(overrideZone && overrideZone.stirD > 0)) {
+      for (var sSync = 0; sSync < 2; sSync++) {
+        if (!stir || !stir.d || stir.d === dStir) { break; }
+        dStir = stir.d;
+        solveFlexPair(dStir);
+        solveShear();
       }
     }
     var Vs = fyv * stir.asv_s * h0v / 1000; // kN
@@ -933,37 +1116,57 @@
     if (geom.slsControlRebar !== false) {
       var changedCrack = false;
       if (!crackTop.ok && !ovTop) {
-        var cTopBar = pickBeamBarsForCrack(top.asNeed, zInput.top.Md, zInput.top.Mq, b, h, c, dStir, cc, rb, env.wLim, true, diaOpts, geom.beamMaxRho);
+        var cTopBar = pickBeamBarsForCrack(top.asNeed, zInput.top.Md, zInput.top.Mq, b, h, c, dStir, cc, rb, env.wLim, true, diaOpts, geom.beamMaxRho,
+          { xiLim: top.xiLim, asCompReal: bot.bar.area, aspComp: bot.bar.asDist });
         if (cTopBar) {
-          top = calcBeamFlexSide(zInput.top.Md, b, h, c, dStir, cc, rb, codeConc, bot.asCompReq || 0, { n: cTopBar.n, d: cTopBar.d }, true, diaOpts);
+          top = calcBeamFlexSide(zInput.top.Md, b, h, c, dStir, cc, rb, codeConc, topOtherNeed, { n: cTopBar.n, d: cTopBar.d }, true, diaOpts,
+            Object.assign({}, flexBase, { aspOverride: bot.bar.asDist }));
           top.slsControlled = "crack";
           changedCrack = true;
         }
       }
       if (!crackBot.ok && !ovBot) {
-        var cBotBar = pickBeamBarsForCrack(bot.asNeed, zInput.bot.Md, zInput.bot.Mq, b, h, c, dStir, cc, rb, env.wLim, false, diaOpts, geom.beamMaxRho);
+        var cBotBar = pickBeamBarsForCrack(bot.asNeed, zInput.bot.Md, zInput.bot.Mq, b, h, c, dStir, cc, rb, env.wLim, false, diaOpts, geom.beamMaxRho,
+          { xiLim: bot.xiLim, asCompReal: top.bar.area, aspComp: top.bar.asDist });
         if (cBotBar) {
-          bot = calcBeamFlexSide(zInput.bot.Md, b, h, c, dStir, cc, rb, codeConc, top.asCompReq || 0, { n: cBotBar.n, d: cBotBar.d }, false, diaOpts);
+          bot = calcBeamFlexSide(zInput.bot.Md, b, h, c, dStir, cc, rb, codeConc, botOtherNeed, { n: cBotBar.n, d: cBotBar.d }, false, diaOpts,
+            Object.assign({}, flexBase, { aspOverride: top.bar.asDist }));
           bot.slsControlled = "crack";
           changedCrack = true;
         }
       }
       if (changedCrack) {
-        evalBeamCapacity(top, bot.bar.area, b, cc, rb);
-        evalBeamCapacity(bot, top.bar.area, b, cc, rb);
+        // 若因裂缝增配上部筋导致梁端底顶筋比或受压区高度超限，同步补齐对侧底筋
+        var topCompCr = (zInput.top.Md > 1e-4)
+          ? Math.max(0, (rb.fy * top.bar.area - cc.a1 * cc.fc * b * top.xiLim * top.h0) / Math.max(rb.fyp, 1e-9))
+          : 0;
+        var botSeisCr = (isEndZone && seismic && seismic.beamBotTopMin > 0 && zInput.top.Md > 1e-4)
+          ? (seismic.beamBotTopMin * top.bar.area) : 0;
+        var botNeedCr = Math.max(botOtherNeed, top.asCompReq || 0, topCompCr, botSeisCr);
+        if (!ovBot && botNeedCr > bot.bar.area + 1e-6) {
+          bot = calcBeamFlexSide(zInput.bot.Md, b, h, c, dStir, cc, rb, codeConc, botNeedCr, null, false, diaOpts,
+            Object.assign({}, flexBase, { aspOverride: top.bar.asDist }));
+        }
+        evalBeamCapacity(top, bot.bar.area, bot.bar.asDist, b, cc, rb);
+        evalBeamCapacity(bot, top.bar.area, top.bar.asDist, b, cc, rb);
         crackTop = calcCrackWidth(zInput.top.Mq, b, h, top.h0, c, top.bar, cc, rb, env.wLim);
         crackBot = calcCrackWidth(zInput.bot.Mq, b, h, bot.h0, c, bot.bar, cc, rb, env.wLim);
       }
     }
     var crackCtrl = crackTop.wmax >= crackBot.wmax ? Object.assign({ side: "top" }, crackTop) : Object.assign({ side: "bot" }, crackBot);
 
-    var ok = top.ok && bot.ok && shearOk && crackTop.ok && crackBot.ok;
+    var botTopMin = (isEndZone && seismic && seismic.beamBotTopMin > 0 && zInput.top.Md > 1e-4) ? seismic.beamBotTopMin : 0;
+    var botTopRatio = bot.bar.area / Math.max(top.bar.area, 1e-9);
+    var botTopOk = !(botTopMin > 0) || (botTopRatio + 1e-6 >= botTopMin);
+    var ok = top.ok && bot.ok && botTopOk && shearOk && crackTop.ok && crackBot.ok;
 
     return {
       key: zInput.key, name: zInput.name, rangeText: zInput.rangeText,
       xRange: zInput.xRange, sampleCount: zInput.sampleCount,
+      isEndZone: !!isEndZone,
       forces: zInput,
       top: top, bot: bot,
+      botTopMin: botTopMin, botTopRatio: botTopRatio, botTopOk: botTopOk,
       shear: {
         Vd: Vd, h0: h0v, hwRatio: hwRatio, secCoef: secCoef,
         Vlim: Vlim, secOk: secShearOk, Vc: Vc, Vs: Vs, Vu: Vu,
@@ -1513,7 +1716,8 @@
     var mObj = opts.member || { id: mid, type: kindOrRaw };
     var cls = classifyMember(mObj, opts.nodesMap, opts.manualKind);
     var kind = cls.kind;
-    var isC = isConcrete(matLabel), isS = isSteel(matLabel);
+    var matObj = opts.matObj || (opts.memMat && opts.memMat[mid]) || null;
+    var isC = isConcrete(matLabel, matObj), isS = isSteel(matLabel, matObj);
     var grade = (rebar && rebar.grade) || "HRB400";
     var rbBase = rebarOf(grade);
     var rb = {
@@ -1544,7 +1748,7 @@
       var effSteelMat = isS ? matLabel : "Q355";
       var matAutoSteelNote = (!isS && isSteelSec) ? ("（原材料 " + matLabel + " 为非钢材，已按 Q355 钢构件验算，建议将材料改为 Q355/Q345）") : "";
       var A = sectionA(sec), W = steelW(sec);
-      var fdes = steelF(effSteelMat, codeSteel);
+      var fdes = steelF(effSteelMat, codeSteel, matObj);
       var gradeS = steelGradeFromLabel(effSteelMat);
       var tbSec = steelSecToToolbox(sec);
       var steelEng = getSteelEngine();
@@ -1780,13 +1984,13 @@
     }
 
     /* ========== B. 混凝土几何准备 ========== */
-    var cc = concOf(matLabel);
+    var cc = concOf(matLabel, matObj);
     var wh2 = rectWH(sec) || { b: 0.3, h: 0.5 };
     var b = (wh2.b || 0.3) * 1000;
     var h = (wh2.h || 0.5) * 1000;
     if (wh2.circle) { b = (sec.d || 0.4) * 1000 * 0.8; h = (sec.d || 0.4) * 1000; }
     var cCov = (ov.cover != null && ov.cover >= 15) ? ov.cover : (kind === "beam" ? env.cBeam : env.cCol);
-    var geom = { b: b, h: h, c: cCov, circle: !!wh2.circle, minBarDia: opts.minBarDia, maxBarDia: opts.maxBarDia, slsControlRebar: opts.slsControlRebar !== false, beamMaxRho: (opts.beamMaxRho > 0 ? Number(opts.beamMaxRho) / 100 : 0.025) };
+    var geom = { b: b, h: h, c: cCov, circle: !!wh2.circle, minBarDia: opts.minBarDia, maxBarDia: opts.maxBarDia, slsControlRebar: opts.slsControlRebar !== false, beamMaxRho: (opts.beamMaxRho > 0 ? Number(opts.beamMaxRho) / 100 : 0.025), seismic: seismic };
     var A_m2 = sectionA(sec) || (b * h / 1e6);
 
     /* ========== C. 混凝土柱 / 斜撑 三区段设计 ========== */
@@ -1947,7 +2151,8 @@
     var worstEtaM = Math.max.apply(null, zonesB.map(function (z) { return Math.max(z.top.etaM, z.bot.etaM); }));
     var worstEtaV = Math.max.apply(null, zonesB.map(function (z) { return z.shear.etaV; }));
 
-    var bendOk = zonesB.every(function (z) { return z.top.ok && z.bot.ok; });
+    var bendCapOk = zonesB.every(function (z) { return z.top.capOk && z.bot.capOk; });
+    var bendOk = zonesB.every(function (z) { return z.top.ok && z.bot.ok && z.botTopOk !== false; });
     var shearOk = zonesB.every(function (z) { return z.shear.ok; });
     var crackOk = zonesB.every(function (z) { return z.crackTop.ok && z.crackBot.ok; });
     var torsionOk = !torsionRes || !!torsionRes.ok;
@@ -1985,7 +2190,7 @@
       defl: deflRes.val, deflAllow: deflRes.lim,
       crack: worstCrack.wmax, crackAllow: env.wLim,
       torsion: torsionRes, torsionOk: torsionOk,
-      shearOk: shearOk, bendOk: bendOk, crackOk: crackOk, deflOk: deflRes.ok,
+      shearOk: shearOk, bendOk: bendOk, bendCapOk: bendCapOk, crackOk: crackOk, deflOk: deflRes.ok,
       ok: okB, margin: marginB,
       concVol: A_m2 * L,
       overrides: ov
@@ -2547,7 +2752,7 @@
 
   function designWall(a, areaElems, sec, mat, rebar, opts) {
     opts = opts || {};
-    var cProp = concOf((mat && mat.label) || "C30");
+    var cProp = concOf(mat || "C30");
     var rProp = rebarOf((rebar && rebar.grade) || "HRB400");
     var grade = SEISMIC_AMP_TBL[opts.seismicId] ? opts.seismicId : "none";
     var tb = SEISMIC_AMP_TBL[grade];
@@ -4008,7 +4213,7 @@
   var api = {
     CONC: CONC, REBAR: REBAR, ENV_INFO: ENV_INFO, SEISMIC_COL: SEISMIC_COL,
     BEAM_DIAS: BEAM_DIAS, COL_DIAS: COL_DIAS, STIR_DIAS: STIR_DIAS, STIR_GAPS: STIR_GAPS,
-    isConcrete: isConcrete, isSteel: isSteel, concOf: concOf, rebarOf: rebarOf,
+    isConcrete: isConcrete, isSteel: isSteel, concOf: concOf, steelF: steelF, rebarOf: rebarOf,
     classifyMember: classifyMember,
     solveMuNonSway: solveMuNonSway,
     solveMuSway: solveMuSway,

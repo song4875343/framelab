@@ -382,6 +382,13 @@ function normalizeInputState(input, opts) {
   const D = defaultD(Object.assign({}, dInit, opts.D || {}));
   const baseCfg = FrameOverallReport ? FrameOverallReport.defaultConfig() : {};
   D.overallCfg = Object.assign({}, baseCfg, D.overallCfg || {}, (input && input.overallCfg) || {}, opts.overallCfg || {});
+  if (opts.overallCfg && opts.overallCfg.frameSeismicGrade) {
+    D.designSeismic = opts.overallCfg.frameSeismicGrade;
+  } else if (D.designSeismic && D.designSeismic !== "none" && (!D.overallCfg.frameSeismicGrade || D.overallCfg.frameSeismicGrade === "none")) {
+    D.overallCfg.frameSeismicGrade = D.designSeismic;
+  } else if (D.overallCfg.frameSeismicGrade) {
+    D.designSeismic = D.overallCfg.frameSeismicGrade;
+  }
   if (opts.autoSelfWeight != null) D.autoSelfWeight = !!opts.autoSelfWeight;
   if (opts.dim) D.dim = opts.dim;
   if (opts.NSUB != null) D.NSUB = opts.NSUB;
@@ -605,7 +612,8 @@ function runPipeline(input, opts) {
       memDesignKind: st.memDesignKind, memDesignOverrides: st.memDesignOverrides,
       loadCaseStore: st.loadCaseStore, caseAnas, combos, ana,
       codeConc: st.D.designConc, codeSteel: st.D.designSteel,
-      envId: st.D.designEnv || "1", seismicId: st.D.designSeismic || "none",
+      envId: st.D.designEnv || "1", seismicId: st.D.designSeismic || (cfg && cfg.frameSeismicGrade) || "none",
+      beamMaxRho: (cfg && cfg.beamMaxRho != null) ? Number(cfg.beamMaxRho) : undefined,
       enableSeismicAdj: st.D.enableSeismicAdj !== false,
       beamNegFactor: st.D.beamNegFactor != null ? st.D.beamNegFactor : 0.85
     });

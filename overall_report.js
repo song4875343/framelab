@@ -334,6 +334,9 @@
         { key: "safetyGrade", label: "安全等级 / 重要性系数 γ0", type: "select",
           options: [["1", "一级（重要建筑，γ0=1.10）"], ["2", "二级（一般建筑，γ0=1.00）"], ["3", "三级（次要建筑，γ0=0.90）"]],
           help: "GB 50068 表3.2.1：结构重要性系数 γ0 用于承载能力极限状态表达式，一般民用建筑取二级 γ0=1.00。" },
+        { key: "frameSeismicGrade", label: "抗震等级（框架）", type: "select", presetTrigger: "grade", syncMain: "ds-seismic",
+          options: [["none", "非抗震"], ["g4", "四级抗震"], ["g3", "三级抗震"], ["g2", "二级抗震"], ["g1", "一级抗震"]],
+          help: "GB 50011 表6.1.2 / §6.3.3：与「7. 设计信息」联动，决定梁端受压区相对高度限值（一级 x≤0.25h0、二/三级 x≤0.35h0、四级/非抗震 x≤ξbh0）、抗震等级对应最大配筋率及 2.5% 最大配筋率验算、柱轴压比限值与强柱弱梁系数 ηc。" },
         { key: "designLife", label: "设计使用年限", type: "select",
           options: [["50", "50 年（普通房屋和构筑物）"], ["100", "100 年（纪念性/特别重要建筑）"], ["25", "25 年（易于替换构件）"]],
           help: "GB 50068 表3.3.1：影响风荷载/雪荷载重现期与耐久性保护层厚度控制。" },
@@ -496,7 +499,7 @@
           help: "同步左侧设计面板钢结构规范，控制 Q235/Q345/Q355 强度设计值及稳定系数。" },
         { key: "frameSeismicGrade", label: "框架抗震等级", type: "select", presetTrigger: "grade", syncMain: "ds-seismic",
           options: [["none", "非抗震"], ["g4", "四级抗震"], ["g3", "三级抗震"], ["g2", "二级抗震"], ["g1", "一级抗震"]],
-          help: "GB 50011 表6.1.2：同步左侧抗震等级并自动联动柱轴压比限值、强柱弱梁系数 ηc 及最小配筋率。" },
+          help: "GB 50011 表6.1.2 / §6.3.3：与「1. 结构总体信息」同步，自动联动梁端受压区高度限值（一级0.25h0、二/三级0.35h0）、梁最大配筋率验算、柱轴压比限值、强柱弱梁系数 ηc 及最小配筋率。" },
         { key: "wallSeismicGrade", label: "剪力墙抗震等级", type: "select",
           options: [["none", "非抗震"], ["g4", "四级抗震"], ["g3", "三级抗震"], ["g2", "二级抗震"], ["g1", "一级抗震"]],
           help: "GB 50011 表6.1.2：控制剪力墙边缘构件、轴压比及底部加强区配筋构造要求。" },
@@ -529,7 +532,7 @@
         { key: "colRhoMin", label: "柱全部纵筋最小配筋率", type: "number", unit: "%", min: 0.50, max: 1.50, step: 0.05,
           help: "GB 50011 表6.3.7：框架柱全部纵筋最小配筋率 0.6%~1.0%（角柱/边柱另增 0.1%）。" },
         { key: "beamMaxRho", label: "梁纵筋最大配筋率限值", type: "number", unit: "%", min: 1.50, max: 3.00, step: 0.10,
-          help: "GB 50011 §6.3.3：抗震框架梁端纵向受拉钢筋配筋率不应大于 2.50%。" },
+          help: "GB 50011 §6.3.3 / JGJ 3 §6.3.2：梁端纵向受拉钢筋有效配筋率 ρeff = As/(b·h0) 不宜大于 2.50%，且计入受压筋后的受压区高度应满足各抗震等级限值（一级 x≤0.25h0，二/三级 x≤0.35h0）。" },
         { key: "crackLim", label: "梁最大裂缝宽度限值 [w]", type: "number", unit: "mm", min: 0.15, max: 0.40, step: 0.05,
           help: "GB 50010 表3.4.5：一类环境取 0.30mm，二a/二b/三a类环境取 0.20mm。" },
         { key: "deflLimDen", label: "梁挠度允许限值 L/n", type: "number", unit: "", min: 150, max: 500, step: 50,
@@ -920,7 +923,8 @@
       if (r.minRebarOk === false) { tags.push("配筋率"); }
       return (tags.length ? tags.slice(0, 2).join("/") : "超限");
     }
-    if (r.bendOk === false) { tags.push("受弯"); }
+    if (r.bendCapOk === false) { tags.push("受弯"); }
+    else if (r.over || r.bendOk === false) { tags.push("配筋率"); }
     if (r.shearOk === false) { tags.push("受剪"); }
     if (r.deflOk === false) { tags.push("挠度"); }
     if (r.crackOk === false) { tags.push("裂缝"); }
@@ -2076,12 +2080,19 @@
     var hbMax = Math.max((Bx > 1e-6 ? H / Bx : 0), (is3D && By > 1e-6 ? H / By : 0));
     var topOk = (H <= 1e-6) || (topRatio <= driftLim + 1e-9);
     var hbOk = (hbMax <= 0) || (hbMax <= sys.hbLim + 1e-6);
+    var topUtil = (topRatio > 1e-9 && driftLim > 1e-9) ? (topRatio / driftLim) : 0;
+    var hbUtil = (hbMax > 0 && sys.hbLim > 1e-9) ? (hbMax / sys.hbLim) : 0;
+    var row2RatioText = (H > 1e-6)
+      ? (hbMax > 0
+          ? (fx(Math.max(topUtil, hbUtil), 3) + (hbUtil > topUtil ? " (H/B)" : " (u/H)"))
+          : fx(topUtil, 3))
+      : "—";
     pushItem("刚度与变形", "顶点最大侧移与高宽比 u_top/H", "", "JGJ 3 §3.3.2 / §3.7.3",
       "u=" + fx(maxTopDispMm, 2) + "mm (" + (topRatio > 1e-9 ? "1/" + Math.round(1 / topRatio) : "≈0") + ")；H/B=" + fx(hbMax, 2),
       "u/H≤1/" + Math.round(cfg.driftLimDen) + "；H/B≤" + fx(sys.hbLim, 1),
-      topRatio > 1e-9 ? fx(topRatio / driftLim, 3) : "0.000",
+      row2RatioText,
       (H > 1e-6) ? ((topOk && hbOk) ? "pass" : "fail") : "info",
-      (!hbOk ? "高宽比偏大，需加强基础埋深与抗倾覆；" : "") + (topOk ? "顶点位移满足控制" : "顶点总侧移超限"));
+      (!hbOk ? "高宽比超限（H/B=" + fx(hbMax, 2) + " > " + fx(sys.hbLim, 1) + "），需加强基础埋深与抗倾覆；" : "") + (topOk ? "顶点位移满足控制" : "顶点总侧移超限"));
 
     // 3. 位移比（七大比 #3）
     if (is3D && nStories > 0 && maxTopDispMm > 0.05 && maxDispRatioStory > 0) {
@@ -3613,15 +3624,22 @@
   }
 
   function readParamDialog(root, prevCfg) {
+    var base = defaultConfig(prevCfg);
     var c = defaultConfig(prevCfg);
     if (!root) { return c; }
     var els = root.querySelectorAll("[data-yjk-key]");
+    var seen = {};
     for (var i = 0; i < els.length; i++) {
       var el = els[i], k = el.getAttribute("data-yjk-key");
       if (!k || !(k in c) || el.disabled) { continue; }
-      if (el.type === "checkbox") { c[k] = !!el.checked; }
-      else if (el.type === "number" || typeof c[k] === "number") { var v = parseFloat(el.value); if (isFinite(v)) { c[k] = v; } }
-      else { c[k] = String(el.value); }
+      var val;
+      if (el.type === "checkbox") { val = !!el.checked; }
+      else if (el.type === "number" || typeof c[k] === "number") { var v = parseFloat(el.value); if (!isFinite(v)) { continue; } val = v; }
+      else { val = String(el.value); }
+      if (!seen[k] || String(val) !== String(base[k])) {
+        c[k] = val;
+      }
+      seen[k] = true;
     }
     return c;
   }
@@ -3641,8 +3659,9 @@
     var c = defaultConfig(cfg);
     var sys = STRUCT_SYSTEMS[c.structSys] || STRUCT_SYSTEMS.frame;
     var sei = SEISMIC_INTENSITY[c.seismicIntensity] || SEISMIC_INTENSITY["7"];
+    var gradeLbl = SEISMIC_LABELS[c.frameSeismicGrade] || "非抗震";
     var pre = c.presetModeName ? ("[" + c.presetModeName + "] ") : "";
-    return pre + sys.short + " · " + sei.label + " · " + (SITE_CLASSES[c.siteClass] || c.siteClass) + c.seismicGroup + "组(Tg=" + fx(c.tg, 2) + "s) · 位移角1/" + Math.round(c.driftLimDen) + " · 阻尼" + fx(c.dampingRatio, 2);
+    return pre + sys.short + " · " + sei.label + " · " + gradeLbl + " · " + (SITE_CLASSES[c.siteClass] || c.siteClass) + c.seismicGroup + "组(Tg=" + fx(c.tg, 2) + "s) · 位移角1/" + Math.round(c.driftLimDen) + " · 阻尼" + fx(c.dampingRatio, 2);
   }
 
   var api = {

@@ -342,6 +342,11 @@
         h += '<option value="' + it[0] + '"' + (envId === it[0] ? " selected" : "") + '>' + it[1] + '</option>';
       });
       h += '</select></label>';
+      h += '<label class="cb-ctl">抗震等级<select data-cb-act="seismic">';
+      [["none", "非抗震 (x≤ξbh0)"], ["g4", "四级 (x≤ξbh0)"], ["g3", "三级 (x≤0.35h0)"], ["g2", "二级 (x≤0.35h0)"], ["g1", "一级 (x≤0.25h0)"]].forEach(function (it) {
+        h += '<option value="' + it[0] + '"' + (seismicId === it[0] ? " selected" : "") + '>' + it[1] + '</option>';
+      });
+      h += '</select></label>';
     } else if (r.type === "conc" && (r.kind === "col" || r.kind === "brace")) {
       h += '<label class="cb-ctl">抗震等级<select data-cb-act="seismic">';
       [["none", "非抗震 (μ≤1.00)"], ["g4", "四级 (μ≤0.90)"], ["g3", "三级 (μ≤0.85)"], ["g2", "二级 (μ≤0.75)"], ["g1", "一级 (μ≤0.65)"]].forEach(function (it) {
@@ -384,7 +389,9 @@
         (r.zones || []).forEach(function (z) {
           if (!z.ok) {
             var reasons = [];
-            if (!z.top.ok || !z.bot.ok) { reasons.push("受弯"); }
+            if (!z.top.capOk || !z.bot.capOk) { reasons.push("抗弯承载力"); }
+            if (z.top.overLimit || z.bot.overLimit || z.botTopOk === false) { reasons.push("配筋率/受压区"); }
+            if (!z.top.areaOk || !z.bot.areaOk) { reasons.push("最小配筋率"); }
             if (!z.shear.ok) { reasons.push("抗剪"); }
             if (!z.crackTop.ok || !z.crackBot.ok) { reasons.push("裂缝"); }
             failJumps.push({ label: z.name + (reasons.length ? "(" + reasons.join("/") + ")" : ""), target: "#cb-zone-" + z.key });
@@ -419,10 +426,12 @@
     h += '<div><span>设计规范</span><b>' + esc(r.type === "steel" ? r.codeSteel : r.codeConc) + '</b></div>';
     h += '<div><span>截面尺寸</span><b>' + esc(secTxt) + '</b></div>';
     if (r.type === "conc") {
+      var seisLblHdr = (r.seismic && r.seismic.label) || "非抗震";
+      var seisBeamRule = (r.seismic && r.seismic.beamXiLim) ? ("梁端 x≤" + fx(r.seismic.beamXiLim, 2) + "h0 · ρeff≤2.50%") : "x≤ξbh0 · ρeff≤2.50%";
       h += '<div><span>混凝土</span><b>' + esc(r.mat) + ' (fc=' + r.cc.fc + ', ft=' + r.cc.ft + ' MPa)</b></div>';
       h += '<div><span>受力纵筋</span><b>' + esc(r.grade) + ' (fy=' + r.rb.fy + ', Es=' + (r.rb.Es / 1000) + 'GPa)</b></div>';
       h += '<div><span>保护层 / 环境</span><b>c=' + fx(r.geom.c, 0) + 'mm · ' + esc(r.env.label) + '</b></div>';
-      h += '<div><span>分区包络方式</span><b>三区段 [0,0.25L] / [0.25L,0.75L] / [0.75L,L]</b></div>';
+      h += '<div><span>抗震等级 / 控制</span><b>' + esc(seisLblHdr) + (r.kind === "beam" ? ("（" + seisBeamRule + "）") : ("（轴压比 μ≤" + fx((r.seismic && r.seismic.muLim) || 1.0, 2) + "）")) + '</b></div>';
     } else {
       h += '<div><span>钢材牌号</span><b>' + esc(r.mat) + ' (f=' + fx(r.allow, 0) + ' MPa)</b></div>';
       h += '<div><span>三区段应力比</span><b>η = ' + esc(r.yjkEta) + '</b></div>';
@@ -462,24 +471,39 @@
     return h;
   }
 
-  function renderBeamFlexSteps(sideLabel, side, forceInfo, geom, cc, rb, isDetail) {
+  function renderBeamFlexSteps(sideLabel, side, forceInfo, geom, cc, rb, isDetail, zoneMeta) {
     var lines = [];
     var b = geom.b, h = geom.h;
     var sideCn = sideLabel === "top" ? "上部受拉（抗负弯矩 M⁻）" : "下部受拉（抗正弯矩 M⁺）";
+    var xiLim = side.xiLim || side.xib;
+    var xLim = (side.xLim != null) ? side.xLim : (xiLim * side.h0);
+    var seisLbl = side.seismicLabel || "非抗震";
+    var posTag = side.isEndZone ? "梁端" : "跨中";
+    var xiLimDesc = side.xiLimSeismic ? (seisLbl + "梁端限值 ξlim=" + fx(xiLim, 2) + " ≤ ξb=" + fx(side.xib, 3)) : ("界限受压区 ξlim=ξb=" + fx(xiLim, 3));
+    var rhoEff = (side.rhoEffReal != null) ? side.rhoEffReal : (side.bar.area / Math.max(b * side.h0, 1e-9));
+    var rhoCompEff = (side.rhoCompEffReal != null) ? side.rhoCompEffReal : ((side.asCompReal || 0) / Math.max(b * side.h0, 1e-9));
+    var rhoMaxSeisSingle = (side.rhoMaxSeisSingle != null) ? side.rhoMaxSeisSingle : ((side.a1 * cc.fc * xiLim) / Math.max(rb.fy, 1e-9));
+    var rhoMaxSeis = (side.rhoMaxSeis != null) ? side.rhoMaxSeis : (rhoMaxSeisSingle + (rb.fyp / Math.max(rb.fy, 1e-9)) * rhoCompEff);
+    var rhoMax25 = side.rhoMaxCode25 || 0.025;
+    var rhoMaxLim = side.rhoMaxLim || 0.025;
+    var rhoMax25Ok = (side.rhoMax25Ok !== false) && (side.rhoMaxOk !== false);
+    var xiLimOk = (side.xiLimOk !== false);
+    var xRawVal = (side.xRaw != null) ? side.xRaw : side.xReal;
+
     lines.push('控制内力：<b>|Md| = ' + fx(side.Md, 2) + ' kN·m</b>（控制位置 x = ' + fx(forceInfo.x, 2) + ' m，组合：' + esc(forceInfo.comboName || "—") + '）');
     if (side.Md <= 1e-4) {
-      lines.push('该侧控制弯矩为 0，按规范最小配筋率构造控制：<code>ρmin = max(' + fx(side.rhoMin * 100, 2) + '%)</code> → <code>As,min = ρmin·b·h = ' + fx(side.rhoMin * 100, 3) + '% × ' + fx(b, 0) + ' × ' + fx(h, 0) + ' = <b>' + fx(side.asMin, 1) + ' mm²</b></code>');
+      lines.push('该侧控制弯矩为 0，按规范最小配筋率构造控制：<code>ρmin = ' + fx(side.rhoMin * 100, 3) + '%</code> → <code>As,min = ρmin·b·h = ' + fx(side.rhoMin * 100, 3) + '% × ' + fx(b, 0) + ' × ' + fx(h, 0) + ' = <b>' + fx(side.asMin, 1) + ' mm²</b></code>');
     } else if (isDetail) {
-      lines.push('截面参数：<code>b = ' + fx(b, 0) + ' mm</code>，<code>h = ' + fx(h, 0) + ' mm</code>，<code>as = ' + fx(side.asDist, 1) + ' mm</code> → <code>h0 = h - as = <b>' + fx(side.h0, 1) + ' mm</b></code>；<code>α1 = ' + fx(side.a1, 2) + '</code>，<code>ξb = ' + fx(side.xib, 3) + '</code>，<code>αs,max = ' + fx(side.alphaSmax, 3) + '</code>');
+      lines.push('截面参数：<code>b = ' + fx(b, 0) + ' mm</code>，<code>h = ' + fx(h, 0) + ' mm</code>，<code>as = ' + fx(side.asDist, 1) + ' mm</code> → <code>h0 = h - as = <b>' + fx(side.h0, 1) + ' mm</b></code>，<code>as\' = ' + fx(side.asp, 1) + ' mm</code>；<code>α1 = ' + fx(side.a1, 2) + '</code>，<code>' + xiLimDesc + '</code>，<code>αs,max = ' + fx(side.alphaSmax, 3) + '</code>');
       lines.push('受弯系数：<code>αs = |Md| / (α1·fc·b·h0²) = (' + fx(side.Md, 2) + '×10⁶) / (' + fx(side.a1, 2) + '×' + cc.fc + '×' + fx(b, 0) + '×' + fx(side.h0, 1) + '²) = <b>' + fx(side.alphaS, 4) + '</b></code>');
       if (!side.isDouble) {
         lines.push('单筋判别：<code>αs = ' + fx(side.alphaS, 4) + ' ≤ αs,max = ' + fx(side.alphaSmax, 3) + '</code> → <b>单筋矩形截面</b>');
-        lines.push('受压区高度：<code>ξ = 1 - √(1 - 2αs) = ' + fx(side.xi, 4) + '</code> → <code>x = ξ·h0 = <b>' + fx(side.x, 1) + ' mm</b> ≤ ξb·h0 = ' + fx(side.xib * side.h0, 1) + ' mm</code>');
+        lines.push('受压区高度：<code>ξ = 1 - √(1 - 2αs) = ' + fx(side.xi, 4) + '</code> → <code>x = ξ·h0 = <b>' + fx(side.x, 1) + ' mm</b> ≤ ξlim·h0 = ' + fx(xLim, 1) + ' mm</code>');
         lines.push('理论计算配筋：<code>As,calc = α1·fc·b·x / fy = ' + fx(side.a1, 2) + '×' + cc.fc + '×' + fx(b, 0) + '×' + fx(side.x, 1) + ' / ' + rb.fy + ' = <b>' + fx(side.asCalc, 1) + ' mm²</b></code>');
       } else {
-        lines.push('双筋判别：<code>αs = ' + fx(side.alphaS, 4) + ' ＞ αs,max = ' + fx(side.alphaSmax, 3) + '</code> → <b>转双筋矩形截面</b>（取 <code>x = ξb·h0 = ' + fx(side.x, 1) + ' mm</code>）');
-        lines.push('受压钢筋需求：<code>M1 = αs,max·α1·fc·b·h0² = ' + fx(side.M1, 2) + ' kN·m</code>，<code>M2 = |Md| - M1 = ' + fx(side.M2, 2) + ' kN·m</code> → <code>As\' = M2 / [fy\'(h0 - as\')] = <b>' + fx(side.asCompReq, 1) + ' mm²</b></code>');
-        lines.push('受拉钢筋需求：<code>As,calc = α1·fc·b·ξb·h0/fy + (fy\'/fy)As\' = <b>' + fx(side.asCalc, 1) + ' mm²</b></code>' + (side.overLimit ? ' <span class="cb-badge fail">截面偏小预警</span>' : ""));
+        lines.push('双筋判别：<code>αs = ' + fx(side.alphaS, 4) + ' ＞ αs,max = ' + fx(side.alphaSmax, 3) + '</code> → <b>转双筋矩形截面</b>（取 <code>x = ξlim·h0 = ' + fx(xiLim, 3) + '×' + fx(side.h0, 1) + ' = <b>' + fx(side.x, 1) + ' mm</b></code>）');
+        lines.push('受压钢筋需求：<code>M1 = αs,max·α1·fc·b·h0² = ' + fx(side.M1, 2) + ' kN·m</code>，<code>M2 = |Md| - M1 = ' + fx(side.M2, 2) + ' kN·m</code> → <code>As\' = M2 / [fy\'(h0 - as\')] = (' + fx(side.M2, 2) + '×10⁶) / [' + rb.fyp + '×(' + fx(side.h0, 1) + '-' + fx(side.asp, 1) + ')] = <b>' + fx(side.asCompReq, 1) + ' mm²</b></code>');
+        lines.push('受拉钢筋需求：<code>As,calc = α1·fc·b·ξlim·h0/fy + (fy\'/fy)As\' = <b>' + fx(side.asCalc, 1) + ' mm²</b></code>' + (side.overLimit ? ' <span class="cb-badge fail">配筋率/受压区超限预警</span>' : ""));
       }
       lines.push('最小配筋率核对：<code>ρmin = ' + fx(side.rhoMin * 100, 3) + '%</code> → <code>As,min = ' + fx(side.asMin, 1) + ' mm²</code> → 需求 <code>As,need = max(As,calc, As,min) = <b>' + fx(side.asNeed, 1) + ' mm²</b> (' + fx(side.asNeed / 100, 2) + ' cm²)</code>');
     } else {
@@ -489,9 +513,28 @@
     var slsTag = side.slsControlled === "crack+defl" ? ' <span class="cb-badge ok">按裂缝+挠度控制优选</span>'
       : (side.slsControlled === "crack" ? ' <span class="cb-badge ok">按裂缝控制优选</span>'
       : (side.slsControlled === "defl" ? ' <span class="cb-badge ok">按挠度控制优选</span>' : ''));
-    lines.push('实配纵筋：<b>' + esc(side.bar.text) + '</b>' + slsTag + '（实配面积 <code>As,real = <b>' + fx(side.bar.area, 1) + ' mm²</b></code>，配筋率 <code>ρ = ' + fx(side.rhoReal * 100, 2) + '%</code>，排布：' + (side.bar.rowCount === 3 ? ("三排 " + side.bar.rowText) : (side.bar.rowCount === 2 ? ("双排 " + side.bar.rowText) : (side.bar.rowCount > 3 ? (side.bar.rowCount + "排 " + side.bar.rowText) : "单排"))) + '，净距 sn=' + fx(side.bar.sn, 1) + 'mm ' + (side.bar.spacingOk ? "≥" : "＜") + ' ' + fx(side.bar.snMin, 0) + 'mm）');
-    lines.push('实配承载力反算：<code>x实 = ' + fx(side.xReal, 1) + ' mm</code> → <code>Mu = <b>' + fx(side.Mu, 2) + ' kN·m</b></code> ' + (side.capOk ? "≥" : "＜") + ' <code>|Md| = ' + fx(side.Md, 2) + ' kN·m</code>（利用比 <b>ηM = ' + fx(side.etaM, 3) + '</b>，富裕度 ' + fx(side.margin * 100, 1) + '%） ' + badge(side.ok));
-    return eqStep(sideCn, "GB 50010 §6.2.10 / §8.5.1", lines);
+    lines.push('实配纵筋：<b>' + esc(side.bar.text) + '</b>' + slsTag + '（实配面积 <code>As,real = <b>' + fx(side.bar.area, 1) + ' mm²</b></code>，全截面 <code>ρ = ' + fx(side.rhoReal * 100, 2) + '%</code>，有效截面 <code>ρeff = As/(b·h0) = <b>' + fx(rhoEff * 100, 2) + '%</b></code>，排布：' + (side.bar.rowCount === 3 ? ("三排 " + side.bar.rowText) : (side.bar.rowCount === 2 ? ("双排 " + side.bar.rowText) : (side.bar.rowCount > 3 ? (side.bar.rowCount + "排 " + side.bar.rowText) : "单排"))) + '，最紧排净距 sn=' + fx(side.bar.sn, 1) + 'mm ' + (side.bar.spacingOk ? "≥" : "＜") + ' ' + fx(side.bar.snMin, 1) + 'mm）');
+    var capNote = side.shallowCompMode
+      ? ('<code>x = ' + fx(side.xReal, 1) + ' mm ＜ 2as\' = ' + fx(2 * side.asp, 1) + ' mm</code>（受压筋充足，按 GB 50010 §6.2.10-4 对受压筋取矩 <code>Mu = fy·As·(h0 - as\')</code>，计入 <code>As\' = ' + fx(side.asCompReal, 0) + ' mm²</code>，<code>as\' = ' + fx(side.asp, 1) + ' mm</code>）')
+      : ('<code>x实 = ' + fx(side.xReal, 1) + ' mm</code>' + (side.asCompReal > 0 && side.Md > 1e-4 ? ('（计入对侧受压筋 <code>As\' = ' + fx(side.asCompReal, 0) + ' mm²</code>，<code>as\' = ' + fx(side.asp, 1) + ' mm</code>）') : ''));
+    lines.push('实配承载力反算：' + capNote + ' → <code>Mu = <b>' + fx(side.Mu, 2) + ' kN·m</b></code> ' + (side.capOk ? "≥" : "＜") + ' <code>|Md| = ' + fx(side.Md, 2) + ' kN·m</code>（利用比 <b>ηM = ' + fx(side.etaM, 3) + '</b>，富裕度 ' + fx(side.margin * 100, 1) + '%） ' + badge(side.capOk, "承载力满足", "承载力不足"));
+
+    // 抗震等级对应最大配筋率 + 2.5% 最大配筋率双控验算（GB 50011 §6.3.3 / JGJ 3 §6.3.2）
+    var seisRhoLine = '最大配筋率验算（' + esc(seisLbl) + ' · ' + posTag + '）：'
+      + '① 抗震受压区对应最大配筋率 <code>ρmax,抗震 = α1·fc·ξlim/fy + (fy\'/fy)·ρ\' = ' + fx(rhoMaxSeisSingle * 100, 2) + '% + ' + fx((rhoMaxSeis - rhoMaxSeisSingle) * 100, 2) + '% = <b>' + fx(rhoMaxSeis * 100, 2) + '%</b></code>'
+      + (side.Md > 1e-4 ? ('（等价 <code>x实 = ' + fx(Math.max(0, xRawVal), 1) + ' mm ' + (xiLimOk ? "≤" : "＞") + ' ξlim·h0 = ' + fx(xLim, 1) + ' mm</code>）') : '（无受拉弯矩）')
+      + ' ' + badge(xiLimOk, "满足", "受压区超限");
+    var rhoLimLabel = (Math.abs(rhoMaxLim - rhoMax25) > 1e-5 && rhoMaxLim < rhoMax25)
+      ? ('min(2.50%, 设定' + fx(rhoMaxLim * 100, 2) + '%) = ' + fx(rhoMaxLim * 100, 2) + '%')
+      : '2.50%';
+    var rho25Line = '② 规范最大配筋率限值（GB 50011 §6.3.3）：<code>ρeff = As/(b·h0) = <b>' + fx(rhoEff * 100, 2) + '%</b></code> ' + (rhoMax25Ok ? "≤" : "＞") + ' <code>' + rhoLimLabel + '</code>'
+      + ' ' + badge(rhoMax25Ok, "满足", "超2.5%限值");
+    lines.push(seisRhoLine + '<br/>' + rho25Line);
+
+    if (sideLabel === "bot" && zoneMeta && zoneMeta.botTopMin > 0) {
+      lines.push('梁端底顶纵筋比验算（GB 50011 §6.3.3-3，' + esc(seisLbl) + '）：<code>As,底 / As,顶 = <b>' + fx(zoneMeta.botTopRatio, 3) + '</b></code> ' + (zoneMeta.botTopOk ? "≥" : "＜") + ' <code>' + fx(zoneMeta.botTopMin, 2) + '</code> ' + badge(zoneMeta.botTopOk, "满足", "底顶比不足"));
+    }
+    return eqStep(sideCn, "GB 50010 §6.2.10 / §8.5.1 · GB 50011 §6.3.3", lines);
   }
 
   function renderBeamShearSteps(z, geom, cc, isDetail) {
@@ -554,34 +597,62 @@
       });
       h.push('</tbody></table></div></div>');
 
-      var maxEtaM = 0, maxEtaV = 0, minRho = 99, maxRho = 0, rhoMinLim = 0.002;
+      var maxEtaM = 0, maxEtaV = 0, minRho = 99, maxRhoEff = 0, rhoMinLim = 0.002;
       var maxRows = 1, minSn = 999, snMinLim = 25, layoutAllOk = true, rhoAllOk = true;
+      var xiRatioMax = 0, xiLimAllOk = true, xiCtrlLim = 0.518, xiCtrlVal = 0;
+      var rhoMaxSeisRef = 0.025, rhoMaxLimB = (r.geom && r.geom.beamMaxRho) ? Math.min(0.025, r.geom.beamMaxRho) : 0.025;
+      var botTopAllOk = true, botTopMinShow = 0, botTopRatioWorst = 99;
       var maxCrack = 0, crackLim = (r.env && r.env.wLim) || 0.3;
       r.zones.forEach(function (z) {
         maxEtaM = Math.max(maxEtaM, z.top.etaM, z.bot.etaM);
         maxEtaV = Math.max(maxEtaV, z.shear.etaV);
         minRho = Math.min(minRho, z.top.rhoReal, z.bot.rhoReal);
-        maxRho = Math.max(maxRho, z.top.rhoReal, z.bot.rhoReal);
+        var tEff = (z.top.rhoEffReal != null) ? z.top.rhoEffReal : z.top.rhoReal;
+        var bEff = (z.bot.rhoEffReal != null) ? z.bot.rhoEffReal : z.bot.rhoReal;
+        maxRhoEff = Math.max(maxRhoEff, tEff, bEff);
         rhoMinLim = Math.max(rhoMinLim, z.top.rhoMin, z.bot.rhoMin);
         maxRows = Math.max(maxRows, z.top.bar.rowCount || 1, z.bot.bar.rowCount || 1);
         minSn = Math.min(minSn, z.top.bar.sn || 999, z.bot.bar.sn || 999);
         snMinLim = Math.max(snMinLim, z.top.bar.snMin || 25, z.bot.bar.snMin || 25);
         if (!z.top.bar.spacingOk || !z.bot.bar.spacingOk || (z.top.bar.rowCount || 1) > 3 || (z.bot.bar.rowCount || 1) > 3) { layoutAllOk = false; }
-        if (z.top.rhoReal + 1e-6 < z.top.rhoMin || z.bot.rhoReal + 1e-6 < z.bot.rhoMin || z.top.rhoReal > 0.025 + 1e-6 || z.bot.rhoReal > 0.025 + 1e-6) { rhoAllOk = false; }
+        if (z.top.rhoReal + 1e-6 < z.top.rhoMin || z.bot.rhoReal + 1e-6 < z.bot.rhoMin || z.top.rhoMax25Ok === false || z.bot.rhoMax25Ok === false || z.top.rhoMaxOk === false || z.bot.rhoMaxOk === false) { rhoAllOk = false; }
+        [z.top, z.bot].forEach(function (sd) {
+          if (sd.Md > 1e-4) {
+            var xL = sd.xiLim || sd.xib || 0.518;
+            var xR = (sd.xRaw != null ? Math.max(0, sd.xRaw) : sd.xReal) / Math.max(sd.h0, 1e-9);
+            var rr = xR / Math.max(xL, 1e-9);
+            if (rr >= xiRatioMax) {
+              xiRatioMax = rr;
+              xiCtrlLim = xL;
+              xiCtrlVal = xR;
+              rhoMaxSeisRef = sd.rhoMaxSeis || rhoMaxSeisRef;
+            }
+            if (sd.xiLimOk === false) { xiLimAllOk = false; }
+          }
+        });
+        if (z.botTopMin > 0) {
+          botTopMinShow = Math.max(botTopMinShow, z.botTopMin);
+          botTopRatioWorst = Math.min(botTopRatioWorst, z.botTopRatio);
+          if (z.botTopOk === false) { botTopAllOk = false; }
+        }
         maxCrack = Math.max(maxCrack, z.crack.wmax || 0);
         crackLim = z.crack.wLim || crackLim;
       });
+      var bendCapOkS = (r.bendCapOk !== undefined) ? !!r.bendCapOk : r.zones.every(function (z) { return z.top.capOk && z.bot.capOk; });
       var dfS = r.deflDetail || { val: r.defl || 0, lim: r.deflAllow || 1, limDen: 200, ok: r.deflOk !== false };
       var deflRatio = dfS.lim > 0 ? (dfS.val / dfS.lim) : 0;
       var crackRatio = crackLim > 0 ? (maxCrack / crackLim) : 0;
       var coverMinB = (r.env && r.env.cBeam) || r.geom.c;
       var coverOkB = r.geom.c >= coverMinB;
+      var seisLblS = (r.seismic && r.seismic.label) || "非抗震";
 
-      h.push('<div class="cb-sec"><h3>3. 承载力、构造、挠度与裂缝验算汇总</h3>');
+      h.push('<div class="cb-sec"><h3>3. 承载力、抗震配筋率、构造、挠度与裂缝验算汇总</h3>');
       h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>验算项目</th><th>计算结果</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>'
-        + '<tr><td>正截面受弯（三区段最不利）</td><td><b>ηM = ' + fx(maxEtaM, 3) + '</b></td><td>≤ 1.000（Mu ≥ Md）</td><td>' + barMeter(maxEtaM, !!r.bendOk) + '</td><td>' + badge(!!r.bendOk) + '</td></tr>'
+        + '<tr><td>正截面受弯承载力（三区段最不利）</td><td><b>ηM = ' + fx(maxEtaM, 3) + '</b></td><td>≤ 1.000（Mu ≥ Md）</td><td>' + barMeter(maxEtaM, bendCapOkS) + '</td><td>' + badge(bendCapOkS) + '</td></tr>'
+        + '<tr><td>抗震受压区高度 / 对应最大配筋率</td><td><b>x/h0 = ' + fx(xiCtrlVal, 3) + '</b>（ρmax,抗震=' + fx(rhoMaxSeisRef * 100, 2) + '%）</td><td>≤ ' + fx(xiCtrlLim, 3) + '（' + esc(seisLblS) + '，GB 50011 §6.3.3）</td><td>' + barMeter(xiRatioMax, xiLimAllOk) + '</td><td>' + badge(xiLimAllOk) + '</td></tr>'
+        + '<tr><td>纵筋最小 / 2.5% 最大配筋率</td><td>ρmin实=' + fx(minRho * 100, 2) + '% · <b>ρeff,max=' + fx(maxRhoEff * 100, 2) + '%</b></td><td>ρ≥' + fx(rhoMinLim * 100, 2) + '% 且 ρeff≤' + fx(rhoMaxLimB * 100, 2) + '%</td><td>' + barMeter(maxRhoEff / rhoMaxLimB, rhoAllOk) + '</td><td>' + badge(rhoAllOk) + '</td></tr>'
+        + (botTopMinShow > 0 ? ('<tr><td>梁端底顶纵筋面积比（GB 50011 §6.3.3）</td><td><b>As,底/As,顶 = ' + fx(botTopRatioWorst, 2) + '</b></td><td>≥ ' + fx(botTopMinShow, 2) + '（' + esc(seisLblS) + '）</td><td>' + barMeter(botTopMinShow / Math.max(botTopRatioWorst, 1e-6), botTopAllOk) + '</td><td>' + badge(botTopAllOk) + '</td></tr>') : '')
         + '<tr><td>斜截面受剪（三区段最不利）</td><td><b>ηV = ' + fx(maxEtaV, 3) + '</b>（' + esc(r.stirrup ? r.stirrup.text : "") + '）</td><td>≤ 1.000（Vu ≥ Vd）</td><td>' + barMeter(maxEtaV, !!r.shearOk) + '</td><td>' + badge(!!r.shearOk) + '</td></tr>'
-        + '<tr><td>纵筋配筋率 ρ</td><td>' + fx(minRho * 100, 2) + '% ~ ' + fx(maxRho * 100, 2) + '%</td><td>' + fx(rhoMinLim * 100, 2) + '% ≤ ρ ≤ 2.50%</td><td>' + barMeter(maxRho / 0.025, rhoAllOk) + '</td><td>' + badge(rhoAllOk) + '</td></tr>'
         + '<tr><td>排布与水平净距 / 保护层</td><td>' + maxRows + '排 · sn=' + fx(minSn, 0) + 'mm · c=' + fx(r.geom.c, 0) + 'mm</td><td>≤3排 · sn≥' + fx(snMinLim, 0) + ' · c≥' + fx(coverMinB, 0) + 'mm</td><td>' + barMeter(maxRows / 3, layoutAllOk && coverOkB) + '</td><td>' + badge(layoutAllOk && coverOkB) + '</td></tr>'
         + '<tr><td>整梁长期挠度 f</td><td><b>' + fx(dfS.val, 2) + ' mm</b></td><td>[f] = ' + fx(dfS.lim, 2) + ' mm (L/' + (dfS.limDen || 200) + ')</td><td>' + barMeter(deflRatio, !!dfS.ok) + '</td><td>' + badge(!!dfS.ok) + '</td></tr>'
         + '<tr><td>最大裂缝宽度 wmax</td><td><b>' + fx(maxCrack, 3) + ' mm</b></td><td>[w] = ' + fx(crackLim, 2) + ' mm</td><td>' + barMeter(crackRatio, !!r.crackOk) + '</td><td>' + badge(!!r.crackOk) + '</td></tr>'
@@ -638,18 +709,20 @@
       h.push(renderBeamZoneEditor(z));
       h.push('<div class="cb-zc-visual">');
       h.push('<div class="cb-zc-svg">' + drawBeamSectionSVG(z, r.geom, r.rb, isLight) + '</div>');
+      var topRhoEff = (z.top.rhoEffReal != null ? z.top.rhoEffReal : z.top.rhoReal) * 100;
+      var botRhoEff = (z.bot.rhoEffReal != null ? z.bot.rhoEffReal : z.bot.rhoReal) * 100;
       h.push('<div class="cb-zc-kpis">'
-        + '<div class="cb-kpi"><span>上部纵筋</span><b>' + esc(z.top.bar.text) + '</b><em>As=' + fx(z.top.bar.area, 0) + ' / 需' + fx(z.top.asNeed, 0) + ' mm²</em></div>'
-        + '<div class="cb-kpi"><span>上部抗弯</span><b>Mu=' + fx(z.top.Mu, 1) + ' kN·m</b><em>Md⁻=' + fx(z.top.Md, 1) + ' · η=' + fx(z.top.etaM, 3) + '</em></div>'
-        + '<div class="cb-kpi"><span>下部纵筋</span><b>' + esc(z.bot.bar.text) + '</b><em>As=' + fx(z.bot.bar.area, 0) + ' / 需' + fx(z.bot.asNeed, 0) + ' mm²</em></div>'
-        + '<div class="cb-kpi"><span>下部抗弯</span><b>Mu=' + fx(z.bot.Mu, 1) + ' kN·m</b><em>Md⁺=' + fx(z.bot.Md, 1) + ' · η=' + fx(z.bot.etaM, 3) + '</em></div>'
+        + '<div class="cb-kpi"><span>上部纵筋</span><b>' + esc(z.top.bar.text) + '</b><em>As=' + fx(z.top.bar.area, 0) + ' / 需' + fx(z.top.asNeed, 0) + ' mm² · ρeff=' + fx(topRhoEff, 2) + '%</em></div>'
+        + '<div class="cb-kpi"><span>上部抗弯</span><b>Mu=' + fx(z.top.Mu, 1) + ' kN·m</b><em>Md⁻=' + fx(z.top.Md, 1) + ' · η=' + fx(z.top.etaM, 3) + (z.top.overLimit ? ' · 超配筋限值' : '') + '</em></div>'
+        + '<div class="cb-kpi"><span>下部纵筋</span><b>' + esc(z.bot.bar.text) + '</b><em>As=' + fx(z.bot.bar.area, 0) + ' / 需' + fx(z.bot.asNeed, 0) + ' mm² · ρeff=' + fx(botRhoEff, 2) + '%</em></div>'
+        + '<div class="cb-kpi"><span>下部抗弯</span><b>Mu=' + fx(z.bot.Mu, 1) + ' kN·m</b><em>Md⁺=' + fx(z.bot.Md, 1) + ' · η=' + fx(z.bot.etaM, 3) + (z.bot.overLimit ? ' · 超配筋限值' : '') + '</em></div>'
         + '<div class="cb-kpi"><span>斜截面抗剪</span><b>Vu=' + fx(z.shear.Vu, 1) + ' kN</b><em>Vd=' + fx(z.shear.Vd, 1) + ' · ' + esc(z.shear.stir.text) + '</em></div>'
         + '<div class="cb-kpi"><span>裂缝宽度</span><b>' + fx(z.crack.wmax, 3) + ' mm</b><em>限值 ≤ ' + fx(z.crack.wLim, 2) + ' mm</em></div>'
         + '</div>');
       h.push('</div>');
       h.push('<div class="cb-steps">');
-      h.push(renderBeamFlexSteps("top", z.top, z.forces.top, r.geom, r.cc, r.rb, isDetail));
-      h.push(renderBeamFlexSteps("bot", z.bot, z.forces.bot, r.geom, r.cc, r.rb, isDetail));
+      h.push(renderBeamFlexSteps("top", z.top, z.forces.top, r.geom, r.cc, r.rb, isDetail, z));
+      h.push(renderBeamFlexSteps("bot", z.bot, z.forces.bot, r.geom, r.cc, r.rb, isDetail, z));
       h.push(renderBeamShearSteps(z, r.geom, r.cc, isDetail));
       h.push(renderBeamCrackSteps(z, r.rb, isDetail));
       h.push('</div></div>');
