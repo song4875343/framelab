@@ -1441,6 +1441,30 @@
     var issues = [];
     var ruleConfig = ctx.ruleConfig || (D && D.checkRuleConfig) || {};
     var disabledMap = (ruleConfig && ruleConfig.disabled) || {};
+    if (nodes.length === 0 && members.length === 0 && areas.length === 0) {
+      var emptyRulesSnap = listAllRules(ruleConfig);
+      var emptyEnabledCnt = emptyRulesSnap.filter(function (r) { return r.enabled; }).length;
+      return {
+        ok: true,
+        isEmptyModel: true,
+        score: 100,
+        elapsedMs: Math.max(1, Date.now() - t0),
+        checkedAt: new Date().toISOString(),
+        counts: { error: 0, warning: 0, info: 0, fixable: 0, total: 0 },
+        byCategory: { geo: 0, bc: 0, prop: 0, load: 0, code: 0, abnormal: 0, custom: 0 },
+        byStage: { data: 0, param: 0, model: 0 },
+        issuesByStage: { data: [], param: [], model: [] },
+        ruleSummary: {
+          total: emptyRulesSnap.length,
+          enabled: emptyEnabledCnt,
+          disabled: emptyRulesSnap.length - emptyEnabledCnt,
+          custom: (ruleConfig && Array.isArray(ruleConfig.customRules)) ? ruleConfig.customRules.length : 0
+        },
+        issues: [],
+        modelStats: modelStats,
+        loadStats: loadStats
+      };
+    }
     function isRuleEnabled(code) {
       if (!code) { return true; }
       return disabledMap[code] !== true;

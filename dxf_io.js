@@ -71,11 +71,294 @@
     if (color != null) { out.push("62", String(color)); }
   }
 
+  function addPolyline(out, layer, pts, closed, color) {
+    if (!pts || pts.length < 2) { return; }
+    out.push("0", "LWPOLYLINE", "8", layer);
+    if (color != null) { out.push("62", String(color)); }
+    out.push("90", String(pts.length), "70", closed ? "1" : "0");
+    pts.forEach(function (q) {
+      out.push("10", Number(q[0]).toFixed(2), "20", Number(q[1]).toFixed(2));
+    });
+  }
+
+  function appendSceneEntitiesToDXF(out, scene, opts, ox, oy) {
+    opts = opts || {};
+    var scale = 1000; // m -> mm
+    var layers = opts.layers || { grid: true, beams: true, columns: true, walls: true, joints: true, slabs: false };
+    var showGrid = layers.grid !== false;
+    var slabOnly = !!layers.slabs && !layers.beams && !layers.columns && !layers.walls;
+    var showBeams = !slabOnly && layers.beams !== false;
+    var showCols = !slabOnly && layers.columns !== false;
+    var showWalls = !slabOnly && layers.walls !== false;
+    var showJoints = !slabOnly && layers.joints !== false;
+    var showSlabs = !!layers.slabs;
+    var mode = opts.mode || "rebar";
+
+    var bnd = (scene && scene.bounds) || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
+    function sx(x) { return ox + (Number(x || 0) - bnd.minX) * scale; }
+    function sy(y) { return oy + (Number(y || 0) - bnd.minY) * scale; }
+
+    var widthMm = Math.max(4000, (bnd.maxX - bnd.minX) * scale);
+    var heightMm = Math.max(4000, (bnd.maxY - bnd.minY) * scale);
+
+    // 楼层标题与图框外框
+    var titleTxt = (scene && (scene.title || (scene.storyName + (scene.zElev != null ? (" Z=" + Number(scene.zElev).toFixed(2) + "m") : "")))) || "FrameLab Rebar Plan";
+    if (slabOnly) { titleTxt += " [SLAB]"; }
+    addText(out, "AXIS", ox, oy + heightMm + 900, titleTxt, 320, 0, 7);
+    if (opts.drawFrame) {
+      addPolyline(out, "AXIS", [
+        [ox - 800, oy - 800],
+        [ox + widthMm + 800, oy - 800],
+        [ox + widthMm + 800, oy + heightMm + 1450],
+        [ox - 800, oy + heightMm + 1450]
+      ], true, 8);
+    }
+
+    // 0. 轴网线
+    if (showGrid && scene && Array.isArray(scene.gridLines)) {
+      scene.gridLines.forEach(function (g) {
+        if (!g) { return; }
+        addLine(out, "AXIS", sx(g.x1), sy(g.y1), sx(g.x2), sy(g.y2), 8);
+        if (g.label) {
+          addText(out, "AXIS", sx(g.x1) - 180, sy(g.y1) - 180, String(g.label), 180, 0, 8);
+        }
+      });
+    }
+
+    // 1. 楼板（板模式或开启板图层）
+    if (showSlabs && scene && Array.isArray(scene.slabs)) {
+      scene.slabs.forEach(function (sl) {
+        if (!sl || !sl.pts || sl.pts.length < 3) { return; }
+        var failS = sl.ok === false;
+        var lyS = failS ? "OVER_FAIL" : "SLAB";
+        var colS = failS ? 1 : 9;
+        var poly = sl.pts.map(function (p) { return [sx(p.x), sy(p.y)]; });
+        addPolyline(out, lyS, poly, true, colS);
+        var cx = sx(sl.cx), cy = sy(sl.cy);
+        var hMm = Math.round((sl.t || 0.12) * 1000);
+        var txtS = (sl.label || "S") + " h=" + hMm;
+        if (sl.pi) {
+          var px = sl.pi.botX || sl.pi.AsBotX || "";
+          var py = sl.pi.botY || sl.pi.AsBotY || "";
+          if (px || py) { txtS += " B:" + (px || "-") + "/" + (py || "-"); }
+        }
+        if (failS) { txtS += " [FAIL]"; }
+        addText(out, failS ? "OVER_FAIL" : "REBAR_TEXT", cx - 320, cy, txtS, 140, 0, failS ? 1 : 2);
+      });
+    }
+
+    // 2. 剪力墙
+    if ((showWalls || slabOnly) && scene && Array.isArray(scene.walls)) {
+      scene.walls.forEach(function (w) {
+        if (!w) { return; }
+        var failW = !slabOnly && w.ok === false;
+        var lyW = failW ? "OVER_FAIL" : "WALL";
+        var colW = slabOnly ? 8 : (failW ? 1 : 6);
+        var x1 = sx(w.x1), y1 = sy(w.y1), x2 = sx(w.x2), y2 = sy(w.y2);
+        var dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
+        var halfT = Math.max(80, (w.t || 0.25) * scale * 0.5);
+        var nx = -dy / L * halfT, ny = dx / L * halfT;
+        addPolyline(out, lyW, [
+          [x1 + nx, y1 + ny], [x2 + nx, y2 + ny],
+          [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]
+        ], true, colW);
+        if (showWalls) {
+          var angW = Math.atan2(dy, dx) * 180 / Math.PI;
+          if (angW > 90) { angW -= 180; }
+          if (angW < -90) { angW += 180; }
+          var wTxt = (w.label || "W") + " t=" + Math.round((w.t || 0.25) * 1000);
+          if (w.pi && w.pi.shortText) { wTxt += " " + w.pi.shortText; }
+          if (failW) { wTxt += " [FAIL]"; }
+          addText(out, failW ? "OVER_FAIL" : "REBAR_TEXT", (x1 + x2) * 0.5, (y1 + y2) * 0.5 + halfT + 140, wTxt, 140, angW, failW ? 1 : 2);
+        }
+      });
+    }
+
+    // 3. 梁与连梁
+    if ((showBeams || slabOnly) && scene && Array.isArray(scene.beams)) {
+      scene.beams.forEach(function (b) {
+        if (!b) { return; }
+        var failB = !slabOnly && b.ok === false;
+        var lyB = failB ? "OVER_FAIL" : "BEAM";
+        var colB = slabOnly ? 8 : (failB ? 1 : 3);
+        var p1 = [sx(b.x1), sy(b.y1)], p2 = [sx(b.x2), sy(b.y2)];
+        addLine(out, lyB, p1[0], p1[1], p2[0], p2[1], colB);
+        if (!showBeams) { return; }
+        var mx = (p1[0] + p2[0]) * 0.5, my = (p1[1] + p2[1]) * 0.5;
+        var ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
+        if (ang > 90) { ang -= 180; }
+        if (ang < -90) { ang += 180; }
+        var rad = ang * Math.PI / 180;
+        var nx = -Math.sin(rad), ny = Math.cos(rad);
+        var sec = b.sec || { b: 0.25, h: 0.5 };
+        var r = b.r || null;
+        var bDimTxt = sec.type === "pipe" ? ("D" + Math.round((sec.d || 0.219) * 1000) + "x" + Math.round((sec.t || 0.008) * 1000))
+          : (sec.type === "box" ? ("BOX" + Math.round((sec.h || 0.3) * 1000) + "x" + Math.round((sec.b || 0.3) * 1000) + "x" + Math.round((sec.tw || sec.t || 0.01) * 1000))
+          : (sec.type === "I" ? ("H" + Math.round((sec.h || 0.4) * 1000) + "x" + Math.round((sec.b || 0.2) * 1000))
+          : (sec.type === "circle" ? ("D" + Math.round((sec.d || 0.4) * 1000))
+          : (Math.round((sec.b || 0.25) * 1000) + "x" + Math.round((sec.h || 0.5) * 1000)))));
+        var bTxt = (b.label || ("B" + b.memberId)) + " " + bDimTxt;
+        if (r) {
+          if (r.type === "steel") {
+            var _piB = r.planInfo || b.pi || {};
+            bTxt += " eta_s=" + (_piB.yjkStabEta || r.yjkStabEta || r.yjkEta || Number(r.ratio || 0).toFixed(2));
+            if (_piB.lamMax > 0 && _piB.lamLim > 0) { bTxt += " lam=" + Math.round(_piB.lamMax) + "/" + Math.round(_piB.lamLim); }
+          } else if (mode === "real" && b.pi && (b.pi.realTop || b.pi.realBot)) {
+            if (b.pi.realTop) { addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx + nx * 240, my + ny * 240, "T:" + b.pi.realTop, 145, ang, failB ? 1 : 2); }
+            if (b.pi.realBot) { addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx - nx * 260, my - ny * 260, "B:" + b.pi.realBot, 145, ang, failB ? 1 : 2); }
+          } else if (r.yjkTop || (b.pi && b.pi.yjkTop)) {
+            var yTop = r.yjkTop || (b.pi && b.pi.yjkTop) || "";
+            var yBot = r.yjkBot || (b.pi && b.pi.yjkBot) || "";
+            var yG = r.yjkG || (b.pi && b.pi.yjkG) || "";
+            addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx + nx * 240, my + ny * 240, "T:" + yTop + (yG ? (" " + yG) : ""), 145, ang, failB ? 1 : 2);
+            if (yBot) { addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx - nx * 260, my - ny * 260, "B:" + yBot, 145, ang, failB ? 1 : 2); }
+          }
+          if (failB && r.planInfo && r.planInfo.failTags && r.planInfo.failTags.length) {
+            bTxt += " [" + r.planInfo.failTags.join("/") + "]";
+          }
+        }
+        addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx + nx * 50, my + ny * 50, bTxt, 145, ang, failB ? 1 : 7);
+      });
+    }
+
+    // 4. 柱
+    if ((showCols || slabOnly) && scene && Array.isArray(scene.columns)) {
+      scene.columns.forEach(function (c) {
+        if (!c) { return; }
+        var failC = !slabOnly && c.ok === false;
+        var lyC = failC ? "OVER_FAIL" : "COL";
+        var colColor = slabOnly ? 8 : (failC ? 1 : 5);
+        var cx = sx(c.x), cy = sy(c.y);
+        var sec = c.sec || { b: 0.4, h: 0.4 };
+        var bw = (sec.b || sec.d || 0.4) * scale;
+        var bh = (sec.h || sec.d || 0.4) * scale;
+        if (sec.type === "circle") {
+          out.push("0", "CIRCLE", "8", lyC, "62", String(colColor), "10", cx.toFixed(1), "20", cy.toFixed(1), "40", (bw * 0.5).toFixed(1));
+        } else if (sec.type === "pipe") {
+          var rOutD = bw * 0.5, tD = (sec.t || 0.01) * scale;
+          var rInD = Math.max(rOutD * 0.15, rOutD - tD);
+          out.push("0", "CIRCLE", "8", lyC, "62", String(colColor), "10", cx.toFixed(1), "20", cy.toFixed(1), "40", rOutD.toFixed(1));
+          out.push("0", "CIRCLE", "8", lyC, "62", String(colColor), "10", cx.toFixed(1), "20", cy.toFixed(1), "40", rInD.toFixed(1));
+        } else if (sec.type === "box") {
+          var twD = (sec.tw || sec.t || 0.01) * scale, tfD = (sec.tf || sec.t || sec.tw || 0.01) * scale;
+          addRect(out, lyC, cx, cy, bw, bh, colColor);
+          addRect(out, lyC, cx, cy, Math.max(bw * 0.15, bw - 2 * twD), Math.max(bh * 0.15, bh - 2 * tfD), colColor);
+        } else if (sec.type === "I") {
+          var twI = Math.min((sec.tw || 0.01) * scale, bw * 0.8), tfI = Math.min((sec.tf || 0.014) * scale, bh * 0.45);
+          var xL = cx - bw / 2, xR = cx + bw / 2, yT = cy + bh / 2, yB = cy - bh / 2;
+          addPolyline(out, lyC, [
+            [xL, yT], [xR, yT], [xR, yT - tfI], [cx + twI / 2, yT - tfI],
+            [cx + twI / 2, yB + tfI], [xR, yB + tfI], [xR, yB], [xL, yB],
+            [xL, yB + tfI], [cx - twI / 2, yB + tfI], [cx - twI / 2, yT - tfI], [xL, yT - tfI]
+          ], true, colColor);
+        } else {
+          addRect(out, lyC, cx, cy, bw, bh, colColor);
+        }
+        if (!showCols) { return; }
+        var r = c.r || null;
+        var colLbl = c.label || ("C" + c.memberId);
+        if (r && r.type === "steel") {
+          var _piC = r.planInfo || c.pi || {};
+          var _esC = isFinite(_piC.etaStab) ? _piC.etaStab : Number(r.etaStab || r.ratio || 0);
+          var _esIn = isFinite(_piC.etaStabIn) ? _piC.etaStabIn : _esC;
+          var _esOut = isFinite(_piC.etaStabOut) ? _piC.etaStabOut : _esC;
+          colLbl += " eta_s=" + (Math.abs(_esIn - _esOut) >= 0.005 ? (_esIn.toFixed(2) + "/" + _esOut.toFixed(2)) : _esC.toFixed(2));
+          if (_piC.lamMax > 0 && _piC.lamLim > 0) { colLbl += " lam=" + Math.round(_piC.lamMax) + "/" + Math.round(_piC.lamLim); }
+        } else if (c.pi && c.pi.label) { colLbl += " " + c.pi.label; }
+        else if (r && r.planInfo && r.planInfo.label) { colLbl += " " + r.planInfo.label; }
+        else if (r && r.cage && r.cage.shortText) { colLbl += " " + r.cage.shortText; }
+        if (failC) { colLbl += " [FAIL]"; }
+        addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", cx + bw * 0.55, cy + bh * 0.55, colLbl, 155, 0, failC ? 1 : 2);
+      });
+    }
+
+    // 5. 节点核心区超限标识
+    if (showJoints && scene && Array.isArray(scene.joints)) {
+      scene.joints.forEach(function (j) {
+        if (!j || (j.ok && (j.etaSec || 0) < 0.85)) { return; }
+        var jx = sx(j.x), jy = sy(j.y);
+        var jCol = !j.ok ? 1 : 2;
+        addRect(out, !j.ok ? "OVER_FAIL" : "REBAR_TEXT", jx, jy, 600, 600, jCol);
+        addText(out, !j.ok ? "OVER_FAIL" : "REBAR_TEXT", jx - 240, jy - 460, (!j.ok ? "J-FAIL " : "J ") + Number(j.etaSec || 0).toFixed(2), 130, 0, jCol);
+      });
+    }
+
+    return { widthMm: widthMm, heightMm: heightMm };
+  }
+
+  /**
+   * 从单个 FrameRebarPlan 场景导出标准 AutoCAD ASCII DXF（单位：mm）
+   */
+  function exportSceneDXF(scene, opts) {
+    opts = opts || {};
+    var layers = [
+      { name: "AXIS", color: 8 },
+      { name: "BEAM", color: 3 },
+      { name: "COL", color: 5 },
+      { name: "WALL", color: 6 },
+      { name: "SLAB", color: 9 },
+      { name: "REBAR_TEXT", color: 2 },
+      { name: "OVER_FAIL", color: 1 }
+    ];
+    var out = dxfHeader(layers);
+    if (scene) {
+      appendSceneEntitiesToDXF(out, scene, opts, 0, 0);
+    }
+    return dxfFooter(out);
+  }
+
+  /**
+   * 将全楼多个 FrameRebarPlan 场景平铺排布到同一张 AutoCAD ASCII DXF（单位：mm）
+   */
+  function exportAllFloorsDXF(scenes, opts) {
+    opts = opts || {};
+    var layers = [
+      { name: "AXIS", color: 8 },
+      { name: "BEAM", color: 3 },
+      { name: "COL", color: 5 },
+      { name: "WALL", color: 6 },
+      { name: "SLAB", color: 9 },
+      { name: "REBAR_TEXT", color: 2 },
+      { name: "OVER_FAIL", color: 1 }
+    ];
+    var out = dxfHeader(layers);
+    var list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    if (!list.length) { return dxfFooter(out); }
+
+    var cols = opts.cols || (list.length <= 2 ? list.length : 3);
+    var scale = 1000;
+    var maxW = 6000, maxH = 6000;
+    list.forEach(function (sc) {
+      var b = sc.bounds || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
+      maxW = Math.max(maxW, (b.maxX - b.minX) * scale);
+      maxH = Math.max(maxH, (b.maxY - b.minY) * scale);
+    });
+    var stepX = maxW + 4500;
+    var stepY = maxH + 4500;
+    var headerTitle = (opts.projectName || "FrameLab") + " All-Floor Rebar Plan (" + list.length + " Stories)";
+    addText(out, "AXIS", 0, stepY + 1800, headerTitle, 420, 0, 7);
+
+    list.forEach(function (sc, idx) {
+      var col = idx % cols;
+      var row = Math.floor(idx / cols);
+      var ox = col * stepX;
+      var oy = -row * stepY;
+      appendSceneEntitiesToDXF(out, sc, Object.assign({}, opts, { drawFrame: true }), ox, oy);
+    });
+    return dxfFooter(out);
+  }
+
   /**
    * 导出当前模型或平面配筋简图为标准 AutoCAD ASCII DXF（单位：mm）
    */
   function exportRebarPlanDXF(opts) {
     opts = opts || {};
+    if (opts.scenes && Array.isArray(opts.scenes)) {
+      return exportAllFloorsDXF(opts.scenes, opts);
+    }
+    if (opts.scene) {
+      return exportSceneDXF(opts.scene, opts);
+    }
     var model = opts.model;
     var designRes = opts.designRes || null;
     var memSec = opts.memSec || {};
@@ -365,6 +648,8 @@
 
   global.FrameDXF = {
     exportRebarPlanDXF: exportRebarPlanDXF,
+    exportSceneDXF: exportSceneDXF,
+    exportAllFloorsDXF: exportAllFloorsDXF,
     parseDXF: parseDXF,
     downloadTextFile: downloadTextFile
   };

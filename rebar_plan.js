@@ -1853,21 +1853,73 @@
     return S.join("\n");
   }
 
+  function exportSingleFloorRebarHTML(scene, opts) {
+    opts = opts || {};
+    var title = opts.title || ((scene && (scene.title || scene.storyName)) ? ("FrameLab 平面配筋简图 · " + (scene.title || scene.storyName)) : "FrameLab 单层平面配筋简图");
+    var svg = exportFloorRebarSVG(scene, opts);
+    var autoPrintJs = opts.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(function(){try{window.print();}catch(e){}},260);});</script>' : '';
+    return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>' + escXml(title) + '</title>' +
+      '<style>@page{size:landscape;margin:8mm}body{margin:0;padding:16px;background:#f1f5f9;font-family:"Segoe UI","Microsoft YaHei",sans-serif}' +
+      '.fp-bar{max-width:1180px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #cbd5e1}' +
+      '.fp-btn{padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600}' +
+      '.fp-page{max-width:1180px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.06)}' +
+      '.fp-page svg{display:block;width:100%;height:auto}' +
+      '@media print{body{background:#fff;padding:0}.fp-bar{display:none}.fp-page{border:none;box-shadow:none;margin:0;max-width:none}}</style></head>' +
+      '<body><div class="fp-bar"><b>' + escXml(title) + '</b>' +
+      '<button class="fp-btn" onclick="window.print()">🖨 打印 / 另存 PDF</button></div>' +
+      '<section class="fp-page">' + svg + '</section>' + autoPrintJs + '</body></html>';
+  }
+
+  function exportAllFloorsRebarSVG(scenes, opts) {
+    opts = opts || {};
+    var list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    var cellW = opts.width || 1180;
+    var cellH = opts.height || 820;
+    var pad = 28;
+    var headerH = 54;
+    if (!list.length) {
+      return '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200" viewBox="0 0 800 200"><rect width="800" height="200" fill="#fff"/><text x="400" y="104" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="14" fill="#64748b">无可导出楼层</text></svg>';
+    }
+    var cols = opts.cols || (list.length <= 1 ? 1 : 2);
+    var rows = Math.ceil(list.length / cols);
+    var totalW = cols * cellW + (cols + 1) * pad;
+    var totalH = headerH + rows * cellH + (rows + 1) * pad;
+    var title = (opts.projectName ? (opts.projectName + " · ") : "") + "全楼平面配筋简图（共 " + list.length + " 层）";
+    var S = [];
+    S.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + totalW + '" height="' + totalH + '" viewBox="0 0 ' + totalW + ' ' + totalH + '">');
+    S.push('<rect width="' + totalW + '" height="' + totalH + '" fill="#f8fafc"/>');
+    S.push('<text x="' + pad + '" y="36" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="22" font-weight="700" fill="#0f172a">' + escXml(title) + '</text>');
+    list.forEach(function (sc, idx) {
+      var col = idx % cols;
+      var row = Math.floor(idx / cols);
+      var x = pad + col * (cellW + pad);
+      var y = headerH + pad + row * (cellH + pad);
+      var innerSvg = exportFloorRebarSVG(sc, Object.assign({}, opts, { width: cellW, height: cellH }));
+      // 将每层独立 SVG 嵌入为带坐标的子 <svg>
+      var positioned = innerSvg.replace(/^<svg\b/, '<svg x="' + x + '" y="' + y + '"');
+      S.push('<rect x="' + (x - 1) + '" y="' + (y - 1) + '" width="' + (cellW + 2) + '" height="' + (cellH + 2) + '" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>');
+      S.push(positioned);
+    });
+    S.push('</svg>');
+    return S.join("\n");
+  }
+
   function exportAllFloorsRebarHTML(scenes, opts) {
     opts = opts || {};
-    var title = opts.title || "FrameLab 全楼平面配筋简图";
+    var title = opts.title || ((opts.projectName ? (opts.projectName + " · ") : "") + "FrameLab 全楼平面配筋简图");
     var pages = (scenes || []).map(function (sc) {
       return '<section class="fp-page">' + exportFloorRebarSVG(sc, opts) + '</section>';
     }).join("\n");
+    var autoPrintJs = opts.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(function(){try{window.print();}catch(e){}},280);});</script>' : '';
     return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>' + escXml(title) + '</title>' +
-      '<style>body{margin:0;padding:16px;background:#f1f5f9;font-family:"Segoe UI","Microsoft YaHei",sans-serif}' +
-      '.fp-bar{max-width:1020px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #cbd5e1}' +
+      '<style>@page{size:landscape;margin:8mm}body{margin:0;padding:16px;background:#f1f5f9;font-family:"Segoe UI","Microsoft YaHei",sans-serif}' +
+      '.fp-bar{max-width:1180px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #cbd5e1}' +
       '.fp-btn{padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600}' +
-      '.fp-page{max-width:1020px;margin:0 auto 16px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.06)}' +
+      '.fp-page{max-width:1180px;margin:0 auto 16px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.06)}' +
       '.fp-page svg{display:block;width:100%;height:auto}' +
-      '@media print{body{background:#fff;padding:0}.fp-bar{display:none}.fp-page{border:none;box-shadow:none;margin:0;page-break-after:always}.fp-page:last-child{page-break-after:auto}}</style></head>' +
+      '@media print{body{background:#fff;padding:0}.fp-bar{display:none}.fp-page{border:none;box-shadow:none;margin:0;max-width:none;page-break-after:always}.fp-page:last-child{page-break-after:auto}}</style></head>' +
       '<body><div class="fp-bar"><b>' + escXml(title) + '（共 ' + (scenes || []).length + ' 层）</b>' +
-      '<button class="fp-btn" onclick="window.print()">🖨 打印 / 另存 PDF</button></div>' + pages + '</body></html>';
+      '<button class="fp-btn" onclick="window.print()">🖨 打印 / 另存 PDF</button></div>' + pages + autoPrintJs + '</body></html>';
   }
 
   var FrameRebarPlan = {
@@ -1887,6 +1939,8 @@
     drawFloorRebarPlan: drawFloorRebarPlan,
     hitTestRebarPlan: hitTestRebarPlan,
     exportFloorRebarSVG: exportFloorRebarSVG,
+    exportSingleFloorRebarHTML: exportSingleFloorRebarHTML,
+    exportAllFloorsRebarSVG: exportAllFloorsRebarSVG,
     exportAllFloorsRebarHTML: exportAllFloorsRebarHTML
   };
 
