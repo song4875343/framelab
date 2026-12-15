@@ -2785,7 +2785,12 @@
     var worstCrack = crackItems.reduce(function (a, b2) { return b2.wmax > a.wmax ? b2 : a; }, crackItems[0]);
 
     // 2) 短跨受弯挠度与跨厚比验算（GB 50010 §7.2.2 / §7.2.3 / 表 3.4.3 / §9.1.2）
+    var cantInfo = loadInfo && loadInfo.cantilever;
     var shortSec = (lx <= ly) ? sections[0] : sections[1]; // botX or botY
+    if (cantInfo && cantInfo.span > 1e-4) {
+      var rsIdx = { L: 2, R: 3, B: 4, T: 5 }[cantInfo.rootSide];
+      if (rsIdx != null && sections[rsIdx]) { shortSec = sections[rsIdx]; }
+    }
     var Mk = shortSec.Md * qRatioK;
     var MqDef = shortSec.Md * qRatioQ;
     var asDef = Math.max(shortSec.asReal, 1);
@@ -2798,18 +2803,18 @@
     var theta = 2.0;
     var B = (Mk > 1e-6) ? (Mk / (MqDef * (theta - 1) + Mk)) * Bs : Bs;
     var EcI0 = cProp.Ec * (1000 * Math.pow(h, 3) / 12);
-    // 跨中挠度：按均布板带挠度系数 f = αf·(Mk·l0²)/B（两端固支 1/16=0.0625，一端固支 0.083，简支 5/48=0.1042）
+    // 跨中挠度：悬挑板按 f = (1/4)·(Mk·Lc²)/B，限值按 2Lc/200（GB 50010 表3.4.3注2）；非悬挑按 αf·(Mk·l0²)/B
     var nFixShort = (loadInfo && loadInfo.nFixShort != null) ? loadInfo.nFixShort : 1;
-    var alphaF = nFixShort === 2 ? (1 / 16) : (nFixShort === 1 ? (1 / 12) : (5 / 48));
-    var l0mm = lShort * 1000;
+    var alphaF = (cantInfo && cantInfo.span > 1e-4) ? 0.25 : (nFixShort === 2 ? (1 / 16) : (nFixShort === 1 ? (1 / 12) : (5 / 48)));
+    var l0mm = (cantInfo && cantInfo.span > 1e-4) ? (cantInfo.span * 1000) : (lShort * 1000);
     var fVal = (B > 1e-6) ? (alphaF * (Mk * 1e6) * l0mm * l0mm / B) : 0; // mm
-    var limDen = lShort < 7.0 ? 200 : (lShort <= 9.0 ? 250 : 300);
+    var limDen = (cantInfo && cantInfo.span > 1e-4) ? 100 : (lShort < 7.0 ? 200 : (lShort <= 9.0 ? 250 : 300));
     var fLim = l0mm / limDen;
     var deflOk = fVal <= fLim + 1e-6;
 
     var isOneWay = (loadInfo && (loadInfo.loadMode === "oneWayX" || loadInfo.loadMode === "oneWayY"));
     var spanThickRatio = l0mm / h;
-    var spanThickLim = isOneWay ? 35 : 40;
+    var spanThickLim = (cantInfo && cantInfo.span > 1e-4) ? 12 : (isOneWay ? 35 : 40);
     var spanThickOk = spanThickRatio <= spanThickLim + 1e-6;
 
     return {
@@ -2888,7 +2893,24 @@
       cMX0: 0, cMY0: 0, mX0: 0, mY0: 0, cSupX: 0, cSupY: 0, mSupXFix: 0, mSupYFix: 0
     };
 
-    if (loadMode === "oneWayX" || (loadMode === "twoWay" && ly / lx >= 3.0)) {
+    var cantSpec = (slabSpec && slabSpec.cantilever && slabSpec.cantilever.span > 1e-4) ? slabSpec.cantilever : null;
+    if (cantSpec) {
+      // 单边悬挑板：根部支座负弯矩 M_top = 0.5 * qUls * Lc²，板底及非根部配构造最小筋
+      var Lc = cantSpec.span;
+      var rootSide = cantSpec.rootSide || "L";
+      var mCant = 0.5 * qUls * Lc * Lc;
+      var mDistC = 0.2 * mCant;
+      if (rootSide === "L") { mTopL = mCant; mTopB = mDistC; mTopT = mDistC; }
+      else if (rootSide === "R") { mTopR = mCant; mTopB = mDistC; mTopT = mDistC; }
+      else if (rootSide === "B") { mTopB = mCant; mTopL = mDistC; mTopR = mDistC; }
+      else { mTopT = mCant; mTopL = mDistC; mTopR = mDistC; }
+      mBotX = 0; mBotY = 0;
+      momentDetail.method = "cantilever" + rootSide;
+      momentDetail.cantileverSpan = Lc;
+      momentDetail.mCant = mCant;
+      momentDetail.wX = (rootSide === "L" || rootSide === "R") ? 1 : 0;
+      momentDetail.wY = (rootSide === "B" || rootSide === "T") ? 1 : 0;
+    } else if (loadMode === "oneWayX" || (loadMode === "twoWay" && ly / lx >= 3.0)) {
       var cMidX = nFX === 2 ? (1 / 24) : (nFX === 1 ? (1 / 14.2) : (1 / 8));
       var cSupFX = nFX === 2 ? (1 / 12) : (1 / 8);
       mBotX = cMidX * qUls * lx * lx;
@@ -2960,6 +2982,7 @@
       gD: gD, gL: gL, usedSelfWeightFallback: usedSelfWeightFallback,
       qUls1: qUls1, qUls2: qUls2, qUls: qUls, ulsCtrl: ulsCtrl,
       qSlsk: qSlsk, qSlsq: qSlsq, loadMode: loadMode,
+      cantilever: cantSpec,
       nFixShort: (lx <= ly) ? nFX : nFY
     };
     var serv = (opts.slsControlRebar !== false)
@@ -3198,6 +3221,50 @@
       if (!ae || !ae.s) { continue; }
       (elemsByAid[ae.aid] = elemsByAid[ae.aid] || []).push(ae);
     }
+    // 预收集所有水平自由导荷板的包围盒以自动判别四边连续性（L/R/B/T）
+    var freeSlabBoxes = [];
+    (model && model.areas || []).forEach(function (a0) {
+      if (!a0 || a0.etype !== "slab" || !a0.nodes || a0.nodes.length < 3) { return; }
+      var p0 = a0.nodes.map(function (id) { return nodesMap[id]; }).filter(Boolean);
+      if (p0.length < 3) { return; }
+      var xs0 = p0.map(function (p) { return p.x; });
+      var ys0 = p0.map(function (p) { return isFinite(p.z) ? (p.y || 0) : 0; });
+      var zs0 = p0.map(function (p) { return isFinite(p.z) ? p.z : (p.y || 0); });
+      freeSlabBoxes.push({
+        id: a0.id,
+        z: zs0.reduce(function (s, v) { return s + v; }, 0) / zs0.length,
+        minX: Math.min.apply(null, xs0), maxX: Math.max.apply(null, xs0),
+        minY: Math.min.apply(null, ys0), maxY: Math.max.apply(null, ys0)
+      });
+    });
+    function detectFreeSlabFixedEdges(aid) {
+      var me = null;
+      for (var bi = 0; bi < freeSlabBoxes.length; bi++) {
+        if (freeSlabBoxes[bi].id === aid) { me = freeSlabBoxes[bi]; break; }
+      }
+      var fe = { L: false, R: false, B: false, T: false };
+      if (!me) { return fe; }
+      var tolE = 0.2;
+      freeSlabBoxes.forEach(function (ot) {
+        if (ot.id === me.id || Math.abs(ot.z - me.z) > 0.2) { return; }
+        var ovY = Math.min(me.maxY, ot.maxY) - Math.max(me.minY, ot.minY);
+        var ovX = Math.min(me.maxX, ot.maxX) - Math.max(me.minX, ot.minX);
+        if (ovY > 0.3) {
+          if (Math.abs(ot.maxX - me.minX) <= tolE) { fe.L = true; }
+          if (Math.abs(ot.minX - me.maxX) <= tolE) { fe.R = true; }
+        }
+        if (ovX > 0.3) {
+          if (Math.abs(ot.maxY - me.minY) <= tolE) { fe.B = true; }
+          if (Math.abs(ot.minY - me.maxY) <= tolE) { fe.T = true; }
+        }
+      });
+      return fe;
+    }
+
+    // 预计算自由导荷板的支承边格局（识别单边悬挑板等非封闭区，驱动悬挑板顶负筋计算）
+    var freeSlabSupMap = (global.FrameLoadCases && typeof global.FrameLoadCases.inspectFreeSlabSupports === "function")
+      ? global.FrameLoadCases.inspectFreeSlabSupports(model).byId : {};
+
     (model && model.areas || []).forEach(function (a) {
       var pts = (a.nodes || []).map(function (id) { return nodesMap[id]; }).filter(Boolean);
       if (pts.length < 3) { return; }
@@ -3208,7 +3275,40 @@
       var rb = (args.areaRebar || {})[a.id] || { grade: "HRB400" };
       var subElems = elemsByAid[a.id] || [];
       var res;
-      if (dz < 0.05) {
+      if (dz < 0.05 && a.etype === "slab") {
+        // 自由模型导荷板：采用与 YJK 完全一致的经典双向/单向弹性板设计引擎
+        var slOvC = (args.areaDesignOverrides || {})[a.id] || {};
+        var lcD = (args.loadCaseStore && args.loadCaseStore.D && args.loadCaseStore.D.areaLoads && args.loadCaseStore.D.areaLoads[a.id]) || null;
+        var lcL = (args.loadCaseStore && args.loadCaseStore.L && args.loadCaseStore.L.areaLoads && args.loadCaseStore.L.areaLoads[a.id]) || null;
+        var tM = Number(sec.t || a.t || 0.12);
+        var qD = (lcD && isFinite(lcD.qz)) ? Number(lcD.qz) : 0;
+        var qL = (lcL && isFinite(lcL.qz)) ? Number(lcL.qz) : 0;
+        if (args.autoSlabSelfWeight !== false && !(lcD && lcD._includesSlabSW)) {
+          var gConc = (mat && mat.label && /^Q/i.test(mat.label)) ? 78.5 : 25.0;
+          qD -= gConc * tM;
+        }
+        var pts2 = pts.map(function (p) { return { x: p.x, y: isFinite(p.z) ? (p.y || 0) : 0 }; });
+        var supInfA = freeSlabSupMap[a.id] || null;
+        res = designClassicSlab({
+          pts: pts2,
+          t: tM,
+          mat: mat,
+          rebar: rb,
+          loadMode: a.loadMode || "twoWay",
+          loads: { D: qD, L: qL },
+          fixedEdges: detectFreeSlabFixedEdges(a.id),
+          cantilever: (supInfA && supInfA.pattern === "cantilever") ? supInfA.cantilever : null
+        }, {
+          envId: slOvC.envId || args.envId || "1",
+          crackLim: args.crackLim,
+          slsControlRebar: args.slsControlRebar !== false,
+          codeConc: args.codeConc || "GB50010-2020",
+          overrides: slOvC
+        });
+        res.aid = a.id;
+        res.loads = { D: qD, L: qL };
+        slabs++;
+      } else if (dz < 0.05) {
         var slOv = (args.areaDesignOverrides || {})[a.id] || {};
         res = designSlab(a, subElems, sec, mat, rb, {
           seismicId: args.seismicId || "none",

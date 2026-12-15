@@ -575,11 +575,14 @@
         var cx = 0, cy = 0;
         poly.forEach(function (p) { cx += p.x; cy += p.y; });
         cx /= poly.length; cy /= poly.length;
+        var slLoadMode = (a.etype === "slab") ? (a.loadMode || "twoWay") : "femShell";
         slabs.push({
           areaId: a.id, label: "S" + a.id,
           pts: poly, cx: cx, cy: cy,
-          t: (ar && ar.t) || aSec.t || 0.12,
-          loadMode: "femShell",
+          t: (ar && ar.t) || aSec.t || a.t || 0.12,
+          loadMode: (ar && ar.loadMode) || slLoadMode,
+          loads: (ar && ar.loads) || null,
+          fixedEdges: (ar && ar.fixedEdges) || null,
           r: ar, pi: planInfoOfSlab(ar), ok: ar ? !!ar.ok : true,
           ctrlStory: storyName
         });
@@ -1043,7 +1046,8 @@
     var toX = tf.toX, toY = tf.toY;
     var mode = opts.mode || "rebar";
     var light = opts.light !== false;
-    var halo = style.halo, fsSm = style.fsSm, lod = style.lod;
+    var halo = style.halo, fsSm = style.fsSm, lod = style.lod, gScale = num(style.gScale, 1.0);
+    var hookK = Math.max(0.55, Math.min(2.2, gScale));
     var slabs = scene.slabs || [];
 
     var colBot = light ? "#15803d" : "#4ade80";
@@ -1145,7 +1149,7 @@
       var xLineX = cx - Math.min(14, pw * 0.12);
       var halfLenX = Math.max(12, Math.min(pw * 0.24, pw * 0.5 - 24));
       var halfLenY = Math.max(12, Math.min(ph * 0.24, ph * 0.5 - 24));
-      var hook = 5.5;
+      var hook = +(5.5 * hookK).toFixed(1);
 
       // X 向底筋线（水平，两端 45° 向上斜钩，GB/T 50105 底筋图例）
       if (pw >= 44) {
@@ -1182,7 +1186,7 @@
 
       // 右下角淡标板厚 h=120
       if (pw >= 62 && ph >= 52) {
-        ctx.font = "600 " + Math.max(7.5, fsSm - 1.2) + "px Consolas, Segoe UI";
+        ctx.font = "600 " + Math.max(5, +(fsSm - 1.2).toFixed(1)) + "px Consolas, Segoe UI";
         ctx.textAlign = "right"; ctx.textBaseline = "bottom";
         drawOutlinedText(ctx, "h=" + (pi.hMm || Math.round(sl.t * 1000)), Math.max(sx1, sx2) - 8, Math.max(sy1, sy2) - 6, colMuted, halo);
       }
@@ -1198,7 +1202,7 @@
         var sx = toX(sup.x), sy = toY(sup.y);
         var cSup = !sup.ok ? colFail : colTop;
         var label = mode === "real" ? sup.spec : fx(sup.asCm2m, 1);
-        var hk = 5;
+        var hk = +(5 * hookK).toFixed(1);
         ctx.strokeStyle = cSup;
         ctx.lineWidth = 1.6;
 
@@ -1246,14 +1250,17 @@
     var slabOnly = isSlabOnlyMode(layers);
     var toX = tf.toX, toY = tf.toY, bs = num(tf.bs, 40);
     var halo = light ? "rgba(255,255,255,0.94)" : "rgba(18,22,30,0.92)";
-    var fs = Math.max(8, Math.min(24, +(10.5 * gScale).toFixed(1)));
-    var fsSm = Math.max(7.5, Math.min(20, +(9.2 * gScale).toFixed(1)));
+    var fs = Math.max(5.5, Math.min(32, +(10.5 * gScale).toFixed(1)));
+    var fsSm = Math.max(5, Math.min(28, +(9.2 * gScale).toFixed(1)));
+    var symK = Math.max(0.55, Math.min(2.4, gScale));
     // LOD 缩放分级：0=极简热力+超筋, 1=标准 YJK 全量配筋（含箍筋）, 2=特写细节
     var lod = (bs * gScale < 14) ? 0 : ((bs * gScale < 28) ? 1 : 2);
     if (opts.forceLod != null) { lod = opts.forceLod; }
 
-    // 1) 轴网（若有，YJK 模式下自带）
+    // 1) 轴网（若有，YJK 模式下自带；气泡与字号随全局显示比例缩放）
     if (layers.grid && scene.gridLines && scene.gridLines.length) {
+      var axR = Math.max(6, Math.min(26, +(10 * gScale).toFixed(1)));
+      var axFs = Math.max(5.5, Math.min(26, +(10 * gScale).toFixed(1)));
       ctx.save();
       scene.gridLines.forEach(function (ln) {
         var x1 = toX(ln.x1), y1 = toY(ln.y1), x2 = toX(ln.x2), y2 = toY(ln.y2);
@@ -1263,13 +1270,13 @@
         ctx.lineWidth = 1; ctx.setLineDash([8, 4, 2, 4]);
         ctx.beginPath(); ctx.moveTo(x1 - ux * ext, y1 - uy * ext); ctx.lineTo(x2 + ux * ext, y2 + uy * ext); ctx.stroke();
         ctx.setLineDash([]);
-        var bx = x1 - ux * (ext + 12), by = y1 - uy * (ext + 12);
+        var bx = x1 - ux * (ext + axR + 2), by = y1 - uy * (ext + axR + 2);
         ctx.fillStyle = light ? "#ffffff" : "#1e2430";
         ctx.strokeStyle = light ? "#94a3b8" : "#64748b";
         ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(bx, by, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(bx, by, axR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         ctx.fillStyle = light ? "#475569" : "#cbd5e1";
-        ctx.font = "600 10px Segoe UI, Microsoft YaHei";
+        ctx.font = "600 " + axFs + "px Segoe UI, Microsoft YaHei";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(ln.label, bx, by);
       });
@@ -1278,7 +1285,7 @@
 
     // 2) 楼板（几何底面始终保留；layers.slab=true 时绘制板底双向正筋 + 跨梁支座负筋，且移到梁柱骨架之后画以防被梁线压盖）
     if (!layers.slab) {
-      drawSlabRebarsCanvas(ctx, scene, tf, opts, { halo: halo, fs: fs, fsSm: fsSm, lod: lod }, false);
+      drawSlabRebarsCanvas(ctx, scene, tf, opts, { halo: halo, fs: fs, fsSm: fsSm, lod: lod, gScale: gScale }, false);
     }
 
     // 3) 剪力墙（几何墙线始终保留；layers.wall=true 时显示分布筋与 YBZ/GBZ 标注）
@@ -1300,7 +1307,7 @@
       if (layers.wall) {
         ctx.fillStyle = !w.ok ? "#ef4444" : (w.pi && w.pi.edgeTag === "YBZ" ? "#f59e0b" : wCol);
         [[x1, y1], [x2, y2]].forEach(function (ep) {
-          ctx.beginPath(); ctx.arc(ep[0], ep[1], 3.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(ep[0], ep[1], +(3.5 * symK).toFixed(1), 0, Math.PI * 2); ctx.fill();
         });
         if (lod >= 1 || !w.ok) {
           var wt = formatWallTexts(w, mode);
@@ -1351,15 +1358,17 @@
       // 杆端铰接释放 ○ 符号
       var rawAng = Math.atan2(y2 - y1, x2 - x1);
       var ux = Math.cos(rawAng), uy = Math.sin(rawAng);
+      var hingeR = Math.max(2.2, Math.min(10, +(3.6 * symK).toFixed(1)));
+      var hingeOff = Math.min(12 * Math.max(0.7, Math.min(1.8, symK)), len * 0.22);
       if (b.releaseA && len > 22) {
         ctx.fillStyle = light ? "#ffffff" : "#14171d";
         ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(x1 + ux * 12, y1 + uy * 12, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x1 + ux * hingeOff, y1 + uy * hingeOff, hingeR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
       if (b.releaseB && len > 22) {
         ctx.fillStyle = light ? "#ffffff" : "#14171d";
         ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(x2 - ux * 12, y2 - uy * 12, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x2 - ux * hingeOff, y2 - uy * hingeOff, hingeR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
 
       if (lod === 0 && b.ok && !isSel) { ctx.restore(); return; }
@@ -1466,7 +1475,7 @@
 
       if (layers.col && (lod >= 1 || !c.ok || isSel)) {
         var q = c.quadrant || QUADRANTS[0];
-        var lead = Math.max(24, Math.max(bw, bh) * 0.5 + 16);
+        var lead = Math.max(20 * Math.max(0.7, Math.min(1.8, gScale)), Math.max(bw, bh) * 0.5 + 14 * Math.max(0.7, Math.min(1.8, gScale)));
         var tx = cx + q.dx * lead, ty = cy + q.dy * lead;
         ctx.strokeStyle = !c.ok ? "rgba(239,68,68,0.7)" : (light ? "rgba(71,85,105,0.45)" : "rgba(148,163,184,0.45)");
         ctx.lineWidth = 1;
@@ -1487,11 +1496,12 @@
 
     // 5B) 楼板配筋开启时置于梁柱轮廓之上绘制，确保跨梁支座负筋清晰醒目不被梁线截断
     if (layers.slab) {
-      drawSlabRebarsCanvas(ctx, scene, tf, opts, { halo: halo, fs: fs, fsSm: fsSm, lod: lod }, true);
+      drawSlabRebarsCanvas(ctx, scene, tf, opts, { halo: halo, fs: fs, fsSm: fsSm, lod: lod, gScale: gScale }, true);
     }
 
-    // 6) 梁柱节点核心区抗剪标识（GB 50011 附录 D）
+    // 6) 梁柱节点核心区抗剪标识（GB 50011 附录 D；方框与字号随全局显示比例缩放）
     if (layers.joint) {
+      var jHalf = Math.max(6, Math.min(26, +(11 * symK).toFixed(1)));
       (scene.joints || []).forEach(function (j) {
         var showAll = (layers.joint === "all") || (lod >= 2 && mode === "real");
         if (j.ok && j.etaSec < 0.85 && !showAll) { return; }
@@ -1500,12 +1510,12 @@
         ctx.strokeStyle = !j.ok ? "#ef4444" : "#f59e0b";
         ctx.lineWidth = !j.ok ? 2.2 : 1.4;
         ctx.setLineDash([3, 2]);
-        ctx.strokeRect(jx - 11, jy - 11, 22, 22);
+        ctx.strokeRect(jx - jHalf, jy - jHalf, jHalf * 2, jHalf * 2);
         ctx.setLineDash([]);
-        ctx.font = "700 " + Math.max(8, fsSm - 0.5) + "px Consolas, Segoe UI";
+        ctx.font = "700 " + Math.max(5, +(fsSm - 0.5).toFixed(1)) + "px Consolas, Segoe UI";
         ctx.textAlign = "center"; ctx.textBaseline = "top";
         var jTxt = !j.ok ? ("核✘" + fx(j.etaSec, 2)) : (mode === "real" ? ("核" + j.hoopText) : ("核" + fx(j.etaSec, 2)));
-        drawOutlinedText(ctx, jTxt, jx, jy + 13, !j.ok ? "#ef4444" : (light ? "#b45309" : "#fbbf24"), halo);
+        drawOutlinedText(ctx, jTxt, jx, jy + jHalf + 2, !j.ok ? "#ef4444" : (light ? "#b45309" : "#fbbf24"), halo);
         ctx.restore();
       });
     }

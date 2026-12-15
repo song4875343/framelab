@@ -118,6 +118,10 @@
         memDivN: 0,
         areaSecId: D.areaLib[0].id,
         areaMatId: D.matLib[0].id,
+        slabT: 0.12,
+        slabLoadMode: "twoWay",
+        slabD: -2.0,
+        slabL: -2.0,
         areaHmax: 0
       };
     }
@@ -278,7 +282,14 @@
     var asec = findAreaSec(cd.areaSecId) || B.D.areaLib[0];
     var mat = findMat(cd.areaMatId) || B.D.matLib[0];
     var maps = B.getMaps();
-    if (asec) {
+    if (a.etype === "slab") {
+      a.loadMode = a.loadMode || cd.slabLoadMode || "twoWay";
+      var tSl = Math.max(0.05, numVal(cd.slabT, 0.12));
+      maps.areaSec[a.id] = { t: tSl, kind: "slab-transfer" };
+      if (B.applyFreeSlabDefaultLoads) {
+        B.applyFreeSlabDefaultLoads(a.id, numVal(cd.slabD, -2.0), numVal(cd.slabL, -2.0));
+      }
+    } else if (asec) {
       var kind = a.etype === "shell" ? (asec.kind.indexOf("shell") === 0 ? asec.kind : "shell-thick") : (asec.kind.indexOf("shell") === 0 ? "stress" : asec.kind);
       maps.areaSec[a.id] = { t: asec.t, kind: kind, libId: asec.id };
     }
@@ -289,7 +300,7 @@
         maps.areaRebar[a.id] = { grade: mat.rebar || "HRB400", fyk: rb.fyk, fd: rb.fy };
       }
     }
-    if (cd.areaHmax && cd.areaHmax > 0) {
+    if (a.etype !== "slab" && cd.areaHmax && cd.areaHmax > 0) {
       maps.areaDiv[a.id] = { nx: 0, ny: 0, hmax: cd.areaHmax, tri: "n2" };
     }
     return true;
@@ -859,9 +870,9 @@
     var cd = D.createDefaults;
     var h = [];
 
-    // ===== 分支 A：新建模式（点选顶栏 节点 / 杆件 / 平面 / 壳 时） =====
-    if (mode === "node" || mode === "member" || mode === "plane" || mode === "shell") {
-      var modeNames = { node: "新建节点", member: "新建杆件", plane: "新建平面", shell: "新建壳单元" };
+    // ===== 分支 A：新建模式（点选顶栏 节点 / 杆件 / 平面 / 壳 / 导荷板 时） =====
+    if (mode === "node" || mode === "member" || mode === "plane" || mode === "shell" || mode === "slab") {
+      var modeNames = { node: "新建节点", member: "新建杆件", plane: "新建平面", shell: "新建壳单元", slab: "新建导荷板" };
       h.push('<div class="mui-ctx-banner create"><span>✦ ' + modeNames[mode] + ' · 默认属性</span>' +
         '<button type="button" class="ibtn ghost" id="mui-exit-create" title="返回选择模式">完成</button></div>');
 
@@ -904,6 +915,25 @@
           '</div></div>');
         h.push('<details class="mui-adv"><summary>细分设置（可选）</summary>' +
           '<div class="mui-adv-body"><label class="mui-row-lab">默认分段数 n (0=沿用全局)<input type="number" id="mui-cm-divn" min="0" max="50" value="' + (cd.memDivN || 0) + '" /></label></div></details>');
+      } else if (mode === "slab") {
+        var autoSwF = !!(B.D && B.D.autoSlabSelfWeight !== false);
+        h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">导荷板默认属性（45° 导荷至梁）</span></div>' +
+          '<div class="sec-body">' +
+            '<div class="pp-grid2">' +
+              '<label>板厚 t (m)<input type="number" id="mui-cs-t" step="0.01" min="0.06" max="0.8" value="' + (cd.slabT != null ? cd.slabT : 0.12) + '" /></label>' +
+              '<label>导荷模式<select id="mui-cs-mode">' +
+                '<option value="twoWay"' + ((cd.slabLoadMode || "twoWay") === "twoWay" ? " selected" : "") + '>双向导荷 (45°)</option>' +
+                '<option value="oneWayX"' + (cd.slabLoadMode === "oneWayX" ? " selected" : "") + '>单向导荷 (沿X跨)</option>' +
+                '<option value="oneWayY"' + (cd.slabLoadMode === "oneWayY" ? " selected" : "") + '>单向导荷 (沿Y跨)</option>' +
+              '</select></label>' +
+            '</div>' +
+            '<label class="mui-row-lab" style="margin-top:4px">材料<select id="mui-ca-mat">' + matOptionsHTML(cd.areaMatId, false) + '</select></label>' +
+            '<div class="pp-grid2" style="margin-top:4px">' +
+              '<label>' + (autoSwF ? '附加恒 D(kN/m²)' : '总恒载 D(kN/m²)') + '<input type="number" id="mui-cs-d" step="0.5" value="' + (cd.slabD != null ? cd.slabD : -2.0) + '" /></label>' +
+              '<label>活载 L(kN/m²)<input type="number" id="mui-cs-l" step="0.5" value="' + (cd.slabL != null ? cd.slabL : -2.0) + '" /></label>' +
+            '</div>' +
+            '<div class="mui-hint">在画布依次点击 3~4 个节点，右键完成；或点顶栏「⚡ 自动生板」按闭合梁格一键生成。</div>' +
+          '</div></div>');
       } else {
         h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">面 / 壳默认属性</span></div>' +
           '<div class="sec-body">' +
@@ -1045,16 +1075,20 @@
       var asec0 = maps.areaSec[aIds[0]] || { t: 0.2, kind: (a0 && a0.etype === "shell") ? "shell-thick" : "stress" };
       var adiv0 = maps.areaDiv[aIds[0]] || { nx: 0, ny: 0, hmax: 0 };
 
-      h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">面 / 壳属性' + (aIds.length > 1 ? ' · ' + aIds.length + '个' : ' · A' + aIds[0]) + '</span>' +
+      var curTypeVal = (a0 && a0.etype === "slab") ? ("slab:" + (a0.loadMode || "twoWay")) : ((a0 && a0.etype) || "plane");
+      h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">面 / 壳 / 导荷板属性' + (aIds.length > 1 ? ' · ' + aIds.length + '个' : ' · A' + aIds[0]) + '</span>' +
         '<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-sa-apply">应用</button></span></div>' +
         '<div class="sec-body">' +
           '<label class="mui-row-lab">面截面库<select id="mui-sa-sec">' + areaSecOptionsHTML(asecVal, asecVal === "__mixed__") + '</select></label>' +
           '<label class="mui-row-lab">材料<select id="mui-sa-mat">' + matOptionsHTML(amatVal, amatVal === "__mixed__") + '</select></label>' +
           '<div class="pp-grid2" style="margin-top:4px">' +
             '<label>厚度 t (m)<input type="number" id="mui-sa-t" step="0.02" value="' + (asec0.t || 0.2) + '" /></label>' +
-            '<label>类型<select id="mui-sa-etype">' +
-              '<option value="plane"' + (a0 && a0.etype === "plane" ? " selected" : "") + '>平面单元</option>' +
-              '<option value="shell"' + (a0 && a0.etype === "shell" ? " selected" : "") + '>壳单元</option>' +
+            '<label>类型 / 导荷模式<select id="mui-sa-etype">' +
+              '<option value="slab:twoWay"' + (curTypeVal === "slab:twoWay" ? " selected" : "") + '>双向导荷板 (45°)</option>' +
+              '<option value="slab:oneWayX"' + (curTypeVal === "slab:oneWayX" ? " selected" : "") + '>单向X导荷板</option>' +
+              '<option value="slab:oneWayY"' + (curTypeVal === "slab:oneWayY" ? " selected" : "") + '>单向Y导荷板</option>' +
+              '<option value="shell"' + (curTypeVal === "shell" ? " selected" : "") + '>有限元壳单元</option>' +
+              '<option value="plane"' + (curTypeVal === "plane" ? " selected" : "") + '>平面应力/应变</option>' +
             '</select></label>' +
           '</div>' +
         '</div></div>');
@@ -1122,6 +1156,10 @@
     if ($("mui-ca-sec")) { $("mui-ca-sec").onchange = function () { cd.areaSecId = this.value; }; }
     if ($("mui-ca-mat")) { $("mui-ca-mat").onchange = function () { cd.areaMatId = this.value; }; }
     if ($("mui-ca-hmax")) { $("mui-ca-hmax").onchange = function () { cd.areaHmax = Math.max(0, numVal(this.value, 0)); }; }
+    if ($("mui-cs-t")) { $("mui-cs-t").onchange = function () { cd.slabT = Math.max(0.05, numVal(this.value, 0.12)); }; }
+    if ($("mui-cs-mode")) { $("mui-cs-mode").onchange = function () { cd.slabLoadMode = this.value || "twoWay"; }; }
+    if ($("mui-cs-d")) { $("mui-cs-d").onchange = function () { cd.slabD = numVal(this.value, -2.0); }; }
+    if ($("mui-cs-l")) { $("mui-cs-l").onchange = function () { cd.slabL = numVal(this.value, -2.0); }; }
   }
 
   function bindSelectPropEvents(host, nIds, mIds, aIds) {
@@ -1248,12 +1286,19 @@
         var as = (asv && asv !== "__mixed__") ? findAreaSec(asv) : null;
         var mat = (mv && mv !== "__mixed__") ? findMat(mv) : null;
         var tVal = Math.max(0.01, numVal($("mui-sa-t").value, 0.2));
-        var etype = $("mui-sa-etype").value;
+        var rawType = $("mui-sa-etype").value || "plane";
+        var isSlabMode = rawType.indexOf("slab:") === 0;
+        var etype = isSlabMode ? "slab" : rawType;
+        var lMode = isSlabMode ? rawType.slice(5) : null;
         aIds.forEach(function (id) {
           var a = B.areaById(id);
-          if (a) { a.etype = etype; }
-          var kind = as ? as.kind : (etype === "shell" ? "shell-thick" : "stress");
-          maps.areaSec[id] = { t: tVal, kind: kind, libId: as ? as.id : undefined };
+          if (a) {
+            a.etype = etype;
+            if (isSlabMode) { a.loadMode = lMode || "twoWay"; }
+            else { delete a.loadMode; }
+          }
+          var kind = isSlabMode ? "slab-transfer" : (as ? as.kind : (etype === "shell" ? "shell-thick" : "stress"));
+          maps.areaSec[id] = { t: tVal, kind: kind, libId: (!isSlabMode && as) ? as.id : undefined };
           if (mat) {
             maps.areaMat[id] = makeMatPayload(mat);
             if (mat.isConc) {

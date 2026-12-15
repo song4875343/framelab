@@ -1368,7 +1368,7 @@
    *   3) 面-面共边（含完整共边与 T 型部分重叠共边）+ 杆-面共边迭代传播边界网格点，保证所有共边严格共节点、无悬空节点。
    */
   function buildConformingMeshPlan(model, nodeById, coord3Fn, areaDivSpecFn, memDivFn) {
-    var areas = (model && model.areas) || [];
+    var areas = ((model && model.areas) || []).filter(function (a) { return a && a.etype !== "slab"; });
     var members = (model && model.members) || [];
     var nodes = (model && model.nodes) || [];
 
@@ -2161,6 +2161,7 @@
     var areaDivUse = meshPlan2.areaPlan, memPlan2 = meshPlan2.memPlan;
 
     (model.areas || []).forEach(function (a) {
+      if (!a || a.etype === "slab") { return; }
       var corners = a.nodes.map(nodeById).filter(Boolean);
       if (corners.length < 3) { return; }
       var mat = areaMatOf(a.id), sec = areaSecOf(a.id);
@@ -2736,6 +2737,7 @@
       return [0, 1];
     }
     (model.areas || []).forEach(function (a) {
+      if (!a || a.etype === "slab") { return; }
       var corners = a.nodes.map(nodeById).filter(Boolean);
       if (corners.length < 3) { return; }
       var plane = wallPlane3(corners);

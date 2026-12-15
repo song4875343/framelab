@@ -26,6 +26,34 @@
     plane: { label: "平面单元", color: "#fb7185" }
   };
 
+  // 按材质固定语义色：混凝土采用冷蓝/青紫系，钢材采用暖橙/琥珀/玫红系，铝合金采用绿色系，
+  // 保证任意标准层/单层2D平面与3D全楼视图下，钢结构与混凝土结构颜色绝对区分且前后一致。
+  var MATERIAL_COLORS = {
+    C20: "#2dd4bf", C25: "#22d3ee", C30: "#38bdf8", C35: "#60a5fa",
+    C40: "#818cf8", C45: "#6366f1", C50: "#3b82f6", C55: "#0284c7", C60: "#0ea5e9",
+    Q235: "#f59e0b", Q345: "#fb923c", Q355: "#f97316", Q390: "#fb7185", Q420: "#ef4444", Q460: "#e879f9",
+    AL6061: "#34d399"
+  };
+  function materialColor(label, fallbackIdx) {
+    var s = String(label || "").trim().toUpperCase();
+    if (MATERIAL_COLORS[s]) { return MATERIAL_COLORS[s]; }
+    var mSteel = s.match(/Q(\d{3})/);
+    if (mSteel) {
+      var sk = "Q" + mSteel[1];
+      return MATERIAL_COLORS[sk] || "#f59e0b";
+    }
+    var mConc = s.match(/(?:^|[^A-Z0-9])C(\d{2})(?:$|[^0-9])/);
+    if (mConc) {
+      var ck = "C" + mConc[1];
+      return MATERIAL_COLORS[ck] || "#38bdf8";
+    }
+    if (/钢|STEEL/.test(s)) { return "#f59e0b"; }
+    if (/铝|AL\d|6061/.test(s)) { return "#34d399"; }
+    if (/混凝土|CONC/.test(s)) { return "#38bdf8"; }
+    if (fallbackIdx != null) { return PALETTE[fallbackIdx % PALETTE.length]; }
+    return null;
+  }
+
   var CATEGORY_META = {
     geo:      { id: "geo",      name: "几何拓扑",   order: 1 },
     bc:       { id: "bc",       name: "边界稳定",   order: 2 },
@@ -828,7 +856,7 @@
 
       var mat = memMat[m.id] || { label: "C30" };
       var mKey = String(mat.label || "C30");
-      var mg = ensureGroup(matMap, mKey, mKey);
+      var mg = ensureGroup(matMap, mKey, mKey, materialColor(mKey));
       mg.count++; mg.totalLen += L; mg.memberIds.push(m.id);
       memberColorByMat[m.id] = mg.color;
 
@@ -861,7 +889,7 @@
 
       var amat = areaMat[a.id] || { label: "C30" };
       var mKey = String(amat.label || "C30");
-      var mg = ensureGroup(matMap, mKey, mKey);
+      var mg = ensureGroup(matMap, mKey, mKey, materialColor(mKey));
       mg.count++; mg.totalArea += areaVal; mg.areaIds.push(a.id);
       areaColorByMat[a.id] = mg.color;
 
@@ -1356,6 +1384,55 @@
       slabTransferCheck.totalBeamDead = round2(slabTransferCheck.totalBeamDead);
       slabTransferCheck.totalSlabLive = round2(slabTransferCheck.totalSlabLive);
       slabTransferCheck.totalBeamLive = round2(slabTransferCheck.totalBeamLive);
+    } else {
+      // 自由模型导荷板 (a.etype === "slab") 导荷与漏载校核（含非封闭区/悬挑/无支承识别）
+      var freeSlabsMC = (areas || []).filter(function (a) { return a && a.etype === "slab" && a.nodes && a.nodes.length >= 3; });
+      if (freeSlabsMC.length) {
+        slabTransferCheck.hasSlabs = true;
+        var dAlMap = (store && store.D && store.D.areaLoads) || {};
+        var lAlMap = (store && store.L && store.L.areaLoads) || {};
+        var freeSupRep = (global.FrameLoadCases && typeof global.FrameLoadCases.inspectFreeSlabSupports === "function")
+          ? global.FrameLoadCases.inspectFreeSlabSupports(model) : null;
+        freeSlabsMC.forEach(function (a) {
+          var pts = a.nodes.map(function (nid) { return nCoord[nid]; }).filter(Boolean);
+          if (pts.length < 3) { return; }
+          var ar = polygonArea3D(pts);
+          var asec = (areaSec || {})[a.id] || { t: a.t || 0.12 };
+          var qD = Math.abs(num(dAlMap[a.id] && dAlMap[a.id].qz, 0));
+          var qL = Math.abs(num(lAlMap[a.id] && lAlMap[a.id].qz, 0));
+          var pD = qD * ar, pL = qL * ar;
+          var sInf = freeSupRep && freeSupRep.byId ? freeSupRep.byId[a.id] : null;
+          var isUnsup = !!(sInf && sInf.unsupported);
+          slabTransferCheck.totalSlabDead += pD;
+          slabTransferCheck.totalSlabLive += pL;
+          if (!isUnsup) {
+            slabTransferCheck.totalBeamDead += pD;
+            slabTransferCheck.totalBeamLive += pL;
+          }
+          var rec = {
+            areaId: a.id, stdFloorName: "自由模型", slabId: "S" + a.id,
+            area: round2(ar), thickness: num(asec.t, 0.12),
+            qDead: qD, qLive: qL, loadMode: a.loadMode || "twoWay",
+            pattern: sInf ? sInf.pattern : "closed",
+            unsupported: isUnsup,
+            slabDead: round2(pD), beamDead: isUnsup ? 0 : round2(pD),
+            slabLive: round2(pL), beamLive: isUnsup ? 0 : round2(pL)
+          };
+          slabTransferCheck.slabs.push(rec);
+          if (isUnsup) {
+            slabTransferCheck.lossSlabs.push(rec);
+          } else if (qD <= 1e-6 && qL <= 1e-6) {
+            slabTransferCheck.missingSlabs.push(rec);
+          }
+        });
+        var totFS = slabTransferCheck.totalSlabDead + slabTransferCheck.totalSlabLive;
+        var totFB = slabTransferCheck.totalBeamDead + slabTransferCheck.totalBeamLive;
+        slabTransferCheck.lossPct = totFS > 1e-3 ? round2(Math.max(0, (totFS - totFB) / totFS * 100)) : (slabTransferCheck.lossSlabs.length ? 100 : 0);
+        slabTransferCheck.totalSlabDead = round2(slabTransferCheck.totalSlabDead);
+        slabTransferCheck.totalBeamDead = round2(slabTransferCheck.totalBeamDead);
+        slabTransferCheck.totalSlabLive = round2(slabTransferCheck.totalSlabLive);
+        slabTransferCheck.totalBeamLive = round2(slabTransferCheck.totalBeamLive);
+      }
     }
 
     // 4. 静力平衡核验（基于最近一次求解 ana）
@@ -2130,15 +2207,30 @@
     }
     if (loadStats.slabTransferCheck.lossSlabs.length) {
       var ls = loadStats.slabTransferCheck.lossSlabs;
-      pushIssue({
-        code: "LOAD-03B", category: "load", severity: "warning",
-        title: "楼板导荷不守恒/存在落空边（" + ls.length + " 块，折损 " + loadStats.slabTransferCheck.lossPct + "%）",
-        summary: "部分楼板边缘缺少承托梁导致板面荷载未能完整导至梁上，请核查楼板周边梁是否闭合。",
-        lines: ls.slice(0, 6).map(function (s) {
-          return s.stdFloorName + "/" + s.slabId + "：板总载 " + round2(s.slabDead + s.slabLive) + " kN → 导梁 " + round2(s.beamDead + s.beamLive) + " kN";
-        }),
-        yjkTargets: ls.map(function (s) { return { stdFloorId: s.stdFloorId, kind: "slabs", itemId: s.slabId }; })
-      });
+      var unsupFree = ls.filter(function (s) { return s.unsupported; });
+      if (unsupFree.length) {
+        pushIssue({
+          code: "LOAD-03B", category: "load", severity: "error",
+          title: "无支承导荷板（" + unsupFree.length + " 块）：无法传递荷载",
+          summary: "以下导荷板四边均无梁/墙承托且角点均未连接柱或支座，板面荷载及自重无法导入结构，请补充承托梁、剪力墙或柱支承。",
+          lines: unsupFree.slice(0, 6).map(function (s) {
+            return s.slabId + "（面积 " + s.area + " m²）：周边 0 支承边、0 连通角点";
+          }),
+          areaIds: unsupFree.map(function (s) { return s.areaId; }).filter(function (x) { return x != null; })
+        });
+      }
+      var otherLoss = ls.filter(function (s) { return !s.unsupported; });
+      if (otherLoss.length) {
+        pushIssue({
+          code: "LOAD-03B", category: "load", severity: "warning",
+          title: "楼板导荷不守恒/存在落空边（" + otherLoss.length + " 块，折损 " + loadStats.slabTransferCheck.lossPct + "%）",
+          summary: "部分楼板边缘缺少承托梁导致板面荷载未能完整导至梁上，请核查楼板周边梁是否闭合。",
+          lines: otherLoss.slice(0, 6).map(function (s) {
+            return s.stdFloorName + "/" + s.slabId + "：板总载 " + round2(s.slabDead + s.slabLive) + " kN → 导梁 " + round2(s.beamDead + s.beamLive) + " kN";
+          }),
+          yjkTargets: otherLoss.map(function (s) { return { stdFloorId: s.stdFloorId, kind: "slabs", itemId: s.slabId }; })
+        });
+      }
     }
 
     // LOAD-04: 荷载方向疑似反向 / 量级异常
@@ -2531,6 +2623,43 @@
             abnSlabLoadRange.push({ tgt: tgt, desc: sf.name + "/" + sl.id + " D=" + round2(qD) + " / L=" + round2(qL) + " kN/m²" });
           }
         });
+      });
+    } else {
+      // 自由模型导荷板 (a.etype === "slab") 的跨厚比、单项漏载与板载范围检查
+      var dAlAbn = (store && store.D && store.D.areaLoads) || {};
+      var lAlAbn = (store && store.L && store.L.areaLoads) || {};
+      (areas || []).forEach(function (a) {
+        if (!a || a.etype !== "slab" || !a.nodes || a.nodes.length < 3) { return; }
+        var pts = a.nodes.map(function (nid) { return nCoord[nid]; }).filter(Boolean);
+        if (pts.length < 3) { return; }
+        var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+        var lx = Math.max.apply(null, xs) - Math.min.apply(null, xs);
+        var ly = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+        var shortSpan = Math.min(lx, ly), longSpan = Math.max(lx, ly);
+        var asec = (areaSec || {})[a.id] || { t: a.t || 0.12 };
+        var tM = num(asec.t, 0.12);
+        var tMm = Math.round(tM * 1000);
+        var spanToThk = tM > 1e-6 ? (shortSpan / tM) : 0;
+        var qD = Math.abs(num(dAlAbn[a.id] && dAlAbn[a.id].qz, 0));
+        var qL = Math.abs(num(lAlAbn[a.id] && lAlAbn[a.id].qz, 0));
+        var areaSl = polygonArea3D(pts);
+        var lMode = a.loadMode || "twoWay";
+        evalSlabs.push({
+          id: "S" + a.id, areaId: a.id, stdFloorName: "自由模型",
+          thicknessMm: tMm, shortSpan: round2(shortSpan), longSpan: round2(longSpan),
+          spanToThickness: round2(spanToThk), qDead: round2(qD), qLive: round2(qL), area: round2(areaSl),
+          loadMode: lMode
+        });
+        var limST = (lMode === "oneWayX" || lMode === "oneWayY") ? 32 : 40;
+        if (shortSpan > 6.0 || (shortSpan > 1.0 && spanToThk > limST)) {
+          abnSlabSpan.push({ id: a.id, desc: "导荷板#" + a.id + " 短跨=" + round2(shortSpan) + "m, l0/h=" + round2(spanToThk) });
+        }
+        if ((qD <= 1e-6 && qL > 1e-6) || (qD > 1e-6 && qL <= 1e-6)) {
+          abnSlabMissingOne.push({ id: a.id, desc: "导荷板#" + a.id + (qD <= 1e-6 ? " 漏输恒载(D=0)" : " 漏输活载(L=0)") });
+        }
+        if ((qD > 1e-6 && (qD < 2.0 || qD > 15.0)) || (qL > 1e-6 && (qL < 0.5 || qL > 12.0))) {
+          abnSlabLoadRange.push({ id: a.id, desc: "导荷板#" + a.id + " D=" + round2(qD) + " / L=" + round2(qL) + " kN/m²" });
+        }
       });
     }
 
@@ -3324,6 +3453,9 @@
     runLLMModelReview: runLLMModelReview,
     buildModelStats: buildModelStats,
     buildLoadStats: buildLoadStats,
+    materialColor: materialColor,
+    MATERIAL_COLORS: MATERIAL_COLORS,
+    sectionLabel: sectionLabel,
     inspectEntity: inspectEntity,
     buildCheckReportHTML: buildCheckReportHTML,
     fixZeroLengthMembers: fixZeroLengthMembers,

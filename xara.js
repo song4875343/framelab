@@ -477,6 +477,7 @@
     // 连续体剖分（与内置求解器同规则；节点逆时针化）
     var quads = [], areaGrid = {};
     (model.areas || []).forEach(function (a) {
+      if (!a || a.etype === "slab") { return; }
       var corners = a.nodes.map(nodeById).filter(Boolean);
       if (corners.length < 3) { return; }
       var mat = (state.areaMat || {})[a.id] || { E: 3.0e7, nu: 0.2 };
@@ -1057,6 +1058,7 @@
     ) : null;
     var quads = [], areaGrid = {};
     (model.areas || []).forEach(function (a) {
+      if (!a || a.etype === "slab") { return; }
       var corners = a.nodes.map(nodeById).filter(Boolean);
       if (corners.length < 3) { return; }
       var mat = (state.areaMat || {})[a.id] || { E: 3.0e7, nu: 0.2 };
@@ -1851,6 +1853,7 @@
     }
     var quads = [], areaGrid = {};
     (model.areas || []).forEach(function (a) {
+      if (!a || a.etype === "slab") { return; }
       var corners = a.nodes.map(nodeById).filter(Boolean);
       if (corners.length < 3) { return; }
       if (corners.length === 3) {
