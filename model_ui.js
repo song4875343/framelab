@@ -286,11 +286,11 @@
       }
     }
     if (cd.memRelStart || cd.memRelEnd) {
-      maps.memReleases[m.id] = { start: !!cd.memRelStart, end: !!cd.memRelEnd };
+      maps.memReleases[m.id] = { startM: !!cd.memRelStart, endM: !!cd.memRelEnd };
     }
     var ec = cd.memEcc || {};
     if (ec.ax || ec.ay || ec.az) {
-      maps.memEcc[m.id] = { ax: +ec.ax || 0, ay: +ec.ay || 0, az: +ec.az || 0, bx: +ec.ax || 0, by: +ec.ay || 0, bz: +ec.az || 0 };
+      maps.memEcc[m.id] = { dxA: +ec.ax || 0, dyA: +ec.ay || 0, dzA: +ec.az || 0, dxB: +ec.ax || 0, dyB: +ec.ay || 0, dzB: +ec.az || 0 };
     }
     if (cd.memDivN && cd.memDivN > 0) {
       maps.memDiv[m.id] = { n: cd.memDivN, lmax: 0 };
@@ -1089,16 +1089,20 @@
     var maps = B.getMaps();
 
     if (activeType === "node") {
-      var n0 = B.nodeById(nIds[0]);
+      var nObjs = nIds.map(function (id) { return B.nodeById(id); }).filter(Boolean);
+      var n0 = nObjs[0] || B.nodeById(nIds[0]);
       var bc = (n0 && n0.bc) ? n0.bc : {};
       var bcKeySel = B.bcKeyOf(bc);
+      var nxSame = nObjs.length <= 1 || nObjs.every(function (n) { return Math.abs(B.lenO(n.x) - B.lenO(n0.x)) < 1e-6; });
+      var nySame = nObjs.length <= 1 || nObjs.every(function (n) { return Math.abs(B.lenO(B.nyo(n)) - B.lenO(B.nyo(n0))) < 1e-6; });
+      var nzSame = nObjs.length <= 1 || nObjs.every(function (n) { return Math.abs(B.lenO(B.nv(n)) - B.lenO(B.nv(n0))) < 1e-6; });
       h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">节点坐标 (m)' + (nIds.length > 1 ? ' · ' + nIds.length + '个' : ' · N' + nIds[0]) + '</span>' +
         '<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-sn-coord">应用</button></span></div>' +
         '<div class="sec-body"><div class="pp-grid3">' +
-          '<label>X<input type="number" id="mui-sn-x" step="0.1" value="' + (n0 ? round3(B.lenO(n0.x)) : 0) + '" /></label>' +
-          '<label>Y<input type="number" id="mui-sn-y" step="0.1" value="' + (n0 ? round3(B.lenO(B.nyo(n0))) : 0) + '" /></label>' +
-          '<label>Z<input type="number" id="mui-sn-z" step="0.1" value="' + (n0 ? round3(B.lenO(B.nv(n0))) : 0) + '" /></label>' +
-        '</div></div></div>');
+          '<label>X<input type="number" id="mui-sn-x" step="0.1" value="' + (nxSame && n0 ? round3(B.lenO(n0.x)) : '') + '"' + (nxSame ? '' : ' placeholder="混合"') + ' /></label>' +
+          '<label>Y<input type="number" id="mui-sn-y" step="0.1" value="' + (nySame && n0 ? round3(B.lenO(B.nyo(n0))) : '') + '"' + (nySame ? '' : ' placeholder="混合"') + ' /></label>' +
+          '<label>Z<input type="number" id="mui-sn-z" step="0.1" value="' + (nzSame && n0 ? round3(B.lenO(B.nv(n0))) : '') + '"' + (nzSame ? '' : ' placeholder="混合"') + ' /></label>' +
+        '</div>' + (nIds.length > 1 ? '<div style="font-size:10px;color:var(--tx-3);margin-top:3px">留空坐标轴保持各节点原值，仅修改填写的轴</div>' : '') + '</div></div>');
 
       h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">边界条件 (支座约束)</span>' +
         '<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-sn-bcapply">应用</button></span></div>' +
@@ -1117,8 +1121,25 @@
       var secVal = secIds.every(function (v) { return v === secIds[0]; }) ? secIds[0] : "__mixed__";
       var matVal = matIds.every(function (v) { return v === matIds[0]; }) ? matIds[0] : "__mixed__";
       var m0 = B.memberById(mIds[0]);
-      var rel0 = maps.memReleases[mIds[0]] || {};
-      var ecc0 = maps.memEcc[mIds[0]] || {};
+      function _rRel(id) {
+        var r = maps.memReleases[id] || {};
+        return { startM: !!(r.startM || r.start || r.releaseA), endM: !!(r.endM || r.end || r.releaseB) };
+      }
+      function _rEcc(id) {
+        var e = maps.memEcc[id] || {};
+        return {
+          dxA: +(e.dxA != null ? e.dxA : e.ax) || 0,
+          dyA: +(e.dyA != null ? e.dyA : e.ay) || 0,
+          dzA: +(e.dzA != null ? e.dzA : e.az) || 0
+        };
+      }
+      var rel0 = _rRel(mIds[0]);
+      var ecc0 = _rEcc(mIds[0]);
+      var rsSame = mIds.every(function (id) { return _rRel(id).startM === rel0.startM; });
+      var reSame = mIds.every(function (id) { return _rRel(id).endM === rel0.endM; });
+      var exSame = mIds.every(function (id) { return Math.abs(_rEcc(id).dxA - ecc0.dxA) < 1e-6; });
+      var eySame = mIds.every(function (id) { return Math.abs(_rEcc(id).dyA - ecc0.dyA) < 1e-6; });
+      var ezSame = mIds.every(function (id) { return Math.abs(_rEcc(id).dzA - ecc0.dzA) < 1e-6; });
       var div0 = maps.memDiv[mIds[0]] || {};
       var st0 = m0 ? B.stiffOf(m0) : { EA: 0, EI: 0, GA: 0 };
 
@@ -1134,13 +1155,13 @@
         '<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-sm-relapply">应用</button></span></div>' +
         '<div class="sec-body">' +
           '<div class="pp-grid2" style="margin-bottom:5px">' +
-            '<label class="chk"><input type="checkbox" id="mui-sm-rs"' + (rel0.start ? " checked" : "") + ' /> A端铰接</label>' +
-            '<label class="chk"><input type="checkbox" id="mui-sm-re"' + (rel0.end ? " checked" : "") + ' /> B端铰接</label>' +
+            '<label class="chk"><input type="checkbox" id="mui-sm-rs"' + (rsSame && rel0.startM ? " checked" : "") + (rsSame ? "" : ' data-mixed="1"') + ' /> A端铰接' + (rsSame ? '' : ' (混合)') + '</label>' +
+            '<label class="chk"><input type="checkbox" id="mui-sm-re"' + (reSame && rel0.endM ? " checked" : "") + (reSame ? "" : ' data-mixed="1"') + ' /> B端铰接' + (reSame ? '' : ' (混合)') + '</label>' +
           '</div>' +
           '<div class="pp-grid3">' +
-            '<label>eAx(m)<input type="number" id="mui-sm-ex" step="0.05" value="' + (ecc0.ax || 0) + '" /></label>' +
-            '<label>eAy(m)<input type="number" id="mui-sm-ey" step="0.05" value="' + (ecc0.ay || 0) + '" /></label>' +
-            '<label>eAz(m)<input type="number" id="mui-sm-ez" step="0.05" value="' + (ecc0.az || 0) + '" /></label>' +
+            '<label>eAx(m)<input type="number" id="mui-sm-ex" step="0.05" value="' + (exSame ? ecc0.dxA : '') + '"' + (exSame ? '' : ' placeholder="混合"') + ' /></label>' +
+            '<label>eAy(m)<input type="number" id="mui-sm-ey" step="0.05" value="' + (eySame ? ecc0.dyA : '') + '"' + (eySame ? '' : ' placeholder="混合"') + ' /></label>' +
+            '<label>eAz(m)<input type="number" id="mui-sm-ez" step="0.05" value="' + (ezSame ? ecc0.dzA : '') + '"' + (ezSame ? '' : ' placeholder="混合"') + ' /></label>' +
           '</div>' +
         '</div></div>');
 
@@ -1168,21 +1189,31 @@
       var amatVal = amatIds.every(function (v) { return v === amatIds[0]; }) ? amatIds[0] : "__mixed__";
       var asec0 = maps.areaSec[aIds[0]] || { t: 0.2, kind: (a0 && a0.etype === "shell") ? "shell-thick" : "stress" };
       var adiv0 = maps.areaDiv[aIds[0]] || { nx: 0, ny: 0, hmax: 0 };
-
-      var curTypeVal = (a0 && a0.etype === "slab") ? ("slab:" + (a0.loadMode || "twoWay")) : ((a0 && a0.etype) || "plane");
+      function _areaTypeOf(id) {
+        var ao = B.areaById(id);
+        return (ao && ao.etype === "slab") ? ("slab:" + (ao.loadMode || "twoWay")) : ((ao && ao.etype) || "plane");
+      }
+      var curTypeVal = _areaTypeOf(aIds[0]);
+      var aTypeSame = aIds.every(function (id) { return _areaTypeOf(id) === curTypeVal; });
+      var at0 = numVal(asec0.t, 0.2);
+      var aThickSame = aIds.every(function (id) {
+        var sc = maps.areaSec[id];
+        return Math.abs(numVal(sc && sc.t, 0.2) - at0) < 1e-6;
+      });
       h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">面 / 壳 / 导荷板属性' + (aIds.length > 1 ? ' · ' + aIds.length + '个' : ' · A' + aIds[0]) + '</span>' +
         '<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-sa-apply">应用</button></span></div>' +
         '<div class="sec-body">' +
           '<label class="mui-row-lab">面截面库<select id="mui-sa-sec">' + areaSecOptionsHTML(asecVal, asecVal === "__mixed__") + '</select></label>' +
           '<label class="mui-row-lab">材料<select id="mui-sa-mat">' + matOptionsHTML(amatVal, amatVal === "__mixed__") + '</select></label>' +
           '<div class="pp-grid2" style="margin-top:4px">' +
-            '<label>厚度 t (m)<input type="number" id="mui-sa-t" step="0.02" value="' + (asec0.t || 0.2) + '" /></label>' +
+            '<label>厚度 t (m)<input type="number" id="mui-sa-t" step="0.02" value="' + (aThickSame ? at0 : '') + '"' + (aThickSame ? '' : ' placeholder="混合(留空不变)"') + ' /></label>' +
             '<label>类型 / 导荷模式<select id="mui-sa-etype">' +
-              '<option value="slab:twoWay"' + (curTypeVal === "slab:twoWay" ? " selected" : "") + '>双向导荷板 (45°)</option>' +
-              '<option value="slab:oneWayX"' + (curTypeVal === "slab:oneWayX" ? " selected" : "") + '>单向X导荷板</option>' +
-              '<option value="slab:oneWayY"' + (curTypeVal === "slab:oneWayY" ? " selected" : "") + '>单向Y导荷板</option>' +
-              '<option value="shell"' + (curTypeVal === "shell" ? " selected" : "") + '>有限元壳单元</option>' +
-              '<option value="plane"' + (curTypeVal === "plane" ? " selected" : "") + '>平面应力/应变</option>' +
+              (aTypeSame ? '' : '<option value="__mixed__" selected>（混合 · 保持原值）</option>') +
+              '<option value="slab:twoWay"' + (aTypeSame && curTypeVal === "slab:twoWay" ? " selected" : "") + '>双向导荷板 (45°)</option>' +
+              '<option value="slab:oneWayX"' + (aTypeSame && curTypeVal === "slab:oneWayX" ? " selected" : "") + '>单向X导荷板</option>' +
+              '<option value="slab:oneWayY"' + (aTypeSame && curTypeVal === "slab:oneWayY" ? " selected" : "") + '>单向Y导荷板</option>' +
+              '<option value="shell"' + (aTypeSame && curTypeVal === "shell" ? " selected" : "") + '>有限元壳单元</option>' +
+              '<option value="plane"' + (aTypeSame && curTypeVal === "plane" ? " selected" : "") + '>平面应力/应变</option>' +
             '</select></label>' +
           '</div>' +
         '</div></div>');
@@ -1265,12 +1296,23 @@
     // 节点编辑
     if ($("mui-sn-coord")) {
       $("mui-sn-coord").onclick = function () {
-        var x = B.lenI(numVal($("mui-sn-x").value, 0));
-        var y = B.lenI(numVal($("mui-sn-y").value, 0));
-        var z = B.lenI(numVal($("mui-sn-z").value, 0));
+        var rawX = String($("mui-sn-x").value || "").trim();
+        var rawY = String($("mui-sn-y").value || "").trim();
+        var rawZ = String($("mui-sn-z").value || "").trim();
+        var hasX = rawX !== "" && isFinite(parseFloat(rawX));
+        var hasY = rawY !== "" && isFinite(parseFloat(rawY));
+        var hasZ = rawZ !== "" && isFinite(parseFloat(rawZ));
+        if (!hasX && !hasY && !hasZ) { return; }
+        var x = hasX ? B.lenI(parseFloat(rawX)) : 0;
+        var y = hasY ? B.lenI(parseFloat(rawY)) : 0;
+        var z = hasZ ? B.lenI(parseFloat(rawZ)) : 0;
         nIds.forEach(function (id) {
           var n = B.nodeById(id);
-          if (n) { n.x = x; n.y = y; n.z = z; }
+          if (n) {
+            if (hasX) { n.x = x; }
+            if (hasY) { n.y = y; }
+            if (hasZ) { n.z = z; }
+          }
         });
         B.mergeDuplicateNodes();
         B.rebuild();
@@ -1327,13 +1369,56 @@
         B.rebuild();
       };
     }
+    var rsEl = $("mui-sm-rs"), reEl = $("mui-sm-re");
+    var rsTouched = false, reTouched = false;
+    var exTouched = false, eyTouched = false, ezTouched = false;
+    if (rsEl) {
+      if (rsEl.getAttribute("data-mixed") === "1") { rsEl.indeterminate = true; }
+      rsEl.onchange = function () { rsTouched = true; rsEl.indeterminate = false; rsEl.removeAttribute("data-mixed"); };
+    }
+    if (reEl) {
+      if (reEl.getAttribute("data-mixed") === "1") { reEl.indeterminate = true; }
+      reEl.onchange = function () { reTouched = true; reEl.indeterminate = false; reEl.removeAttribute("data-mixed"); };
+    }
+    if ($("mui-sm-ex")) { $("mui-sm-ex").oninput = function () { exTouched = true; }; }
+    if ($("mui-sm-ey")) { $("mui-sm-ey").oninput = function () { eyTouched = true; }; }
+    if ($("mui-sm-ez")) { $("mui-sm-ez").oninput = function () { ezTouched = true; }; }
     if ($("mui-sm-relapply")) {
       $("mui-sm-relapply").onclick = function () {
-        var rs = $("mui-sm-rs").checked, re = $("mui-sm-re").checked;
-        var ex = numVal($("mui-sm-ex").value, 0), ey = numVal($("mui-sm-ey").value, 0), ez = numVal($("mui-sm-ez").value, 0);
+        var rsMixed = !!(rsEl && rsEl.getAttribute("data-mixed") === "1");
+        var reMixed = !!(reEl && reEl.getAttribute("data-mixed") === "1");
+        var applyRs = rsTouched || (mIds.length === 1) || (!rsMixed && !exTouched && !eyTouched && !ezTouched && !reTouched);
+        var applyRe = reTouched || (mIds.length === 1) || (!reMixed && !exTouched && !eyTouched && !ezTouched && !rsTouched);
+        var rawEx = String($("mui-sm-ex").value || "").trim();
+        var rawEy = String($("mui-sm-ey").value || "").trim();
+        var rawEz = String($("mui-sm-ez").value || "").trim();
+        var applyEx = rawEx !== "" && isFinite(parseFloat(rawEx)) && (exTouched || mIds.length === 1 || (!rsTouched && !reTouched));
+        var applyEy = rawEy !== "" && isFinite(parseFloat(rawEy)) && (eyTouched || mIds.length === 1 || (!rsTouched && !reTouched));
+        var applyEz = rawEz !== "" && isFinite(parseFloat(rawEz)) && (ezTouched || mIds.length === 1 || (!rsTouched && !reTouched));
+        var rsVal = !!(rsEl && rsEl.checked), reVal = !!(reEl && reEl.checked);
+        var exVal = applyEx ? parseFloat(rawEx) : 0;
+        var eyVal = applyEy ? parseFloat(rawEy) : 0;
+        var ezVal = applyEz ? parseFloat(rawEz) : 0;
         mIds.forEach(function (id) {
-          if (rs || re) { maps.memReleases[id] = { start: rs, end: re }; } else { delete maps.memReleases[id]; }
-          if (ex || ey || ez) { maps.memEcc[id] = { ax: ex, ay: ey, az: ez, bx: ex, by: ey, bz: ez }; } else { delete maps.memEcc[id]; }
+          if (applyRs || applyRe) {
+            var prevR = maps.memReleases[id] || {};
+            var curS = applyRs ? rsVal : !!(prevR.startM || prevR.start || prevR.releaseA);
+            var curE = applyRe ? reVal : !!(prevR.endM || prevR.end || prevR.releaseB);
+            if (curS || curE) { maps.memReleases[id] = { startM: curS, endM: curE }; }
+            else { delete maps.memReleases[id]; }
+          }
+          if (applyEx || applyEy || applyEz) {
+            var prevE = maps.memEcc[id] || {};
+            var curX = applyEx ? exVal : (+(prevE.dxA != null ? prevE.dxA : prevE.ax) || 0);
+            var curY = applyEy ? eyVal : (+(prevE.dyA != null ? prevE.dyA : prevE.ay) || 0);
+            var curZ = applyEz ? ezVal : (+(prevE.dzA != null ? prevE.dzA : prevE.az) || 0);
+            var curBx = applyEx ? exVal : (+(prevE.dxB != null ? prevE.dxB : prevE.bx) || 0);
+            var curBy = applyEy ? eyVal : (+(prevE.dyB != null ? prevE.dyB : prevE.by) || 0);
+            var curBz = applyEz ? ezVal : (+(prevE.dzB != null ? prevE.dzB : prevE.bz) || 0);
+            if (curX || curY || curZ || curBx || curBy || curBz) {
+              maps.memEcc[id] = { dxA: curX, dyA: curY, dzA: curZ, dxB: curBx, dyB: curBy, dzB: curBz };
+            } else { delete maps.memEcc[id]; }
+          }
         });
         B.rebuild();
       };
@@ -1379,20 +1464,31 @@
         var mv = $("mui-sa-mat").value;
         var as = (asv && asv !== "__mixed__") ? findAreaSec(asv) : null;
         var mat = (mv && mv !== "__mixed__") ? findMat(mv) : null;
-        var tVal = Math.max(0.01, numVal($("mui-sa-t").value, 0.2));
-        var rawType = $("mui-sa-etype").value || "plane";
-        var isSlabMode = rawType.indexOf("slab:") === 0;
+        var rawT = String($("mui-sa-t").value || "").trim();
+        var hasT = rawT !== "" && isFinite(parseFloat(rawT));
+        var tVal = hasT ? Math.max(0.01, parseFloat(rawT)) : null;
+        var rawType = $("mui-sa-etype").value || "__mixed__";
+        var hasType = rawType !== "__mixed__";
+        var isSlabMode = hasType && rawType.indexOf("slab:") === 0;
         var etype = isSlabMode ? "slab" : rawType;
         var lMode = isSlabMode ? rawType.slice(5) : null;
         aIds.forEach(function (id) {
           var a = B.areaById(id);
-          if (a) {
+          if (a && hasType) {
             a.etype = etype;
             if (isSlabMode) { a.loadMode = lMode || "twoWay"; }
             else { delete a.loadMode; }
           }
-          var kind = isSlabMode ? "slab-transfer" : (as ? as.kind : (etype === "shell" ? "shell-thick" : "stress"));
-          maps.areaSec[id] = { t: tVal, kind: kind, libId: (!isSlabMode && as) ? as.id : undefined };
+          var prevSec = maps.areaSec[id] || { t: 0.2, kind: (a && a.etype === "shell") ? "shell-thick" : "stress" };
+          var curIsSlab = a && a.etype === "slab";
+          var effT = (tVal !== null) ? tVal : numVal(prevSec.t, 0.2);
+          var kind = hasType
+            ? (isSlabMode ? "slab-transfer" : (as ? as.kind : (etype === "shell" ? "shell-thick" : "stress")))
+            : (as ? (curIsSlab ? "slab-transfer" : as.kind) : prevSec.kind);
+          var libId = as ? (curIsSlab ? undefined : as.id) : (hasType && isSlabMode ? undefined : prevSec.libId);
+          if (hasT || hasType || as) {
+            maps.areaSec[id] = { t: effT, kind: kind, libId: libId };
+          }
           if (mat) {
             maps.areaMat[id] = makeMatPayload(mat);
             if (mat.isConc) {
@@ -2017,7 +2113,7 @@
         } else { delete maps.memRebar[nm.id]; }
       }
       if (ui.tplType === "truss") {
-        maps.memReleases[nm.id] = { start: true, end: true };
+        maps.memReleases[nm.id] = { startM: true, endM: true };
       }
     });
 

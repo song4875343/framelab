@@ -13191,7 +13191,7 @@
     if (window.FrameYJKUI && ((FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive()) || (FrameYJKUI.isSpaceNodeSnapActive && FrameYJKUI.isSpaceNodeSnapActive()))) {
       var spHit = pickInView3(cvId, p.x, p.y);
       var spPt = screenToModel3In(cvId, p.x, p.y);
-      if (FrameYJKUI.handleSpaceClick3D(cvId, spHit, spPt)) {
+      if (FrameYJKUI.handleSpaceClick3D(cvId, spHit, spPt, mod)) {
         return;
       }
     }
@@ -13519,13 +13519,23 @@
     }
     $("popup").classList.remove("hidden");
     // 预填
-    var nid = Object.keys(selNodes)[0];
+    var nIdsAll = Object.keys(selNodes).filter(function (k) { return selNodes[k]; });
+    var nid = nIdsAll[0];
     if (nid !== undefined) {
-      var n = nodeById(+nid);
+      var nObjsAll = nIdsAll.map(function (k) { return nodeById(+k); }).filter(Boolean);
+      var n = nObjsAll[0] || nodeById(+nid);
       if (n) {
-        $("nd-x").value = roundN(lenO(n.x), 3);
-        $("nd-y").value = roundN(lenO(nyo(n)), 3);
-        if ($("nd-z")) { $("nd-z").value = roundN(lenO(nv(n)), 3); }
+        var nxSameP = nObjsAll.length <= 1 || nObjsAll.every(function (o) { return Math.abs(lenO(o.x) - lenO(n.x)) < 1e-6; });
+        var nySameP = nObjsAll.length <= 1 || nObjsAll.every(function (o) { return Math.abs(lenO(nyo(o)) - lenO(nyo(n))) < 1e-6; });
+        var nzSameP = nObjsAll.length <= 1 || nObjsAll.every(function (o) { return Math.abs(lenO(nv(o)) - lenO(nv(n))) < 1e-6; });
+        $("nd-x").value = nxSameP ? roundN(lenO(n.x), 3) : "";
+        $("nd-x").placeholder = nxSameP ? "" : "混合(留空不变)";
+        $("nd-y").value = nySameP ? roundN(lenO(nyo(n)), 3) : "";
+        $("nd-y").placeholder = nySameP ? "" : "混合(留空不变)";
+        if ($("nd-z")) {
+          $("nd-z").value = nzSameP ? roundN(lenO(nv(n)), 3) : "";
+          $("nd-z").placeholder = nzSameP ? "" : "混合(留空不变)";
+        }
         syncNodeBcControls(n.bc, n);
       }
     }
@@ -13672,9 +13682,12 @@
   }
 
   /* ================= 壳剖面面板 ================= */
+  function selCutIds() {
+    return Object.keys(selCuts || {}).filter(function (k) { return selCuts[k] && cutById(+k); }).map(Number);
+  }
   function selCutId() {
-    var ids = Object.keys(selCuts);
-    if (ids.length) { var c0 = cutById(+ids[0]); if (c0) { return c0.id; } }
+    var ids = selCutIds();
+    if (ids.length) { return ids[0]; }
     if ((model.cuts || []).length) { return model.cuts[model.cuts.length - 1].id; }
     return null;
   }
@@ -13941,10 +13954,24 @@
 
   // 单元操作
   $("nd-coord").addEventListener("click", function () {
-    var x = lenI(parseFloat($("nd-x").value)), y = lenI(parseFloat($("nd-y").value));
-    var zi = $("nd-z") ? lenI(parseFloat($("nd-z").value)) : NaN;
-    if (!isFinite(x) || !isFinite(y)) { return; }
-    Object.keys(selNodes).forEach(function (k) { var n = nodeById(+k); if (n) { n.x = x; n.y = y; if (isFinite(zi)) { n.z = zi; } } });
+    var rawX = String($("nd-x").value || "").trim();
+    var rawY = String($("nd-y").value || "").trim();
+    var rawZ = $("nd-z") ? String($("nd-z").value || "").trim() : "";
+    var hasX = rawX !== "" && isFinite(parseFloat(rawX));
+    var hasY = rawY !== "" && isFinite(parseFloat(rawY));
+    var hasZ = rawZ !== "" && isFinite(parseFloat(rawZ));
+    if (!hasX && !hasY && !hasZ) { return; }
+    var x = hasX ? lenI(parseFloat(rawX)) : 0;
+    var y = hasY ? lenI(parseFloat(rawY)) : 0;
+    var zi = hasZ ? lenI(parseFloat(rawZ)) : 0;
+    Object.keys(selNodes).forEach(function (k) {
+      var n = nodeById(+k);
+      if (n) {
+        if (hasX) { n.x = x; }
+        if (hasY) { n.y = y; }
+        if (hasZ) { n.z = zi; }
+      }
+    });
     mergeDuplicateNodes();
     rebuild();
   });
@@ -14064,7 +14091,7 @@
       }
     });
     selNodes = {}; selMembers = newMembers; selAreas = newAreas;
-    Object.keys(map).forEach(function (k) { selNodes[k] = true; });
+    Object.keys(map).forEach(function (k) { selNodes[map[k]] = true; });
     rebuild();
   });
   $("pp-del").addEventListener("click", function () {
@@ -14093,7 +14120,9 @@
       });
       model.nodes = model.nodes.filter(function (n) { return delN.indexOf(n.id) === -1; });
     }
-    selNodes = {}; selMembers = {}; selAreas = {};
+    var delC = selCutIds();
+    if (delC.length) { delC.forEach(function (id) { delCut(id); }); }
+    selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
     rebuild();
   });
   $("st-apply").addEventListener("click", function () {
@@ -17254,9 +17283,11 @@
   $("cut-snap").addEventListener("change", function () { D.cutSnap = $("cut-snap").checked; refreshModebar(); });
   $("cut-add").addEventListener("click", function () { setMode(D.mode === "cut" ? "select" : "cut"); });
   $("cut-del").addEventListener("click", function () {
-    var id = selCutId();
-    if (id !== null && cutById(id)) { delCut(id); rebuild(); }
-    else if ((model.cuts || []).length && confirm("未选中剖面，是否删除全部 " + model.cuts.length + " 条壳剖面？")) {
+    var ids = selCutIds();
+    if (ids.length) {
+      ids.forEach(function (id) { delCut(id); });
+      rebuild();
+    } else if ((model.cuts || []).length && confirm("未选中剖面，是否删除全部 " + model.cuts.length + " 条壳剖面？")) {
       (model.cuts || []).slice().forEach(function (c) { delCut(c.id); });
       rebuild();
     }
@@ -17265,52 +17296,73 @@
     $(eid).addEventListener("change", cutCoordLive);
   });
   $("cut-restore").addEventListener("click", function () {
-    var id = selCutId(), c = (id !== null) ? cutById(id) : null;
-    if (!c || !c.d0) { return; }
-    c.x0 = c.d0.x0; c.z0 = (c.d0.z0 != null ? c.d0.z0 : c.d0.y0); c.x1 = c.d0.x1; c.z1 = (c.d0.z1 != null ? c.d0.z1 : c.d0.y1);
-    c.cx = c.d0.cx; c.cz = (c.d0.cz != null ? c.d0.cz : c.d0.cy); c.cAuto = true;
-    refreshCuts(false);
+    var ids = selCutIds();
+    if (!ids.length) { var sid = selCutId(); if (sid !== null) { ids = [sid]; } }
+    var changed = false;
+    ids.forEach(function (id) {
+      var c = cutById(id);
+      if (!c || !c.d0) { return; }
+      c.x0 = c.d0.x0; c.z0 = (c.d0.z0 != null ? c.d0.z0 : c.d0.y0); c.x1 = c.d0.x1; c.z1 = (c.d0.z1 != null ? c.d0.z1 : c.d0.y1);
+      c.cx = c.d0.cx; c.cz = (c.d0.cz != null ? c.d0.cz : c.d0.cy); c.cAuto = true;
+      changed = true;
+    });
+    if (changed) { refreshCuts(false); }
   });
   $("cut-mid").addEventListener("click", function () {
-    var id = selCutId(), c = (id !== null) ? cutById(id) : null;
-    if (!c) { return; }
-    c.cAuto = true;
-    refreshCuts(false);
+    var ids = selCutIds();
+    if (!ids.length) { var sid = selCutId(); if (sid !== null) { ids = [sid]; } }
+    var changed = false;
+    ids.forEach(function (id) {
+      var c = cutById(id);
+      if (!c) { return; }
+      c.cAuto = true;
+      changed = true;
+    });
+    if (changed) { refreshCuts(false); }
   });
   // 剖面对齐壳中线站：把剖面移到所在矩形壳的跨中站（竖剖→壳梁跨中站，横剖→壳柱跨中站），
   // 中轴定到截面中点；之后剖面 Fn/Fs/M 可与「内力」页壳梁/壳柱跨中值逐项对账（注意符号约定）
   $("cut-align").addEventListener("click", function () {
-    var id = selCutId(), c = (id !== null) ? cutById(id) : null;
-    if (!c || !ana || !ana.cutResults) { return; }
-    var r = ana.cutResults[c.id];
-    if (!r || !r.hit) { alert("剖面未穿过壳/面单元"); return; }
-    var g = cutGeom(c);
-    if (!g) { return; }
-    var hr = cutHitRange(r);
-    var mx = c.x0 + g.sx * (hr[0] + hr[1]) / 2, my = cutZ0(c) + g.sy * (hr[0] + hr[1]) / 2;
-    var found = null;
-    (model.areas || []).forEach(function (a) {
-      if (found || !a || a.etype !== "shell" || !a.nodes || a.nodes.length !== 4) { return; }
-      var pts = a.nodes.map(nodeById).filter(Boolean);
-      if (pts.length !== 4) { return; }
-      if (!pointInPoly(mx, my, pts.map(function (n) { return [n.x, nv(n)]; }))) { return; }
-      var gd = (ana.areaGrid || {})[a.id];
-      var ri = gd ? rectInfo(gd.P) : null;
-      if (!ri) { return; }
-      found = { P: gd.P, ri: ri };
+    if (!ana || !ana.cutResults) { return; }
+    var ids = selCutIds();
+    if (!ids.length) { var sid = selCutId(); if (sid !== null) { ids = [sid]; } }
+    var aligned = 0, noHit = 0, noRect = 0;
+    ids.forEach(function (id) {
+      var c = cutById(id);
+      if (!c) { return; }
+      var r = ana.cutResults[c.id];
+      if (!r || !r.hit) { noHit++; return; }
+      var g = cutGeom(c);
+      if (!g) { return; }
+      var hr = cutHitRange(r);
+      var mx = c.x0 + g.sx * (hr[0] + hr[1]) / 2, my = cutZ0(c) + g.sy * (hr[0] + hr[1]) / 2;
+      var found = null;
+      (model.areas || []).forEach(function (a) {
+        if (found || !a || a.etype !== "shell" || !a.nodes || a.nodes.length !== 4) { return; }
+        var pts = a.nodes.map(nodeById).filter(Boolean);
+        if (pts.length !== 4) { return; }
+        if (!pointInPoly(mx, my, pts.map(function (n) { return [n.x, nv(n)]; }))) { return; }
+        var gd = (ana.areaGrid || {})[a.id];
+        var ri = gd ? rectInfo(gd.P) : null;
+        if (!ri) { return; }
+        found = { P: gd.P, ri: ri };
+      });
+      if (!found) { noRect++; return; }
+      var P = found.P, ri = found.ri, q0, q1;
+      if (Math.abs(c.x1 - c.x0) <= Math.abs(cutZ1(c) - cutZ0(c))) {
+        q0 = [P[0][0] + ri.ux * ri.Lu / 2, P[0][1] + ri.uy * ri.Lu / 2];
+        q1 = [q0[0] + ri.vx * ri.Lv, q0[1] + ri.vy * ri.Lv];
+      } else {
+        q0 = [P[0][0] + ri.vx * ri.Lv / 2, P[0][1] + ri.vy * ri.Lv / 2];
+        q1 = [q0[0] + ri.ux * ri.Lu, q0[1] + ri.uy * ri.Lu];
+      }
+      c.x0 = q0[0]; c.z0 = q0[1]; c.x1 = q1[0]; c.z1 = q1[1];
+      c.cx = (q0[0] + q1[0]) / 2; c.cz = (q0[1] + q1[1]) / 2; c.cAuto = false;
+      aligned++;
     });
-    if (!found) { alert("有效段中点不在矩形壳内，无法对齐"); return; }
-    var P = found.P, ri = found.ri, q0, q1;
-    if (Math.abs(c.x1 - c.x0) <= Math.abs(cutZ1(c) - cutZ0(c))) {
-      q0 = [P[0][0] + ri.ux * ri.Lu / 2, P[0][1] + ri.uy * ri.Lu / 2];
-      q1 = [q0[0] + ri.vx * ri.Lv, q0[1] + ri.vy * ri.Lv];
-    } else {
-      q0 = [P[0][0] + ri.vx * ri.Lv / 2, P[0][1] + ri.vy * ri.Lv / 2];
-      q1 = [q0[0] + ri.ux * ri.Lu, q0[1] + ri.uy * ri.Lu];
-    }
-    c.x0 = q0[0]; c.z0 = q0[1]; c.x1 = q1[0]; c.z1 = q1[1];
-    c.cx = (q0[0] + q1[0]) / 2; c.cz = (q0[1] + q1[1]) / 2; c.cAuto = false;
-    refreshCuts(false);
+    if (aligned > 0) { refreshCuts(false); }
+    else if (noHit > 0) { alert("剖面未穿过壳/面单元"); }
+    else if (noRect > 0) { alert("有效段中点不在矩形壳内，无法对齐"); }
   });
   function syncMagUI() { $("mag").value = D.mag; $("mag2").value = D.mag; $("v-mag").textContent = D.mag; $("v-mag2").textContent = D.mag; }
   function syncDscaleUI() { $("dscale").value = D.dscale; $("dscale2").value = D.dscale; $("v-dscale").textContent = (+D.dscale).toFixed(1); $("v-dscale2").textContent = (+D.dscale).toFixed(1); }
@@ -20876,9 +20928,14 @@
       getPersistentColorStats: function () { return getPersistentColorStats(); },
       setCompiledSelection: function (hit) {
         selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
-        if (hit && hit.node != null) { selNodes[hit.node] = true; }
-        else if (hit && hit.member != null) { selMembers[hit.member] = true; }
-        else if (hit && hit.area != null) { selAreas[hit.area] = true; }
+        if (hit) {
+          if (Array.isArray(hit.nodes)) { hit.nodes.forEach(function (id) { if (id != null) { selNodes[id] = true; } }); }
+          if (Array.isArray(hit.members)) { hit.members.forEach(function (id) { if (id != null) { selMembers[id] = true; } }); }
+          if (Array.isArray(hit.areas)) { hit.areas.forEach(function (id) { if (id != null) { selAreas[id] = true; } }); }
+          if (hit.node != null) { selNodes[hit.node] = true; }
+          if (hit.member != null) { selMembers[hit.member] = true; }
+          if (hit.area != null) { selAreas[hit.area] = true; }
+        }
         try { updatePopup(); } catch (e) {}
       },
       getSelectedCompiledMember: function () {
@@ -20886,6 +20943,14 @@
         if (ids.length !== 1 || !yjkCompileMap || !yjkCompileMap.members) { return null; }
         var mid = +ids[0];
         return { mid: mid, compileInfo: yjkCompileMap.members[mid] || null };
+      },
+      getSelectedCompiledMembers: function () {
+        var ids = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; });
+        if (!ids.length || !yjkCompileMap || !yjkCompileMap.members) { return []; }
+        return ids.map(function (k) {
+          var mid = +k;
+          return { mid: mid, compileInfo: yjkCompileMap.members[mid] || null };
+        }).filter(function (x) { return !!x.compileInfo; });
       },
       compileYJK: compileYJKProject,
       enterYJKWithProject: enterYJKWithProject,
@@ -20928,18 +20993,32 @@
     var bRel = $("rel-apply");
     if (bRel && !bRel._wired) {
       bRel._wired = true;
+      var relTouched = false, eccTouched = false;
+      ["rel-start", "rel-end"].forEach(function (eid) {
+        if ($(eid)) { $(eid).addEventListener("change", function () { relTouched = true; }); }
+      });
+      ["ecc-ax", "ecc-ay", "ecc-az"].forEach(function (eid) {
+        if ($(eid)) { $(eid).addEventListener("input", function () { eccTouched = true; }); }
+      });
       bRel.addEventListener("click", function () {
         var mids = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; }).map(Number);
         if (!mids.length) { return; }
+        var applyRel = relTouched || (!eccTouched) || mids.length === 1;
+        var applyEcc = eccTouched || (!relTouched) || mids.length === 1;
         var rS = !!($("rel-start") && $("rel-start").checked);
         var rE = !!($("rel-end") && $("rel-end").checked);
         var ex = Number($("ecc-ax") && $("ecc-ax").value) || 0;
         var ey = Number($("ecc-ay") && $("ecc-ay").value) || 0;
         var ez = Number($("ecc-az") && $("ecc-az").value) || 0;
         mids.forEach(function (mid) {
-          if (rS || rE) { memReleases[mid] = { startM: rS, endM: rE }; } else { delete memReleases[mid]; }
-          if (ex || ey || ez) { memEcc[mid] = { dxA: ex, dyA: ey, dzA: ez, dxB: 0, dyB: 0, dzB: 0 }; } else { delete memEcc[mid]; }
+          if (applyRel) {
+            if (rS || rE) { memReleases[mid] = { startM: rS, endM: rE }; } else { delete memReleases[mid]; }
+          }
+          if (applyEcc) {
+            if (ex || ey || ez) { memEcc[mid] = { dxA: ex, dyA: ey, dzA: ez, dxB: 0, dyB: 0, dzB: 0 }; } else { delete memEcc[mid]; }
+          }
         });
+        relTouched = false; eccTouched = false;
         rebuild();
       });
     }

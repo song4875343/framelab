@@ -3339,7 +3339,7 @@
       return addSpaceMember(proj,
         { kind: "story", storyId: st.id, stdNodeId: col.nodeId, zEnd: "bot", dz: num(col.dzBot, 0) },
         { kind: "story", storyId: st.id, stdNodeId: col.nodeId, zEnd: "top", dz: num(col.dzTop, 0) },
-        { kind: "col", mat: col.mat, sec: col.sec, rebar: col.rebar, loads: col.loads }
+        { kind: "column", mat: col.mat, sec: col.sec, rebar: col.rebar, loads: col.loads }
       );
     }
     if (info.source === "stdBrace") {
