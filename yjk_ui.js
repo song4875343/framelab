@@ -3309,7 +3309,7 @@
         mode: D.designMode || "rebar",
         light: light,
         displayScale: D.displayScale || 1,
-        layers: ui.rebarLayers,
+        layers: Object.assign({}, ui.rebarLayers, { grid: (ui.rebarLayers.grid !== false) && (D.showAxes !== false) }),
         selMemberId: ui.selRebarMemberId,
         selAreaId: ui.selRebarAreaId,
         selSlabId: ui.selRebarSlabId,
@@ -3344,6 +3344,7 @@
     var bmFont = +(clamp(10 * gScale, 5.5, 30)).toFixed(1);
     var bmLdFont = +(clamp(10 * ldScale, 5.5, 30)).toFixed(1);
     var lines = FrameYJK.gridLinesOf(proj);
+    if (D.showAxes !== false) {
     ctx.save();
     lines.forEach(function (ln) {
       var isAux = ln.gridId === "AXIS";
@@ -3383,6 +3384,7 @@
       ctx.fillText(ln.label, bx, by);
     });
     ctx.restore();
+    }
 
     var nMap = {};
     sf.nodes.forEach(function (n) { nMap[n.id] = n; });
@@ -3391,6 +3393,12 @@
       if (!kind) { return true; }
       var sfF = D.secFilter;
       return !sfF || sfF[kind] !== false;
+    }
+    function isIdOn(kind) {
+      if (!D.showIds) { return false; }
+      if (!kind) { return true; }
+      var idF = D.idFilter;
+      return !idF || idF[kind] !== false;
     }
     var isLoadScene = (D.menu === "load") || (D.menu === "check" && D.checkViz === "load");
     function isLoadOn(kind) {
@@ -3526,7 +3534,7 @@
       }
 
       var showSlabSec = isSecOn("slab") || (!isLoadScene && isSel);
-      var showSlabId = !!D.showIds;
+      var showSlabId = false;
       var showSlabLoadTxt = isLoadScene && (isLoadValOn("slab") || (isSel && isLoadOn("slab")));
       var linesTxt = [];
       if (showSlabId || showSlabSec) {
@@ -3597,14 +3605,14 @@
 
       // 梁截面 / 编号标注（严格受截面-梁开关控制；非荷载态选中时兜底显示）
       var showBmSec = isSecOn("beam") || (!isLoadScene && isSel);
-      var showBmId = !!D.showIds;
+      var showBmId = isIdOn("beam");
       if (showBmSec || showBmId) {
         var bmParts = [];
         if (showBmId) { bmParts.push(bm.id); }
         if (showBmSec) { bmParts.push(planSecLabel(bm.sec, 0.3, 0.6)); }
         var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
         var ang = Math.atan2(y2 - y1, x2 - x1);
-        if (ang >= Math.PI / 2 - 1e-4) { ang -= Math.PI; } else if (ang < -Math.PI / 2 - 1e-4) { ang += Math.PI; }
+        if (ang >= Math.PI / 3) { ang -= Math.PI; } else if (ang < -2 * Math.PI / 3) { ang += Math.PI; }
         ctx.save();
         ctx.translate(mx, my);
         ctx.rotate(ang);
@@ -3658,7 +3666,7 @@
             if (bmHasPt && !qParts.length) { qParts.push("集中载"); }
             var mxL = (x1 + x2) / 2, myL = (y1 + y2) / 2;
             var angL = Math.atan2(y2 - y1, x2 - x1);
-            if (angL >= Math.PI / 2 - 1e-4) { angL -= Math.PI; } else if (angL < -Math.PI / 2 - 1e-4) { angL += Math.PI; }
+            if (angL >= Math.PI / 3) { angL -= Math.PI; } else if (angL < -2 * Math.PI / 3) { angL += Math.PI; }
             ctx.save();
             ctx.translate(mxL, myL);
             ctx.rotate(angL);
@@ -3702,7 +3710,7 @@
         ctx.fillText("LL", (ox1 + ox2) / 2, (oy1 + oy2) / 2 - Math.max(6, Math.round(bmFont * 0.7)));
       });
       var showWlSec = isSecOn("wall") || isSel;
-      var showWlId = !!D.showIds;
+      var showWlId = isIdOn("wall");
       if (showWlSec || showWlId) {
         var wlParts = [];
         if (showWlId) { wlParts.push(wl.id); }
@@ -3728,14 +3736,14 @@
       ctx.beginPath(); ctx.moveTo(bx1, by1); ctx.lineTo(bx2, by2); ctx.stroke();
       ctx.setLineDash([]);
       var showBrSec = isSecOn("brace") || isSel;
-      var showBrId = !!D.showIds;
+      var showBrId = isIdOn("beam");
       if (showBrSec || showBrId) {
         var brParts = [];
         if (showBrId) { brParts.push(br.id); }
         if (showBrSec) { brParts.push(planSecLabel(br.sec, 0.2, 0.2)); }
         var bmx = (bx1 + bx2) / 2, bmy = (by1 + by2) / 2;
         var bang = Math.atan2(by2 - by1, bx2 - bx1);
-        if (bang >= Math.PI / 2 - 1e-4) { bang -= Math.PI; } else if (bang < -Math.PI / 2 - 1e-4) { bang += Math.PI; }
+        if (bang >= Math.PI / 3) { bang -= Math.PI; } else if (bang < -2 * Math.PI / 3) { bang += Math.PI; }
         ctx.translate(bmx, bmy);
         ctx.rotate(bang);
         ctx.fillStyle = isSel ? "#dc2626" : (light ? "#047857" : "#6ee7b7");
@@ -3766,7 +3774,7 @@
         colBoxByNodeId[col.nodeId] = { bw: dimBox.bw, bh: dimBox.bh, isRound: isRoundCol };
       }
       var showColSec = isSecOn("col") || isSel;
-      var showColId = !!D.showIds;
+      var showColId = isIdOn("col");
       if (showColSec || showColId) {
         var colParts = [];
         if (showColId || isSel) { colParts.push(col.id); }
@@ -3833,11 +3841,11 @@
         ctx.strokeStyle = "#fef08a";
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(nx, ny, ndSelR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      } else {
+      } else if (D.showNodes !== false) {
         ctx.fillStyle = ui.tool === "node" ? "#f59e0b" : (light ? "#64748b" : "#94a3b8");
         ctx.beginPath(); ctx.arc(nx, ny, ndR, 0, Math.PI * 2); ctx.fill();
       }
-      if (D.showIds || isSelN) {
+      if (isIdOn("node") || isSelN) {
         ctx.fillStyle = isSelN ? "#ef4444" : (light ? "#475569" : "#cbd5e1");
         ctx.font = bmFont + "px Consolas";
         ctx.fillText(n.id, nx + Math.max(5, Math.round(ndR + 3)), ny + Math.max(9, Math.round(bmFont * 1.1)));

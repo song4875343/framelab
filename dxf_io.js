@@ -81,11 +81,49 @@
     });
   }
 
+  function _fx(v, d) {
+    var n = Number(v);
+    return isFinite(n) ? n.toFixed(d == null ? 1 : d) : "0";
+  }
+
+  function _secDimDxf(sec, defB, defH) {
+    var s = sec || {};
+    var t = s.type || "rect";
+    if (t === "pipe") { return "D" + Math.round((s.d || 0.219) * 1000) + "x" + Math.round((s.t || 0.008) * 1000); }
+    if (t === "box") { return "BOX" + Math.round((s.h || defH || 0.4) * 1000) + "x" + Math.round((s.b || defB || 0.4) * 1000) + "x" + Math.round((s.tw || s.t || 0.01) * 1000); }
+    if (t === "I") { return "H" + Math.round((s.h || defH || 0.4) * 1000) + "x" + Math.round((s.b || defB || 0.2) * 1000); }
+    if (t === "circle") { return "D" + Math.round((s.d || defB || 0.4) * 1000); }
+    return Math.round((s.b || defB || 0.25) * 1000) + "x" + Math.round((s.h || defH || 0.5) * 1000);
+  }
+
+  function _normalizeDxfKinds(kinds) {
+    var def = ["section", "rebar", "real", "crack_only", "defl"];
+    if (!Array.isArray(kinds) || !kinds.length) { return def; }
+    var out = [];
+    kinds.forEach(function (k) {
+      var nk = (k === "crack") ? "crack_only" : String(k || "");
+      if (def.indexOf(nk) >= 0 && out.indexOf(nk) < 0) { out.push(nk); }
+    });
+    return out.length ? out : def;
+  }
+
+  var DXF_KIND_TITLES = {
+    section: "截面尺寸图",
+    rebar: "配筋简图",
+    real: "实配钢筋图",
+    crack_only: "裂缝宽度图",
+    crack: "裂缝宽度图",
+    defl: "挠度验算图",
+    info: "应力比简图"
+  };
+
   function appendSceneEntitiesToDXF(out, scene, opts, ox, oy) {
     opts = opts || {};
     var scale = 1000; // m -> mm
-    var layers = opts.layers || { grid: true, beams: true, columns: true, walls: true, joints: true, slabs: false };
-    var showGrid = layers.grid !== false;
+    var TEXT_H = Number(opts.textHeight || 300);
+    var layers = opts.layers || { grid: false, beams: true, columns: true, walls: true, joints: true, slabs: false };
+    // 默认一律不显示轴线，仅 opts.showAxes === true 时绘制
+    var showGrid = opts.showAxes === true;
     var slabOnly = !!layers.slabs && !layers.beams && !layers.columns && !layers.walls;
     var showBeams = !slabOnly && layers.beams !== false;
     var showCols = !slabOnly && layers.columns !== false;
@@ -93,57 +131,70 @@
     var showJoints = !slabOnly && layers.joints !== false;
     var showSlabs = !!layers.slabs;
     var mode = opts.mode || "rebar";
+    var isCleanKind = (mode === "section" || mode === "crack_only" || mode === "crack" || mode === "defl");
 
-    var bnd = (scene && scene.bounds) || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
-    function sx(x) { return ox + (Number(x || 0) - bnd.minX) * scale; }
-    function sy(y) { return oy + (Number(y || 0) - bnd.minY) * scale; }
+    var bnd = opts.bounds || (scene && scene.bounds) || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
+    // 严格 1:1 真实模型坐标（m -> mm），所有楼层共享同一坐标系原点，确保上下楼层空间位置精确对齐
+    function sx(x) { return ox + Number(x || 0) * scale; }
+    function sy(y) { return oy + Number(y || 0) * scale; }
 
-    var widthMm = Math.max(4000, (bnd.maxX - bnd.minX) * scale);
-    var heightMm = Math.max(4000, (bnd.maxY - bnd.minY) * scale);
+    var bx0 = ox + Number(bnd.minX || 0) * scale;
+    var by0 = oy + Number(bnd.minY || 0) * scale;
+    var widthMm = Math.max(4000, (Number(bnd.maxX || 12) - Number(bnd.minX || 0)) * scale);
+    var heightMm = Math.max(4000, (Number(bnd.maxY || 12) - Number(bnd.minY || 0)) * scale);
+    var frameW = Math.max(widthMm, Number(opts.frameContentW || 0));
+    var frameH = Math.max(heightMm, Number(opts.frameContentH || 0));
+    var padX = Number(opts.framePadX != null ? opts.framePadX : 2400);
+    var padBot = Number(opts.framePadBot != null ? opts.framePadBot : 2000);
+    var padTop = Number(opts.framePadTop != null ? opts.framePadTop : 3000);
 
-    // 楼层标题与图框外框
-    var titleTxt = (scene && (scene.title || (scene.storyName + (scene.zElev != null ? (" Z=" + Number(scene.zElev).toFixed(2) + "m") : "")))) || "FrameLab Rebar Plan";
-    if (slabOnly) { titleTxt += " [SLAB]"; }
-    addText(out, "AXIS", ox, oy + heightMm + 900, titleTxt, 320, 0, 7);
-    if (opts.drawFrame) {
-      addPolyline(out, "AXIS", [
-        [ox - 800, oy - 800],
-        [ox + widthMm + 800, oy - 800],
-        [ox + widthMm + 800, oy + heightMm + 1450],
-        [ox - 800, oy + heightMm + 1450]
+    // 楼层+种类标题与适度矩形图框（按全楼共享包围盒对齐）
+    var storyTxt = (scene && (scene.storyName || scene.title)) || "楼层";
+    var kindTitle = DXF_KIND_TITLES[mode] || "配筋简图";
+    var titleTxt = storyTxt + " · " + kindTitle + (slabOnly ? " [板]" : "");
+    addText(out, "FRAME", bx0 - padX + 600, by0 + frameH + padTop - 1100, titleTxt, 500, 0, 7);
+    if (opts.drawFrame !== false) {
+      addPolyline(out, "FRAME", [
+        [bx0 - padX, by0 - padBot],
+        [bx0 + frameW + padX, by0 - padBot],
+        [bx0 + frameW + padX, by0 + frameH + padTop],
+        [bx0 - padX, by0 + frameH + padTop]
       ], true, 8);
     }
 
-    // 0. 轴网线
+    // 0. 轴网线（默认关闭）
     if (showGrid && scene && Array.isArray(scene.gridLines)) {
       scene.gridLines.forEach(function (g) {
         if (!g) { return; }
         addLine(out, "AXIS", sx(g.x1), sy(g.y1), sx(g.x2), sy(g.y2), 8);
         if (g.label) {
-          addText(out, "AXIS", sx(g.x1) - 180, sy(g.y1) - 180, String(g.label), 180, 0, 8);
+          addText(out, "AXIS", sx(g.x1) - 200, sy(g.y1) - 200, String(g.label), TEXT_H, 0, 8);
         }
       });
     }
 
-    // 1. 楼板（板模式或开启板图层）
-    if (showSlabs && scene && Array.isArray(scene.slabs)) {
+    // 1. 楼板（截面模式标注板厚；板模式或开启板图层时标注配筋）
+    if (scene && Array.isArray(scene.slabs) && (showSlabs || mode === "section")) {
       scene.slabs.forEach(function (sl) {
         if (!sl || !sl.pts || sl.pts.length < 3) { return; }
-        var failS = sl.ok === false;
+        var failS = (mode !== "section") && sl.ok === false;
         var lyS = failS ? "OVER_FAIL" : "SLAB";
         var colS = failS ? 1 : 9;
         var poly = sl.pts.map(function (p) { return [sx(p.x), sy(p.y)]; });
         addPolyline(out, lyS, poly, true, colS);
         var cx = sx(sl.cx), cy = sy(sl.cy);
         var hMm = Math.round((sl.t || 0.12) * 1000);
-        var txtS = (sl.label || "S") + " h=" + hMm;
-        if (sl.pi) {
-          var px = sl.pi.botX || sl.pi.AsBotX || "";
-          var py = sl.pi.botY || sl.pi.AsBotY || "";
-          if (px || py) { txtS += " B:" + (px || "-") + "/" + (py || "-"); }
+        if (mode === "section") {
+          addText(out, "REBAR_TEXT", cx - 450, cy - TEXT_H * 0.5, "h=" + hMm, TEXT_H, 0, 7);
+        } else if (showSlabs && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
+          var txtS = "h=" + hMm;
+          if (sl.pi) {
+            var px = (mode === "real") ? (sl.pi.specBotXText || sl.pi.specXText || "") : _fx(sl.pi.asBotXcm2m != null ? sl.pi.asBotXcm2m : sl.pi.asXcm2m, 1);
+            var py = (mode === "real") ? (sl.pi.specBotYText || sl.pi.specYText || "") : _fx(sl.pi.asBotYcm2m != null ? sl.pi.asBotYcm2m : sl.pi.asYcm2m, 1);
+            if (px || py) { txtS = (px || "-") + "/" + (py || "-") + " h=" + hMm; }
+          }
+          addText(out, failS ? "OVER_FAIL" : "REBAR_TEXT", cx - 600, cy - TEXT_H * 0.5, txtS, TEXT_H, 0, failS ? 1 : 2);
         }
-        if (failS) { txtS += " [FAIL]"; }
-        addText(out, failS ? "OVER_FAIL" : "REBAR_TEXT", cx - 320, cy, txtS, 140, 0, failS ? 1 : 2);
       });
     }
 
@@ -151,9 +202,9 @@
     if ((showWalls || slabOnly) && scene && Array.isArray(scene.walls)) {
       scene.walls.forEach(function (w) {
         if (!w) { return; }
-        var failW = !slabOnly && w.ok === false;
+        var failW = !slabOnly && !isCleanKind && w.ok === false;
         var lyW = failW ? "OVER_FAIL" : "WALL";
-        var colW = slabOnly ? 8 : (failW ? 1 : 6);
+        var colW = (slabOnly || mode === "crack_only" || mode === "crack" || mode === "defl") ? 8 : (failW ? 1 : 6);
         var x1 = sx(w.x1), y1 = sy(w.y1), x2 = sx(w.x2), y2 = sy(w.y2);
         var dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
         var halfT = Math.max(80, (w.t || 0.25) * scale * 0.5);
@@ -162,62 +213,123 @@
           [x1 + nx, y1 + ny], [x2 + nx, y2 + ny],
           [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]
         ], true, colW);
-        if (showWalls) {
+        if (showWalls && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
           var angW = Math.atan2(dy, dx) * 180 / Math.PI;
-          if (angW > 90 + 1e-3) { angW -= 180; }
-          else if (angW <= -90 + 1e-3) { angW += 180; }
-          var wTxt = (w.label || "W") + " t=" + Math.round((w.t || 0.25) * 1000);
-          if (w.pi && w.pi.shortText) { wTxt += " " + w.pi.shortText; }
-          if (failW) { wTxt += " [FAIL]"; }
-          addText(out, failW ? "OVER_FAIL" : "REBAR_TEXT", (x1 + x2) * 0.5, (y1 + y2) * 0.5 + halfT + 140, wTxt, 140, angW, failW ? 1 : 2);
+          if (angW > 120) { angW -= 180; }
+          else if (angW <= -60) { angW += 180; }
+          var radW = angW * Math.PI / 180;
+          var wnx = -Math.sin(radW), wny = Math.cos(radW);
+          var wTxt = "";
+          if (mode === "section") {
+            wTxt = "t=" + Math.round((w.t || 0.25) * 1000);
+          } else if (mode === "real" && w.pi) {
+            wTxt = "H:" + (w.pi.horizText || "-") + " V:" + (w.pi.vertText || "-");
+          } else if (w.pi) {
+            wTxt = "Q " + _fx(w.pi.rhoShPct, 2) + "%/" + _fx(w.pi.rhoSvPct, 2) + "%";
+          }
+          if (wTxt) {
+            addText(out, failW ? "OVER_FAIL" : "REBAR_TEXT", (x1 + x2) * 0.5 + wnx * (halfT + 140), (y1 + y2) * 0.5 + wny * (halfT + 140), wTxt, TEXT_H, angW, failW ? 1 : (mode === "section" ? 7 : 2));
+          }
         }
       });
     }
 
-    // 3. 梁与连梁
+    // 3. 梁与连梁（PKPM 习惯：各图种仅标注本图种信息，300mm 统一字高，不叠杂项）
     if ((showBeams || slabOnly) && scene && Array.isArray(scene.beams)) {
       scene.beams.forEach(function (b) {
         if (!b) { return; }
-        var failB = !slabOnly && b.ok === false;
+        var failB = false;
+        if (!slabOnly) {
+          if (mode === "crack_only" || mode === "crack") {
+            failB = !!(b.pi && b.pi.crackAllow > 0 && b.pi.crack > b.pi.crackAllow + 1e-6);
+          } else if (mode === "defl") {
+            failB = !!(b.pi && b.pi.deflAllow > 0 && b.pi.defl > b.pi.deflAllow + 1e-6);
+          } else if (mode !== "section") {
+            failB = b.ok === false;
+          }
+        }
         var lyB = failB ? "OVER_FAIL" : "BEAM";
         var colB = slabOnly ? 8 : (failB ? 1 : 3);
         var p1 = [sx(b.x1), sy(b.y1)], p2 = [sx(b.x2), sy(b.y2)];
         addLine(out, lyB, p1[0], p1[1], p2[0], p2[1], colB);
         if (!showBeams) { return; }
+
         var mx = (p1[0] + p2[0]) * 0.5, my = (p1[1] + p2[1]) * 0.5;
-        var ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
-        if (ang > 90 + 1e-3) { ang -= 180; }
-        else if (ang <= -90 + 1e-3) { ang += 180; }
+        var rawAng = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
+        var ang = rawAng, flipped = false;
+        if (ang > 120) { ang -= 180; flipped = true; }
+        else if (ang <= -60) { ang += 180; flipped = true; }
         var rad = ang * Math.PI / 180;
+        var ux = Math.cos(rad), uy = Math.sin(rad);
         var nx = -Math.sin(rad), ny = Math.cos(rad);
-        var sec = b.sec || { b: 0.25, h: 0.5 };
+        var pi = b.pi || (b.r && b.r.planInfo) || null;
         var r = b.r || null;
-        var bDimTxt = sec.type === "pipe" ? ("D" + Math.round((sec.d || 0.219) * 1000) + "x" + Math.round((sec.t || 0.008) * 1000))
-          : (sec.type === "box" ? ("BOX" + Math.round((sec.h || 0.3) * 1000) + "x" + Math.round((sec.b || 0.3) * 1000) + "x" + Math.round((sec.tw || sec.t || 0.01) * 1000))
-          : (sec.type === "I" ? ("H" + Math.round((sec.h || 0.4) * 1000) + "x" + Math.round((sec.b || 0.2) * 1000))
-          : (sec.type === "circle" ? ("D" + Math.round((sec.d || 0.4) * 1000))
-          : (Math.round((sec.b || 0.25) * 1000) + "x" + Math.round((sec.h || 0.5) * 1000)))));
-        var bTxt = (b.label || ("B" + b.memberId)) + " " + bDimTxt;
-        if (r) {
-          if (r.type === "steel") {
-            var _piB = r.planInfo || b.pi || {};
-            bTxt += " eta_s=" + (_piB.yjkStabEta || r.yjkStabEta || r.yjkEta || Number(r.ratio || 0).toFixed(2));
-            if (_piB.lamMax > 0 && _piB.lamLim > 0) { bTxt += " lam=" + Math.round(_piB.lamMax) + "/" + Math.round(_piB.lamLim); }
-          } else if (mode === "real" && b.pi && (b.pi.realTop || b.pi.realBot)) {
-            if (b.pi.realTop) { addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx + nx * 240, my + ny * 240, "T:" + b.pi.realTop, 145, ang, failB ? 1 : 2); }
-            if (b.pi.realBot) { addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx - nx * 260, my - ny * 260, "B:" + b.pi.realBot, 145, ang, failB ? 1 : 2); }
-          } else if (r.yjkTop || (b.pi && b.pi.yjkTop)) {
-            var yTop = r.yjkTop || (b.pi && b.pi.yjkTop) || "";
-            var yBot = r.yjkBot || (b.pi && b.pi.yjkBot) || "";
-            var yG = r.yjkG || (b.pi && b.pi.yjkG) || "";
-            addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx + nx * 240, my + ny * 240, "T:" + yTop + (yG ? (" " + yG) : ""), 145, ang, failB ? 1 : 2);
-            if (yBot) { addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx - nx * 260, my - ny * 260, "B:" + yBot, 145, ang, failB ? 1 : 2); }
+
+        function putBeamTxt(text, distN, color) {
+          if (!text) { return; }
+          var halfEst = Math.min(2400, String(text).length * TEXT_H * 0.30);
+          var tx = mx - ux * halfEst + nx * distN;
+          var ty = my - uy * halfEst + ny * distN;
+          addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", tx, ty, text, TEXT_H, ang, failB ? 1 : color);
+        }
+
+        var offTop = 160;
+        var offBot1 = -(TEXT_H + 160);
+        var offBot2 = -(2 * TEXT_H + 280);
+
+        if (mode === "section") {
+          putBeamTxt(_secDimDxf(b.sec, 0.25, 0.5), offTop, 7);
+        } else if (mode === "crack_only" || mode === "crack") {
+          if (pi && pi.kind !== "steel" && isFinite(pi.crack)) {
+            putBeamTxt("w=" + _fx(pi.crack, 2) + "/" + _fx(pi.crackAllow, 2), offTop, 2);
           }
-          if (failB && r.planInfo && r.planInfo.failTags && r.planInfo.failTags.length) {
-            bTxt += " [" + r.planInfo.failTags.join("/") + "]";
+        } else if (mode === "defl") {
+          if (pi && pi.kind !== "steel" && isFinite(pi.defl)) {
+            putBeamTxt("f=" + _fx(pi.defl, 1) + "/" + _fx(pi.deflAllow, 1), offTop, 2);
+          }
+        } else if (mode === "real") {
+          if (r && r.type === "steel") {
+            var _etaS = (pi && pi.stabLabel) || ("eta=" + _fx(r.ratio || 0, 2));
+            putBeamTxt(_etaS, offTop, 2);
+          } else if (pi) {
+            var tb = pi.topBars3 || [];
+            var bb = pi.botBars3 || [];
+            var topStr = tb.length === 3
+              ? ((flipped ? tb[2] : tb[0]) + "/" + tb[1] + "/" + (flipped ? tb[0] : tb[2]))
+              : ((r && r.asRealTop && r.asRealTop.text) || pi.realTop || "");
+            var botStr = bb.length === 3
+              ? ((flipped ? bb[2] : bb[0]) + "/" + bb[1] + "/" + (flipped ? bb[0] : bb[2]))
+              : ((r && r.asRealBot && (r.asRealBot.shortText || r.asRealBot.text)) || pi.realBot || "");
+            var outR = [];
+            if (pi.isCoupling) { outR.push("LL"); }
+            if (pi.stirrupText) { outR.push(pi.stirrupText); }
+            if (pi.waistText) { outR.push(pi.waistText); }
+            putBeamTxt(topStr, offTop, 4);
+            putBeamTxt(botStr, offBot1, 2);
+            if (outR.length) { putBeamTxt(outR.join(" "), offBot2, 5); }
+          }
+        } else {
+          // 默认 rebar：PKPM 梁计算配筋简图（上铁三段 / 下铁三段 / 箍筋G+扭纵筋N）
+          if (r && r.type === "steel") {
+            var _etaSR = (pi && pi.stabLabel) || ("eta=" + _fx(r.ratio || 0, 2));
+            putBeamTxt(_etaSR, offTop, 2);
+          } else if (pi && Array.isArray(pi.asTop3Cm2) && pi.asTop3Cm2.length === 3) {
+            var t3 = pi.asTop3Cm2, b3 = pi.asBot3Cm2 || [0, 0, 0];
+            var tStr = _fx(flipped ? t3[2] : t3[0], 1) + "-" + _fx(t3[1], 1) + "-" + _fx(flipped ? t3[0] : t3[2], 1);
+            var bStr = _fx(flipped ? b3[2] : b3[0], 1) + "-" + _fx(b3[1], 1) + "-" + _fx(flipped ? b3[0] : b3[2], 1);
+            var gParts = [];
+            if (pi.isCoupling) { gParts.push("LL"); }
+            if (pi.gText) { gParts.push(pi.gText); }
+            if (pi.torsionCm2 > 0) { gParts.push("N" + _fx(pi.torsionCm2, 1)); }
+            putBeamTxt(tStr, offTop, 2);
+            putBeamTxt(bStr, offBot1, 2);
+            if (gParts.length) { putBeamTxt(gParts.join(" "), offBot2, 4); }
+          } else if (r && (r.yjkTop || (pi && pi.yjkTop))) {
+            putBeamTxt(r.yjkTop || (pi && pi.yjkTop), offTop, 2);
+            if (r.yjkBot || (pi && pi.yjkBot)) { putBeamTxt(r.yjkBot || (pi && pi.yjkBot), offBot1, 2); }
+            if (r.yjkG || (pi && pi.yjkG)) { putBeamTxt(r.yjkG || (pi && pi.yjkG), offBot2, 4); }
           }
         }
-        addText(out, failB ? "OVER_FAIL" : "REBAR_TEXT", mx + nx * 50, my + ny * 50, bTxt, 145, ang, failB ? 1 : 7);
       });
     }
 
@@ -225,9 +337,9 @@
     if ((showCols || slabOnly) && scene && Array.isArray(scene.columns)) {
       scene.columns.forEach(function (c) {
         if (!c) { return; }
-        var failC = !slabOnly && c.ok === false;
+        var failC = !slabOnly && !isCleanKind && c.ok === false;
         var lyC = failC ? "OVER_FAIL" : "COL";
-        var colColor = slabOnly ? 8 : (failC ? 1 : 5);
+        var colColor = (slabOnly || mode === "crack_only" || mode === "crack" || mode === "defl") ? 8 : (failC ? 1 : 5);
         var cx = sx(c.x), cy = sy(c.y);
         var sec = c.sec || { b: 0.4, h: 0.4 };
         var bw = (sec.b || sec.d || 0.4) * scale;
@@ -254,44 +366,73 @@
         } else {
           addRect(out, lyC, cx, cy, bw, bh, colColor);
         }
-        if (!showCols) { return; }
+        if (!showCols || mode === "crack_only" || mode === "crack" || mode === "defl") { return; }
+
         var r = c.r || null;
-        var colLbl = c.label || ("C" + c.memberId);
-        if (r && r.type === "steel") {
-          var _piC = r.planInfo || c.pi || {};
-          var _esC = isFinite(_piC.etaStab) ? _piC.etaStab : Number(r.etaStab || r.ratio || 0);
-          var _esIn = isFinite(_piC.etaStabIn) ? _piC.etaStabIn : _esC;
-          var _esOut = isFinite(_piC.etaStabOut) ? _piC.etaStabOut : _esC;
-          colLbl += " eta_s=" + (Math.abs(_esIn - _esOut) >= 0.005 ? (_esIn.toFixed(2) + "/" + _esOut.toFixed(2)) : _esC.toFixed(2));
-          if (_piC.lamMax > 0 && _piC.lamLim > 0) { colLbl += " lam=" + Math.round(_piC.lamMax) + "/" + Math.round(_piC.lamLim); }
-        } else if (c.pi && c.pi.label) { colLbl += " " + c.pi.label; }
-        else if (r && r.planInfo && r.planInfo.label) { colLbl += " " + r.planInfo.label; }
-        else if (r && r.cage && r.cage.shortText) { colLbl += " " + r.cage.shortText; }
-        if (failC) { colLbl += " [FAIL]"; }
-        addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", cx + bw * 0.55, cy + bh * 0.55, colLbl, 155, 0, failC ? 1 : 2);
+        var pi = c.pi || (r && r.planInfo) || null;
+        var txC = cx + bw * 0.55 + 120, tyC = cy + bh * 0.55 + 120;
+        if (mode === "section") {
+          addText(out, "REBAR_TEXT", txC, tyC, _secDimDxf(sec, 0.4, 0.4), TEXT_H, 0, 7);
+        } else if (r && r.type === "steel") {
+          var _esC = (pi && isFinite(pi.etaStab)) ? pi.etaStab : Number(r.etaStab || r.ratio || 0);
+          addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", txC, tyC, "eta_s=" + _fx(_esC, 2), TEXT_H, 0, failC ? 1 : 2);
+        } else if (mode === "real" && pi) {
+          var rl1 = "角" + (pi.cornerText || "-") + " 边" + (pi.sideText || "-");
+          var rl2 = (pi.stirrupText || "") + " Uc=" + _fx(pi.muN, 2);
+          addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", txC, tyC + TEXT_H * 1.25, rl1, TEXT_H, 0, failC ? 1 : 2);
+          addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", txC, tyC, rl2, TEXT_H, 0, failC ? 1 : 2);
+        } else if (pi) {
+          var hasBH = (pi.asSideXCm2 > 0 || pi.asSideCm2 > 0);
+          var bxC = pi.asSideXCm2 != null ? pi.asSideXCm2 : pi.asSideCm2;
+          var hyC = pi.asSideYCm2 != null ? pi.asSideYCm2 : bxC;
+          var l1 = "Uc=" + _fx(pi.muN, 2) + " " + (hasBH ? ("B" + _fx(bxC, 1) + "/H" + _fx(hyC, 1)) : ("As=" + _fx(pi.asTotCm2, 1)));
+          var cor1 = pi.asCorner1Cm2 != null ? pi.asCorner1Cm2 : ((pi.asCornerCm2 || 0) / 4);
+          var l2Parts = [];
+          if (cor1 > 0) { l2Parts.push("角" + _fx(cor1, 1)); }
+          if (pi.gText) { l2Parts.push(pi.gText); }
+          addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", txC, tyC + TEXT_H * 1.25, l1, TEXT_H, 0, failC ? 1 : 2);
+          if (l2Parts.length) {
+            addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", txC, tyC, l2Parts.join(" "), TEXT_H, 0, failC ? 1 : 2);
+          }
+        }
       });
     }
 
-    // 5. 节点核心区超限标识
-    if (showJoints && scene && Array.isArray(scene.joints)) {
+    // 4B. 上层梁上柱 / 转换柱投影轮廓
+    if (showCols && scene && Array.isArray(scene.upperColumns) && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
+      scene.upperColumns.forEach(function (uc) {
+        if (!uc) { return; }
+        var uxC = sx(uc.x), uyC = sy(uc.y);
+        var secU = uc.sec || { b: 0.4, h: 0.4 };
+        var bwU = (secU.b || secU.d || 0.4) * scale;
+        var bhU = (secU.h || secU.d || 0.4) * scale;
+        var lyU = (!isCleanKind && uc.ok === false) ? "OVER_FAIL" : "COL";
+        var colU = (!isCleanKind && uc.ok === false) ? 1 : 4;
+        addRect(out, lyU, uxC, uyC, bwU, bhU, colU);
+        addLine(out, lyU, uxC - bwU / 2, uyC - bhU / 2, uxC + bwU / 2, uyC + bhU / 2, colU);
+        addLine(out, lyU, uxC - bwU / 2, uyC + bhU / 2, uxC + bwU / 2, uyC - bhU / 2, colU);
+        var uTxt = (mode === "section") ? ("上柱 " + _secDimDxf(secU, 0.4, 0.4)) : "上柱";
+        addText(out, "REBAR_TEXT", uxC - bwU * 0.4, uyC + bhU * 0.55 + 100, uTxt, TEXT_H, 0, colU);
+      });
+    }
+
+    // 5. 节点核心区超限标识（截面/裂缝/挠度图不显示）
+    if (showJoints && !isCleanKind && scene && Array.isArray(scene.joints)) {
       scene.joints.forEach(function (j) {
         if (!j || (j.ok && (j.etaSec || 0) < 0.85)) { return; }
         var jx = sx(j.x), jy = sy(j.y);
         var jCol = !j.ok ? 1 : 2;
         addRect(out, !j.ok ? "OVER_FAIL" : "REBAR_TEXT", jx, jy, 600, 600, jCol);
-        addText(out, !j.ok ? "OVER_FAIL" : "REBAR_TEXT", jx - 240, jy - 460, (!j.ok ? "J-FAIL " : "J ") + Number(j.etaSec || 0).toFixed(2), 130, 0, jCol);
+        addText(out, !j.ok ? "OVER_FAIL" : "REBAR_TEXT", jx - 360, jy - 620, (!j.ok ? "核X" : "核") + _fx(j.etaSec, 2), TEXT_H, 0, jCol);
       });
     }
 
-    return { widthMm: widthMm, heightMm: heightMm };
+    return { widthMm: widthMm, heightMm: heightMm, frameW: frameW + 2 * padX, frameH: frameH + padBot + padTop };
   }
 
-  /**
-   * 从单个 FrameRebarPlan 场景导出标准 AutoCAD ASCII DXF（单位：mm）
-   */
-  function exportSceneDXF(scene, opts) {
-    opts = opts || {};
-    var layers = [
+  function _dxfStandardLayers() {
+    return [
+      { name: "FRAME", color: 8 },
       { name: "AXIS", color: 8 },
       { name: "BEAM", color: 3 },
       { name: "COL", color: 5 },
@@ -300,10 +441,76 @@
       { name: "REBAR_TEXT", color: 2 },
       { name: "OVER_FAIL", color: 1 }
     ];
-    var out = dxfHeader(layers);
+  }
+
+  /**
+   * 从单个 FrameRebarPlan 场景导出标准 AutoCAD ASCII DXF（单位：mm）
+   */
+  function exportSceneDXF(scene, opts) {
+    opts = opts || {};
+    var out = dxfHeader(_dxfStandardLayers());
     if (scene) {
-      appendSceneEntitiesToDXF(out, scene, opts, 0, 0);
+      appendSceneEntitiesToDXF(out, scene, Object.assign({ drawFrame: true, showAxes: false, textHeight: 300 }, opts), 0, 0);
     }
+    return dxfFooter(out);
+  }
+
+  /**
+   * 单文件矩阵 DXF 导出（符合 PKPM 习惯，单位：mm）：
+   * - 一律不显示轴线，统一 300mm 字高
+   * - 每张图由适度大小的矩形图框（FRAME 图层）包裹
+   * - 从下到上 = 楼层数（1F 在最下，顶层在最上，Y 向上递增）
+   * - 从左到右 = 图纸种类（截面 → 配筋简图 → 实配图 → 裂缝图 → 挠度图，X 向右递增）
+   */
+  function exportMatrixRebarDXF(scenes, opts) {
+    opts = opts || {};
+    var out = dxfHeader(_dxfStandardLayers());
+    var list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    if (!list.length) { return dxfFooter(out); }
+    var kinds = _normalizeDxfKinds(opts.kinds);
+    var scale = 1000;
+    // 计算全楼共享包围盒：各楼层与各图种严格 1:1 比例且空间坐标完全对齐
+    var sharedBounds = opts.bounds || null;
+    if (!sharedBounds) {
+      var gMinX = Infinity, gMaxX = -Infinity, gMinY = Infinity, gMaxY = -Infinity;
+      list.forEach(function (sc) {
+        var b = sc && sc.bounds;
+        if (!b) { return; }
+        if (isFinite(b.minX)) { gMinX = Math.min(gMinX, b.minX); }
+        if (isFinite(b.maxX)) { gMaxX = Math.max(gMaxX, b.maxX); }
+        if (isFinite(b.minY)) { gMinY = Math.min(gMinY, b.minY); }
+        if (isFinite(b.maxY)) { gMaxY = Math.max(gMaxY, b.maxY); }
+      });
+      sharedBounds = (isFinite(gMinX) && isFinite(gMaxX) && isFinite(gMinY) && isFinite(gMaxY))
+        ? { minX: gMinX, maxX: gMaxX, minY: gMinY, maxY: gMaxY }
+        : { minX: 0, maxX: 12, minY: 0, maxY: 12 };
+    }
+    var maxW = Math.max(6000, (sharedBounds.maxX - sharedBounds.minX) * scale);
+    var maxH = Math.max(6000, (sharedBounds.maxY - sharedBounds.minY) * scale);
+    var padX = 2400, padBot = 2000, padTop = 3000;
+    var gapX = 2600, gapY = 2600;
+    // 步距取整至 1000mm（1m）整倍数，便于 CAD 中直接按整米复制叠加或建模
+    var stepX = Math.ceil((maxW + 2 * padX + gapX) / 1000) * 1000;
+    var stepY = Math.ceil((maxH + padBot + padTop + gapY) / 1000) * 1000;
+
+    list.forEach(function (sc, rIdx) {
+      var oy = rIdx * stepY; // 从下到上：1F(rIdx=0) 在最下，顶层在最上
+      kinds.forEach(function (kd, cIdx) {
+        var ox = cIdx * stepX; // 从左到右：截面 → 配筋简图 → 实配图 → 裂缝图 → 挠度图
+        appendSceneEntitiesToDXF(out, sc, Object.assign({}, opts, {
+          mode: kd,
+          bounds: sharedBounds,
+          showAxes: false,
+          drawFrame: true,
+          textHeight: Number(opts.textHeight || 300),
+          frameContentW: maxW,
+          frameContentH: maxH,
+          framePadX: padX,
+          framePadBot: padBot,
+          framePadTop: padTop
+        }), ox, oy);
+      });
+    });
     return dxfFooter(out);
   }
 
@@ -312,40 +519,10 @@
    */
   function exportAllFloorsDXF(scenes, opts) {
     opts = opts || {};
-    var layers = [
-      { name: "AXIS", color: 8 },
-      { name: "BEAM", color: 3 },
-      { name: "COL", color: 5 },
-      { name: "WALL", color: 6 },
-      { name: "SLAB", color: 9 },
-      { name: "REBAR_TEXT", color: 2 },
-      { name: "OVER_FAIL", color: 1 }
-    ];
-    var out = dxfHeader(layers);
-    var list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
-    if (!list.length) { return dxfFooter(out); }
-
-    var cols = opts.cols || (list.length <= 2 ? list.length : 3);
-    var scale = 1000;
-    var maxW = 6000, maxH = 6000;
-    list.forEach(function (sc) {
-      var b = sc.bounds || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
-      maxW = Math.max(maxW, (b.maxX - b.minX) * scale);
-      maxH = Math.max(maxH, (b.maxY - b.minY) * scale);
-    });
-    var stepX = maxW + 4500;
-    var stepY = maxH + 4500;
-    var headerTitle = (opts.projectName || "FrameLab") + " All-Floor Rebar Plan (" + list.length + " Stories)";
-    addText(out, "AXIS", 0, stepY + 1800, headerTitle, 420, 0, 7);
-
-    list.forEach(function (sc, idx) {
-      var col = idx % cols;
-      var row = Math.floor(idx / cols);
-      var ox = col * stepX;
-      var oy = -row * stepY;
-      appendSceneEntitiesToDXF(out, sc, Object.assign({}, opts, { drawFrame: true }), ox, oy);
-    });
-    return dxfFooter(out);
+    if (Array.isArray(opts.kinds) && opts.kinds.length) {
+      return exportMatrixRebarDXF(scenes, opts);
+    }
+    return exportMatrixRebarDXF(scenes, Object.assign({}, opts, { kinds: [opts.mode || "rebar"] }));
   }
 
   /**
@@ -466,8 +643,8 @@
         addLine(out, lyB, p1[0], p1[1], p2[0], p2[1], fail ? 1 : 3);
         var mx = (p1[0] + p2[0]) * 0.5, my = (p1[1] + p2[1]) * 0.5;
         var ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
-        if (ang > 90 + 1e-3) { ang -= 180; }
-        else if (ang <= -90 + 1e-3) { ang += 180; }
+        if (ang > 120) { ang -= 180; }
+        else if (ang <= -60) { ang += 180; }
         var rad = ang * Math.PI / 180;
         var nx = -Math.sin(rad), ny = Math.cos(rad);
         var bDimTxt = sec.type === "pipe" ? ("D" + Math.round((sec.d || 0.219) * 1000) + "x" + Math.round((sec.t || 0.008) * 1000))
@@ -650,6 +827,7 @@
     exportRebarPlanDXF: exportRebarPlanDXF,
     exportSceneDXF: exportSceneDXF,
     exportAllFloorsDXF: exportAllFloorsDXF,
+    exportMatrixRebarDXF: exportMatrixRebarDXF,
     parseDXF: parseDXF,
     downloadTextFile: downloadTextFile
   };

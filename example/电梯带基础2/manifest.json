@@ -3,10 +3,10 @@
   "ver": 1,
   "projectName": "电梯带基础2",
   "projectFile": "电梯带基础2.json",
-  "savedAt": "2026-12-16T04:51:24.755Z",
+  "savedAt": "2026-12-16T05:13:17.800Z",
   "hashes": {
-    "model": "37199c7c7569cb03",
-    "load": "fcbe741a6d462dd2",
+    "model": "17d01c5ae84ebb5a",
+    "load": "299753097ca0f641",
     "spectrumCfg": "8a7338ad8899b953",
     "designCfg": "a782bbac51f047a6"
   },
@@ -16,8 +16,8 @@
     "design": false
   },
   "lastComputeMeta": {
-    "text": "设计 168ms",
-    "ms": 168
+    "text": "设计 205ms",
+    "ms": 205
   },
   "anaSource": "builtin",
   "viewCase": "COMBO:K1",

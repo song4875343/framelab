@@ -1192,6 +1192,22 @@
   }
   body.light .cm-pop { box-shadow: 0 8px 24px rgba(15, 23, 42, .16); }
   .cm-pop.hidden { display: none !important; }
+  .cm-pop-toggle {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 5px 8px; margin-bottom: 2px;
+    border: 1px solid transparent; border-radius: 5px;
+    background: transparent; color: var(--tx-1); text-align: left;
+    cursor: pointer; user-select: none; font-family: inherit;
+    transition: background .1s;
+  }
+  .cm-pop-toggle.cm-pop-toggle-last {
+    margin-bottom: 4px; padding-bottom: 7px;
+    border-bottom: 1px solid var(--bd-hair); border-radius: 5px 5px 0 0;
+  }
+  .cm-pop-toggle:hover { background: var(--bg-btn-hover); }
+  .cm-pop-toggle input[type="checkbox"] {
+    margin: 0; width: 13px; height: 13px; accent-color: var(--accent-tx); cursor: pointer; flex: 0 0 auto;
+  }
   .cm-pop-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 3px 7px 5px; margin-bottom: 2px;
@@ -1715,7 +1731,9 @@
             <button type="button" class="rbtn" data-ytool="mirror" title="镜像拷贝选中轴线/节点/构件（图面两点定义对称轴）">⇄ 镜像</button>
           </span>
           <span class="rib-spacer"></span>
-          <button type="button" class="rbtn toggle" data-rchk="showIds" data-i18n="rib.ids">编号</button>
+          <div class="rbtn-split" data-id-split="yjk">
+            <button type="button" class="rbtn toggle rbtn-split-main" data-id-master="1" title="一键开关编号标注（点击右侧箭头可按节点/梁/柱/墙分别控制）"><span data-i18n="rib.ids">编号</span><span class="rbtn-sec-cnt" data-id-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-id-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示编号的对象类型（节点/梁/柱/墙）">▾</button>
+          </div>
           <button type="button" class="rbtn toggle" data-rchk="showMat" data-i18n="rib.mat">材料</button>
           <div class="rbtn-split" data-sec-split="yjk">
             <button type="button" class="rbtn toggle rbtn-split-main" data-sec-master="1" title="一键开关截面标注（点击右侧箭头可按柱/梁/墙/板/撑分别控制）"><span data-i18n="rib.sec">截面</span><span class="rbtn-sec-cnt" data-sec-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-sec-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示截面的构件类型（柱/梁/墙/板/撑）">▾</button>
@@ -1756,7 +1774,9 @@
           <button type="button" class="rbtn" data-medit="copy" title="复制/阵列选中对象（自动跳转至编辑子面板）">❐ 复制</button>
           <button type="button" class="rbtn" data-medit="mirror" title="镜像选中对象（自动跳转至编辑子面板）">⇄ 镜像</button>
           <span class="rib-spacer"></span>
-          <button type="button" class="rbtn toggle" data-rchk="showIds" data-i18n="rib.ids">编号</button>
+          <div class="rbtn-split" data-id-split="free">
+            <button type="button" class="rbtn toggle rbtn-split-main" data-id-master="1" title="一键开关编号标注（点击右侧箭头可按节点/梁/柱/墙分别控制）"><span data-i18n="rib.ids">编号</span><span class="rbtn-sec-cnt" data-id-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-id-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示编号的对象类型（节点/梁/柱/墙）">▾</button>
+          </div>
           <button type="button" class="rbtn toggle" data-rchk="showMat" data-i18n="rib.mat">材料</button>
           <div class="rbtn-split" data-sec-split="free">
             <button type="button" class="rbtn toggle rbtn-split-main" data-sec-master="1" title="一键开关截面标注（点击右侧箭头可按柱/梁/墙/板/撑分别控制）"><span data-i18n="rib.sec">截面</span><span class="rbtn-sec-cnt" data-sec-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-sec-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示截面的构件类型（柱/梁/墙/板/撑）">▾</button>
@@ -1812,7 +1832,9 @@
           <select class="rib-select" id="chk-lc-rib" title="荷载校核工况/组合切换"></select>
           <button type="button" class="rbtn toggle" id="rib-chk-isolate" data-i18n="rib.chkIsolate" title="仅高亮显示当前检查问题或选中的归类构件，其余半透明灰化">聚焦</button>
           <span class="rib-spacer"></span>
-          <button type="button" class="rbtn toggle" data-rchk="showIds" data-i18n="rib.ids">编号</button>
+          <div class="rbtn-split" data-id-split="check">
+            <button type="button" class="rbtn toggle rbtn-split-main" data-id-master="1" title="一键开关编号标注（点击右侧箭头可按节点/梁/柱/墙分别控制）"><span data-i18n="rib.ids">编号</span><span class="rbtn-sec-cnt" data-id-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-id-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示编号的对象类型（节点/梁/柱/墙）">▾</button>
+          </div>
           <div class="rbtn-split" data-load-split="check">
             <button type="button" class="rbtn toggle rbtn-split-main" data-load-master="1" title="一键开关荷载显示（仅在检查-导荷视图下生效；点击右侧箭头可分类控制）"><span data-i18n="rib.loadSym">符号</span><span class="rbtn-sec-cnt" data-load-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-load-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示的荷载类型（节点/梁、板面与板自重、板导荷线）">▾</button>
           </div>
@@ -2963,8 +2985,8 @@
             <span class="rp-sep"></span>
             <button type="button" data-rplayer="slabs" title="切换至楼板配筋简图（板底双向正筋+四边支座负筋，与梁柱墙核互斥）">板</button>
             <span class="rp-sep"></span>
-            <button type="button" id="rp-svg" title="导出当前楼层配筋简图（支持 SVG / DXF / PDF）">⬇ 导出</button>
-            <button type="button" id="rp-print-all" title="导出或打印全楼各层配筋简图（支持 SVG / DXF / PDF）">🖨 全楼图</button>
+            <button type="button" id="rp-svg" title="导出当前楼层计算图纸（可选 截面/配筋简图/实配图/裂缝图/挠度图，输出 SVG / DXF / PDF）">⬇ 单层</button>
+            <button type="button" id="rp-print-all" title="导出全楼各层计算图纸（可选 截面/配筋简图/实配图/裂缝图/挠度图，输出 SVG / DXF / PDF）">🖨 全楼</button>
           </div>
           <div id="checkGateBanner" class="hidden" role="alert">
             <span class="cg-txt" id="cg-txt">⚠ 检测到模型存在阻断级错误</span>
@@ -3023,7 +3045,7 @@
     </div>
     <div class="sb-right">
       <div class="sb-coord" id="status-coord">X —　Y —</div>
-      <button type="button" class="sb-colormode" id="sb-colormode-btn" aria-haspopup="true" aria-expanded="false" title="构件显色模式（类似 SAP2000，点击或悬停选择，选中后持续按此显色）"><span class="sb-cm-dots"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#34d399"></i></span><span id="sb-colormode-lbl">显色: 默认</span><span class="sb-cm-caret">▴</span></button>
+      <button type="button" class="sb-colormode" id="sb-colormode-btn" aria-haspopup="true" aria-expanded="false" title="构件显色模式（点击或悬停选择，选中后持续按此显色）"><span class="sb-cm-dots"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#34d399"></i></span><span id="sb-colormode-lbl">显色: 默认</span><span class="sb-cm-caret">▴</span></button>
     </div>
   </div>
 
@@ -3058,6 +3080,14 @@
 
   <!-- 底部状态栏左下角：持续显色模式悬浮菜单（SAP2000 风格） -->
   <div id="colorModePopover" class="cm-pop hidden" role="menu" aria-label="构件显色模式">
+    <label class="cm-pop-toggle" id="cmShowNodesWrap" title="显示或隐藏图面上的节点圆点（默认显示，选中节点仍高亮）">
+      <input type="checkbox" id="cmShowNodesChk" checked />
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.showNodes">显示节点</span><span class="cm-pop-desc" data-i18n="sb.showNodesDesc">显示图面节点圆点（默认开启，可取消）</span></span>
+    </label>
+    <label class="cm-pop-toggle cm-pop-toggle-last" id="cmShowAxesWrap" title="显示或隐藏平面轴网线与轴号（默认显示，可取消）">
+      <input type="checkbox" id="cmShowAxesChk" checked />
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.showAxes">显示轴线</span><span class="cm-pop-desc" data-i18n="sb.showAxesDesc">显示平面轴网线与轴号（默认开启，可取消）</span></span>
+    </label>
     <div class="cm-pop-head">
       <span data-i18n="sb.colorTitle">构件显色模式（选中后持续生效）</span>
     </div>
@@ -3073,7 +3103,7 @@
     </button>
     <button type="button" class="cm-pop-item" data-colormode="sec" role="menuitemradio" aria-checked="false">
       <span class="cm-pop-sw"><i style="background:#38bdf8"></i><i style="background:#fb7185"></i><i style="background:#facc15"></i><i style="background:#2dd4bf"></i></span>
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorSec">按截面</span><span class="cm-pop-desc" data-i18n="sb.colorSecDesc">相同截面规格同色（SAP2000 Sections）</span></span>
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorSec">按截面</span><span class="cm-pop-desc" data-i18n="sb.colorSecDesc">相同截面规格同色</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
     <button type="button" class="cm-pop-item" data-colormode="mat" role="menuitemradio" aria-checked="false">
@@ -3081,6 +3111,24 @@
       <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorMat">按材料</span><span class="cm-pop-desc" data-i18n="sb.colorMatDesc">相同材料标号同色（如 C30 / Q355）</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
+  </div>
+
+  <!-- 编号分对象显示下拉浮层（节点/梁/柱/墙，与截面多选一致） -->
+  <div id="idFilterPopover" class="sec-pop hidden" role="menu" aria-label="编号显示对象">
+    <div class="sec-pop-head">
+      <span data-i18n="idPop.title">编号显示对象</span>
+      <span class="sec-pop-stat" id="idPopStat"></span>
+    </div>
+    <div class="sec-pop-list">
+      <label class="sec-pop-item"><input type="checkbox" data-idkind="node" /><span class="sec-pop-ico">●</span><span data-i18n="idPop.node">节点</span></label>
+      <label class="sec-pop-item"><input type="checkbox" data-idkind="beam" /><span class="sec-pop-ico">━</span><span data-i18n="idPop.beam">梁</span></label>
+      <label class="sec-pop-item"><input type="checkbox" data-idkind="col" /><span class="sec-pop-ico">▊</span><span data-i18n="idPop.col">柱</span></label>
+      <label class="sec-pop-item"><input type="checkbox" data-idkind="wall" /><span class="sec-pop-ico">▭</span><span data-i18n="idPop.wall">墙</span></label>
+    </div>
+    <div class="sec-pop-foot">
+      <button type="button" class="sec-pop-act" id="idPopAll" data-i18n="secPop.all">全选</button>
+      <button type="button" class="sec-pop-act" id="idPopNone" data-i18n="secPop.none">清空</button>
+    </div>
   </div>
 
   <!-- 截面分构件显示下拉浮层（挂于顶层避免被工具条 overflow:hidden 裁切） -->
@@ -3387,7 +3435,7 @@
             winAssign: ["plan", "secX", "secY", "persp"], planeZ: 0, secY0: 0, secX0: 0,
             showAxial: false, showMoment: true, showShear: false, showLoadVals: true, showForceVals: false, showDispVals: false, showExtreme: false,
             dispCurveSegs: 0, acknowledgedNotices: {},
-            showIds: false, showLoads: true, loadFilter: { nodeBeam: true, slab: true, trib: true },
+            showNodes: true, showAxes: true, showIds: false, idFilter: { node: true, beam: true, col: true, wall: true }, showLoads: true, loadFilter: { nodeBeam: true, slab: true, trib: true },
             showMat: false, showSec: false, secFilter: { col: true, beam: true, wall: true, slab: true, brace: true }, showAreaMesh: true, showAreaCloud: true, cloudVar: "vm", showAreaShrink: false,
             dispVar: "mag",
             showShellBeam: false, showShellCol: false, showShellBeamF: false, showShellColF: false,
@@ -3409,6 +3457,33 @@
             hideLeft: false, hideSide: false,
             cam3: null, prot3: null };
   var DEF_STIFF = { col: { EA: 4.5e6, EI: 93750, GA: 1.0e9 }, beam: { EA: 4.5e6, EI: 150000, GA: 1.0e9 }, user: { EA: 4.5e6, EI: 150000, GA: 1.0e9 } };
+
+  // 编号分对象显示开关（节点/梁/柱/墙；YJK 2D 平面与 3D 视图共用）
+  var ID_FILTER_KEYS = ["node", "beam", "col", "wall"];
+  var ID_FILTER_NAMES = { node: "节点", beam: "梁", col: "柱", wall: "墙" };
+  function defaultIdFilter() {
+    return { node: true, beam: true, col: true, wall: true };
+  }
+  function normalizeIdFilter(raw) {
+    var out = defaultIdFilter();
+    if (raw && typeof raw === "object") {
+      ID_FILTER_KEYS.forEach(function (k) {
+        if (raw[k] !== undefined) { out[k] = !!raw[k]; }
+      });
+    }
+    return out;
+  }
+  function activeIdKeys() {
+    if (!D.showIds) { return []; }
+    var f = D.idFilter || defaultIdFilter();
+    return ID_FILTER_KEYS.filter(function (k) { return f[k] !== false; });
+  }
+  function isIdTypeOn(kind) {
+    if (!D.showIds) { return false; }
+    if (!kind) { return true; }
+    var f = D.idFilter;
+    return !f || f[kind] !== false;
+  }
 
   // 截面分构件显示开关（柱/梁/墙/板/撑；YJK 2D 平面与 3D 视图共用）
   var SEC_FILTER_KEYS = ["col", "beam", "wall", "slab", "brace"];
@@ -5674,8 +5749,8 @@
           paintAreaCell3(sp, a.id, a.etype, null, null, cD ? (sD / cD) : null);
         });
       } catch (eGhost3) {}
-      // 面编号 P/S（与 2D 同开关 showIds；字号随全局显示比例缩放）
-      if (D.showIds) {
+      // 面/墙编号 P/S（由编号分对象开关「墙」控制；字号随全局显示比例缩放）
+      if (isIdTypeOn("wall")) {
         ctx.fillStyle = D.light ? "#1b4fb0" : "#f2f3f7"; ctx.font = idFont3 + "px Segoe UI"; ctx.textAlign = "center";
         (model.areas || []).forEach(function (a) {
           if (hiddenAid3[a.id]) { return; }
@@ -6806,22 +6881,24 @@
           supportsDepthSorted3 = true;
           var ndROnX = clamp(3 * dotK3, 1.8, 7.5);
           var ndROffX = clamp(2 * dotK3, 1.2, 5.5);
-          (model.nodes || []).forEach(function (n, idxN) {
-            var on = nodeVis3(n.x, n.y, nz(n));
-            if (!on && isSlice3) { return; }
-            if (selNodes[n.id]) { return; }
-            var p3n = p3OfNode(n.id);
-            if (!p3n) { return; }
-            faces.push({
-              kind: "node",
-              d: closeOf(p3n),
-              prio: 2,
-              x: PX(idxN), y: PY(idxN),
-              r: on ? ndROnX : ndROffX,
-              on: on,
-              alpha: (spaceLock3 && !isSpaceNode3(n.id)) ? SPACE_DIM_NODE : 1
+          if (D.showNodes !== false) {
+            (model.nodes || []).forEach(function (n, idxN) {
+              var on = nodeVis3(n.x, n.y, nz(n));
+              if (!on && isSlice3) { return; }
+              if (selNodes[n.id]) { return; }
+              var p3n = p3OfNode(n.id);
+              if (!p3n) { return; }
+              faces.push({
+                kind: "node",
+                d: closeOf(p3n),
+                prio: 2,
+                x: PX(idxN), y: PY(idxN),
+                r: on ? ndROnX : ndROffX,
+                on: on,
+                alpha: (spaceLock3 && !isSpaceNode3(n.id)) ? SPACE_DIM_NODE : 1
+              });
             });
-          });
+          }
           nodesDepthSorted3 = true;
           if (memberHinges3 && memberHinges3.length) {
             memberHinges3.forEach(function (hg) {
@@ -7265,7 +7342,7 @@
       var sel = !!selNodes[n.id];
       var dimN3 = spaceLock3 && !isSpaceNode3(n.id);
       if (dimN3) { ctx.save(); ctx.globalAlpha = SPACE_DIM_NODE; }
-      if (!nodesDepthSorted3 || sel) {
+      if ((!nodesDepthSorted3 && D.showNodes !== false) || sel) {
         ctx.beginPath(); ctx.arc(PX(i), PY(i), on ? nodeROn3 : nodeROff3, 0, Math.PI * 2);
         ctx.fillStyle = sel ? "#f5d08a" : (on ? "#ffffff" : "rgba(200,212,238,0.5)");
         ctx.fill();
@@ -7277,7 +7354,7 @@
         ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(PX(i), PY(i), nodeSelR3, 0, Math.PI * 2); ctx.stroke();
       }
-      if (D.showIds && !dimN3) {
+      if (isIdTypeOn("node") && !dimN3) {
         ctx.fillStyle = TH().idText; ctx.font = idFont3 + "px Segoe UI"; ctx.textAlign = "left";
         ctx.fillText("N" + n.id, PX(i) + idOff3, PY(i) - idOff3);
       }
@@ -7306,10 +7383,12 @@
       ctx.setLineDash([]);
       ctx.restore();
     }
-    // 杆件编号 M（切片窗只标本平面杆件；穿切杆标在变形后交点处）
-    if (D.showIds) {
+    // 杆件编号 M（按梁/柱编号开关过滤；切片窗只标本平面杆件）
+    if (isIdTypeOn("beam") || isIdTypeOn("col")) {
       ctx.fillStyle = TH().memId || TH().idText; ctx.font = idFont3 + "px Segoe UI"; ctx.textAlign = "center";
       (model.members || []).forEach(function (m) {
+        var mkId = (secKindOfMember(m) === "col") ? "col" : "beam";
+        if (!isIdTypeOn(mkId)) { return; }
         if (spaceLock3 && !isSpaceMem3(m.id)) { return; }
         var ia = id2i[m.a], ib = id2i[m.b];
         if (ia === undefined || ib === undefined) { return; }
@@ -9307,7 +9386,7 @@
     });
     (model.areas || []).forEach(function (a) {
       var poly = areaDeformedPoly(a);
-      if ($("showIds").checked) {
+      if (isIdTypeOn("wall")) {
         var cx = 0, cy = 0;
         poly.forEach(function (p) { cx += p[0]; cy += p[1]; }); cx /= poly.length; cy /= poly.length;
         ctx.fillStyle = D.light ? "#1b4fb0" : "#f2f3f7"; ctx.font = (small - 1) + "px Segoe UI, Microsoft YaHei"; ctx.textAlign = "center";
@@ -11100,6 +11179,20 @@
       if (_cmHoverTimer) { clearTimeout(_cmHoverTimer); _cmHoverTimer = null; }
     });
     pop.addEventListener("mouseleave", function () { scheduleCloseColorModePop(); });
+    var ndChk = $("cmShowNodesChk");
+    if (ndChk) {
+      ndChk.addEventListener("change", function () {
+        D.showNodes = !!ndChk.checked;
+        draw();
+      });
+    }
+    var axChk = $("cmShowAxesChk");
+    if (axChk) {
+      axChk.addEventListener("change", function () {
+        D.showAxes = !!axChk.checked;
+        draw();
+      });
+    }
     pop.addEventListener("click", function (ev) {
       var t = ev && ev.target;
       while (t && t !== pop) {
@@ -12065,6 +12158,10 @@
     if (btn) { btn.classList.toggle("active", cm !== "default"); }
     var pop = $("colorModePopover");
     if (pop) {
+      var ndChk = $("cmShowNodesChk");
+      if (ndChk) { ndChk.checked = (D.showNodes !== false); }
+      var axChk = $("cmShowAxesChk");
+      if (axChk) { axChk.checked = (D.showAxes !== false); }
       var items = pop.querySelectorAll("button[data-colormode]");
       for (var i = 0; i < items.length; i++) {
         var on = items[i].getAttribute("data-colormode") === cm;
@@ -17683,7 +17780,7 @@
   $("showLoadVals").addEventListener("change", function () { D.showLoadVals = $("showLoadVals").checked; draw(); });
   $("showMat").addEventListener("change", function () { D.showMat = $("showMat").checked; draw(); });
   $("showSec").addEventListener("change", function () { toggleSecMaster($("showSec").checked); });
-  $("showIds").addEventListener("change", function () { D.showIds = $("showIds").checked; draw(); });
+  $("showIds").addEventListener("change", function () { toggleIdMaster($("showIds").checked); });
   $("showLoads").addEventListener("change", function () { toggleLoadMaster($("showLoads").checked); });
 
   function bindForce(id, key) { $(id).addEventListener("change", function () { D[key] = $(id).checked; draw(); }); }
@@ -17951,6 +18048,123 @@
     }
   }
 
+  var idPopAnchor = null;
+  function syncIdSplitUI() {
+    var keys = activeIdKeys();
+    var cnt = keys.length, total = ID_FILTER_KEYS.length;
+    var on = cnt > 0, partial = on && cnt < total;
+    if ($("showIds")) { $("showIds").checked = on; }
+    var tip = !on
+      ? "一键开关编号标注（点击右侧箭头可按节点/梁/柱/墙分别控制）"
+      : (partial
+        ? ("已显示编号：" + keys.map(function (k) { return ID_FILTER_NAMES[k] || k; }).join("、") + "（点击总开关可一键隐藏）")
+        : "已显示全部编号（节点/梁/柱/墙，点击可一键隐藏）");
+    var splits = qAll("#ribbonBar [data-id-split]");
+    for (var i = 0; i < splits.length; i++) {
+      var sp = splits[i];
+      sp.classList.toggle("on", on);
+      sp.classList.toggle("partial", partial);
+      var mainBtn = sp.querySelector("[data-id-master]");
+      var dropBtn = sp.querySelector("[data-id-drop]");
+      var cntEl = sp.querySelector("[data-id-cnt]");
+      if (mainBtn) { mainBtn.classList.toggle("on", on); mainBtn.title = tip; }
+      if (dropBtn) { dropBtn.classList.toggle("on", on); }
+      if (cntEl) { cntEl.textContent = partial ? (cnt + "/" + total) : ""; }
+    }
+    var pop = $("idFilterPopover");
+    if (pop) {
+      var chks = pop.querySelectorAll("input[data-idkind]");
+      for (var j = 0; j < chks.length; j++) {
+        var k = chks[j].getAttribute("data-idkind");
+        chks[j].checked = isIdTypeOn(k);
+      }
+      var stat = $("idPopStat");
+      if (stat) { stat.textContent = cnt + "/" + total; }
+    }
+  }
+  function positionIdPopover(anchorSplit) {
+    var pop = $("idFilterPopover");
+    if (!pop || !anchorSplit) { return; }
+    var r = anchorSplit.getBoundingClientRect ? anchorSplit.getBoundingClientRect() : { left: 120, bottom: 72 };
+    var popW = 166;
+    var vw = (typeof window !== "undefined" && window.innerWidth) ? window.innerWidth : 1280;
+    var left = Math.max(6, Math.min(Math.round(r.left), Math.max(6, vw - popW - 8)));
+    var top = Math.max(6, Math.round((r.bottom || 72) + 4));
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+  function closeIdPopover() {
+    var pop = $("idFilterPopover");
+    if (pop) { pop.classList.add("hidden"); }
+    var splits = qAll("#ribbonBar [data-id-split]");
+    for (var i = 0; i < splits.length; i++) {
+      splits[i].classList.remove("open");
+      var db = splits[i].querySelector("[data-id-drop]");
+      if (db) { db.setAttribute("aria-expanded", "false"); }
+    }
+    idPopAnchor = null;
+  }
+  function openIdPopover(anchorSplit) {
+    var pop = $("idFilterPopover");
+    if (!pop || !anchorSplit) { return; }
+    var isSameOpen = (idPopAnchor === anchorSplit && !pop.classList.contains("hidden"));
+    closeIdPopover();
+    closeIdPopover();
+    closeSecPopover();
+    closeLoadPopover();
+    if (isSameOpen) { return; }
+    idPopAnchor = anchorSplit;
+    anchorSplit.classList.add("open");
+    var db = anchorSplit.querySelector("[data-id-drop]");
+    if (db) { db.setAttribute("aria-expanded", "true"); }
+    syncIdSplitUI();
+    pop.classList.remove("hidden");
+    positionIdPopover(anchorSplit);
+  }
+  function toggleIdMaster(forceOn) {
+    var want = (forceOn !== undefined) ? !!forceOn : !D.showIds;
+    if (want) {
+      D.idFilter = normalizeIdFilter(D.idFilter);
+      var any = ID_FILTER_KEYS.some(function (k) { return D.idFilter[k]; });
+      if (!any) { D.idFilter = defaultIdFilter(); }
+      D.showIds = true;
+    } else {
+      D.showIds = false;
+    }
+    syncIdSplitUI();
+    draw();
+  }
+  function toggleIdSubkind(kind, checked) {
+    if (ID_FILTER_KEYS.indexOf(kind) < 0) { return; }
+    D.idFilter = normalizeIdFilter(D.idFilter);
+    if (!D.showIds) {
+      var wantSingle = (checked !== undefined) ? !!checked : true;
+      if (wantSingle) {
+        ID_FILTER_KEYS.forEach(function (k) { D.idFilter[k] = (k === kind); });
+        D.showIds = true;
+      }
+    } else {
+      D.idFilter[kind] = (checked !== undefined) ? !!checked : !D.idFilter[kind];
+      var anyLeft = ID_FILTER_KEYS.some(function (k) { return D.idFilter[k]; });
+      if (!anyLeft) {
+        D.showIds = false;
+        D.idFilter = defaultIdFilter();
+      }
+    }
+    syncIdSplitUI();
+    draw();
+  }
+  function setAllIdSubkinds(on) {
+    if (on) {
+      D.idFilter = defaultIdFilter();
+      D.showIds = true;
+    } else {
+      D.showIds = false;
+    }
+    syncIdSplitUI();
+    draw();
+  }
+
   var secPopAnchor = null;
   function syncSecSplitUI() {
     var keys = activeSecKeys();
@@ -18018,6 +18232,7 @@
     anchorSplit.classList.add("open");
     var db = anchorSplit.querySelector("[data-sec-drop]");
     if (db) { db.setAttribute("aria-expanded", "true"); }
+    syncIdSplitUI();
     syncSecSplitUI();
     pop.classList.remove("hidden");
     positionSecPopover(anchorSplit);
@@ -18129,6 +18344,7 @@
     var pop = $("loadFilterPopover");
     if (!pop || !anchorSplit) { return; }
     var isSameOpen = (loadPopAnchor === anchorSplit && !pop.classList.contains("hidden"));
+    closeIdPopover();
     closeLoadPopover();
     closeSecPopover();
     if (isSameOpen) { return; }
@@ -18828,6 +19044,17 @@
       rb.addEventListener("click", function (ev) {
         var b = ev.target; while (b && b.tagName !== "BUTTON") { b = b.parentNode; }
         if (!b) { return; }
+        if (b.getAttribute("data-id-master")) {
+          toggleIdMaster();
+          return;
+        }
+        if (b.getAttribute("data-id-drop")) {
+          var idSpEl = b.parentNode;
+          while (idSpEl && !(idSpEl.getAttribute && idSpEl.getAttribute("data-id-split"))) { idSpEl = idSpEl.parentNode; }
+          openIdPopover(idSpEl || b);
+          ev.stopPropagation();
+          return;
+        }
         if (b.getAttribute("data-sec-master")) {
           toggleSecMaster();
           return;
@@ -18999,14 +19226,49 @@
     if ($("rib-reset-disp")) {
       $("rib-reset-disp").addEventListener("click", function () {
         D.mag = 1; D.dscale = 1; D.loadScale = 1; D.displayScale = 1; D.colorMode = "default";
-        D.showIds = false; D.showLoads = true; D.showLoadVals = true; D.loadFilter = defaultLoadFilter();
-        D.showMat = false; D.showSec = false; D.secFilter = defaultSecFilter(); D.showAreaShrink = false;
+        D.showNodes = true; D.showAxes = true; D.showIds = false; D.idFilter = defaultIdFilter(); D.showLoads = true; D.showLoadVals = true; D.loadFilter = defaultLoadFilter();
+        D.showNodes = true; D.showAxes = true; D.showIds = false; D.idFilter = defaultIdFilter();
+    D.showMat = false; D.showSec = false; D.secFilter = defaultSecFilter(); D.showAreaShrink = false;
         D.showAreaMesh = true; D.showExtreme = false;
         D.showExtrude = false; D.showShellBeam = false; D.showShellCol = false;
         D.showShellBeamF = false; D.showShellColF = false;
         D.showAxial = false; D.showMoment = true; D.showShear = false;
         D.showForceVals = false; D.showDispVals = false; D.dispCurveSegs = 0; D.showAreaCloud = true; D.showCuts = true;
         applyDToUI(); draw();
+      });
+    }
+    var idPop = $("idFilterPopover");
+    if (idPop) {
+      idPop.addEventListener("change", function (ev) {
+        var t = ev.target;
+        var k = t && t.getAttribute ? t.getAttribute("data-idkind") : null;
+        if (k) { toggleIdSubkind(k, !!t.checked); }
+      });
+      if ($("idPopAll")) {
+        $("idPopAll").addEventListener("click", function () { setAllIdSubkinds(true); });
+      }
+      if ($("idPopNone")) {
+        $("idPopNone").addEventListener("click", function () { setAllIdSubkinds(false); });
+      }
+      document.addEventListener("click", function (ev) {
+        if (idPop.classList.contains("hidden")) { return; }
+        var n = ev.target;
+        while (n) {
+          if (n === idPop) { return; }
+          if (n.getAttribute && n.getAttribute("data-id-split")) { return; }
+          n = n.parentNode;
+        }
+        closeIdPopover();
+      });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && !idPop.classList.contains("hidden")) {
+          closeIdPopover();
+        }
+      });
+      window.addEventListener("resize", function () {
+        if (!idPop.classList.contains("hidden") && idPopAnchor) {
+          positionIdPopover(idPopAnchor);
+        }
       });
     }
     var secPop = $("secFilterPopover");
@@ -20192,7 +20454,7 @@
         loadFilter: normalizeLoadFilter(D.loadFilter),
         showAreaMesh: D.showAreaMesh, cloudVar: D.cloudVar, showAreaShrink: D.showAreaShrink,
         dispVar: D.dispVar,
-        showIds: $("showIds").checked, showLoads: $("showLoads").checked,
+        showNodes: (D.showNodes !== false), showAxes: (D.showAxes !== false), showIds: !!D.showIds, idFilter: normalizeIdFilter(D.idFilter), showLoads: $("showLoads").checked,
         light: D.light, lenUnit: D.lenUnit, forceUnit: D.forceUnit, cloudLo: D.cloudLo, cloudHi: D.cloudHi,
         dispLo: D.dispLo, dispHi: D.dispHi,         station: D.station, cam3: D.cam3 || {}, prot3: prot3Of(),
         hideLeft: !!D.hideLeft, hideSide: !!D.hideSide,
@@ -20328,6 +20590,9 @@
     if (!D.acknowledgedNotices || typeof D.acknowledgedNotices !== "object") { D.acknowledgedNotices = {}; }
     if (D.showDispVals === undefined) { D.showDispVals = false; }
     if (D.dispCurveSegs == null) { D.dispCurveSegs = 0; }
+    if (D.showNodes === undefined) { D.showNodes = true; }
+    if (D.showAxes === undefined) { D.showAxes = true; }
+    D.idFilter = normalizeIdFilter(s.D && s.D.idFilter);
     D.secFilter = normalizeSecFilter(s.D && s.D.secFilter);
     D.loadFilter = normalizeLoadFilter(s.D && s.D.loadFilter);
     if (!D.dim) { D.dim = "2d"; }
@@ -21509,22 +21774,65 @@
     return scenes.filter(Boolean);
   }
 
+  var REBAR_EXPORT_KIND_DEFS = [
+    { key: "section", label: "截面" },
+    { key: "rebar", label: "配筋简图" },
+    { key: "real", label: "实配图" },
+    { key: "crack_only", label: "裂缝图" },
+    { key: "defl", label: "挠度图" }
+  ];
+  var rebarExportSelectedKinds = ["section", "rebar", "real", "crack_only", "defl"];
+
+  function getSharedRebarExportBounds(opts) {
+    if (opts && opts.bounds) { return opts.bounds; }
+    var allSc = collectAllFloorRebarScenes();
+    if (allSc && allSc.length && window.FrameRebarPlan && FrameRebarPlan.computeSharedBounds) {
+      return FrameRebarPlan.computeSharedBounds(allSc);
+    }
+    return null;
+  }
+
+  function getSelectedRebarExportKinds(opts) {
+    var raw = (opts && Array.isArray(opts.kinds) && opts.kinds.length) ? opts.kinds : rebarExportSelectedKinds;
+    var valid = REBAR_EXPORT_KIND_DEFS.map(function (d) { return d.key; });
+    var out = [];
+    raw.forEach(function (k) {
+      var nk = (k === "crack") ? "crack_only" : String(k || "");
+      if (valid.indexOf(nk) >= 0 && out.indexOf(nk) < 0) { out.push(nk); }
+    });
+    return out;
+  }
+
   function exportCurrentRebarPlanSVG(opts) {
     opts = opts || {};
     if (!window.FrameRebarPlan) { return ""; }
     var sc = buildCurrentRebarSceneForExport(opts);
     if (!sc) { return ""; }
+    var curDoc = docById(activeDocId);
+    var pName = opts.projectName || (curDoc && curDoc.name) || "FrameLab";
     var activeExportLayers = opts.layers || getActiveRebarPlanLayers();
-    var svg = FrameRebarPlan.exportFloorRebarSVG(sc, {
-      mode: opts.mode || D.designMode || "rebar",
-      layers: activeExportLayers,
-      width: opts.width || 1180,
-      height: opts.height || 820
-    });
+    var kinds = getSelectedRebarExportKinds(opts);
+    var svg = FrameRebarPlan.exportMatrixRebarSVG
+      ? FrameRebarPlan.exportMatrixRebarSVG([sc], {
+          projectName: pName,
+          kinds: kinds,
+          layers: activeExportLayers,
+          bounds: getSharedRebarExportBounds(opts),
+          showAxes: false,
+          width: opts.width || 1120,
+          height: opts.height || 780
+        })
+      : FrameRebarPlan.exportFloorRebarSVG(sc, {
+          mode: opts.mode || D.designMode || "rebar",
+          layers: activeExportLayers,
+          showAxes: false,
+          width: opts.width || 1120,
+          height: opts.height || 780
+        });
     if (opts.download && typeof Blob !== "undefined") {
       var blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
       var safeName = String(sc.storyName || "floor").replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
-      downloadBlob(blob, "FrameLab_配筋简图_" + safeName + ".svg");
+      downloadBlob(blob, "FrameLab_单层计算图_" + safeName + ".svg");
     }
     return svg;
   }
@@ -21534,12 +21842,21 @@
     if (!window.FrameDXF) { alert("缺少 dxf_io.js"); return ""; }
     var sc = buildCurrentRebarSceneForExport(opts);
     var activeExportLayers = opts.layers || getActiveRebarPlanLayers();
-    var dxf = (sc && FrameDXF.exportSceneDXF)
-      ? FrameDXF.exportSceneDXF(sc, { mode: opts.mode || D.designMode || "rebar", layers: activeExportLayers })
-      : FrameDXF.exportRebarPlanDXF({ model: model, designRes: designRes, memSec: memSec, storyZ: sc ? sc.zElev : undefined });
+    var kinds = getSelectedRebarExportKinds(opts);
+    var dxf = (sc && FrameDXF.exportMatrixRebarDXF)
+      ? FrameDXF.exportMatrixRebarDXF([sc], {
+          kinds: kinds,
+          layers: activeExportLayers,
+          bounds: getSharedRebarExportBounds(opts),
+          showAxes: false,
+          textHeight: 300
+        })
+      : ((sc && FrameDXF.exportSceneDXF)
+        ? FrameDXF.exportSceneDXF(sc, { mode: opts.mode || D.designMode || "rebar", layers: activeExportLayers, showAxes: false, textHeight: 300 })
+        : FrameDXF.exportRebarPlanDXF({ model: model, designRes: designRes, memSec: memSec, storyZ: sc ? sc.zElev : undefined }));
     if (opts.download !== false) {
       var safeName = String((sc && sc.storyName) || "floor").replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
-      FrameDXF.downloadTextFile("FrameLab_配筋简图_" + safeName + ".dxf", dxf);
+      FrameDXF.downloadTextFile("FrameLab_单层计算图_" + safeName + ".dxf", dxf);
     }
     return dxf;
   }
@@ -21552,17 +21869,22 @@
     var curDoc = docById(activeDocId);
     var pName = opts.projectName || (curDoc && curDoc.name) || "FrameLab 结构工程";
     var activeExportLayers = opts.layers || getActiveRebarPlanLayers();
-    var html = FrameRebarPlan.exportSingleFloorRebarHTML
-      ? FrameRebarPlan.exportSingleFloorRebarHTML(sc, {
+    var kinds = getSelectedRebarExportKinds(opts);
+    var html = FrameRebarPlan.exportMultiKindRebarHTML
+      ? FrameRebarPlan.exportMultiKindRebarHTML([sc], {
+          projectName: pName,
+          title: pName + " · " + (sc.storyName || "单层") + " 计算图纸",
+          kinds: kinds,
+          layers: activeExportLayers,
+          bounds: getSharedRebarExportBounds(opts),
+          showAxes: false,
+          autoPrint: opts.autoPrint !== false
+        })
+      : FrameRebarPlan.exportSingleFloorRebarHTML(sc, {
           title: pName + " · " + (sc.title || sc.storyName || "单层平面配筋简图"),
           mode: opts.mode || D.designMode || "rebar",
           layers: activeExportLayers,
-          autoPrint: opts.autoPrint !== false
-        })
-      : FrameRebarPlan.exportAllFloorsRebarHTML([sc], {
-          projectName: pName,
-          mode: opts.mode || D.designMode || "rebar",
-          layers: activeExportLayers,
+          showAxes: false,
           autoPrint: opts.autoPrint !== false
         });
     var win = window.open("", "_blank");
@@ -21570,28 +21892,39 @@
       win.document.open(); win.document.write(html); win.document.close();
     } else if (typeof Blob !== "undefined") {
       var safeName = String(sc.storyName || "floor").replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
-      downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), "FrameLab_配筋简图_" + safeName + "_打印PDF.html");
+      downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), "FrameLab_单层计算图_" + safeName + "_打印PDF.html");
     }
     return html;
   }
 
   function exportAllFloorsRebarPlanSVG(opts) {
     opts = opts || {};
-    if (!window.FrameRebarPlan || !FrameRebarPlan.exportAllFloorsRebarSVG) { return ""; }
+    if (!window.FrameRebarPlan) { return ""; }
     var scenes = collectAllFloorRebarScenes();
     var curDoc = docById(activeDocId);
     var pName = opts.projectName || (curDoc && curDoc.name) || "FrameLab 结构工程";
     var activeAllLayers = opts.layers || getActiveRebarPlanLayers();
-    var svg = FrameRebarPlan.exportAllFloorsRebarSVG(scenes, {
-      projectName: pName,
-      mode: opts.mode || D.designMode || "rebar",
-      layers: activeAllLayers,
-      width: opts.width || 1180,
-      height: opts.height || 820
-    });
+    var kinds = getSelectedRebarExportKinds(opts);
+    var svg = FrameRebarPlan.exportMatrixRebarSVG
+      ? FrameRebarPlan.exportMatrixRebarSVG(scenes, {
+          projectName: pName,
+          kinds: kinds,
+          layers: activeAllLayers,
+          showAxes: false,
+          width: opts.width || 1120,
+          height: opts.height || 780
+        })
+      : FrameRebarPlan.exportAllFloorsRebarSVG(scenes, {
+          projectName: pName,
+          mode: opts.mode || D.designMode || "rebar",
+          layers: activeAllLayers,
+          showAxes: false,
+          width: opts.width || 1120,
+          height: opts.height || 780
+        });
     if (opts.download !== false && typeof Blob !== "undefined") {
       var safeProj = String(pName).replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
-      downloadBlob(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), safeProj + "_全楼平面配筋简图.svg");
+      downloadBlob(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), safeProj + "_全楼计算图.svg");
     }
     return svg;
   }
@@ -21603,16 +21936,19 @@
     var curDoc = docById(activeDocId);
     var pName = opts.projectName || (curDoc && curDoc.name) || "FrameLab";
     var activeAllLayers = opts.layers || getActiveRebarPlanLayers();
-    var dxf = (scenes.length && FrameDXF.exportAllFloorsDXF)
-      ? FrameDXF.exportAllFloorsDXF(scenes, {
+    var kinds = getSelectedRebarExportKinds(opts);
+    var dxf = (scenes.length && FrameDXF.exportMatrixRebarDXF)
+      ? FrameDXF.exportMatrixRebarDXF(scenes, {
           projectName: pName,
-          mode: opts.mode || D.designMode || "rebar",
-          layers: activeAllLayers
+          kinds: kinds,
+          layers: activeAllLayers,
+          showAxes: false,
+          textHeight: 300
         })
       : FrameDXF.exportRebarPlanDXF({ model: model, designRes: designRes, memSec: memSec });
     if (opts.download !== false) {
       var safeProj = String(pName).replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
-      FrameDXF.downloadTextFile(safeProj + "_全楼平面配筋简图.dxf", dxf);
+      FrameDXF.downloadTextFile(safeProj + "_全楼计算图.dxf", dxf);
     }
     return dxf;
   }
@@ -21624,18 +21960,28 @@
     var curDoc = docById(activeDocId);
     var pName = opts.projectName || (curDoc && curDoc.name) || "FrameLab 结构工程";
     var activeAllLayers = opts.layers || getActiveRebarPlanLayers();
-    var html = FrameRebarPlan.exportAllFloorsRebarHTML(scenes, {
-      projectName: pName,
-      mode: opts.mode || D.designMode || "rebar",
-      layers: activeAllLayers,
-      autoPrint: !!opts.autoPrint
-    });
+    var kinds = getSelectedRebarExportKinds(opts);
+    var html = FrameRebarPlan.exportMultiKindRebarHTML
+      ? FrameRebarPlan.exportMultiKindRebarHTML(scenes, {
+          projectName: pName,
+          kinds: kinds,
+          layers: activeAllLayers,
+          showAxes: false,
+          autoPrint: !!opts.autoPrint
+        })
+      : FrameRebarPlan.exportAllFloorsRebarHTML(scenes, {
+          projectName: pName,
+          mode: opts.mode || D.designMode || "rebar",
+          layers: activeAllLayers,
+          showAxes: false,
+          autoPrint: !!opts.autoPrint
+        });
     if (opts.openPrint) {
       var win = window.open("", "_blank");
       if (win && win.document) {
         win.document.open(); win.document.write(html); win.document.close();
       } else if (typeof Blob !== "undefined") {
-        downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), "FrameLab_全楼平面配筋简图.html");
+        downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), "FrameLab_全楼计算图_打印PDF.html");
       }
     }
     return html;
@@ -21669,67 +22015,126 @@
       return arr.length ? arr.join(" / ") : "无";
     }
 
+    function readCheckedKinds() {
+      var list = [];
+      REBAR_EXPORT_KIND_DEFS.forEach(function (d) {
+        var el = body.querySelector('input[data-rexp-kind="' + d.key + '"]');
+        if (el && el.checked) { list.push(d.key); }
+      });
+      return list;
+    }
+
     function render() {
       var isAll = (scope === "all");
       var sc = buildCurrentRebarSceneForExport({});
       var allScenes = collectAllFloorRebarScenes();
       var ly = getActiveRebarPlanLayers();
-      var modeNames = { rebar: "配筋简图", real: "实配钢筋", crack: "挠度裂缝", info: "整体指标" };
-      var modeTxt = modeNames[D.designMode || "rebar"] || "配筋简图";
+      var nStories = isAll ? allScenes.length : (sc ? 1 : 0);
       var scopeInfo = isAll
-        ? ("全楼共 <b>" + allScenes.length + "</b> 层平面配筋简图")
+        ? ("全楼共 <b>" + allScenes.length + "</b> 层计算图纸")
         : ("当前楼层：<b>" + pioEscHtml((sc && (sc.title || sc.storyName)) || "当前层") + "</b>");
 
-      ttl.textContent = isAll ? "导出全楼平面配筋简图" : "导出单层平面配筋简图";
+      var checksHtml = REBAR_EXPORT_KIND_DEFS.map(function (d) {
+        var checked = rebarExportSelectedKinds.indexOf(d.key) >= 0 ? " checked" : "";
+        return '<label style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer;font-size:12.5px;user-select:none">' +
+          '<input type="checkbox" data-rexp-kind="' + d.key + '"' + checked + ' style="margin:0;cursor:pointer"/>' +
+          '<span>' + d.label + '</span></label>';
+      }).join("");
+
+      ttl.textContent = isAll ? "全楼计算图纸输出" : "单层计算图纸输出";
       body.innerHTML =
         '<div style="display:flex;gap:6px">' +
-          '<button type="button" class="ibtn' + (!isAll ? ' solid' : '') + '" id="rexp-tab-single" style="flex:1">单层图导出</button>' +
-          '<button type="button" class="ibtn' + (isAll ? ' solid' : '') + '" id="rexp-tab-all" style="flex:1">全楼图导出（' + allScenes.length + ' 层）</button>' +
+          '<button type="button" class="ibtn' + (!isAll ? ' solid' : '') + '" id="rexp-tab-single" style="flex:1">单层</button>' +
+          '<button type="button" class="ibtn' + (isAll ? ' solid' : '') + '" id="rexp-tab-all" style="flex:1">全楼（' + allScenes.length + ' 层）</button>' +
         '</div>' +
         '<div class="pio-summary">' +
           '<div>' + scopeInfo + '</div>' +
           '<div class="pio-tags">' +
-            '<span class="pio-tag">模式：' + pioEscHtml(modeTxt) + '</span>' +
+            '<span class="pio-tag">字高 300mm 细文字</span>' +
+            '<span class="pio-tag">不显示轴线</span>' +
             '<span class="pio-tag">图层：' + pioEscHtml(describeLayers(ly)) + '</span>' +
             (designRes ? '<span class="pio-tag ok">✔ 已完成规范设计</span>' : '<span class="pio-tag warn">⚠ 尚未设计（将仅导出几何/截面）</span>') +
           '</div>' +
         '</div>' +
+        '<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:12.5px;color:#334155">' +
+            '<b>输出图种（共 <span id="rexp-cnt">' + (rebarExportSelectedKinds.length * nStories) + '</span> 张）</b>' +
+            '<span style="display:inline-flex;gap:6px">' +
+              '<button type="button" class="ibtn" id="rexp-all-kinds" style="padding:2px 8px;font-size:11.5px">全选</button>' +
+              '<button type="button" class="ibtn" id="rexp-clr-kinds" style="padding:2px 8px;font-size:11.5px">清空</button>' +
+            '</span>' +
+          '</div>' +
+          '<div style="display:flex;flex-wrap:wrap;gap:6px">' + checksHtml + '</div>' +
+        '</div>' +
         '<div class="pio-cards">' +
-          '<button type="button" class="pio-card primary" id="rexp-btn-svg">' +
-            '<div class="pio-card-main"><div class="pio-card-ttl">🖼 导出 SVG 矢量图（.svg）</div>' +
-            '<div class="pio-card-desc">' + (isAll ? '将全楼各层高清矢量配筋简图拼版为单个无损 .svg 文件。' : '导出当前楼层高清无损矢量 .svg，可直接用浏览器、Illustrator 或 Inkscape 打开。') + '</div></div>' +
-            '<span class="ibtn solid">导出 SVG</span>' +
+          '<button type="button" class="pio-card primary" id="rexp-btn-pdf">' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">📄 输出 PDF 矢量图纸（打印 / 另存 PDF）</div>' +
+            '<div class="pio-card-desc">按图种依次分页：先输出所选楼层的全部截面，再输出配筋简图、实配图、裂缝图、挠度图；300mm 细文字、无轴线。</div></div>' +
+            '<span class="ibtn solid">输出 PDF</span>' +
           '</button>' +
           '<button type="button" class="pio-card" id="rexp-btn-dxf">' +
-            '<div class="pio-card-main"><div class="pio-card-ttl">📐 导出 DXF 施工图底图（.dxf）</div>' +
-            '<div class="pio-card-desc">' + (isAll ? '将全楼各层平铺排布到同一张标准 AutoCAD ASCII DXF（单位 mm，含分图层配筋标注）。' : '导出当前楼层标准 AutoCAD ASCII DXF（单位 mm，分 AXIS/BEAM/COL/WALL/SLAB/REBAR_TEXT 图层）。') + '</div></div>' +
-            '<span class="ibtn">导出 DXF</span>' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">📐 输出 DXF 单文件（PKPM 矩阵排版 .dxf）</div>' +
+            '<div class="pio-card-desc">合并为单个 DXF（单位 mm，300mm 字高，无轴线）：每张图适度矩形框包裹，从下到上为楼层、从左到右为图种。</div></div>' +
+            '<span class="ibtn">输出 DXF</span>' +
           '</button>' +
-          '<button type="button" class="pio-card" id="rexp-btn-pdf">' +
-            '<div class="pio-card-main"><div class="pio-card-ttl">📄 导出 PDF 矢量图纸（打印 / 另存 PDF）</div>' +
-            '<div class="pio-card-desc">' + (isAll ? '打开全楼分层矢量打印页（每层一页横向排版），在打印对话框选择「另存为 PDF」即可输出高清矢量 PDF。' : '打开本层高清矢量打印页，在打印对话框选择「另存为 PDF」即可输出高清矢量 PDF。') + '</div></div>' +
-            '<span class="ibtn">导出 PDF</span>' +
+          '<button type="button" class="pio-card" id="rexp-btn-svg">' +
+            '<div class="pio-card-main"><div class="pio-card-ttl">🖼 输出 SVG 单文件（矩阵矢量图 .svg）</div>' +
+            '<div class="pio-card-desc">合并为单个无损矢量 SVG：每张图矩形框包裹，从下到上为楼层、从左到右为图种，300mm 细文字、无轴线。</div></div>' +
+            '<span class="ibtn">输出 SVG</span>' +
           '</button>' +
         '</div>';
 
+      function syncCount() {
+        rebarExportSelectedKinds = readCheckedKinds();
+        var cntEl = $("rexp-cnt");
+        if (cntEl) { cntEl.textContent = String(rebarExportSelectedKinds.length * nStories); }
+      }
+      body.querySelectorAll('input[data-rexp-kind]').forEach(function (inp) {
+        inp.addEventListener("change", syncCount);
+      });
+      $("rexp-all-kinds").addEventListener("click", function () {
+        rebarExportSelectedKinds = REBAR_EXPORT_KIND_DEFS.map(function (d) { return d.key; });
+        render();
+      });
+      $("rexp-clr-kinds").addEventListener("click", function () {
+        rebarExportSelectedKinds = [];
+        render();
+      });
       $("rexp-tab-single").addEventListener("click", function () { scope = "single"; render(); });
       $("rexp-tab-all").addEventListener("click", function () { scope = "all"; render(); });
+
+      function ensureKinds() {
+        var ks = readCheckedKinds();
+        rebarExportSelectedKinds = ks;
+        if (!ks.length) {
+          showProjToast("⚠ 请至少勾选一种图纸（截面 / 配筋简图 / 实配图 / 裂缝图 / 挠度图）");
+          return null;
+        }
+        return ks;
+      }
+
       $("rexp-btn-svg").addEventListener("click", function () {
+        var ks = ensureKinds();
+        if (!ks) { return; }
         closeRebarExportModal();
-        if (scope === "all") { exportAllFloorsRebarPlanSVG({ download: true }); }
-        else { exportCurrentRebarPlanSVG({ download: true }); }
-        showProjToast("✔ 已导出" + (scope === "all" ? "全楼" : "单层") + "配筋简图 SVG");
+        if (scope === "all") { exportAllFloorsRebarPlanSVG({ download: true, kinds: ks }); }
+        else { exportCurrentRebarPlanSVG({ download: true, kinds: ks }); }
+        showProjToast("✔ 已导出" + (scope === "all" ? "全楼" : "单层") + "计算图纸 SVG");
       });
       $("rexp-btn-dxf").addEventListener("click", function () {
+        var ks = ensureKinds();
+        if (!ks) { return; }
         closeRebarExportModal();
-        if (scope === "all") { exportAllFloorsRebarPlanDXF({ download: true }); }
-        else { exportCurrentRebarPlanDXF({ download: true }); }
-        showProjToast("✔ 已导出" + (scope === "all" ? "全楼" : "单层") + "配筋简图 DXF");
+        if (scope === "all") { exportAllFloorsRebarPlanDXF({ download: true, kinds: ks }); }
+        else { exportCurrentRebarPlanDXF({ download: true, kinds: ks }); }
+        showProjToast("✔ 已导出" + (scope === "all" ? "全楼" : "单层") + "计算图纸 DXF");
       });
       $("rexp-btn-pdf").addEventListener("click", function () {
+        var ks = ensureKinds();
+        if (!ks) { return; }
         closeRebarExportModal();
-        if (scope === "all") { exportAllFloorsRebarPlanHTML({ openPrint: true, autoPrint: true }); }
-        else { exportCurrentRebarPlanPDF({ autoPrint: true }); }
+        if (scope === "all") { exportAllFloorsRebarPlanHTML({ openPrint: true, autoPrint: true, kinds: ks }); }
+        else { exportCurrentRebarPlanPDF({ autoPrint: true, kinds: ks }); }
       });
     }
 

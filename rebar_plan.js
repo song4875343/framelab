@@ -61,11 +61,15 @@
   function canonicalLineAngle(x1, y1, x2, y2) {
     var ang = Math.atan2(y2 - y1, x2 - x1);
     var flipped = false;
-    var eps = 1e-4;
-    if (ang >= Math.PI / 2 - eps) {
+    // 屏幕坐标系 (+X右, +Y下)：统一落入 [-120°, +60°)
+    // - 水平及平缓斜梁 (-60° ~ +60°)：字头朝上（从左向右读）
+    // - 竖向及陡斜梁（含 ±30° 内的微倾竖梁，如 -90.36° / +89.64°）：一律落在 [-120°, -60°]，字头朝左（从下向上读），绝不出现朝右
+    var limPos = Math.PI / 3;       // +60°
+    var limNeg = -2 * Math.PI / 3;  // -120°
+    if (ang >= limPos) {
       ang -= Math.PI;
       flipped = true;
-    } else if (ang < -Math.PI / 2 - eps) {
+    } else if (ang < limNeg) {
       ang += Math.PI;
       flipped = true;
     }
@@ -929,9 +933,30 @@
 
   /* ---------------- 7. YJK 标准文本格式化（覆盖 rebar / real / crack / info 四模式） ---------------- */
 
+  function secDimLabel(sec, defB, defH) {
+    var s = sec || {};
+    var t = s.type || "rect";
+    if (t === "pipe") { return "D" + Math.round(num(s.d, 0.219) * 1000) + "×" + Math.round(num(s.t, 0.008) * 1000); }
+    if (t === "box") { return "□" + Math.round(num(s.h, defH || 0.4) * 1000) + "×" + Math.round(num(s.b, defB || 0.4) * 1000) + "×" + Math.round(num(s.tw || s.t, 0.01) * 1000); }
+    if (t === "I") { return "H" + Math.round(num(s.h, defH || 0.4) * 1000) + "×" + Math.round(num(s.b, defB || 0.2) * 1000); }
+    if (t === "circle") { return "D" + Math.round(num(s.d, defB || 0.4) * 1000); }
+    return Math.round(num(s.b, defB || 0.25) * 1000) + "×" + Math.round(num(s.h, defH || 0.5) * 1000);
+  }
+
   function formatBeamTexts(b, mode, isEnv) {
     var pi = b.pi, r = b.r;
     var suf = (isEnv && b.ctrlStory) ? ("@" + b.ctrlStory) : "";
+    if (mode === "section") {
+      return { top: [secDimLabel(b.sec, 0.25, 0.5)], bot: [], outer: "" };
+    }
+    if (mode === "crack_only") {
+      if (!r || !pi || pi.kind === "steel") { return { top: [], bot: [], outer: "" }; }
+      return { top: ["w=" + fx(pi.crack, 2) + "/" + fx(pi.crackAllow, 2)], bot: [], outer: "" };
+    }
+    if (mode === "defl") {
+      if (!r || !pi || pi.kind === "steel") { return { top: [], bot: [], outer: "" }; }
+      return { top: ["f=" + fx(pi.defl, 1) + "/" + fx(pi.deflAllow, 1)], bot: [], outer: "" };
+    }
     if (!r || !pi) { return { top: [b.label + "（未设计）"], bot: [], outer: "" }; }
     if (pi.kind === "steel") {
       var sTop = pi.stabLabel || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
@@ -983,6 +1008,8 @@
   function formatColumnLines(c, mode, isEnv) {
     var pi = c.pi, r = c.r;
     var suf = (isEnv && c.ctrlStory) ? ("@" + c.ctrlStory) : "";
+    if (mode === "section") { return [secDimLabel(c.sec, 0.4, 0.4)]; }
+    if (mode === "crack_only" || mode === "defl") { return []; }
     if (!r || !pi) { return [c.label + "（未设计）"]; }
     if (pi.kind === "steel") {
       var cStab = pi.stabLabel || pi.stabShort || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
@@ -1022,6 +1049,8 @@
 
   function formatWallTexts(w, mode) {
     var pi = w.pi;
+    if (mode === "section") { return { mid: "t=" + Math.round(num(w.t, 0.25) * 1000), edge: "" }; }
+    if (mode === "crack_only" || mode === "defl") { return { mid: "", edge: "" }; }
     if (!pi) { return { mid: "墙 t=" + Math.round(w.t * 1000), edge: "" }; }
     if (mode === "info") {
       return {
@@ -1751,33 +1780,39 @@
     var layers = normalizeLayers(opts.layers);
     var slabOnly = isSlabOnlyMode(layers);
     var pad = 90;
-    var bnd = (scene && scene.bounds) || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
+    var bnd = opts.bounds || (scene && scene.bounds) || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
     var spanX = Math.max(1, bnd.maxX - bnd.minX);
     var spanY = Math.max(1, bnd.maxY - bnd.minY);
     var bs = Math.min((W - 2 * pad) / spanX, (H - 2 * pad - 46) / spanY);
     var cxW = (bnd.minX + bnd.maxX) / 2, cyW = (bnd.minY + bnd.maxY) / 2;
     var toX = function (x) { return W / 2 + (x - cxW) * bs; };
     var toY = function (y) { return (H + 24) / 2 - (y - cyW) * bs; };
+    // 物理 300mm 细文字：0.30m * bs (px/m)，兼顾小图可读性与大图不膨胀
+    var fs300 = +(Math.max(4.5, Math.min(20, 0.30 * bs))).toFixed(2);
+    var showAxes = opts.showAxes === true;
+    var isCleanKind = (mode === "section" || mode === "crack_only" || mode === "defl");
 
     var S = [];
     S.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" style="background:#ffffff;font-family:\'Segoe UI\',\'Microsoft YaHei\',Consolas,sans-serif">');
-    S.push('<defs><style>.lbl{paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round;font-weight:600}</style></defs>');
+    S.push('<defs><style>.lbl{paint-order:stroke;stroke:#ffffff;stroke-width:1.6px;stroke-linejoin:round;font-weight:400}</style></defs>');
 
     // 标题框
     var modeNames = slabOnly
-      ? { rebar: "楼板计算配筋简图 (cm²/m)", real: "楼板实配钢筋简图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
-      : { rebar: "梁柱墙配筋简图 (cm²)", real: "实配钢筋简图", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
+      ? { section: "楼板厚度图 (mm)", rebar: "楼板计算配筋简图 (cm²/m)", real: "楼板实配钢筋图", crack_only: "楼板裂缝验算图", defl: "楼板挠度验算图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
+      : { section: "截面尺寸图 (mm)", rebar: "配筋简图 (cm²)", real: "实配钢筋图", crack_only: "裂缝宽度图 (mm)", defl: "挠度验算图 (mm)", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
     var st = (scene && scene.stats) || {};
     var uCnt = slabOnly ? (st.unsafeSlabCount || 0) : (st.unsafeCount || 0);
     S.push('<rect x="14" y="10" width="' + (W - 28) + '" height="34" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>');
-    S.push('<text x="26" y="31" font-size="14" font-weight="700" fill="#0f172a">' + escXml((scene.storyName || "楼层") + " · " + (modeNames[mode] || "配筋简图")) + '</text>');
+    S.push('<text x="26" y="31" font-size="13.5" font-weight="500" fill="#0f172a">' + escXml((scene.storyName || "楼层") + " · " + (modeNames[mode] || "配筋简图")) + '</text>');
     var rightText = slabOnly
       ? ((uCnt > 0 ? ("✘ 楼板超限 " + uCnt + " 处") : "✔ 楼板全部通过") + " · 共 " + (st.slabs || 0) + " 块板")
-      : ((uCnt > 0 ? ("✘ 超限 " + uCnt + " 处") : "✔ 全部通过") + " · 梁" + (st.beams || 0) + " 柱" + (st.columns || 0) + " 墙" + (st.walls || 0) + " 板" + (st.slabs || 0));
-    S.push('<text x="' + (W - 26) + '" y="31" text-anchor="end" font-size="12" font-weight="600" fill="' + (uCnt > 0 ? '#dc2626' : '#15803d') + '">' + escXml(rightText) + '</text>');
+      : (mode === "section"
+          ? ("梁" + (st.beams || 0) + " 柱" + (st.columns || 0) + " 墙" + (st.walls || 0) + " 板" + (st.slabs || 0))
+          : ((uCnt > 0 ? ("✘ 超限 " + uCnt + " 处") : "✔ 全部通过") + " · 梁" + (st.beams || 0) + " 柱" + (st.columns || 0) + " 墙" + (st.walls || 0) + " 板" + (st.slabs || 0)));
+    S.push('<text x="' + (W - 26) + '" y="31" text-anchor="end" font-size="11.5" font-weight="400" fill="' + ((mode !== "section" && uCnt > 0) ? '#dc2626' : '#334155') + '">' + escXml(rightText) + '</text>');
 
-    // 1. 轴网
-    if (layers.grid) (scene.gridLines || []).forEach(function (ln) {
+    // 1. 轴网（默认导出不显示轴线，仅 opts.showAxes === true 时绘制）
+    if (showAxes && layers.grid) (scene.gridLines || []).forEach(function (ln) {
       var x1 = toX(ln.x1), y1 = toY(ln.y1), x2 = toX(ln.x2), y2 = toY(ln.y2);
       var dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
       var ux = dx / L, uy = dy / L, ext = 24;
@@ -1805,11 +1840,14 @@
       S.push('<line x1="' + fx(x1, 1) + '" y1="' + fx(y1, 1) + '" x2="' + fx(x2, 1) + '" y2="' + fx(y2, 1) + '" stroke="' + colW + '" stroke-width="' + fx(Math.max(5, Math.min(12, w.t * bs * 0.72)), 1) + '"/>');
       if (!layers.wall) { return; }
       var wt = formatWallTexts(w, mode);
-      var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-      S.push('<g transform="translate(' + fx(mx, 1) + ',' + fx(my, 1) + ') rotate(' + fx(drawDeg, 1) + ')">');
-      S.push('<text class="lbl" x="0" y="-7" text-anchor="middle" font-size="9.5" fill="' + colW + '">' + escXml(wt.mid) + '</text>');
-      if (wt.edge) { S.push('<text class="lbl" x="0" y="14" text-anchor="middle" font-size="9.5" fill="' + (!w.ok ? '#dc2626' : '#b45309') + '">' + escXml(wt.edge) + '</text>'); }
-      S.push('</g>');
+      if (wt.mid || wt.edge) {
+        var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        var wFill = (mode === "section") ? "#334155" : colW;
+        S.push('<g transform="translate(' + fx(mx, 1) + ',' + fx(my, 1) + ') rotate(' + fx(drawDeg, 1) + ')">');
+        if (wt.mid) { S.push('<text class="lbl" x="0" y="' + fx(-fs300 * 0.65, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + wFill + '">' + escXml(wt.mid) + '</text>'); }
+        if (wt.edge) { S.push('<text class="lbl" x="0" y="' + fx(fs300 * 1.25, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + (!w.ok ? '#dc2626' : '#b45309') + '">' + escXml(wt.edge) + '</text>'); }
+        S.push('</g>');
+      }
     });
 
     // 4. 梁与连梁（几何梁线始终保留；layers.beam=true 时按 YJK 布局输出上铁/下铁/箍筋）
@@ -1826,26 +1864,35 @@
       var bt = formatBeamTexts(b, mode, scene.isEnvelope);
       var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       var sepSvg = (mode === "real") ? "/" : "-";
-      var colTop = !b.ok ? "#dc2626" : (mode === "real" ? "#1d4ed8" : "#15803d");
-      var colBot = !b.ok ? "#dc2626" : (mode === "real" ? "#0f766e" : "#15803d");
-      var colStir = !b.ok ? "#dc2626" : (b.isCoupling ? "#b45309" : "#0369a1");
-      S.push('<g transform="translate(' + fx(mx, 1) + ',' + fx(my, 1) + ') rotate(' + fx(drawDeg, 1) + ')">');
-      if (bt.top.length === 3) {
-        var tL = flipped ? bt.top[2] : bt.top[0], tM = bt.top[1], tR = flipped ? bt.top[0] : bt.top[2];
-        S.push('<text class="lbl" x="0" y="-6" text-anchor="middle" font-size="10" fill="' + colTop + '">' + escXml(tL + sepSvg + tM + sepSvg + tR) + '</text>');
-      } else if (bt.top.length) {
-        S.push('<text class="lbl" x="0" y="-6" text-anchor="middle" font-size="10" fill="' + colTop + '">' + escXml(bt.top.join(" ")) + '</text>');
+      var failThis = (mode === "section") ? false
+        : (mode === "crack_only") ? !!(b.pi && b.pi.crackAllow > 0 && b.pi.crack > b.pi.crackAllow + 1e-6)
+        : (mode === "defl") ? !!(b.pi && b.pi.deflAllow > 0 && b.pi.defl > b.pi.deflAllow + 1e-6)
+        : !b.ok;
+      var colTop = failThis ? "#dc2626" : (mode === "section" ? "#1e293b" : (mode === "real" ? "#1d4ed8" : "#15803d"));
+      var colBot = failThis ? "#dc2626" : (mode === "real" ? "#0f766e" : "#15803d");
+      var colStir = failThis ? "#dc2626" : (b.isCoupling ? "#b45309" : "#0369a1");
+      var dyTop = fx(-fs300 * 0.50, 1);
+      var dyBot = fx(fs300 * 1.15, 1);
+      var dyOut = fx(bt.bot.length ? (fs300 * 2.25) : (fs300 * 1.15), 1);
+      if (bt.top.length || bt.bot.length || bt.outer) {
+        S.push('<g transform="translate(' + fx(mx, 1) + ',' + fx(my, 1) + ') rotate(' + fx(drawDeg, 1) + ')">');
+        if (bt.top.length === 3) {
+          var tL = flipped ? bt.top[2] : bt.top[0], tM = bt.top[1], tR = flipped ? bt.top[0] : bt.top[2];
+          S.push('<text class="lbl" x="0" y="' + dyTop + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + colTop + '">' + escXml(tL + sepSvg + tM + sepSvg + tR) + '</text>');
+        } else if (bt.top.length) {
+          S.push('<text class="lbl" x="0" y="' + dyTop + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + colTop + '">' + escXml(bt.top.join(" ")) + '</text>');
+        }
+        if (bt.bot.length === 3) {
+          var bL = flipped ? bt.bot[2] : bt.bot[0], bM = bt.bot[1], bR = flipped ? bt.bot[0] : bt.bot[2];
+          S.push('<text class="lbl" x="0" y="' + dyBot + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + colBot + '">' + escXml(bL + sepSvg + bM + sepSvg + bR) + '</text>');
+        } else if (bt.bot.length) {
+          S.push('<text class="lbl" x="0" y="' + dyBot + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + colBot + '">' + escXml(bt.bot.join(" ")) + '</text>');
+        }
+        if (bt.outer) {
+          S.push('<text class="lbl" x="0" y="' + dyOut + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + colStir + '">' + escXml(bt.outer) + '</text>');
+        }
+        S.push('</g>');
       }
-      if (bt.bot.length === 3) {
-        var bL = flipped ? bt.bot[2] : bt.bot[0], bM = bt.bot[1], bR = flipped ? bt.bot[0] : bt.bot[2];
-        S.push('<text class="lbl" x="0" y="14" text-anchor="middle" font-size="10" fill="' + colBot + '">' + escXml(bL + sepSvg + bM + sepSvg + bR) + '</text>');
-      } else if (bt.bot.length) {
-        S.push('<text class="lbl" x="0" y="14" text-anchor="middle" font-size="10" fill="' + colBot + '">' + escXml(bt.bot.join(" ")) + '</text>');
-      }
-      if (bt.outer) {
-        S.push('<text class="lbl" x="0" y="' + (bt.bot.length ? '26' : '14') + '" text-anchor="middle" font-size="9" fill="' + colStir + '">' + escXml(bt.outer) + '</text>');
-      }
-      S.push('</g>');
     });
 
     // 5. 柱（几何截面始终保留；layers.col=true 时附加引出线与柱配筋标注）
@@ -1882,15 +1929,18 @@
         S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + fillC + '"' + stAttr + '/>');
       }
       if (!layers.col) { return; }
-      var q = c.quadrant || QUADRANTS[0];
-      var lead = Math.max(24, Math.max(bw, bh) * 0.5 + 16);
-      var tx = cx + q.dx * lead, ty = cy + q.dy * lead;
-      S.push('<line x1="' + fx(cx + q.dx * bw * 0.45, 1) + '" y1="' + fx(cy + q.dy * bh * 0.45, 1) + '" x2="' + fx(tx, 1) + '" y2="' + fx(ty, 1) + '" stroke="#94a3b8" stroke-width="0.9"/>');
-      var anchor = q.align === "right" ? "end" : "start";
       var cLines = formatColumnLines(c, mode, scene.isEnvelope);
+      if (!cLines.length) { return; }
+      var q = c.quadrant || QUADRANTS[0];
+      var lead = Math.max(18, Math.max(bw, bh) * 0.5 + fs300 * 1.1);
+      var tx = cx + q.dx * lead, ty = cy + q.dy * lead;
+      S.push('<line x1="' + fx(cx + q.dx * bw * 0.45, 1) + '" y1="' + fx(cy + q.dy * bh * 0.45, 1) + '" x2="' + fx(tx, 1) + '" y2="' + fx(ty, 1) + '" stroke="#94a3b8" stroke-width="0.8"/>');
+      var anchor = q.align === "right" ? "end" : "start";
+      var cFill = (mode === "section") ? "#1e293b" : (!c.ok ? '#dc2626' : '#7c2d12');
+      var cStep = fs300 * 1.22;
       cLines.forEach(function (ln, idx) {
-        var yl = q.dy < 0 ? (ty - (cLines.length - 1 - idx) * 12) : (ty + (idx + 1) * 11);
-        S.push('<text class="lbl" x="' + fx(tx + q.dx * 2, 1) + '" y="' + fx(yl, 1) + '" text-anchor="' + anchor + '" font-size="9.5" fill="' + (!c.ok ? '#dc2626' : '#7c2d12') + '">' + escXml(ln) + '</text>');
+        var yl = q.dy < 0 ? (ty - (cLines.length - 1 - idx) * cStep) : (ty + (idx + 1) * cStep);
+        S.push('<text class="lbl" x="' + fx(tx + q.dx * 2, 1) + '" y="' + fx(yl, 1) + '" text-anchor="' + anchor + '" font-size="' + fs300 + '" fill="' + cFill + '">' + escXml(ln) + '</text>');
       });
     });
 
@@ -1910,13 +1960,22 @@
         S.push('<line x1="' + fx(cx - bw / 2 + 1.5, 1) + '" y1="' + fx(cy - bh / 2 + 1.5, 1) + '" x2="' + fx(cx + bw / 2 - 1.5, 1) + '" y2="' + fx(cy + bh / 2 - 1.5, 1) + '" stroke="' + strokeU + '" stroke-width="0.7" opacity="0.55"/>');
         S.push('<line x1="' + fx(cx + bw / 2 - 1.5, 1) + '" y1="' + fx(cy - bh / 2 + 1.5, 1) + '" x2="' + fx(cx - bw / 2 + 1.5, 1) + '" y2="' + fx(cy + bh / 2 - 1.5, 1) + '" stroke="' + strokeU + '" stroke-width="0.7" opacity="0.55"/>');
       }
-      if (layers.col) {
-        S.push('<text class="lbl" x="' + fx(cx, 1) + '" y="' + fx(cy - bh / 2 - 3, 1) + '" text-anchor="middle" font-size="8.5" fill="' + strokeU + '">上柱</text>');
+      if (layers.col && mode !== "crack_only" && mode !== "defl") {
+        var uLbl = (mode === "section") ? ("上柱 " + secDimLabel(c.sec, 0.4, 0.4)) : "上柱";
+        S.push('<text class="lbl" x="' + fx(cx, 1) + '" y="' + fx(cy - bh / 2 - 3, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + strokeU + '">' + escXml(uLbl) + '</text>');
       }
     });
 
-    // 5B. 楼板配筋标注（layers.slab=true 时置于梁柱轮廓之上绘制双向底筋与跨梁支座负筋）
-    if (layers.slab) {
+    // 5B. 楼板标注（截面模式显示板厚 h=xxx；配筋/实配模式在 layers.slab=true 时绘制双向底筋与支座负筋）
+    if (mode === "section" && (scene.slabs || []).length) {
+      (scene.slabs || []).forEach(function (sl) {
+        if (!sl.pts || sl.pts.length < 3) { return; }
+        var bb = slabBBox(sl.pts);
+        var cxS = 0.5 * (toX(bb.minX) + toX(bb.maxX)), cyS = 0.5 * (toY(bb.maxY) + toY(bb.minY));
+        var hMm = (sl.pi && sl.pi.hMm) || Math.round(num(sl.t, 0.12) * 1000);
+        S.push('<text class="lbl" x="' + fx(cxS, 1) + '" y="' + fx(cyS + fs300 * 0.35, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="#475569">h=' + hMm + '</text>');
+      });
+    } else if (layers.slab && mode !== "crack_only" && mode !== "defl") {
       (scene.slabs || []).forEach(function (sl) {
         if (!sl.pts || sl.pts.length < 3) { return; }
         var bb = slabBBox(sl.pts);
@@ -1944,13 +2003,13 @@
         if (pw >= 44) {
           S.push('<polyline points="' + fx(cx - hX + hk, 1) + ',' + fx(yLineY - hk, 1) + ' ' + fx(cx - hX, 1) + ',' + fx(yLineY, 1) + ' ' + fx(cx + hX, 1) + ',' + fx(yLineY, 1) + ' ' + fx(cx + hX - hk, 1) + ',' + fx(yLineY - hk, 1) + '" fill="none" stroke="' + cBar + '" stroke-width="1.4"/>');
         }
-        S.push('<text class="lbl" x="' + fx(cx + Math.min(8, pw * 0.06), 1) + '" y="' + fx(yLineY - 4, 1) + '" text-anchor="middle" font-size="9.5" fill="' + cBar + '">' + escXml(txtX) + '</text>');
+        S.push('<text class="lbl" x="' + fx(cx + Math.min(8, pw * 0.06), 1) + '" y="' + fx(yLineY - 4, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + cBar + '">' + escXml(txtX) + '</text>');
         if (ph >= 44) {
           S.push('<polyline points="' + fx(xLineX - hk, 1) + ',' + fx(cy + hY - hk, 1) + ' ' + fx(xLineX, 1) + ',' + fx(cy + hY, 1) + ' ' + fx(xLineX, 1) + ',' + fx(cy - hY, 1) + ' ' + fx(xLineX - hk, 1) + ',' + fx(cy - hY + hk, 1) + '" fill="none" stroke="' + cBar + '" stroke-width="1.4"/>');
         }
         S.push('<g transform="translate(' + fx(xLineX - 4, 1) + ',' + fx(cy - Math.min(6, ph * 0.05), 1) + ') rotate(-90)">');
-        S.push('<text class="lbl" x="0" y="0" text-anchor="middle" font-size="9.5" fill="' + cBar + '">' + escXml(txtY) + '</text></g>');
-        S.push('<text class="lbl" x="' + fx(Math.max(sx1, sx2) - 8, 1) + '" y="' + fx(Math.max(sy1, sy2) - 6, 1) + '" text-anchor="end" font-size="8.5" fill="#64748b">h=' + (pi.hMm || Math.round(sl.t * 1000)) + '</text>');
+        S.push('<text class="lbl" x="0" y="0" text-anchor="middle" font-size="' + fs300 + '" fill="' + cBar + '">' + escXml(txtY) + '</text></g>');
+        S.push('<text class="lbl" x="' + fx(Math.max(sx1, sx2) - 8, 1) + '" y="' + fx(Math.max(sy1, sy2) - 6, 1) + '" text-anchor="end" font-size="' + fs300 + '" fill="#64748b">h=' + (pi.hMm || Math.round(sl.t * 1000)) + '</text>');
       });
 
       if (mode === "rebar" || mode === "real") {
@@ -1977,12 +2036,12 @@
       }
     }
 
-    // 6. 节点核心区超限或高应力标识
-    if (layers.joint) (scene.joints || []).forEach(function (j) {
+    // 6. 节点核心区超限或高应力标识（截面/裂缝/挠度图不显示）
+    if (layers.joint && !isCleanKind) (scene.joints || []).forEach(function (j) {
       if (j.ok && j.etaSec < 0.85) { return; }
       var jx = toX(j.x), jy = toY(j.y);
-      S.push('<rect x="' + fx(jx - 11, 1) + '" y="' + fx(jy - 11, 1) + '" width="22" height="22" fill="none" stroke="' + (!j.ok ? '#dc2626' : '#d97706') + '" stroke-width="1.8" stroke-dasharray="3 2"/>');
-      S.push('<text class="lbl" x="' + fx(jx, 1) + '" y="' + fx(jy + 22, 1) + '" text-anchor="middle" font-size="8.5" fill="' + (!j.ok ? '#dc2626' : '#b45309') + '">' + escXml((!j.ok ? "核✘" : "核") + fx(j.etaSec, 2)) + '</text>');
+      S.push('<rect x="' + fx(jx - 11, 1) + '" y="' + fx(jy - 11, 1) + '" width="22" height="22" fill="none" stroke="' + (!j.ok ? '#dc2626' : '#d97706') + '" stroke-width="1.5" stroke-dasharray="3 2"/>');
+      S.push('<text class="lbl" x="' + fx(jx, 1) + '" y="' + fx(jy + 14 + fs300, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="' + (!j.ok ? '#dc2626' : '#b45309') + '">' + escXml((!j.ok ? "核✘" : "核") + fx(j.etaSec, 2)) + '</text>');
     });
 
     // 底部图例
@@ -2023,6 +2082,7 @@
     }
     var cols = opts.cols || (list.length <= 1 ? 1 : 2);
     var rows = Math.ceil(list.length / cols);
+    var sharedBounds = opts.bounds || computeSharedBounds(list);
     var totalW = cols * cellW + (cols + 1) * pad;
     var totalH = headerH + rows * cellH + (rows + 1) * pad;
     var title = (opts.projectName ? (opts.projectName + " · ") : "") + "全楼平面配筋简图（共 " + list.length + " 层）";
@@ -2035,7 +2095,7 @@
       var row = Math.floor(idx / cols);
       var x = pad + col * (cellW + pad);
       var y = headerH + pad + row * (cellH + pad);
-      var innerSvg = exportFloorRebarSVG(sc, Object.assign({}, opts, { width: cellW, height: cellH }));
+      var innerSvg = exportFloorRebarSVG(sc, Object.assign({}, opts, { width: cellW, height: cellH, bounds: sharedBounds }));
       // 将每层独立 SVG 嵌入为带坐标的子 <svg>
       var positioned = innerSvg.replace(/^<svg\b/, '<svg x="' + x + '" y="' + y + '"');
       S.push('<rect x="' + (x - 1) + '" y="' + (y - 1) + '" width="' + (cellW + 2) + '" height="' + (cellH + 2) + '" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>');
@@ -2048,8 +2108,9 @@
   function exportAllFloorsRebarHTML(scenes, opts) {
     opts = opts || {};
     var title = opts.title || ((opts.projectName ? (opts.projectName + " · ") : "") + "FrameLab 全楼平面配筋简图");
+    var sharedBounds = opts.bounds || computeSharedBounds(scenes);
     var pages = (scenes || []).map(function (sc) {
-      return '<section class="fp-page">' + exportFloorRebarSVG(sc, opts) + '</section>';
+      return '<section class="fp-page">' + exportFloorRebarSVG(sc, Object.assign({}, opts, { bounds: sharedBounds })) + '</section>';
     }).join("\n");
     var autoPrintJs = opts.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(function(){try{window.print();}catch(e){}},280);});</script>' : '';
     return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>' + escXml(title) + '</title>' +
@@ -2061,6 +2122,115 @@
       '@media print{body{background:#fff;padding:0}.fp-bar{display:none}.fp-page{border:none;box-shadow:none;margin:0;max-width:none;page-break-after:always}.fp-page:last-child{page-break-after:auto}}</style></head>' +
       '<body><div class="fp-bar"><b>' + escXml(title) + '（共 ' + (scenes || []).length + ' 层）</b>' +
       '<button class="fp-btn" onclick="window.print()">🖨 打印 / 另存 PDF</button></div>' + pages + autoPrintJs + '</body></html>';
+  }
+
+  function computeSharedBounds(scenes) {
+    var list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    list.forEach(function (sc) {
+      var b = sc && sc.bounds;
+      if (!b) { return; }
+      if (isFinite(b.minX)) { minX = Math.min(minX, b.minX); }
+      if (isFinite(b.maxX)) { maxX = Math.max(maxX, b.maxX); }
+      if (isFinite(b.minY)) { minY = Math.min(minY, b.minY); }
+      if (isFinite(b.maxY)) { maxY = Math.max(maxY, b.maxY); }
+    });
+    if (!isFinite(minX) || !isFinite(maxX) || !isFinite(minY) || !isFinite(maxY)) {
+      return { minX: 0, maxX: 12, minY: 0, maxY: 12 };
+    }
+    return { minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+  }
+
+  function normalizeExportKinds(kinds) {
+    var def = ["section", "rebar", "real", "crack_only", "defl"];
+    if (!Array.isArray(kinds) || !kinds.length) { return def; }
+    var out = [];
+    kinds.forEach(function (k) {
+      var nk = (k === "crack") ? "crack_only" : String(k || "");
+      if (def.indexOf(nk) >= 0 && out.indexOf(nk) < 0) { out.push(nk); }
+    });
+    return out.length ? out : def;
+  }
+
+  /**
+   * 单文件矩阵 SVG 导出：
+   * - 从下到上 = 楼层数（1F 在最下方，顶层在最上方）
+   * - 从左到右 = 图纸种类（截面 → 配筋简图 → 实配图 → 裂缝图 → 挠度图）
+   * - 每张图带适度矩形外框包裹，一律不显示轴线，300mm 细文字
+   */
+  function exportMatrixRebarSVG(scenes, opts) {
+    opts = opts || {};
+    var list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    var kinds = normalizeExportKinds(opts.kinds);
+    var cellW = opts.width || 1120;
+    var cellH = opts.height || 780;
+    var pad = 28;
+    var headerH = 54;
+    if (!list.length) {
+      return '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200" viewBox="0 0 800 200"><rect width="800" height="200" fill="#fff"/><text x="400" y="104" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="14" fill="#64748b">无可导出楼层</text></svg>';
+    }
+    var sharedBounds = opts.bounds || computeSharedBounds(list);
+    var nCols = kinds.length;
+    var nRows = list.length;
+    var totalW = nCols * cellW + (nCols + 1) * pad;
+    var totalH = headerH + nRows * cellH + (nRows + 1) * pad;
+    var scopeTag = nRows === 1 ? ((list[0].storyName || "单层") + " 计算图纸") : ("全楼计算图纸（共 " + nRows + " 层 × " + nCols + " 类）");
+    var title = (opts.projectName ? (opts.projectName + " · ") : "") + scopeTag;
+    var S = [];
+    S.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + totalW + '" height="' + totalH + '" viewBox="0 0 ' + totalW + ' ' + totalH + '">');
+    S.push('<rect width="' + totalW + '" height="' + totalH + '" fill="#f8fafc"/>');
+    S.push('<text x="' + pad + '" y="36" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="20" font-weight="500" fill="#0f172a">' + escXml(title) + '</text>');
+    list.forEach(function (sc, rIdx) {
+      // 从下到上排列楼层：rIdx=0 (1F) 在最底行，rIdx=nRows-1 (顶层) 在最顶行
+      var visualRow = nRows - 1 - rIdx;
+      var y = headerH + pad + visualRow * (cellH + pad);
+      kinds.forEach(function (kd, cIdx) {
+        // 从左到右排列图纸种类
+        var x = pad + cIdx * (cellW + pad);
+        var innerSvg = exportFloorRebarSVG(sc, Object.assign({}, opts, {
+          mode: kd,
+          showAxes: false,
+          bounds: sharedBounds,
+          width: cellW,
+          height: cellH
+        }));
+        var positioned = innerSvg.replace(/^<svg\b/, '<svg x="' + x + '" y="' + y + '"');
+        S.push('<rect x="' + (x - 1) + '" y="' + (y - 1) + '" width="' + (cellW + 2) + '" height="' + (cellH + 2) + '" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>');
+        S.push(positioned);
+      });
+    });
+    S.push('</svg>');
+    return S.join("\n");
+  }
+
+  /**
+   * 多图种可打印矢量 HTML / PDF 导出：
+   * - 按种类分组依次输出：先生成所有勾选楼层的「截面」，再生成所有楼层的「配筋简图」，再「实配图」「裂缝图」「挠度图」
+   * - 一律不显示轴线，300mm 物理细文字，每张图独立横向矢量页
+   */
+  function exportMultiKindRebarHTML(scenes, opts) {
+    opts = opts || {};
+    var list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    var kinds = normalizeExportKinds(opts.kinds);
+    var scopeLabel = list.length === 1 ? ((list[0] && list[0].storyName) || "单层") : ("全楼 " + list.length + " 层");
+    var title = opts.title || ((opts.projectName ? (opts.projectName + " · ") : "") + "FrameLab 计算图纸（" + scopeLabel + "）");
+    var sharedBounds = opts.bounds || computeSharedBounds(list);
+    var pages = [];
+    kinds.forEach(function (kd) {
+      list.forEach(function (sc) {
+        pages.push('<section class="fp-page">' + exportFloorRebarSVG(sc, Object.assign({}, opts, { mode: kd, showAxes: false, bounds: sharedBounds })) + '</section>');
+      });
+    });
+    var autoPrintJs = opts.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(function(){try{window.print();}catch(e){}},280);});</script>' : '';
+    return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>' + escXml(title) + '</title>' +
+      '<style>@page{size:landscape;margin:8mm}body{margin:0;padding:16px;background:#f1f5f9;font-family:"Segoe UI","Microsoft YaHei",sans-serif}' +
+      '.fp-bar{max-width:1180px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #cbd5e1}' +
+      '.fp-btn{padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:500}' +
+      '.fp-page{max-width:1180px;margin:0 auto 16px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.06)}' +
+      '.fp-page svg{display:block;width:100%;height:auto}' +
+      '@media print{body{background:#fff;padding:0}.fp-bar{display:none}.fp-page{border:none;box-shadow:none;margin:0;max-width:none;page-break-after:always}.fp-page:last-child{page-break-after:auto}}</style></head>' +
+      '<body><div class="fp-bar"><b>' + escXml(title) + '（共 ' + pages.length + ' 页）</b>' +
+      '<button class="fp-btn" onclick="window.print()">🖨 打印 / 另存 PDF</button></div>' + pages.join("\n") + autoPrintJs + '</body></html>';
   }
 
   var FrameRebarPlan = {
@@ -2082,7 +2252,10 @@
     exportFloorRebarSVG: exportFloorRebarSVG,
     exportSingleFloorRebarHTML: exportSingleFloorRebarHTML,
     exportAllFloorsRebarSVG: exportAllFloorsRebarSVG,
-    exportAllFloorsRebarHTML: exportAllFloorsRebarHTML
+    exportAllFloorsRebarHTML: exportAllFloorsRebarHTML,
+    computeSharedBounds: computeSharedBounds,
+    exportMatrixRebarSVG: exportMatrixRebarSVG,
+    exportMultiKindRebarHTML: exportMultiKindRebarHTML
   };
 
   global.FrameRebarPlan = FrameRebarPlan;
