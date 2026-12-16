@@ -1993,8 +1993,14 @@
       }
     }
 
-    // BC-05: 求解奇异 / 极大位移预警
-    if (ctx.ana) {
+    // BC-05: 求解奇异 / 极大位移预警（排除大模型延迟求解占位状态）
+    if (ctx.ana && ctx.ana.deferred) {
+      pushIssue({
+        code: "BC-05", category: "bc", severity: "info",
+        title: "模型超自动求解规模，尚未执行静力计算",
+        summary: "当前模型自由度超过自动计算阈值，已暂停自动求解。请手动点击「静力计算（内置）」（以及反应谱、设计），或直接点击「⚡ 全过程」一键重新完成全部计算。"
+      });
+    } else if (ctx.ana) {
       var ana = ctx.ana;
       var hasNaN = Array.isArray(ana.u) && ana.u.some(function (v) { return !isFinite(v); });
       if (ana.ok === false || ana.singular || hasNaN) {

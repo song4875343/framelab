@@ -1168,12 +1168,37 @@
       if (yy < minY) { minY = yy; } if (yy > maxY) { maxY = yy; }
       if (zz < minZ) { minZ = zz; }
     });
-    var Bx = Math.max(1.0, maxX - minX);
-    var By = Math.max(1.0, maxY - minY);
     var is3D = (maxY - minY) > 1e-6;
-    // 2D 平面框架（By≈0）按标准迎风面宽度（默认 6m 或 cfg.bTrib）计
-    var windWidthX = is3D ? By : (Number(cfg.bTrib) > 0 ? Number(cfg.bTrib) : 6.0);
-    var windWidthY = is3D ? Bx : 0;
+    var default2dTrib = Number(cfg.bTrib) > 0 ? Number(cfg.bTrib) : 6.0;
+
+    // 预计算节点所属连通子结构（多塔/独立分块时分别按各自包络宽度受风，不把块间空隙计入迎风宽）
+    var adj = {};
+    nodes.forEach(function (n) { adj[n.id] = []; });
+    (model.members || []).forEach(function (m) {
+      if (adj[m.a] && adj[m.b]) { adj[m.a].push(m.b); adj[m.b].push(m.a); }
+    });
+    (model.areas || []).forEach(function (a) {
+      var ns = a.nodes || [];
+      for (var ai = 0; ai < ns.length; ai++) {
+        var u = ns[ai], v = ns[(ai + 1) % ns.length];
+        if (adj[u] && adj[v]) { adj[u].push(v); adj[v].push(u); }
+      }
+    });
+    var compOf = {}, compSeq = 0;
+    nodes.forEach(function (n) {
+      if (compOf[n.id] != null) { return; }
+      var cid = ++compSeq;
+      var q = [n.id];
+      compOf[n.id] = cid;
+      while (q.length) {
+        var curId = q.shift();
+        var nbs = adj[curId] || [];
+        for (var k = 0; k < nbs.length; k++) {
+          var nb = nbs[k];
+          if (compOf[nb] == null) { compOf[nb] = cid; q.push(nb); }
+        }
+      }
+    });
 
     // 优先采用 YJK storyMeta，否则按 Z 标高 0.05m 聚类
     var storyLevels = [];
@@ -1201,35 +1226,55 @@
       var zAboveGround = Math.max(0, cur.z - minZ);
       var muZ = windHeightFactor(zAboveGround, roughness);
       var wk = betaZ * muS * muZ * w0; // kN/m²
-      var Fwx = (dir === "both" || dir === "x") ? (wk * windWidthX * hTrib) : 0;
-      var Fwy = (is3D && (dir === "both" || dir === "y")) ? (wk * windWidthY * hTrib) : 0;
 
-      // X 向风载施加到迎风面节点（x ≈ minX），若无则均分至该层全部节点
+      // 按当前层各连通子块的实际包络宽度分别计算并施加迎风面风载（收进塔楼/电梯井/独立子结构均准确受风）
       var lvNodes = cur.nodeIds.map(function (id) { return nMap[id]; }).filter(Boolean);
-      if (Fwx > 1e-9 && lvNodes.length) {
-        var minLx = Math.min.apply(null, lvNodes.map(function (n) { return n.x; }));
-        var wfX = lvNodes.filter(function (n) { return Math.abs(n.x - minLx) <= 0.1; });
-        if (!wfX.length) { wfX = lvNodes; }
-        var fxEach = Math.round((Fwx / wfX.length) * 1e4) / 1e4;
-        wfX.forEach(function (n) {
-          var nl = outWx.nodeLoads[n.id] || (outWx.nodeLoads[n.id] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
-          nl.fx = Math.round(((nl.fx || 0) + fxEach) * 1e4) / 1e4;
+      var subGroups = {};
+      lvNodes.forEach(function (n) {
+        var gid = compOf[n.id] || 0;
+        (subGroups[gid] = subGroups[gid] || []).push(n);
+      });
+      var sumFwx = 0, sumFwy = 0, sumWxWidth = 0, sumWyWidth = 0;
+      Object.keys(subGroups).forEach(function (gid) {
+        var gNodes = subGroups[gid];
+        if (!gNodes.length) { return; }
+        var gMinX = Infinity, gMaxX = -Infinity, gMinY = Infinity, gMaxY = -Infinity;
+        gNodes.forEach(function (n) {
+          if (n.x < gMinX) { gMinX = n.x; } if (n.x > gMaxX) { gMaxX = n.x; }
+          var yy = nY(n);
+          if (yy < gMinY) { gMinY = yy; } if (yy > gMaxY) { gMaxY = yy; }
         });
-      }
-      if (Fwy > 1e-9 && lvNodes.length) {
-        var minLy = Math.min.apply(null, lvNodes.map(function (n) { return nY(n); }));
-        var wfY = lvNodes.filter(function (n) { return Math.abs(nY(n) - minLy) <= 0.1; });
-        if (!wfY.length) { wfY = lvNodes; }
-        var fyEach = Math.round((Fwy / wfY.length) * 1e4) / 1e4;
-        wfY.forEach(function (n) {
-          var nl = outWy.nodeLoads[n.id] || (outWy.nodeLoads[n.id] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
-          nl.fy = Math.round(((nl.fy || 0) + fyEach) * 1e4) / 1e4;
-        });
-      }
+        var subWidthX = is3D ? Math.max(0.5, gMaxY - gMinY) : default2dTrib;
+        var subWidthY = is3D ? Math.max(0.5, gMaxX - gMinX) : 0;
+        var subFwx = (dir === "both" || dir === "x") ? (wk * subWidthX * hTrib) : 0;
+        var subFwy = (is3D && (dir === "both" || dir === "y")) ? (wk * subWidthY * hTrib) : 0;
+        sumFwx += subFwx; sumFwy += subFwy;
+        sumWxWidth += subWidthX; sumWyWidth += subWidthY;
+
+        if (subFwx > 1e-9) {
+          var wfX = gNodes.filter(function (n) { return Math.abs(n.x - gMinX) <= 0.1; });
+          if (!wfX.length) { wfX = gNodes; }
+          var fxEach = Math.round((subFwx / wfX.length) * 1e4) / 1e4;
+          wfX.forEach(function (n) {
+            var nl = outWx.nodeLoads[n.id] || (outWx.nodeLoads[n.id] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+            nl.fx = Math.round(((nl.fx || 0) + fxEach) * 1e4) / 1e4;
+          });
+        }
+        if (subFwy > 1e-9) {
+          var wfY = gNodes.filter(function (n) { return Math.abs(nY(n) - gMinY) <= 0.1; });
+          if (!wfY.length) { wfY = gNodes; }
+          var fyEach = Math.round((subFwy / wfY.length) * 1e4) / 1e4;
+          wfY.forEach(function (n) {
+            var nl = outWy.nodeLoads[n.id] || (outWy.nodeLoads[n.id] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+            nl.fy = Math.round(((nl.fy || 0) + fyEach) * 1e4) / 1e4;
+          });
+        }
+      });
       storyLogs.push({
         storyNo: cur.storyNo, name: cur.name, z: zAboveGround, hTrib: hTrib,
         muZ: Math.round(muZ * 1000) / 1000, wk: Math.round(wk * 1000) / 1000,
-        Fwx: Math.round(Fwx * 100) / 100, Fwy: Math.round(Fwy * 100) / 100
+        windWidthX: Math.round(sumWxWidth * 100) / 100, windWidthY: Math.round(sumWyWidth * 100) / 100,
+        Fwx: Math.round(sumFwx * 100) / 100, Fwy: Math.round(sumFwy * 100) / 100
       });
     }
     return { Wx: outWx, Wy: outWy, stories: storyLogs };

@@ -1146,10 +1146,11 @@
   .statusbar .sb-help { flex: 1 1 auto; min-width: 0; color: var(--tx-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .statusbar .sb-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
   .statusbar .sb-coord { flex: 0 0 auto; color: var(--accent-tx); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .sb-planes { position: absolute; left: 50%; transform: translateX(-50%); display: none; gap: 10px; align-items: center; font-size: 11px; color: var(--tx-2); white-space: nowrap; }
+  .sb-planes { display: none; gap: 10px; align-items: center; font-size: 11px; color: var(--tx-2); white-space: nowrap; flex: 0 0 auto; margin: 0 auto; }
   body.mode3d .sb-planes { display: flex; }
   body.mode3d #status-help { display: none; }
-  body.mode3d .sb-right { margin-left: auto; }
+  body.mode3d .sb-right { margin-left: 0; }
+  .sb-autosave { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sb-planes label { display: flex; align-items: center; gap: 3px; }
   .sb-planes input { width: 54px; height: 20px; padding: 0 4px; font-size: 11px; }
   .sb-notice {
@@ -1219,11 +1220,7 @@
   .cm-pop-chk { flex: 0 0 auto; width: 14px; text-align: center; font-weight: 700; color: var(--accent-tx); opacity: 0; }
   .cm-pop-item.active .cm-pop-chk { opacity: 1; }
   .sb-design-status {
-    display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px;
-    max-width: min(460px, 36vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    border-radius: 10px; border: 1px solid var(--bd-ctrl); background: var(--bg-input);
-    color: var(--tx-2); font-size: 11px; cursor: pointer; flex: 0 1 auto;
-    transition: background .12s, border-color .12s, color .12s;
+    display: none !important;
   }
   .sb-design-status.hidden { display: none !important; }
   .sb-design-status.warn {
@@ -1237,6 +1234,37 @@
   body.light .sb-design-status.warn { background: rgba(245, 158, 11, 0.14); color: #b45309; border-color: #d97706; }
   body.light .sb-design-status.ok { background: rgba(22, 163, 74, 0.12); color: #15803d; border-color: #16a34a; }
   body.mode3d .sb-design-status { max-width: min(340px, 25vw); }
+  .sb-exec-status {
+    display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px;
+    border-radius: 10px; border: 1px solid var(--bd-ctrl); background: var(--bg-input);
+    color: var(--tx-2); font-size: 11px; cursor: default; white-space: nowrap; flex: 0 0 auto;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  .sb-exec-status.hidden { display: none !important; }
+  .sb-exec-status.auto-done {
+    background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.55);
+    color: #4ade80;
+  }
+  .sb-exec-status.manual-done {
+    background: rgba(14, 165, 233, 0.14); border-color: rgba(14, 165, 233, 0.55);
+    color: #38bdf8;
+  }
+  .sb-exec-status.manual-pending {
+    background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.72);
+    color: #f59e0b; font-weight: 600; cursor: pointer;
+  }
+  .sb-exec-status.manual-pending:hover {
+    background: rgba(245, 158, 11, 0.28); border-color: #f59e0b;
+  }
+  .sb-exec-status.running {
+    background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.62);
+    color: #60a5fa;
+  }
+  body.light .sb-exec-status.auto-done { background: rgba(22, 163, 74, 0.12); color: #15803d; border-color: #16a34a; }
+  body.light .sb-exec-status.manual-done { background: rgba(2, 132, 199, 0.12); color: #0369a1; border-color: #0284c7; }
+  body.light .sb-exec-status.manual-pending { background: rgba(245, 158, 11, 0.14); color: #b45309; border-color: #d97706; }
+  body.light .sb-exec-status.manual-pending:hover { background: rgba(245, 158, 11, 0.24); }
+  body.light .sb-exec-status.running { background: rgba(37, 99, 235, 0.12); color: #1d4ed8; border-color: #2563eb; }
   .notice-pop {
     position: fixed; left: 10px; bottom: 32px; z-index: 9500;
     width: min(460px, calc(100vw - 24px)); max-height: 62vh;
@@ -1795,7 +1823,7 @@
 
         <!-- 3. 分析常用命令 -->
         <div class="rib-strip" data-rib="analyze">
-          <button type="button" class="rbtn primary" id="rib-rebuild" data-i18n="rib.rebuild">▶ 内置重算</button>
+          <button type="button" class="rbtn primary" id="rib-rebuild" data-i18n="rib.rebuild">▶ 静力计算（内置）</button>
           <span class="rib-sep"></span>
           <button type="button" class="rbtn primary" data-rclick="btn-rs-run" data-i18n="rib.rsRun" title="按总信息第4页地震参数运行振型分解反应谱分析">▶ 计算反应谱</button>
           <button type="button" class="rbtn" data-rclick="btn-rs-report" data-i18n="rib.rsReport" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
@@ -2984,6 +3012,7 @@
       </select>
     </div>
     <button type="button" class="sb-notice" id="sb-notice-btn" title="查看模型检查提示（如基础/支座标高不一致）">✓ 提示 0</button>
+    <button type="button" class="sb-exec-status hidden" id="sb-exec-status" title="当前项目计算执行状态"></button>
     <span class="sb-design-status hidden" id="sb-design-status" title="点击查看设计检查与重算记录"></span>
     <span class="sb-autosave" id="sb-autosave" title="自动保存状态（可在「设置」中开关，点击「另存」可指定磁盘目录）" style="font-size:10.5px;color:var(--tx-3);white-space:nowrap;padding:0 4px"></span>
     <div class="sb-help" id="status-help" data-i18n="msg.ready">就绪</div>
@@ -8020,7 +8049,7 @@
           if (D.view === "design") {
             drawDesignResults(ctx, ww, hh, resSm);
           } else if (D.view !== "model" && ana && ana.res) {
-            drawResults(ctx, ww, hh, resSm, ana.res, ana.ok);
+            drawResults(ctx, ww, hh, resSm, ana.res, ana.ok, !!ana.deferred);
           }
         } catch (eLg) {}
       }
@@ -10436,7 +10465,7 @@
     draw();
   }
 
-  function drawResults(ctx, cw, ch, small, res, ok) {
+  function drawResults(ctx, cw, ch, small, res, ok, isDeferred) {
     var rows = ok ? [
       "计算结果",
       "顶点侧移　 " + res.roof.toFixed(2) + " mm",
@@ -10444,7 +10473,9 @@
       (((D.dim || "2d") === "3d") ? "最大弯矩 |M3/M2|  " : "最大弯矩 |M|  ") + fO(res.maxM).toFixed(2) + " " + momU(),
       "最大剪力 |V|  " + fO(res.maxV).toFixed(2) + " " + forceU(),
       "最大轴力 |N|  " + fO(res.maxN).toFixed(2) + " " + forceU()
-    ] : ["计算结果", "模型奇异：结构为机构或约束不足"];
+    ] : (isDeferred
+      ? ["计算结果", "模型超自动求解规模，尚未执行静力计算", "请点击「静力计算（内置）」或「⚡ 全过程」"]
+      : ["计算结果", "模型奇异：结构为机构或约束不足"]);
     if (ok && res.nArea > 0) { rows.push("面 von Mises " + sO(res.maxVM).toFixed(1) + " " + stressU()); }
     if (ok) { rows.push("节点 " + res.nNode + " 个 · 杆件 " + res.nMember + " 根" + (res.nArea ? " · 面 " + res.nArea + " 个" : "")); }
     ctx.font = small + "px Segoe UI, Microsoft YaHei";
@@ -10453,7 +10484,7 @@
     ctx.save();
     for (var i = 0; i < rows.length; i++) {
       var yy = bottom - (rows.length - 1 - i) * lh;
-      ctx.fillStyle = i === 0 ? TH().accent : (ok ? TH().res : "#e05555");
+      ctx.fillStyle = i === 0 ? TH().accent : (ok ? TH().res : (isDeferred ? "#f59e0b" : "#e05555"));
       ctx.fillText(rows[i], bx, yy);
     }
     ctx.restore();
@@ -10907,7 +10938,19 @@
       return;
     }
     body.innerHTML = "";
-    if (!currentModelNotices.length) {
+    if (lastDesignStatusInfo && lastDesignStatusInfo.text && !lastDesignStatusInfo.noticeCard) {
+      var stCard = document.createElement("div");
+      stCard.className = "notice-card" + (lastDesignStatusInfo.level === "warn" ? "" : " acked");
+      var stTtl = document.createElement("div");
+      stTtl.className = "notice-card-ttl";
+      stTtl.innerHTML = "<span>" + (lastDesignStatusInfo.level === "warn" ? "⚠ " : "✓ ") + "最近全过程执行状态</span>";
+      stCard.appendChild(stTtl);
+      var stDesc = document.createElement("div");
+      stDesc.className = "notice-card-desc";
+      stDesc.textContent = lastDesignStatusInfo.detail || lastDesignStatusInfo.text;
+      stCard.appendChild(stDesc);
+      body.appendChild(stCard);
+    } else if (!currentModelNotices.length) {
       var okDiv = document.createElement("div");
       okDiv.style.cssText = "color:var(--tx-2);padding:4px 2px";
       okDiv.textContent = (lastDesignStatusInfo && lastDesignStatusInfo.text)
@@ -11023,6 +11066,15 @@
       } else {
         pop.classList.add("hidden");
       }
+    });
+  }
+  if ($("sb-exec-status")) {
+    $("sb-exec-status").addEventListener("click", function () {
+      var el = $("sb-exec-status");
+      if (!el || el.getAttribute("data-exec-state") !== "manual-pending") { return; }
+      var btn = $("top-full-process") || $("btn-design-full");
+      if (btn) { btn.click(); }
+      else if (typeof runFullDesignProcess === "function") { runFullDesignProcess(); }
     });
   }
   if ($("noticePopClose")) {
@@ -12403,14 +12455,128 @@
   var modelRev = 0;
   var dirtyFlags = { static: false, spectrum: false, design: false };
   var lastComputeMeta = { text: "", ms: 0 };
+  var _autoChainRunning = false;
+  var _manualExecRunning = false;
+  var lastExecSource = "";
+  var lastExecRev = -1;
+
+  function _execLbl(key, fallback) {
+    var v = (typeof _t === "function") ? _t(key) : key;
+    return (v && v !== key) ? v : fallback;
+  }
+
+  function computeExecStatusInfo() {
+    var hasModel = !!(model && ((model.nodes && model.nodes.length) || (model.members && model.members.length) || (model.areas && model.areas.length)));
+    if (!hasModel) {
+      return { state: "empty", text: "", title: "", actionable: false };
+    }
+    var autoMode = (D && D.autoComputeMode) || "smart";
+    var canAuto = window.FrameCompute && FrameCompute.shouldAutoSolve
+      ? FrameCompute.shouldAutoSolve(model, D.dim || "2d", autoMode, D.NSUB, D.AMESH, D.HMAX)
+      : (autoMode !== "manual");
+    var est = (window.FrameCompute && FrameCompute.estimateDof)
+      ? FrameCompute.estimateDof(model, D.dim, D.NSUB, D.AMESH, D.HMAX) : null;
+    var dofDesc = est ? ("核心 " + est.coreDof + " / 展开 " + est.rawDof + " DOF") : "";
+    var isBusy = !!(window.FrameCompute && FrameCompute.isBusy && FrameCompute.isBusy());
+
+    if (_autoChainTimer !== null || _autoChainRunning || (isBusy && canAuto && !_manualExecRunning)) {
+      return {
+        state: "running",
+        text: "⟳ " + _execLbl("sb.execAutoRunning", "自动执行中..."),
+        title: "小规模模型正在后台自动执行静力、反应谱与规范设计" + (dofDesc ? ("（" + dofDesc + "）") : ""),
+        actionable: false,
+        canAuto: canAuto,
+        est: est
+      };
+    }
+    if (_manualExecRunning || isBusy) {
+      return {
+        state: "running",
+        text: "⟳ " + _execLbl("sb.execRunning", "执行中..."),
+        title: "正在后台执行结构分析与规范设计" + (dofDesc ? ("（" + dofDesc + "）") : ""),
+        actionable: false,
+        canAuto: canAuto,
+        est: est
+      };
+    }
+
+    var hasMembers = !!(model.members && model.members.length > 0);
+    var needStatic = !!dirtyFlags.static || !ana || !ana.ok || !!ana.deferred;
+    var spectrumEnabled = (!D.autoLoads || D.autoLoads.spectrum !== false) && !!window.FrameResponseSpectrum && hasMembers;
+    var rsValid = false;
+    try { rsValid = !!(typeof getSpectrumStatus === "function" && getSpectrumStatus().valid); } catch (e) {}
+    var autoChainFinishedThisRev = (canAuto && lastExecSource === "auto" && lastExecRev === modelRev);
+    var needSpectrum = spectrumEnabled && (!!dirtyFlags.spectrum || !rsValid) && !autoChainFinishedThisRev;
+    var needDesign = hasMembers && !!window.FrameDesign && (!!dirtyFlags.design || !designRes);
+
+    var pendingSteps = [];
+    if (needStatic) { pendingSteps.push("静力计算"); }
+    if (needSpectrum) { pendingSteps.push("反应谱"); }
+    if (needDesign) { pendingSteps.push("规范设计"); }
+
+    if (pendingSteps.length > 0) {
+      var reasonTxt = autoMode === "manual"
+        ? "当前已设为手动计算模式"
+        : (!canAuto
+          ? ("模型规模超过自动执行阈值（" + (dofDesc ? (dofDesc + "，") : "") + "自动阈值 ≤900 核心 / ≤4500 展开 DOF）")
+          : "当前存在未完成或已变更的计算步骤");
+      return {
+        state: "manual-pending",
+        text: "⚡ " + _execLbl("sb.execManualPending", "待手动执行"),
+        title: reasonTxt + "。待执行：" + pendingSteps.join("、") + "。点击此处或上方「⚡ 全过程」立即执行。",
+        actionable: true,
+        pendingSteps: pendingSteps,
+        canAuto: canAuto,
+        est: est
+      };
+    }
+
+    var tmSuffix = (lastComputeMeta && lastComputeMeta.text) ? (" · 上次" + lastComputeMeta.text) : "";
+    var isManualDone = (lastExecSource === "manual") || (!canAuto && lastExecSource !== "auto");
+    if (isManualDone) {
+      return {
+        state: "manual-done",
+        text: "✓ " + _execLbl("sb.execManualDone", "已手动执行"),
+        title: "已完成手动执行（静力" + (spectrumEnabled ? "、反应谱" : "") + (hasMembers ? "、规范设计" : "") + "均为最新，无需重复点击「⚡ 全过程」；修改模型后将切回「待手动执行」）" + (dofDesc ? (" · " + dofDesc) : "") + tmSuffix,
+        actionable: false,
+        canAuto: canAuto,
+        est: est
+      };
+    }
+    return {
+      state: "auto-done",
+      text: "✓ " + _execLbl("sb.execAutoDone", "已自动执行"),
+      title: "小规模模型已自动执行完成（静力" + (spectrumEnabled ? "、反应谱" : "") + (hasMembers ? "、规范设计" : "") + "均为最新，无需手动点击「⚡ 全过程」）" + (dofDesc ? (" · " + dofDesc) : "") + tmSuffix,
+      actionable: false,
+      canAuto: canAuto,
+      est: est
+    };
+  }
+
+  function syncExecStatusUI() {
+    var el = $("sb-exec-status");
+    if (!el) { return; }
+    var info = computeExecStatusInfo();
+    el.setAttribute("data-exec-state", info.state);
+    el.classList.remove("hidden", "auto-done", "manual-done", "manual-pending", "running");
+    if (info.state === "empty") {
+      el.textContent = "";
+      el.title = "当前项目计算执行状态";
+      el.classList.add("hidden");
+      return;
+    }
+    el.textContent = info.text;
+    el.title = info.title;
+    el.classList.add(info.state);
+  }
 
   function syncDirtyUI() {
     var btn = $("rib-rebuild");
     if (btn) {
       btn.classList.toggle("dirty-pending", !!dirtyFlags.static);
       btn.title = dirtyFlags.static
-        ? "模型或荷载已修改，尚未重新求解；点击立即在后台计算"
-        : "使用内置稀疏 LDLᵀ 求解器重新分析";
+        ? "模型超自动求解规模或已修改，尚未执行静力计算；点击手动运行「静力计算（内置）」，或点击「⚡ 全过程」一键重算"
+        : "使用内置稀疏 LDLᵀ 求解器执行静力计算";
     }
     var info = $("compute-backend-info");
     if (info) {
@@ -12422,6 +12588,7 @@
       var tmTxt = lastComputeMeta.text ? (" · 上次" + lastComputeMeta.text) : "";
       info.textContent = "后台引擎：" + bkLabel + dofTxt + tmTxt;
     }
+    syncExecStatusUI();
   }
 
   function makeGeomPlaceholderAna(errMsg) {
@@ -12473,7 +12640,11 @@
       anaSource = "builtin"; anaXaraMeta = null;
       dirtyFlags.static = false;
       lastComputeMeta = { text: "静力 " + Math.round(pack.elapsedMs || 0) + "ms", ms: pack.elapsedMs || 0 };
-      if (!designKeep) { designRes = null; if (typeof updateDesignSummary === "function") { updateDesignSummary(); } }
+      var _keepDesign = !!designKeep;
+      if (!_keepDesign) {
+        dirtyFlags.spectrum = true; dirtyFlags.design = true;
+        designRes = null; if (typeof updateDesignSummary === "function") { updateDesignSummary(); }
+      }
       designKeep = false;
       if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
       syncDirtyUI();
@@ -12481,6 +12652,7 @@
       refreshModelNotices();
       draw(); updatePopup(); updateCutPanel(false);
       if (window.FrameYJKUI && FrameYJKUI.renderManagerPanel && D.modelMode === "yjk") { FrameYJKUI.renderManagerPanel(); }
+      if (!_keepDesign && !opts.skipAutoChain) { scheduleAutoChainAfterStatic(myRev); }
       return ana;
     }, function (err) {
       if (err && err.cancelled) { return ana; }
@@ -12498,6 +12670,8 @@
     if (isEmptyModel) {
       if (typeof updateAutoLoadsUI === "function") { updateAutoLoadsUI(); }
       modelRev++;
+      cancelAutoChain();
+      lastExecSource = ""; lastExecRev = -1;
       if (window.FrameCompute && !opts.keepJobs) { FrameCompute.cancelSlot("static"); }
       dirtyFlags.static = false; dirtyFlags.spectrum = false; dirtyFlags.design = false;
       caseAnas = {};
@@ -12522,6 +12696,7 @@
     }
     if (typeof updateAutoLoadsUI === "function") { updateAutoLoadsUI(); }
     modelRev++;
+    cancelAutoChain();
     if (window.FrameCompute && !opts.keepJobs) { FrameCompute.cancelSlot("static"); }
     // 智能大模型防卡顿：在「建模 / 荷载」阶段编辑大模型（或设为手动模式）时，仅做 60fps 几何刷新并标记待计算
     if (opts.deferIfLarge !== false && !opts.sync && window.FrameCompute &&
@@ -12552,7 +12727,8 @@
       ana = makeGeomPlaceholderAna(String((e && e.message) || e));
     }
     anaSource = "builtin"; anaXaraMeta = null;
-    if (!designKeep) { designRes = null; if (typeof updateDesignSummary === "function") { updateDesignSummary(); } }
+    var _keepDesignSync = !!designKeep;
+    if (!_keepDesignSync) { designRes = null; if (typeof updateDesignSummary === "function") { updateDesignSummary(); } }
     designKeep = false;
     syncDirtyUI();
     if (typeof syncRibbonToggles === "function") { syncRibbonToggles(); }
@@ -12560,6 +12736,66 @@
     draw(); updatePopup(); updateCutPanel(false);
     if (window.FrameYJKUI && FrameYJKUI.renderManagerPanel && D.modelMode === "yjk") { FrameYJKUI.renderManagerPanel(); }
     if (typeof scheduleAutoSave === "function") { scheduleAutoSave(); }
+    if (!_keepDesignSync && !opts.skipAutoChain) { scheduleAutoChainAfterStatic(modelRev); }
+  }
+
+  // 小模型（≤ 自动求解阈值）完成静力求解后，自动串联执行反应谱与规范设计；超量模型不自动串联
+  var _autoChainTimer = null;
+  function cancelAutoChain() {
+    if (_autoChainTimer) { clearTimeout(_autoChainTimer); _autoChainTimer = null; }
+    _autoChainRunning = false;
+  }
+  function scheduleAutoChainAfterStatic(rev) {
+    cancelAutoChain();
+    if (!model || !ana || !ana.ok || ana.deferred) { return; }
+    var canAuto = !window.FrameCompute || FrameCompute.shouldAutoSolve(model, D.dim || "2d", D.autoComputeMode || "smart", D.NSUB, D.AMESH, D.HMAX);
+    if (!canAuto) {
+      syncDirtyUI();
+      return;
+    }
+    if (!model.members || !model.members.length) {
+      lastExecSource = "auto";
+      lastExecRev = rev;
+      syncDirtyUI();
+      return;
+    }
+    _autoChainTimer = setTimeout(function () {
+      _autoChainTimer = null;
+      if (rev !== modelRev || !ana || !ana.ok || ana.deferred) {
+        _autoChainRunning = false;
+        syncDirtyUI();
+        return;
+      }
+      _autoChainRunning = true;
+      syncDirtyUI();
+      var needRs = (!D.autoLoads || D.autoLoads.spectrum !== false) && window.FrameResponseSpectrum && (dirtyFlags.spectrum || !getSpectrumStatus().valid);
+      var pRs = needRs
+        ? runResponseSpectrumAsync({ silent: true, keepView: true, skipViewRefresh: true })
+        : Promise.resolve(null);
+      pRs.then(function () {
+        if (rev !== modelRev || !ana || !ana.ok || ana.deferred || !window.FrameDesign) {
+          _autoChainRunning = false;
+          syncDirtyUI();
+          return;
+        }
+        return runDesignAsync({ silent: true, skipStaticPrep: true }).then(function (dRes) {
+          _autoChainRunning = false;
+          if (rev !== modelRev || !dRes) {
+            syncDirtyUI();
+            return;
+          }
+          lastExecSource = "auto";
+          lastExecRev = rev;
+          if (typeof evaluateOverallFromUI === "function") { evaluateOverallFromUI(); }
+          if (typeof updateAutoLoadsUI === "function") { updateAutoLoadsUI(); }
+          syncDirtyUI();
+        });
+      }).catch(function () {
+        _autoChainRunning = false;
+        syncDirtyUI();
+      });
+    }, 150);
+    syncDirtyUI();
   }
 
   // 轻量刷新剖面（仅重算切割积分，不重跑整体分析；2D 与 3D XY/XZ/YZ 共面统一支持）
@@ -15144,6 +15380,11 @@
       secForces: secForces
     });
     dirtyFlags.design = false;
+    if (!_autoChainRunning && !_manualExecRunning) {
+      lastExecSource = "manual";
+      lastExecRev = modelRev;
+    }
+    syncDirtyUI();
     evaluateOverallFromUI();
     updateDesignSummary();
     updateDesignBrief();
@@ -15160,13 +15401,13 @@
     opts = opts || {};
     if (!window.FrameDesign) { alert("缺少 design.js，请与本页面放在同一目录"); return Promise.resolve(null); }
     if (!window.FrameCompute || opts.sync) {
-      if (dirtyFlags.static || !ana || !ana.ok) { designKeep = true; rebuild({ sync: true }); }
+      if (!opts.skipStaticPrep && (dirtyFlags.static || !ana || !ana.ok)) { designKeep = true; rebuild({ sync: true, skipAutoChain: true }); }
       designKeep = true;
       runDesignFromUI();
       return Promise.resolve(designRes);
     }
-    var prepPromise = (dirtyFlags.static || !ana || !ana.ok || !caseAnas || !Object.keys(caseAnas).length)
-      ? rebuildAsync()
+    var prepPromise = (!opts.skipStaticPrep && (dirtyFlags.static || !ana || !ana.ok || !caseAnas || !Object.keys(caseAnas).length))
+      ? rebuildAsync({ skipAutoChain: true })
       : Promise.resolve(ana);
     return prepPromise.then(function () {
       if (!ana || !ana.ok) {
@@ -15226,6 +15467,10 @@
           designRes = out.designRes;
           overallRes = out.overallRes || overallRes;
           dirtyFlags.design = false;
+          if (!_autoChainRunning && !_manualExecRunning) {
+            lastExecSource = "manual";
+            lastExecRev = myRev;
+          }
           if (isFinite(pack.elapsedMs)) { lastComputeMeta = { text: "设计 " + Math.round(pack.elapsedMs) + "ms", ms: pack.elapsedMs }; }
           syncDirtyUI();
           updateDesignSummary();
@@ -15663,60 +15908,99 @@
       }
     }
 
+    if (typeof cancelAutoChain === "function") { cancelAutoChain(); }
+    _manualExecRunning = true;
+    syncDirtyUI();
     var cfg = ensureOverallCfg() || {};
     if (!D.autoLoads) { D.autoLoads = { wind: false, spectrum: true }; }
     var stepsDone = [];
 
-    // 1. 勾选了自动风荷载时，确认自动风工况按最新总信息就绪
+    // 1. 勾选了自动风荷载时，强制按最新总信息与各层包络宽度刷新风荷载
     if (D.autoLoads.wind) {
       var wFresh = refreshAutoWindFromOverall({ silent: true, rebuild: false });
       if (wFresh) {
-        dirtyFlags.static = true;
         stepsDone.push("自动风荷载(w₀=" + (cfg.windW0 != null ? cfg.windW0 : 0.40) + "kN/m²," + (cfg.windRoughness || "B") + "类)");
       }
     }
 
-    // 2. 勾选了反应谱地震且状态为未计算或已过期时，自动计算反应谱
-    var specSt = getSpectrumStatus();
-    var rsStepPromise;
-    if (D.autoLoads.spectrum && !specSt.valid) {
-      rsStepPromise = runResponseSpectrumAsync({
-        silent: !!opts.silent,
-        keepView: true,
-        skipViewRefresh: true,
-        sync: !!opts.sync
-      }).then(function (r) {
-        if (!r || !r.ok) {
-          var errTxt = (r && r.error) || "反应谱计算失败";
-          setDesignStatusNotice({
-            level: "warn",
-            text: "⚠ 全过程反应谱计算失败：" + errTxt,
-            detail: "全过程反应谱计算失败：" + errTxt,
-            noticeCard: {
-              id: "design_full_rs_fail",
-              fingerprint: fnvHashStr(errTxt),
-              title: "全过程反应谱计算失败",
-              summary: errTxt,
-              lines: ["• 请检查模型支座约束与质量配置后重试。"],
-              ackLabel: " 已知晓"
-            }
-          });
-          return { ok: false, error: errTxt };
-        }
-        stepsDone.push((specSt.stale ? "重算反应谱(" : "计算反应谱(") + (cfg.spectrumMethod || "CQC") + "," + (cfg.seismicIntensity || "7") + "度)");
-        return { ok: true };
-      });
-    } else {
-      rsStepPromise = Promise.resolve({ ok: true });
-    }
+    // 2. 全过程强制重新执行静力计算（不管之前是否自动计算过）
+    var staticStepPromise = (!window.FrameCompute || opts.sync)
+      ? (function () { rebuild({ sync: true, deferIfLarge: false, skipAutoChain: true }); return Promise.resolve(ana); })()
+      : rebuildAsync({ skipAutoChain: true });
 
-    // 3. 执行规范配筋设计并刷新指标报表（含第 11 章结果合理性判断）
-    return rsStepPromise.then(function (rsStep) {
-      if (!rsStep || !rsStep.ok) { return null; }
-      return runDesignAsync({ silent: !!opts.silent, sync: !!opts.sync }).then(function (dRes) {
-        if (!dRes) { return null; }
+    return staticStepPromise.then(function (stAna) {
+      if (!stAna || !stAna.ok) {
+        _manualExecRunning = false;
+        syncDirtyUI();
+        var stErr = (stAna && stAna.error) || "静力求解奇异或未收敛，请检查模型约束与几何连接。";
+        setDesignStatusNotice({
+          level: "warn",
+          text: "⚠ 全过程静力计算失败：" + stErr,
+          detail: "全过程静力计算失败：" + stErr,
+          noticeCard: {
+            id: "design_full_static_fail",
+            fingerprint: fnvHashStr(stErr),
+            title: "全过程静力计算失败（已中止设计）",
+            summary: stErr,
+            lines: ["• 请检查模型支座约束、局部铰接机构或构件连接后重试。"],
+            ackLabel: " 已知晓"
+          }
+        });
+        return null;
+      }
+      stepsDone.push("静力计算");
+
+      // 3. 勾选了反应谱地震时，全过程无条件重新计算反应谱
+      var rsStepPromise;
+      if (D.autoLoads.spectrum) {
+        rsStepPromise = runResponseSpectrumAsync({
+          silent: !!opts.silent,
+          keepView: true,
+          skipViewRefresh: true,
+          sync: !!opts.sync
+        }).then(function (r) {
+          if (!r || !r.ok) {
+            var errTxt = (r && r.error) || "反应谱计算失败";
+            setDesignStatusNotice({
+              level: "warn",
+              text: "⚠ 全过程反应谱计算失败：" + errTxt,
+              detail: "全过程反应谱计算失败：" + errTxt,
+              noticeCard: {
+                id: "design_full_rs_fail",
+                fingerprint: fnvHashStr(errTxt),
+                title: "全过程反应谱计算失败",
+                summary: errTxt,
+                lines: ["• 请检查模型支座约束与质量配置后重试。"],
+                ackLabel: " 已知晓"
+              }
+            });
+            return { ok: false, error: errTxt };
+          }
+          stepsDone.push("反应谱(" + (cfg.spectrumMethod || "CQC") + "," + (cfg.seismicIntensity || "7") + "度)");
+          return { ok: true };
+        });
+      } else {
+        rsStepPromise = Promise.resolve({ ok: true });
+      }
+
+      // 4. 执行规范配筋设计并刷新指标报表（含第 11 章结果合理性判断）
+      return rsStepPromise.then(function (rsStep) {
+        if (!rsStep || !rsStep.ok) {
+          _manualExecRunning = false;
+          syncDirtyUI();
+          return null;
+        }
+        return runDesignAsync({ silent: !!opts.silent, sync: !!opts.sync, skipStaticPrep: true }).then(function (dRes) {
+        _manualExecRunning = false;
+        if (!dRes) {
+          syncDirtyUI();
+          return null;
+        }
+        lastExecSource = "manual";
+        lastExecRev = modelRev;
         evaluateOverallFromUI();
         updateAutoLoadsUI();
+        syncDirtyUI();
         var postCheck = (window.FrameModelCheck && typeof runModelCheck === "function")
           ? runModelCheck({ silent: true, skipNoticeRefresh: true }) : null;
         if (lastFullProcessCheck) { lastFullProcessCheck.postCheck = postCheck; }
@@ -15741,6 +16025,11 @@
         });
         return dRes;
       });
+      });
+    }).catch(function (err) {
+      _manualExecRunning = false;
+      syncDirtyUI();
+      throw err;
     });
   }
 
@@ -18125,6 +18414,7 @@
     try { updatePopup(); } catch (e) {}
     try { refreshModebar(); } catch (e) {}
     try { updateAnalyzeStats(); } catch (e) {}
+    try { syncDirtyUI(); } catch (e) {}
     try { draw(); } catch (e) {}
   }
 
@@ -18667,6 +18957,7 @@
     }
     if (window.FrameCompute && FrameCompute.onStatus) {
       FrameCompute.onStatus(function (st) {
+        syncExecStatusUI();
         var toast = $("computeToast");
         if (!toast) { return; }
         if (!st || !st.busy) {
@@ -19099,7 +19390,8 @@
         spectrum: !!dirtyFlags.spectrum,
         design: !!dirtyFlags.design
       },
-      lastComputeMeta: lastComputeMeta ? Object.assign({}, lastComputeMeta) : null
+      lastComputeMeta: lastComputeMeta ? Object.assign({}, lastComputeMeta) : null,
+      lastExecSource: lastExecSource || ""
     };
   }
 
@@ -20014,6 +20306,7 @@
     designRes = null;
     overallRes = null;
     lastComputeMeta = { text: "", ms: 0 };
+    lastExecSource = ""; lastExecRev = -1;
     selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; pendingMember = null; pendingArea = []; stationM = null;
     pendingCut = null; cutHover = null; cutDrag = null;
     if (s.D) { Object.keys(s.D).forEach(function (k) { if (s.D[k] !== undefined) { D[k] = s.D[k]; } }); }
@@ -20105,6 +20398,7 @@
       lastComputeMeta = (restoredRes.lastComputeMeta && typeof restoredRes.lastComputeMeta === "object")
         ? restoredRes.lastComputeMeta
         : { text: "", ms: 0 };
+      lastExecSource = restoredRes.lastExecSource || "";
       dirtyFlags.static = !!(restoredRes.dirtyFlags && restoredRes.dirtyFlags.static);
       dirtyFlags.spectrum = !!(restoredRes.dirtyFlags && restoredRes.dirtyFlags.spectrum);
       dirtyFlags.design = !!(restoredRes.dirtyFlags && restoredRes.dirtyFlags.design);
@@ -20335,7 +20629,16 @@
     draw: draw,
     rebuild: rebuild,
     rebuildAsync: rebuildAsync,
-    getDirtyState: function () { return Object.assign({ modelRev: modelRev, lastComputeMeta: lastComputeMeta }, dirtyFlags); },
+    getDirtyState: function () {
+      var execInfo = computeExecStatusInfo();
+      return Object.assign({
+        modelRev: modelRev,
+        lastComputeMeta: lastComputeMeta,
+        execState: execInfo.state,
+        execText: execInfo.text,
+        lastExecSource: lastExecSource
+      }, dirtyFlags);
+    },
     setView: function (v) {
       D.view = v;
       if (v !== "design" && toolboxOpen) { closeToolbox(); }
