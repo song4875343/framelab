@@ -3,42 +3,28 @@
   "ver": 1,
   "projectName": "电梯带基础2",
   "projectFile": "电梯带基础2.json",
-  "savedAt": "2026-12-16T01:38:34.227Z",
+  "savedAt": "2026-12-16T01:56:16.351Z",
   "hashes": {
-    "model": "641c0a5d99082a6e",
-    "load": "1923c15144e2bd2d",
+    "model": "0069a65db3f7d51a",
+    "load": "2b1b450573c8b985",
     "spectrumCfg": "8a7338ad8899b953",
     "designCfg": "c4870e6a44826198"
   },
   "dirtyFlags": {
-    "static": false,
-    "spectrum": false,
-    "design": false
+    "static": true,
+    "spectrum": true,
+    "design": true
   },
   "lastComputeMeta": {
-    "text": "设计 129ms",
-    "ms": 129
+    "text": "静力 57ms",
+    "ms": 57
   },
   "anaSource": "builtin",
   "viewCase": "COMBO:K1",
   "modules": {
     "static": {
-      "cases": [
-        "D",
-        "L",
-        "Wx",
-        "Wy",
-        "L_A",
-        "L_B"
-      ],
-      "files": {
-        "D": "static/D.json",
-        "L": "static/L.json",
-        "Wx": "static/Wx.json",
-        "Wy": "static/Wy.json",
-        "L_A": "static/L_A.json",
-        "L_B": "static/L_B.json"
-      },
+      "cases": [],
+      "files": {},
       "hasXara": false
     },
     "spectrum": {
@@ -47,13 +33,7 @@
       "method": "CQC",
       "nModes": 15
     },
-    "design": {
-      "file": "design.json",
-      "ok": true
-    },
-    "overall": {
-      "file": "overall.json",
-      "ok": true
-    }
+    "design": null,
+    "overall": null
   }
 }
