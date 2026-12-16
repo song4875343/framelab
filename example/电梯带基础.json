@@ -24,8 +24,8 @@
   "WX": 6,
   "WY": 6,
   "winAssign": [
-   "persp",
    "plan",
+   "persp",
    "secX",
    "secY"
   ],
@@ -33,9 +33,9 @@
   "secY0": -2,
   "secX0": 0,
   "showAxial": true,
-  "showMoment": false,
+  "showMoment": true,
   "showShear": false,
-  "showForceVals": true,
+  "showForceVals": false,
   "showExtreme": false,
   "showAreaCloud": false,
   "showShellBeam": false,
@@ -75,12 +75,12 @@
   "cloudHi": null,
   "dispLo": null,
   "dispHi": null,
-  "station": 0.5,
+  "station": 0,
   "cam3": {
    "0": {
-    "z": 7.689965795021493,
-    "px": -515.8043249068814,
-    "py": -116.2882363882859
+    "z": 1,
+    "px": 0,
+    "py": 0
    },
    "1": {
     "z": 1,
@@ -99,8 +99,8 @@
    }
   },
   "prot3": {
-   "yaw": 0.39137609681409163,
-   "pitch": 0.12513575577628372
+   "yaw": -0.7853981633974483,
+   "pitch": 0.5235987755982988
   },
   "hideLeft": true,
   "hideSide": false,
@@ -232,7 +232,7 @@
    "geomSig": "wpo52c",
    "wxCount": 19,
    "wyCount": 27,
-   "at": 1797326714587
+   "at": 1797384829722
   },
   "acknowledgedNotices": {},
   "showDispVals": false,
@@ -4947,24 +4947,7 @@
   }
  },
  "memStiff": {},
- "memReleases": {
-  "88": {
-   "startM": true,
-   "endM": false
-  },
-  "91": {
-   "startM": false,
-   "endM": true
-  },
-  "92": {
-   "startM": true,
-   "endM": false
-  },
-  "95": {
-   "startM": false,
-   "endM": true
-  }
- },
+ "memReleases": {},
  "memEcc": {},
  "memMat": {
   "1": {
@@ -5425,7 +5408,8 @@
   "88": {
    "label": "C30",
    "E": 30000000,
-   "nu": 0.2
+   "nu": 0.2,
+   "isConc": true
   },
   "89": {
    "label": "C30",
@@ -5440,12 +5424,14 @@
   "91": {
    "label": "C30",
    "E": 30000000,
-   "nu": 0.2
+   "nu": 0.2,
+   "isConc": true
   },
   "92": {
    "label": "C30",
    "E": 30000000,
-   "nu": 0.2
+   "nu": 0.2,
+   "isConc": true
   },
   "93": {
    "label": "C30",
@@ -5460,7 +5446,8 @@
   "95": {
    "label": "C30",
    "E": 30000000,
-   "nu": 0.2
+   "nu": 0.2,
+   "isConc": true
   },
   "96": {
    "label": "C30",
@@ -16598,7 +16585,7 @@
   "ver": 1,
   "activeViewTarget": {
    "kind": "std",
-   "id": "SF3"
+   "id": "SF1"
   },
   "activeStoryId": "ST1",
   "grids": [
@@ -20532,7 +20519,8 @@
       "mat": {
        "label": "C30",
        "E": 30000000,
-       "nu": 0.2
+       "nu": 0.2,
+       "isConc": true
       },
       "sec": {
        "type": "rect",
@@ -20544,7 +20532,7 @@
        "fyk": 400,
        "fd": 360
       },
-      "releaseA": true,
+      "releaseA": false,
       "releaseB": false,
       "loads": {
        "D": [],
@@ -20631,7 +20619,8 @@
       "mat": {
        "label": "C30",
        "E": 30000000,
-       "nu": 0.2
+       "nu": 0.2,
+       "isConc": true
       },
       "sec": {
        "type": "rect",
@@ -20644,7 +20633,7 @@
        "fd": 360
       },
       "releaseA": false,
-      "releaseB": true,
+      "releaseB": false,
       "loads": {
        "D": [],
        "L": [],
@@ -20664,7 +20653,8 @@
       "mat": {
        "label": "C30",
        "E": 30000000,
-       "nu": 0.2
+       "nu": 0.2,
+       "isConc": true
       },
       "sec": {
        "type": "rect",
@@ -20676,7 +20666,7 @@
        "fyk": 400,
        "fd": 360
       },
-      "releaseA": true,
+      "releaseA": false,
       "releaseB": false,
       "loads": {
        "D": [],
@@ -20763,7 +20753,8 @@
       "mat": {
        "label": "C30",
        "E": 30000000,
-       "nu": 0.2
+       "nu": 0.2,
+       "isConc": true
       },
       "sec": {
        "type": "rect",
@@ -20776,7 +20767,7 @@
        "fd": 360
       },
       "releaseA": false,
-      "releaseB": true,
+      "releaseB": false,
       "loads": {
        "D": [],
        "L": [],
@@ -22396,12 +22387,12 @@
    "betaZ": 1
   }
  },
- "savedAt": "2026-12-15T09:28:13.159Z",
+ "savedAt": "2026-12-16T01:33:52.560Z",
  "projectMeta": {
   "name": "电梯带基础",
   "resultsDir": "电梯带基础",
   "hashes": {
-   "model": "1f65b5bd2591df9e",
+   "model": "87572cec847e440f",
    "load": "743fff4dc5f6aec9",
    "spectrumCfg": "8a7338ad8899b953",
    "designCfg": "97e2a02a34c390c4"

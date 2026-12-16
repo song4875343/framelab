@@ -1,0 +1,59 @@
+{
+  "app": "FrameLabResults",
+  "ver": 1,
+  "projectName": "电梯带基础2",
+  "projectFile": "电梯带基础2.json",
+  "savedAt": "2026-12-16T01:38:34.227Z",
+  "hashes": {
+    "model": "641c0a5d99082a6e",
+    "load": "1923c15144e2bd2d",
+    "spectrumCfg": "8a7338ad8899b953",
+    "designCfg": "c4870e6a44826198"
+  },
+  "dirtyFlags": {
+    "static": false,
+    "spectrum": false,
+    "design": false
+  },
+  "lastComputeMeta": {
+    "text": "设计 129ms",
+    "ms": 129
+  },
+  "anaSource": "builtin",
+  "viewCase": "COMBO:K1",
+  "modules": {
+    "static": {
+      "cases": [
+        "D",
+        "L",
+        "Wx",
+        "Wy",
+        "L_A",
+        "L_B"
+      ],
+      "files": {
+        "D": "static/D.json",
+        "L": "static/L.json",
+        "Wx": "static/Wx.json",
+        "Wy": "static/Wy.json",
+        "L_A": "static/L_A.json",
+        "L_B": "static/L_B.json"
+      },
+      "hasXara": false
+    },
+    "spectrum": {
+      "file": "spectrum.json",
+      "ok": true,
+      "method": "CQC",
+      "nModes": 15
+    },
+    "design": {
+      "file": "design.json",
+      "ok": true
+    },
+    "overall": {
+      "file": "overall.json",
+      "ok": true
+    }
+  }
+}
