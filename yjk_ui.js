@@ -3604,7 +3604,7 @@
         if (showBmSec) { bmParts.push(planSecLabel(bm.sec, 0.3, 0.6)); }
         var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
         var ang = Math.atan2(y2 - y1, x2 - x1);
-        if (ang > Math.PI / 2 || ang < -Math.PI / 2) { ang += Math.PI; }
+        if (ang >= Math.PI / 2 - 1e-4) { ang -= Math.PI; } else if (ang < -Math.PI / 2 - 1e-4) { ang += Math.PI; }
         ctx.save();
         ctx.translate(mx, my);
         ctx.rotate(ang);
@@ -3658,7 +3658,7 @@
             if (bmHasPt && !qParts.length) { qParts.push("集中载"); }
             var mxL = (x1 + x2) / 2, myL = (y1 + y2) / 2;
             var angL = Math.atan2(y2 - y1, x2 - x1);
-            if (angL > Math.PI / 2 || angL < -Math.PI / 2) { angL += Math.PI; }
+            if (angL >= Math.PI / 2 - 1e-4) { angL -= Math.PI; } else if (angL < -Math.PI / 2 - 1e-4) { angL += Math.PI; }
             ctx.save();
             ctx.translate(mxL, myL);
             ctx.rotate(angL);
@@ -3735,7 +3735,7 @@
         if (showBrSec) { brParts.push(planSecLabel(br.sec, 0.2, 0.2)); }
         var bmx = (bx1 + bx2) / 2, bmy = (by1 + by2) / 2;
         var bang = Math.atan2(by2 - by1, bx2 - bx1);
-        if (bang > Math.PI / 2 || bang < -Math.PI / 2) { bang += Math.PI; }
+        if (bang >= Math.PI / 2 - 1e-4) { bang -= Math.PI; } else if (bang < -Math.PI / 2 - 1e-4) { bang += Math.PI; }
         ctx.translate(bmx, bmy);
         ctx.rotate(bang);
         ctx.fillStyle = isSel ? "#dc2626" : (light ? "#047857" : "#6ee7b7");

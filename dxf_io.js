@@ -164,8 +164,8 @@
         ], true, colW);
         if (showWalls) {
           var angW = Math.atan2(dy, dx) * 180 / Math.PI;
-          if (angW > 90) { angW -= 180; }
-          if (angW < -90) { angW += 180; }
+          if (angW > 90 + 1e-3) { angW -= 180; }
+          else if (angW <= -90 + 1e-3) { angW += 180; }
           var wTxt = (w.label || "W") + " t=" + Math.round((w.t || 0.25) * 1000);
           if (w.pi && w.pi.shortText) { wTxt += " " + w.pi.shortText; }
           if (failW) { wTxt += " [FAIL]"; }
@@ -186,8 +186,8 @@
         if (!showBeams) { return; }
         var mx = (p1[0] + p2[0]) * 0.5, my = (p1[1] + p2[1]) * 0.5;
         var ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
-        if (ang > 90) { ang -= 180; }
-        if (ang < -90) { ang += 180; }
+        if (ang > 90 + 1e-3) { ang -= 180; }
+        else if (ang <= -90 + 1e-3) { ang += 180; }
         var rad = ang * Math.PI / 180;
         var nx = -Math.sin(rad), ny = Math.cos(rad);
         var sec = b.sec || { b: 0.25, h: 0.5 };
@@ -466,8 +466,8 @@
         addLine(out, lyB, p1[0], p1[1], p2[0], p2[1], fail ? 1 : 3);
         var mx = (p1[0] + p2[0]) * 0.5, my = (p1[1] + p2[1]) * 0.5;
         var ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
-        if (ang > 90) { ang -= 180; }
-        if (ang < -90) { ang += 180; }
+        if (ang > 90 + 1e-3) { ang -= 180; }
+        else if (ang <= -90 + 1e-3) { ang += 180; }
         var rad = ang * Math.PI / 180;
         var nx = -Math.sin(rad), ny = Math.cos(rad);
         var bDimTxt = sec.type === "pipe" ? ("D" + Math.round((sec.d || 0.219) * 1000) + "x" + Math.round((sec.t || 0.008) * 1000))

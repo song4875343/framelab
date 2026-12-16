@@ -557,6 +557,38 @@
       });
     }
 
+    // 1B) 梁上柱 / 转换柱（从当前楼层标高向上起柱，且同平面位置无下层柱托承，避免1F等托梁平面图上误以为漏柱）
+    var upperColumns = [];
+    if (columns.length > 0) {
+      members.forEach(function (m) {
+        if (m.isWallEmbed) { return; }
+        var A = nMap[m.a], B = nMap[m.b];
+        if (!A || !B) { return; }
+        var zA = nodeZ(A), zB = nodeZ(B);
+        var dz = Math.abs(zA - zB);
+        if (dz > 0.25 && Math.abs(Math.min(zA, zB) - zElev) <= tol) {
+          var botN = zA <= zB ? A : B;
+          var by = nodeY(botN);
+          var hasLowerCol = columns.some(function (c) {
+            return Math.hypot(c.x - botN.x, c.y - by) <= 0.08;
+          });
+          if (hasLowerCol) { return; }
+          var r = dMem[m.id] || null;
+          var pi = planInfoOfMember(r);
+          var sec = (r && r.sec) || memSec[m.id] || { type: "rect", b: 0.3, h: 0.6 };
+          touchXY(botN.x, by);
+          upperColumns.push({
+            memberId: m.id,
+            label: "C" + m.id,
+            x: botN.x, y: by,
+            sec: sec, r: r, pi: pi, ok: r ? !!r.ok : true,
+            isUpper: true,
+            ctrlStory: storyName
+          });
+        }
+      });
+    }
+
     // 2) 面单元：区分本层竖向剪力墙与本层水平楼板
     areas.forEach(function (a) {
       var pts = (a.nodes || []).map(function (id) { return nMap[id]; }).filter(Boolean);
@@ -641,12 +673,13 @@
       zElev: zElev,
       isEnvelope: false,
       gridLines: opts.gridLines || [],
-      beams: beams, columns: columns, walls: walls, slabs: slabs, joints: joints,
+      beams: beams, columns: columns, upperColumns: upperColumns, walls: walls, slabs: slabs, joints: joints,
       bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY },
       stats: {
         beams: beams.length,
         coupling: beams.filter(function (b) { return b.isCoupling; }).length,
         columns: columns.length,
+        upperColumns: upperColumns.length,
         walls: walls.length,
         slabs: slabs.length,
         joints: joints.length,
@@ -827,7 +860,7 @@
       var sfId = target.stdFloorId;
       var matched = stories.filter(function (s) { return !sfId || s.stdFloorId === sfId; });
       if (!matched.length) { matched = [stories[0]]; }
-      var bMap = {}, cMap = {}, wMap = {}, sMap = {}, jMap = {};
+      var bMap = {}, cMap = {}, ucMap = {}, wMap = {}, sMap = {}, jMap = {};
       var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       matched.forEach(function (st) {
         var sub = buildFloorRebarSceneFromModel(model, designRes, st.topElev, Object.assign({}, opts, {
@@ -842,6 +875,7 @@
           bMap[k] = mergeBeamEnv(bMap[k], b);
         });
         sub.columns.forEach(function (c) { var k = ptKey1(c.x, c.y); cMap[k] = mergeColEnv(cMap[k], c); });
+        (sub.upperColumns || []).forEach(function (c) { var k = ptKey1(c.x, c.y); ucMap[k] = mergeColEnv(ucMap[k], c); });
         sub.walls.forEach(function (w) { var k = posKey2(w.x1, w.y1, w.x2, w.y2); wMap[k] = mergeWallEnv(wMap[k], w); });
         sub.slabs.forEach(function (s) { var k = ptKey1(s.cx, s.cy); sMap[k] = mergeSlabEnv(sMap[k], s); });
         sub.joints.forEach(function (j) { var k = ptKey1(j.x, j.y); jMap[k] = mergeSimpleEnv(jMap[k], j); });
@@ -849,6 +883,7 @@
       var sfObj = (proj && proj.stdFloors || []).filter(function (f) { return f.id === sfId; })[0] || (proj && proj.stdFloors && proj.stdFloors[0]);
       var beams = Object.keys(bMap).map(function (k) { return bMap[k]; });
       var columns = Object.keys(cMap).map(function (k) { return cMap[k]; });
+      var upperColumns = Object.keys(ucMap).map(function (k) { return ucMap[k]; });
       var walls = Object.keys(wMap).map(function (k) { return wMap[k]; });
       var slabs = Object.keys(sMap).map(function (k) { return sMap[k]; });
       var joints = Object.keys(jMap).map(function (k) { return jMap[k]; });
@@ -863,11 +898,11 @@
         zElev: matched[0].topElev,
         isEnvelope: true,
         gridLines: gridLines,
-        beams: beams, columns: columns, walls: walls, slabs: slabs, joints: joints,
+        beams: beams, columns: columns, upperColumns: upperColumns, walls: walls, slabs: slabs, joints: joints,
         bounds: isFinite(minX) ? { minX: minX, maxX: maxX, minY: minY, maxY: maxY } : { minX: 0, maxX: 12, minY: 0, maxY: 12 },
         stats: {
           beams: beams.length, coupling: beams.filter(function (b) { return b.isCoupling; }).length,
-          columns: columns.length, walls: walls.length, slabs: slabs.length, joints: joints.length,
+          columns: columns.length, upperColumns: upperColumns.length, walls: walls.length, slabs: slabs.length, joints: joints.length,
           unsafeCount: unsafe, unsafeSlabCount: unsafeSlabs
         }
       };
@@ -1520,6 +1555,55 @@
       });
     }
 
+    // 5A-2) 上层梁上柱 / 转换柱投影轮廓（虚线空心框 + 内对角细线 + 上方「上柱」标注，避免与下方「核」冲突）
+    (scene.upperColumns || []).forEach(function (c) {
+      var cx = toX(c.x), cy = toY(c.y);
+      var st = (c.sec && c.sec.type) || "rect";
+      var bw = Math.max(10, Math.min(28, num(c.sec && (c.sec.b || c.sec.d), 0.5) * bs));
+      var bh = Math.max(10, Math.min(28, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
+      var strokeU = !layers.col
+        ? (light ? "rgba(100,116,139,0.55)" : "rgba(148,163,184,0.45)")
+        : (!c.ok ? "#ef4444" : (light ? "#0f766e" : "#2dd4bf"));
+      var fillU = !layers.col
+        ? (light ? "rgba(148,163,184,0.08)" : "rgba(148,163,184,0.08)")
+        : (!c.ok ? "rgba(239,68,68,0.14)" : (light ? "rgba(15,118,110,0.10)" : "rgba(45,212,191,0.12)"));
+      ctx.save();
+      ctx.fillStyle = fillU;
+      ctx.strokeStyle = strokeU;
+      ctx.lineWidth = !c.ok ? 2.0 : 1.5;
+      ctx.setLineDash([4, 2.5]);
+      if (st === "circle" || st === "pipe") {
+        var rU = Math.max(bw, bh) / 2;
+        ctx.beginPath(); ctx.arc(cx, cy, rU, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(cx - rU * 0.65, cy - rU * 0.65); ctx.lineTo(cx + rU * 0.65, cy + rU * 0.65);
+        ctx.moveTo(cx + rU * 0.65, cy - rU * 0.65); ctx.lineTo(cx - rU * 0.65, cy + rU * 0.65);
+        ctx.stroke();
+      } else {
+        ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+        ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+        ctx.setLineDash([]);
+        ctx.lineWidth = 0.75;
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(cx - bw / 2 + 1.5, cy - bh / 2 + 1.5); ctx.lineTo(cx + bw / 2 - 1.5, cy + bh / 2 - 1.5);
+        ctx.moveTo(cx + bw / 2 - 1.5, cy - bh / 2 + 1.5); ctx.lineTo(cx - bw / 2 + 1.5, cy + bh / 2 - 1.5);
+        ctx.stroke();
+        ctx.globalAlpha = 1.0;
+      }
+      if (layers.col && (lod >= 1 || !c.ok)) {
+        var bMm = Math.round(num(c.sec && (c.sec.b || c.sec.d), 0.5) * 1000);
+        var hMm = Math.round(num(c.sec && (c.sec.h || c.sec.d), 0.5) * 1000);
+        var uLbl = lod >= 2 ? ("上柱" + bMm + "×" + hMm) : "上柱";
+        ctx.font = "600 " + Math.max(5, +(fsSm - 0.5).toFixed(1)) + "px Consolas, Segoe UI, Microsoft YaHei";
+        ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+        drawOutlinedText(ctx, uLbl, cx, cy - bh / 2 - 2.5, strokeU, halo);
+      }
+      ctx.restore();
+    });
+
     // 5B) 楼板配筋开启时置于梁柱轮廓之上绘制，确保跨梁支座负筋清晰醒目不被梁线截断
     if (layers.slab) {
       drawSlabRebarsCanvas(ctx, scene, tf, opts, { halo: halo, fs: fs, fsSm: fsSm, lod: lod, gScale: gScale }, true);
@@ -1810,6 +1894,27 @@
       });
     });
 
+    // 5A-2. 上层梁上柱 / 转换柱投影轮廓（虚线空心框 + 上方「上柱」标注）
+    (scene.upperColumns || []).forEach(function (c) {
+      var cx = toX(c.x), cy = toY(c.y);
+      var st = (c.sec && c.sec.type) || "rect";
+      var bw = Math.max(10, Math.min(26, num(c.sec && (c.sec.b || c.sec.d), 0.5) * bs));
+      var bh = Math.max(10, Math.min(26, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
+      var strokeU = !layers.col ? "#94a3b8" : (!c.ok ? "#dc2626" : "#0f766e");
+      var fillU = !c.ok ? "rgba(220,38,38,0.12)" : "rgba(15,118,110,0.08)";
+      if (st === "circle" || st === "pipe") {
+        var rU = Math.max(bw, bh) / 2;
+        S.push('<circle cx="' + fx(cx, 1) + '" cy="' + fx(cy, 1) + '" r="' + fx(rU, 1) + '" fill="' + fillU + '" stroke="' + strokeU + '" stroke-width="1.5" stroke-dasharray="4 2.5"/>');
+      } else {
+        S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + fillU + '" stroke="' + strokeU + '" stroke-width="1.5" stroke-dasharray="4 2.5"/>');
+        S.push('<line x1="' + fx(cx - bw / 2 + 1.5, 1) + '" y1="' + fx(cy - bh / 2 + 1.5, 1) + '" x2="' + fx(cx + bw / 2 - 1.5, 1) + '" y2="' + fx(cy + bh / 2 - 1.5, 1) + '" stroke="' + strokeU + '" stroke-width="0.7" opacity="0.55"/>');
+        S.push('<line x1="' + fx(cx + bw / 2 - 1.5, 1) + '" y1="' + fx(cy - bh / 2 + 1.5, 1) + '" x2="' + fx(cx - bw / 2 + 1.5, 1) + '" y2="' + fx(cy + bh / 2 - 1.5, 1) + '" stroke="' + strokeU + '" stroke-width="0.7" opacity="0.55"/>');
+      }
+      if (layers.col) {
+        S.push('<text class="lbl" x="' + fx(cx, 1) + '" y="' + fx(cy - bh / 2 - 3, 1) + '" text-anchor="middle" font-size="8.5" fill="' + strokeU + '">上柱</text>');
+      }
+    });
+
     // 5B. 楼板配筋标注（layers.slab=true 时置于梁柱轮廓之上绘制双向底筋与跨梁支座负筋）
     if (layers.slab) {
       (scene.slabs || []).forEach(function (sl) {
@@ -1883,7 +1988,7 @@
     // 底部图例
     var legend = slabOnly
       ? "图例（YJK 楼板配筋简图）：跨中绿线带45°钩=板底X/Y向正筋 · 跨梁蓝线带90°钩=支座负筋（公共边取大合并）· 单位 cm²/m · 红字=超限"
-      : "图例（YJK 平面配筋简图）：梁上/左=上部纵筋(左-中-右) · 梁下/右第1行=下部纵筋(左-中-右) · 第2行=箍筋G(cm²/100mm)/扭纵筋N/连梁LL · 柱=Uc/B-H单边/角筋/G · 红字=超限";
+      : "图例（YJK 平面配筋简图）：梁上/左=上部纵筋(左-中-右) · 梁下/右第1行=下部纵筋(左-中-右) · 第2行=箍筋G(cm²/100mm)/扭纵筋N/连梁LL · 柱=Uc/B-H单边/角筋/G · 虚线框=上层梁上柱 · 红字=超限";
     S.push('<text x="20" y="' + (H - 12) + '" font-size="10" fill="#64748b">' + escXml(legend) + '</text>');
     S.push('</svg>');
     return S.join("\n");
