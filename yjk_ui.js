@@ -16,7 +16,8 @@
     spaceSubTab: "nodes",     // "nodes" | "members" | "areas"
     selSpace: null,           // { kind: "node"|"member"|"area", id }
     spaceHoverNid: null,      // 空间层 3D 捕捉悬停的编译节点 ID
-    dimMainIn3D: false,       // 全楼 3D 中半透明灰显标准层主体（不影响点选/框选）
+    dimMainIn3D: false,          // 全楼 3D 中半透明灰显标准层主体（不影响点选/框选）
+    showLayerDiffIn3D: "auto",   // 全楼 3D 四层差分模式："auto"（有修改时自动灰底凸显）| true | false
     spaceNodeMode: "abs",     // "abs" | "rel"
     spaceNodeAnchor: true,    // 相对模式下是否绑定参考楼层标高 (AnchorRef)
     spaceNodeRef: null,       // { nid, x, y, z, label, storyRef }
@@ -369,6 +370,32 @@
     var tgt = getActiveTarget();
     var in3d = (tgt.kind === "assembly3d" || tgt.kind === "space") && (D.menu === "model" || D.menu === "load");
     return in3d && (!!ui.dimMainIn3D || ui.tool === "spaceNode" || ui.tool === "spaceMember");
+  }
+
+  function hasAnyDiffInScope(proj, scope) {
+    if (!proj) { return false; }
+    var ovSum = FrameYJK.getStoryOverridesSummary ? FrameYJK.getStoryOverridesSummary(proj) : null;
+    if (scope === "load") {
+      if (ovSum && ovSum.loadCount > 0) { return true; }
+      var sl = proj.spaceLayer;
+      if (sl && (sl.members || []).some(function (m) {
+        return m && m.loads && Object.keys(m.loads).some(function (c) { return Array.isArray(m.loads[c]) && m.loads[c].length > 0; });
+      })) { return true; }
+      if (sl && sl.nodeLoads && Object.keys(sl.nodeLoads).some(function (c) { return sl.nodeLoads[c] && Object.keys(sl.nodeLoads[c]).length > 0; })) { return true; }
+      return false;
+    }
+    if (ovSum && ovSum.modelCount > 0) { return true; }
+    var slM = proj.spaceLayer;
+    return !!(slM && ((slM.nodes && slM.nodes.length) || (slM.members && slM.members.length) || (slM.areas && slM.areas.length)));
+  }
+
+  function isLayerDiffHighlightActive() {
+    if (!isYJK() || !host) { return false; }
+    if (ui.showLayerDiffIn3D === false) { return false; }
+    if (ui.showLayerDiffIn3D === true) { return true; }
+    var D = host.getD();
+    var scope = (D && D.menu === "load") ? "load" : "model";
+    return hasAnyDiffInScope(getProj(), scope);
   }
 
   function isSpaceNodeSnapActive() {
@@ -732,6 +759,18 @@
     if (tools3d) { tools3d.style.display = is3dScope ? "inline-flex" : "none"; }
     var dimBtn = $("yjk-rib-dim-main");
     if (dimBtn) { dimBtn.classList.toggle("active", !!ui.dimMainIn3D); }
+    var diffBtn = $("yjk-rib-layer-diff");
+    if (diffBtn) {
+      var curP = getProj();
+      var Dcur = host && host.getD ? host.getD() : null;
+      var curScope = (Dcur && Dcur.menu === "load") ? "load" : "model";
+      var activeDiff = isLayerDiffHighlightActive();
+      diffBtn.classList.toggle("active", activeDiff);
+      var ovSum = (curP && FrameYJK.getStoryOverridesSummary) ? FrameYJK.getStoryOverridesSummary(curP) : null;
+      var nScope = ovSum ? (curScope === "load" ? ovSum.loadCount : ovSum.modelCount) : 0;
+      var lblBase = curScope === "load" ? "✎ 荷载修改" : "✎ 显式修改";
+      diffBtn.textContent = nScope > 0 ? (lblBase + "(" + nScope + ")") : lblBase;
+    }
 
     var isSpaceMode = (tgt.kind === "space");
     var nodeBtn = document.querySelector('#yjkRibStrip button[data-yflyout="node"]');
@@ -1596,60 +1635,170 @@
       h.push('</div>');
     }
 
-    // 1b) 3D 视图中选中已编译杆件（支持单选与多选） -> 脱离到空间层 + Layer 3 单层局部荷载覆盖
+    // 1b) 3D 视图中选中已编译杆件（支持单选与多选） -> 泛化 Layer 3 单层属性/荷载/释放覆写 + 脱离到空间层
     var sel3Ms = (host && host.getSelectedCompiledMembers)
       ? host.getSelectedCompiledMembers()
       : ((host && host.getSelectedCompiledMember && host.getSelectedCompiledMember()) ? [host.getSelectedCompiledMember()] : []);
     var sel3M = sel3Ms.length ? sel3Ms[0] : null;
+    var sel3As = (host && host.getSelectedCompiledAreas) ? host.getSelectedCompiledAreas() : [];
+    var sel3SlabObj = (host && host.getSelectedYjkSlab) ? host.getSelectedYjkSlab() : null;
+    var sel3A = sel3As.length ? sel3As[0] : null;
+
     if (!isPlan2DActive() && sel3Ms.length > 0) {
       var detachable = sel3Ms.filter(function (x) { return x.compileInfo && x.compileInfo.source !== "space"; });
+      var l3Targets = detachable.filter(function (x) { return x.compileInfo && x.compileInfo.storyId && x.compileInfo.itemId; });
       h.push('<div class="yjk-ctx-box" style="margin-bottom:6px">');
-      if (sel3Ms.length === 1 && sel3M.compileInfo) {
-        var ci = sel3M.compileInfo;
-        if (ci.source === "space") {
-          h.push('<div class="yjk-ctx-ttl">已选：🌐 空间层杆件 ' + esc(ci.spaceMemberId) + '</div>');
-          h.push('<div class="yjk-ctx-sub">独立三维构件，不随普通标准层联动。</div>');
+      if (sel3Ms.length === 1 && sel3M.compileInfo && sel3M.compileInfo.source === "space") {
+        h.push('<div class="yjk-ctx-ttl">已选：🌐 空间层杆件 ' + esc(sel3M.compileInfo.spaceMemberId) + '</div>');
+        h.push('<div class="yjk-ctx-sub">Layer 2 独立三维构件，不随普通标准层联动。</div>');
+      } else if (l3Targets.length > 0) {
+        var ci0 = l3Targets[0].compileInfo;
+        var sfRef = FrameYJK.stdFloorById(proj, ci0.stdFloorId);
+        var stObj = (proj.storyAssembly || []).filter(function (s) { return s.id === ci0.storyId; })[0];
+        var usedStories = proj.storyAssembly.filter(function (s) { return s.stdFloorId === ci0.stdFloorId; }).map(function (s) { return s.name; }).join(",");
+        var srcCat = ci0.source === "stdCol" ? "columns" : (ci0.source === "stdBrace" ? "braces" : "beams");
+        var srcItem = sfRef ? (sfRef[srcCat] || []).filter(function (it) { return it.id === ci0.itemId; })[0] : null;
+        var curOv = FrameYJK.getStoryMemberOverride ? FrameYJK.getStoryMemberOverride(proj, ci0.storyId, ci0.itemId) : null;
+        var ovKey = ci0.storyId + ":" + ci0.itemId;
+        var curL3Ld = (proj.storyLoadOverrides && proj.storyLoadOverrides.memberLoads && proj.storyLoadOverrides.memberLoads[ovKey]) || null;
+        var curD = (curL3Ld && curL3Ld.D && Array.isArray(curL3Ld.D.loads)) ? curL3Ld.D.loads : [];
+        var curL = (curL3Ld && curL3Ld.L && Array.isArray(curL3Ld.L.loads)) ? curL3Ld.L.loads : [];
+        var effSec = (curOv && curOv.sec) ? curOv.sec : (srcItem ? srcItem.sec : ui.defaults.beamSec);
+        var effMat = (curOv && curOv.mat) ? curOv.mat : (srcItem ? srcItem.mat : matFromKey("C30"));
+        var effRelA = (curOv && curOv.releaseA !== undefined) ? !!curOv.releaseA : !!(srcItem && (srcCat === "columns" ? srcItem.releaseBot : srcItem.releaseA));
+        var effRelB = (curOv && curOv.releaseB !== undefined) ? !!curOv.releaseB : !!(srcItem && (srcCat === "columns" ? srcItem.releaseTop : srcItem.releaseB));
+        var hasAnyOv = !!(curOv || curD.length || curL.length);
+        var targetPairsJson = l3Targets.map(function (x) { return x.compileInfo.storyId + ":" + x.compileInfo.itemId + ":" + x.compileInfo.source; }).join(",");
+
+        if (l3Targets.length === 1) {
+          h.push('<div class="yjk-ctx-ttl">已选：[' + esc(stObj ? stObj.name : ci0.storyId) + ' · ' + esc(sfRef ? sfRef.name : ci0.stdFloorId) + ' · ' + esc(ci0.itemId) + ']' +
+            (hasAnyOv ? ' <span style="color:#f59e0b;font-size:10px">✎ 已覆写</span>' : '') + '</div>');
+          h.push('<div class="yjk-ctx-sub">同标准层自然层：<b>' + esc(usedStories) + '</b>（Layer 3 仅修改本层，不污染其他层）</div>');
         } else {
-          var sfRef = FrameYJK.stdFloorById(proj, ci.stdFloorId);
-          var stObj = (proj.storyAssembly || []).filter(function (s) { return s.id === ci.storyId; })[0];
-          var usedStories = proj.storyAssembly.filter(function (s) { return s.stdFloorId === ci.stdFloorId; }).map(function (s) { return s.name; }).join(",");
-          h.push('<div class="yjk-ctx-ttl">已选：[' + esc(stObj ? stObj.name : (ci.storyId || "")) + ' · ' + esc(sfRef ? sfRef.name : ci.stdFloorId) + ' · ' + esc(ci.itemId) + ']</div>');
-          h.push('<div class="yjk-ctx-sub">同标准层自然层：<b>' + esc(usedStories) + '</b></div>');
-          h.push('<button type="button" class="ibtn" id="yjk-detach-mem" data-mids="' + sel3M.mid + '" style="width:100%;margin-top:5px">↗ 仅将此构件分离到空间层</button>');
-          if (ci.storyId && ci.itemId && ci.source !== "space") {
-            var ovKey = ci.storyId + ":" + ci.itemId;
-            var curL3 = (proj.storyLoadOverrides && proj.storyLoadOverrides.memberLoads && proj.storyLoadOverrides.memberLoads[ovKey]) || null;
-            var curD = (curL3 && curL3.D && Array.isArray(curL3.D.loads)) ? curL3.D.loads : [];
-            var curL = (curL3 && curL3.L && Array.isArray(curL3.L.loads)) ? curL3.L.loads : [];
-            h.push('<div style="margin-top:7px;padding-top:6px;border-top:1px dashed var(--bd-1)">');
-            h.push('<div style="font-size:11px;font-weight:600;color:var(--tx-1);margin-bottom:3px">本自然层局部荷载 (Layer 3 · 不影响其他楼层)</div>');
-            if (curD.length || curL.length) {
-              h.push('<div class="yjk-ctx-sub" style="margin-bottom:4px">已设局部荷载：恒载 ' + curD.length + ' 项 / 活载 ' + curL.length + ' 项</div>');
-            }
-            h.push('<div class="grid2" style="gap:4px">');
-            h.push('<label>工况<select id="yjk-l3-cid"><option value="D">恒载 D</option><option value="L">活载 L</option></select></label>');
-            h.push('<label>类型<select id="yjk-l3-type"><option value="udl">均布 q(kN/m)</option><option value="point">集中 P(kN)</option></select></label>');
-            h.push('<label>数值(向下负)<input type="number" step="1" id="yjk-l3-val" value="-10"></label>');
-            h.push('<label>距A端 a(m)<input type="number" step="0.2" id="yjk-l3-a" value="2.0"></label>');
-            h.push('</div>');
-            h.push('<div class="inline-row" style="margin-top:5px;gap:4px">');
-            h.push('<button type="button" class="ibtn pri" id="yjk-l3-add" data-stid="' + esc(ci.storyId) + '" data-itemid="' + esc(ci.itemId) + '" style="flex:1">+ 施加本层荷载</button>');
-            if (curD.length || curL.length) {
-              h.push('<button type="button" class="ibtn" id="yjk-l3-clear" data-stid="' + esc(ci.storyId) + '" data-itemid="' + esc(ci.itemId) + '">清空</button>');
-            }
-            h.push('</div></div>');
-          }
+          h.push('<div class="yjk-ctx-ttl">批量选中 ' + l3Targets.length + ' 根自然层杆件 (Layer 3)</div>');
+          h.push('<div class="yjk-ctx-sub">修改仅作用于当前选中的自然层实例，保持标准层联动。</div>');
         }
+
+        // 属性覆写（截面 / 材质 / 杆端铰接释放）
+        h.push('<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--bd-1)">');
+        h.push('<div style="font-size:11px;font-weight:600;color:var(--tx-1);margin-bottom:4px">本层属性覆写 (Layer 3 · 截面/材质/释放)</div>');
+        h.push(yjkCompactSecHTML("yjk-l3-m", effSec, { label: "截面", isMixed: l3Targets.length > 1 }));
+        h.push('<div class="grid2" style="gap:4px;margin-top:4px">');
+        h.push('<label>材料<select id="yjk-l3-m-mat">' + matOptionsHTML(l3Targets.length > 1 ? "__mixed__" : (effMat && effMat.label), l3Targets.length > 1) + '</select></label>');
+        h.push('<div style="display:flex;flex-direction:column;justify-content:center;gap:2px;font-size:11px">');
+        h.push('<label class="chk"><input type="checkbox" id="yjk-l3-m-rela"' + (effRelA ? ' checked' : '') + '> ' + (srcCat === "columns" ? '柱底铰接' : 'A端铰接') + '</label>');
+        h.push('<label class="chk"><input type="checkbox" id="yjk-l3-m-relb"' + (effRelB ? ' checked' : '') + '> ' + (srcCat === "columns" ? '柱顶铰接' : 'B端铰接') + '</label>');
+        h.push('</div></div>');
+        h.push('<div class="inline-row" style="margin-top:5px;gap:4px">');
+        h.push('<button type="button" class="ibtn pri" id="yjk-l3-m-apply" data-targets="' + esc(targetPairsJson) + '" style="flex:1">应用本层覆写</button>');
+        if (hasAnyOv || l3Targets.length > 1) {
+          h.push('<button type="button" class="ibtn" id="yjk-l3-m-reset" data-targets="' + esc(targetPairsJson) + '" title="恢复为标准层默认属性与荷载">恢复默认</button>');
+        }
+        h.push('<button type="button" class="ibtn del" id="yjk-l3-m-excl" data-targets="' + esc(targetPairsJson) + '" title="仅在本自然层排除(删除)该构件，不影响同标准层其他楼层">本层排除</button>');
+        h.push('</div></div>');
+
+        // 局部荷载覆写（支持叠加 add / 替换 replace）
+        h.push('<div style="margin-top:7px;padding-top:6px;border-top:1px dashed var(--bd-1)">');
+        h.push('<div style="font-size:11px;font-weight:600;color:var(--tx-1);margin-bottom:3px">本自然层局部荷载 (Layer 3)</div>');
+        if (l3Targets.length === 1 && (curD.length || curL.length)) {
+          h.push('<div class="yjk-ctx-sub" style="margin-bottom:4px">已设局部荷载：恒载 ' + curD.length + ' 项 / 活载 ' + curL.length + ' 项</div>');
+        }
+        h.push('<div class="grid2" style="gap:4px">');
+        h.push('<label>工况<select id="yjk-l3-cid"><option value="D">恒载 D</option><option value="L">活载 L</option></select></label>');
+        h.push('<label>方式<select id="yjk-l3-mode"><option value="add">叠加标准层</option><option value="replace">替换标准层</option></select></label>');
+        h.push('<label>类型<select id="yjk-l3-type"><option value="udl">均布 q(kN/m)</option><option value="point">集中 P(kN)</option></select></label>');
+        h.push('<label>数值(向下负)<input type="number" step="1" id="yjk-l3-val" value="-10"></label>');
+        h.push('<label style="grid-column:1/-1">距A端 a(m, 仅集中力)<input type="number" step="0.2" id="yjk-l3-a" value="2.0"></label>');
+        h.push('</div>');
+        h.push('<div class="inline-row" style="margin-top:5px;gap:4px">');
+        h.push('<button type="button" class="ibtn pri" id="yjk-l3-add" data-targets="' + esc(targetPairsJson) + '" data-stid="' + esc(ci0.storyId) + '" data-itemid="' + esc(ci0.itemId) + '" style="flex:1">+ 施加本层荷载</button>');
+        if (curD.length || curL.length || l3Targets.length > 1) {
+          h.push('<button type="button" class="ibtn" id="yjk-l3-clear" data-targets="' + esc(targetPairsJson) + '" data-stid="' + esc(ci0.storyId) + '" data-itemid="' + esc(ci0.itemId) + '">清空荷载</button>');
+        }
+        h.push('</div></div>');
+
+        // 仅当需要改变空间拓扑/端点几何时才脱离到 Layer 2 空间层
+        h.push('<button type="button" class="ibtn ghost" id="yjk-detach-mem" data-mids="' + detachable.map(function (x) { return x.mid; }).join(",") + '" style="width:100%;margin-top:6px;font-size:10.5px" title="若只需改截面/材质/释放/荷载请直接用上方 Layer 3 覆写；仅当需要改空间斜度或跨层拓扑时再分离到空间层">↗ 改空间几何：分离到空间层 (Layer 2)</button>');
       } else {
-        h.push('<div class="yjk-ctx-ttl">已选 ' + sel3Ms.length + ' 根 3D 杆件</div>');
-        if (detachable.length > 0) {
-          h.push('<div class="yjk-ctx-sub">其中 <b>' + detachable.length + '</b> 根为标准层构件，可批量分离至空间层。</div>');
-          h.push('<button type="button" class="ibtn" id="yjk-detach-mem" data-mids="' + detachable.map(function (x) { return x.mid; }).join(",") + '" style="width:100%;margin-top:5px">↗ 将已选 ' + detachable.length + ' 根构件批量分离到空间层</button>');
-        } else {
-          h.push('<div class="yjk-ctx-sub">所选构件均已位于空间层。</div>');
-        }
+        h.push('<div class="yjk-ctx-ttl">已选 ' + sel3Ms.length + ' 根空间层杆件 (Layer 2)</div>');
+        h.push('<div class="yjk-ctx-sub">所选构件均已位于空间层，可在空间层直接编辑。</div>');
       }
       h.push('</div>');
+    }
+
+    // 1c) 3D 视图中选中楼板（支持导荷楼板 yjkSlabs3 与 femShell 编译板） -> Layer 3 单层楼板厚/材质/模式/面荷载覆写
+    var activeSlabSel = null;
+    if (!isPlan2DActive()) {
+      if (sel3SlabObj && sel3SlabObj.storyId && sel3SlabObj.slabId) {
+        activeSlabSel = { storyId: sel3SlabObj.storyId, slabId: sel3SlabObj.slabId };
+      } else if (sel3A && sel3A.compileInfo && sel3A.compileInfo.source === "stdSlab") {
+        activeSlabSel = { storyId: sel3A.compileInfo.storyId, slabId: sel3A.compileInfo.itemId };
+      }
+    }
+    if (activeSlabSel) {
+      var stSl = FrameYJK.storyById(proj, activeSlabSel.storyId);
+      var sfSl = stSl ? FrameYJK.stdFloorById(proj, stSl.stdFloorId) : null;
+      var rawSl = sfSl ? (sfSl.slabs || []).filter(function (s) { return s.id === activeSlabSel.slabId; })[0] : null;
+      if (stSl && rawSl) {
+        var slOv = FrameYJK.getStorySlabOverride ? FrameYJK.getStorySlabOverride(proj, stSl.id, rawSl.id) : null;
+        var effSlT = (slOv && isFinite(slOv.t)) ? slOv.t : (rawSl.t || 0.12);
+        var effSlMat = (slOv && slOv.mat) ? slOv.mat : (rawSl.mat || matFromKey("C30"));
+        var effSlMode = (slOv && slOv.loadMode) ? slOv.loadMode : (rawSl.loadMode || "twoWay");
+        var effSlD = (slOv && slOv.loads && isFinite(slOv.loads.D)) ? slOv.loads.D : ((rawSl.loads && isFinite(rawSl.loads.D)) ? rawSl.loads.D : 0);
+        var effSlL = (slOv && slOv.loads && isFinite(slOv.loads.L)) ? slOv.loads.L : ((rawSl.loads && isFinite(rawSl.loads.L)) ? rawSl.loads.L : 0);
+        var usedSlStories = proj.storyAssembly.filter(function (s) { return s.stdFloorId === sfSl.id; }).map(function (s) { return s.name; }).join(",");
+        h.push('<div class="yjk-ctx-box" style="margin-bottom:6px">');
+        h.push('<div class="yjk-ctx-ttl">已选楼板：[' + esc(stSl.name) + ' · ' + esc(sfSl.name) + ' · ' + esc(rawSl.id) + ']' +
+          (slOv ? ' <span style="color:#f59e0b;font-size:10px">✎ 已覆写</span>' : '') + '</div>');
+        h.push('<div class="yjk-ctx-sub">同标准层：<b>' + esc(usedSlStories) + '</b>（Layer 3 仅修改本自然层楼板，自动联动 45°导荷 / 板自重 / 壳单元）</div>');
+        h.push('<div class="grid2" style="gap:4px;margin-top:6px">');
+        h.push('<label>板厚 h(mm)<input type="number" step="10" min="40" max="1000" id="yjk-l3-sl-t" value="' + Math.round(effSlT * 1000) + '"></label>');
+        h.push('<label>材料<select id="yjk-l3-sl-mat">' + matOptionsHTML(effSlMat && effSlMat.label, false) + '</select></label>');
+        h.push('<label style="grid-column:1/-1">导荷 / 单元模式<select id="yjk-l3-sl-mode">' +
+          '<option value="twoWay"' + (effSlMode === "twoWay" ? ' selected' : '') + '>双向板 45° 自动导荷</option>' +
+          '<option value="oneWayX"' + (effSlMode === "oneWayX" ? ' selected' : '') + '>单向板（沿 X 传力）</option>' +
+          '<option value="oneWayY"' + (effSlMode === "oneWayY" ? ' selected' : '') + '>单向板（沿 Y 传力）</option>' +
+          '<option value="femShell"' + (effSlMode === "femShell" ? ' selected' : '') + '>真 3D 有限元壳 (femShell)</option>' +
+          '</select></label>');
+        h.push('<label>楼面恒载 D(kN/m²)<input type="number" step="0.5" id="yjk-l3-sl-d" value="' + effSlD + '"></label>');
+        h.push('<label>楼面活载 L(kN/m²)<input type="number" step="0.5" id="yjk-l3-sl-l" value="' + effSlL + '"></label>');
+        h.push('</div>');
+        h.push('<div class="inline-row" style="margin-top:6px;gap:4px">');
+        h.push('<button type="button" class="ibtn pri" id="yjk-l3-sl-apply" data-stid="' + esc(stSl.id) + '" data-slid="' + esc(rawSl.id) + '" style="flex:1">应用本层板覆写</button>');
+        if (slOv) {
+          h.push('<button type="button" class="ibtn" id="yjk-l3-sl-reset" data-stid="' + esc(stSl.id) + '" data-slid="' + esc(rawSl.id) + '">恢复默认</button>');
+        }
+        h.push('<button type="button" class="ibtn del" id="yjk-l3-sl-excl" data-stid="' + esc(stSl.id) + '" data-slid="' + esc(rawSl.id) + '" title="仅在本层开洞/删除此楼板">本层开洞</button>');
+        h.push('</div></div>');
+      }
+    }
+
+    // 1d) 3D 视图中选中剪力墙 -> Layer 3 单层墙厚/材质覆写
+    if (!isPlan2DActive() && sel3A && sel3A.compileInfo && sel3A.compileInfo.source === "stdWall") {
+      var ciW = sel3A.compileInfo;
+      var stW = FrameYJK.storyById(proj, ciW.storyId);
+      var sfW = stW ? FrameYJK.stdFloorById(proj, stW.stdFloorId) : null;
+      var rawW = sfW ? (sfW.walls || []).filter(function (w) { return w.id === ciW.itemId; })[0] : null;
+      if (stW && rawW) {
+        var wlOv = FrameYJK.getStoryWallOverride ? FrameYJK.getStoryWallOverride(proj, stW.id, rawW.id) : null;
+        var effWT = (wlOv && isFinite(wlOv.t)) ? wlOv.t : (rawW.t || 0.25);
+        var effWMat = (wlOv && wlOv.mat) ? wlOv.mat : (rawW.mat || matFromKey("C30"));
+        h.push('<div class="yjk-ctx-box" style="margin-bottom:6px">');
+        h.push('<div class="yjk-ctx-ttl">已选剪力墙：[' + esc(stW.name) + ' · ' + esc(sfW.name) + ' · ' + esc(rawW.id) + ']' +
+          (wlOv ? ' <span style="color:#f59e0b;font-size:10px">✎ 已覆写</span>' : '') + '</div>');
+        h.push('<div class="yjk-ctx-sub">Layer 3 单层剪力墙属性覆写，不影响同标准层其他楼层。</div>');
+        h.push('<div class="grid2" style="gap:4px;margin-top:6px">');
+        h.push('<label>墙厚 t(mm)<input type="number" step="20" min="80" max="1500" id="yjk-l3-wl-t" value="' + Math.round(effWT * 1000) + '"></label>');
+        h.push('<label>材料<select id="yjk-l3-wl-mat">' + matOptionsHTML(effWMat && effWMat.label, false) + '</select></label>');
+        h.push('</div>');
+        h.push('<div class="inline-row" style="margin-top:6px;gap:4px">');
+        h.push('<button type="button" class="ibtn pri" id="yjk-l3-wl-apply" data-stid="' + esc(stW.id) + '" data-wlid="' + esc(rawW.id) + '" style="flex:1">应用本层墙覆写</button>');
+        if (wlOv) {
+          h.push('<button type="button" class="ibtn" id="yjk-l3-wl-reset" data-stid="' + esc(stW.id) + '" data-wlid="' + esc(rawW.id) + '">恢复默认</button>');
+        }
+        h.push('<button type="button" class="ibtn del" id="yjk-l3-wl-excl" data-stid="' + esc(stW.id) + '" data-wlid="' + esc(rawW.id) + '">本层排除</button>');
+        h.push('</div></div>');
+      }
     }
 
     // 2) 空间层选中空间节点或空间杆件（支持单选与多选）
@@ -1712,11 +1861,33 @@
     }
 
     if (tgt.kind !== "std" || !sf) {
-      if (!sel3M && !sel3Ns.length) {
-        h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">全楼 3D 视图</div>' +
-          '<div>• 点选/框选任意节点可编辑 6DOF 支座约束，或删除空间节点</div>' +
-          '<div>• 点选 3D 构件可施加本自然层局部荷载 (Layer 3) 或分离到空间层</div>' +
-          '<div>• 使用顶栏「空间节点 / 空间梁·杆 / 淡显主体」直接在全楼 3D 建模</div></div>');
+      if (!sel3M && !sel3Ns.length && !activeSlabSel && !(sel3A && sel3A.compileInfo && sel3A.compileInfo.source === "stdWall")) {
+        h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">全楼 3D 视图 · 四层架构</div>' +
+          '<div>• 点选 <b>梁 / 柱 / 撑 / 楼板 / 剪力墙</b> 可在 Layer 3 单独覆写本自然层的截面、材质、释放、板厚、楼面荷载或本层排除</div>' +
+          '<div>• 点选节点可编辑 6DOF 支座约束，或删除空间节点</div>' +
+          '<div>• 顶栏「✎ 显式修改」高亮全楼四层差异（琥珀=L3 覆写 · 青蓝=L2 空间 · 紫菱=L4 打断）</div></div>');
+      }
+      var Dmenu3 = host && host.getD ? host.getD() : null;
+      var curScope3 = (Dmenu3 && Dmenu3.menu === "load") ? "load" : "model";
+      var l3Sum = FrameYJK.getStoryOverridesSummary ? FrameYJK.getStoryOverridesSummary(proj) : { total: 0, modelCount: 0, loadCount: 0, items: [] };
+      var scopedItems = (l3Sum.items || []).filter(function (it) { return it.scope === curScope3; });
+      if (scopedItems.length > 0) {
+        var accentCol = curScope3 === "load" ? "#10b981" : "#f59e0b";
+        var scopeTitle = curScope3 === "load" ? "✎ 全楼 Layer 3 荷载局部修改" : "✎ 全楼 Layer 3 建模局部修改";
+        h.push('<div class="yjk-ctx-box" style="margin-top:6px">');
+        h.push('<div class="yjk-ctx-ttl" style="display:flex;justify-content:space-between;align-items:center">' +
+          '<span>' + scopeTitle + ' (' + scopedItems.length + ')</span>' +
+          '<span style="font-size:10px;color:' + accentCol + ';font-weight:500">未改主体灰显 · 点击定位</span></div>');
+        h.push('<div class="yjk-ent-list" style="margin-top:4px;max-height:195px;overflow-y:auto">');
+        scopedItems.forEach(function (it) {
+          var icon = (it.kind === "slab" || it.kind === "slabLoad") ? "▢" : ((it.kind === "wall" || it.kind === "wallLoad") ? "▭" : (it.kind === "exclusion" ? "⊘" : ((it.kind === "nodeBC" || it.kind === "nodeLoad") ? "▲" : "━")));
+          var tagCol = it.kind === "exclusion" ? "#ef4444" : accentCol;
+          h.push('<div class="yjk-ent-row yjk-l3-jump" data-kind="' + esc(it.kind) + '" data-stid="' + esc(it.storyId) + '" data-itemid="' + esc(it.itemId) + '" data-cat="' + esc(it.category || "") + '" style="cursor:pointer">' +
+            '<span style="font-size:11px">' + icon + ' <b>' + esc(it.storyName) + '</b> · ' + esc(it.itemId) + ' <span style="color:' + tagCol + '">[' + esc(it.label) + (it.diffText ? (' ' + esc(it.diffText)) : '') + ']</span></span>' +
+            '<button type="button" class="yjk-icbtn yjk-l3-revert-one" data-kind="' + esc(it.kind) + '" data-stid="' + esc(it.storyId) + '" data-itemid="' + esc(it.itemId) + '" data-cat="' + esc(it.category || "") + '" title="恢复该项为标准层默认">↺</button>' +
+            '</div>');
+        });
+        h.push('</div></div>');
       }
       h.push('</div>');
       return h.join("");
@@ -2948,39 +3119,238 @@
         if (sfId) { setViewTarget("std", sfId); }
       });
     }
+    // 泛化 Layer 3：杆件截面/材质/释放覆写、荷载覆写、本层排除、楼板覆写、剪力墙覆写与全楼差异清单联动
+    if (global.FrameModelUI && global.FrameModelUI.bindCompactSecEvents && $("yjk-l3-m-sec")) {
+      global.FrameModelUI.bindCompactSecEvents("yjk-l3-m", {
+        onChange: function (sec) { ui._secTouched["yjk-l3-m"] = true; autoSyncSteelMat(sec, "yjk-l3-m-mat", false); }
+      });
+    }
+    function parseL3Targets(str) {
+      return String(str || "").split(",").filter(Boolean).map(function (tok) {
+        var p = tok.split(":");
+        return { storyId: p[0], itemId: p[1], source: p[2] || "" };
+      }).filter(function (x) { return x.storyId && x.itemId; });
+    }
+    var bL3MemApply = $("yjk-l3-m-apply");
+    if (bL3MemApply) {
+      bL3MemApply.addEventListener("click", function () {
+        var targets = parseL3Targets(this.getAttribute("data-targets"));
+        if (!targets.length || !FrameYJK.setStoryMemberOverride) { return; }
+        var secSel = $("yjk-l3-m-sec");
+        var shouldSec = !!$("yjk-l3-m-stype") && ((secSel && secSel.value !== "__mixed__") || !!ui._secTouched["yjk-l3-m"]);
+        var secObj = (shouldSec && global.FrameModelUI && global.FrameModelUI.readCompactSec) ? global.FrameModelUI.readCompactSec("yjk-l3-m") : null;
+        var matVal = $("yjk-l3-m-mat") ? $("yjk-l3-m-mat").value : "__mixed__";
+        var relA = $("yjk-l3-m-rela") ? !!$("yjk-l3-m-rela").checked : undefined;
+        var relB = $("yjk-l3-m-relb") ? !!$("yjk-l3-m-relb").checked : undefined;
+        pushUndo();
+        targets.forEach(function (t) {
+          var patch = {};
+          if (secObj) { patch.sec = cloneSecObj(secObj, 0.3, 0.5); }
+          if (matVal && matVal !== "__mixed__") { patch.mat = matFromKey(matVal); }
+          if (relA !== undefined) { patch.releaseA = relA; }
+          if (relB !== undefined) { patch.releaseB = relB; }
+          FrameYJK.setStoryMemberOverride(proj, t.storyId, t.itemId, patch);
+        });
+        ui._secTouched["yjk-l3-m"] = false;
+        ui.lastSummaryMsg = "已在 Layer 3 覆写 " + targets.length + " 根自然层杆件属性（不影响同标准层其他楼层）。";
+        recompileAndSync();
+      });
+    }
+    var bL3MemReset = $("yjk-l3-m-reset");
+    if (bL3MemReset) {
+      bL3MemReset.addEventListener("click", function () {
+        var targets = parseL3Targets(this.getAttribute("data-targets"));
+        if (!targets.length || !FrameYJK.clearStoryMemberOverride) { return; }
+        pushUndo();
+        targets.forEach(function (t) {
+          FrameYJK.clearStoryMemberOverride(proj, t.storyId, t.itemId, null, { includeLoads: true });
+        });
+        ui.lastSummaryMsg = "已将 " + targets.length + " 根杆件恢复为标准层默认属性与荷载。";
+        recompileAndSync();
+      });
+    }
+    var bL3MemExcl = $("yjk-l3-m-excl");
+    if (bL3MemExcl) {
+      bL3MemExcl.addEventListener("click", function () {
+        var targets = parseL3Targets(this.getAttribute("data-targets"));
+        if (!targets.length || !FrameYJK.toggleStoryItemExclusion) { return; }
+        pushUndo();
+        targets.forEach(function (t) {
+          var cat = t.source === "stdCol" ? "columns" : (t.source === "stdBrace" ? "braces" : "beams");
+          FrameYJK.toggleStoryItemExclusion(proj, t.storyId, cat, t.itemId, true);
+        });
+        ui.lastSummaryMsg = "已仅在对应自然层排除 " + targets.length + " 根构件（标准层保留，可在清单中一键恢复）。";
+        recompileAndSync();
+      });
+    }
     var bL3Add = $("yjk-l3-add");
     if (bL3Add) {
       bL3Add.addEventListener("click", function () {
-        var stId = this.getAttribute("data-stid");
-        var itemId = this.getAttribute("data-itemid");
+        var targets = parseL3Targets(this.getAttribute("data-targets"));
+        if (!targets.length) {
+          var stId0 = this.getAttribute("data-stid"), itemId0 = this.getAttribute("data-itemid");
+          if (stId0 && itemId0) { targets = [{ storyId: stId0, itemId: itemId0 }]; }
+        }
         var cid = ($("yjk-l3-cid") && $("yjk-l3-cid").value) || "D";
+        var mode = ($("yjk-l3-mode") && $("yjk-l3-mode").value) || "add";
         var ltype = ($("yjk-l3-type") && $("yjk-l3-type").value) || "udl";
         var val = num($("yjk-l3-val") && $("yjk-l3-val").value, -10);
         var aPos = num($("yjk-l3-a") && $("yjk-l3-a").value, 2.0);
-        if (!stId || !itemId || !FrameYJK.setStoryMemberLoadOverride) { return; }
+        if (!targets.length || !FrameYJK.setStoryMemberLoadOverride) { return; }
         pushUndo();
-        var ovKey = stId + ":" + itemId;
-        var exSpec = proj.storyLoadOverrides && proj.storyLoadOverrides.memberLoads && proj.storyLoadOverrides.memberLoads[ovKey] && proj.storyLoadOverrides.memberLoads[ovKey][cid];
-        var existing = (exSpec && Array.isArray(exSpec.loads)) ? exSpec.loads.slice() : [];
-        if (ltype === "point") { existing.push({ type: "point", P: val, a: Math.max(0, aPos) }); }
-        else { existing.push({ type: "udl", q: val }); }
-        FrameYJK.setStoryMemberLoadOverride(proj, stId, itemId, cid, existing, "add");
-        ui.lastSummaryMsg = "已在自然层 " + stId + " 构件 " + itemId + " 施加局部" + (cid === "D" ? "恒载" : "活载") + "（不影响同标准层其他楼层）。";
+        targets.forEach(function (t) {
+          var ovKey = t.storyId + ":" + t.itemId;
+          var exSpec = proj.storyLoadOverrides && proj.storyLoadOverrides.memberLoads && proj.storyLoadOverrides.memberLoads[ovKey] && proj.storyLoadOverrides.memberLoads[ovKey][cid];
+          var existing = (mode === "add" && exSpec && Array.isArray(exSpec.loads)) ? exSpec.loads.slice() : [];
+          if (ltype === "point") { existing.push({ type: "point", P: val, a: Math.max(0, aPos) }); }
+          else { existing.push({ type: "udl", q: val }); }
+          FrameYJK.setStoryMemberLoadOverride(proj, t.storyId, t.itemId, cid, existing, mode);
+        });
+        ui.lastSummaryMsg = "已在 Layer 3 对 " + targets.length + " 根构件施加局部" + (cid === "D" ? "恒载" : "活载") + "（" + (mode === "replace" ? "替换" : "叠加") + "）。";
         recompileAndSync();
       });
     }
     var bL3Clr = $("yjk-l3-clear");
     if (bL3Clr) {
       bL3Clr.addEventListener("click", function () {
-        var stId = this.getAttribute("data-stid");
-        var itemId = this.getAttribute("data-itemid");
-        if (!stId || !itemId || !FrameYJK.clearStoryMemberLoadOverride) { return; }
+        var targets = parseL3Targets(this.getAttribute("data-targets"));
+        if (!targets.length) {
+          var stId0 = this.getAttribute("data-stid"), itemId0 = this.getAttribute("data-itemid");
+          if (stId0 && itemId0) { targets = [{ storyId: stId0, itemId: itemId0 }]; }
+        }
+        if (!targets.length || !FrameYJK.clearStoryMemberLoadOverride) { return; }
         pushUndo();
-        FrameYJK.clearStoryMemberLoadOverride(proj, stId, itemId);
-        ui.lastSummaryMsg = "已清空自然层 " + stId + " 构件 " + itemId + " 的局部荷载覆盖。";
+        targets.forEach(function (t) { FrameYJK.clearStoryMemberLoadOverride(proj, t.storyId, t.itemId); });
+        ui.lastSummaryMsg = "已清空 " + targets.length + " 根构件的局部荷载覆盖。";
         recompileAndSync();
       });
     }
+    var bL3SlApply = $("yjk-l3-sl-apply");
+    if (bL3SlApply) {
+      bL3SlApply.addEventListener("click", function () {
+        var stId = this.getAttribute("data-stid"), slId = this.getAttribute("data-slid");
+        if (!stId || !slId || !FrameYJK.setStorySlabOverride) { return; }
+        var tMm = num($("yjk-l3-sl-t") && $("yjk-l3-sl-t").value, 120);
+        var matKey = $("yjk-l3-sl-mat") ? $("yjk-l3-sl-mat").value : "";
+        var lMode = $("yjk-l3-sl-mode") ? $("yjk-l3-sl-mode").value : "twoWay";
+        var qD = num($("yjk-l3-sl-d") && $("yjk-l3-sl-d").value, 0);
+        var qL = num($("yjk-l3-sl-l") && $("yjk-l3-sl-l").value, 0);
+        pushUndo();
+        var patch = { t: Math.max(0.04, tMm / 1000), loadMode: lMode, loads: { D: qD, L: qL } };
+        if (matKey) { patch.mat = matFromKey(matKey); }
+        FrameYJK.setStorySlabOverride(proj, stId, slId, patch);
+        ui.lastSummaryMsg = "已在 Layer 3 覆写楼板 " + slId + "（h=" + Math.round(tMm) + "mm, D=" + qD + ", L=" + qL + ", " + lMode + "），自动重算导荷与自重。";
+        recompileAndSync();
+      });
+    }
+    var bL3SlReset = $("yjk-l3-sl-reset");
+    if (bL3SlReset) {
+      bL3SlReset.addEventListener("click", function () {
+        var stId = this.getAttribute("data-stid"), slId = this.getAttribute("data-slid");
+        if (!stId || !slId || !FrameYJK.clearStorySlabOverride) { return; }
+        pushUndo();
+        FrameYJK.clearStorySlabOverride(proj, stId, slId);
+        ui.lastSummaryMsg = "已恢复楼板 " + slId + " 为标准层默认厚度与荷载。";
+        recompileAndSync();
+      });
+    }
+    var bL3SlExcl = $("yjk-l3-sl-excl");
+    if (bL3SlExcl) {
+      bL3SlExcl.addEventListener("click", function () {
+        var stId = this.getAttribute("data-stid"), slId = this.getAttribute("data-slid");
+        if (!stId || !slId || !FrameYJK.toggleStoryItemExclusion) { return; }
+        pushUndo();
+        FrameYJK.toggleStoryItemExclusion(proj, stId, "slabs", slId, true);
+        ui.lastSummaryMsg = "已仅在本自然层开洞/排除楼板 " + slId + "（不影响其他楼层）。";
+        recompileAndSync();
+      });
+    }
+    var bL3WlApply = $("yjk-l3-wl-apply");
+    if (bL3WlApply) {
+      bL3WlApply.addEventListener("click", function () {
+        var stId = this.getAttribute("data-stid"), wlId = this.getAttribute("data-wlid");
+        if (!stId || !wlId || !FrameYJK.setStoryWallOverride) { return; }
+        var tMm = num($("yjk-l3-wl-t") && $("yjk-l3-wl-t").value, 250);
+        var matKey = $("yjk-l3-wl-mat") ? $("yjk-l3-wl-mat").value : "";
+        pushUndo();
+        var patch = { t: Math.max(0.08, tMm / 1000) };
+        if (matKey) { patch.mat = matFromKey(matKey); }
+        FrameYJK.setStoryWallOverride(proj, stId, wlId, patch);
+        ui.lastSummaryMsg = "已在 Layer 3 覆写剪力墙 " + wlId + "（t=" + Math.round(tMm) + "mm）。";
+        recompileAndSync();
+      });
+    }
+    var bL3WlReset = $("yjk-l3-wl-reset");
+    if (bL3WlReset) {
+      bL3WlReset.addEventListener("click", function () {
+        var stId = this.getAttribute("data-stid"), wlId = this.getAttribute("data-wlid");
+        if (!stId || !wlId || !FrameYJK.clearStoryWallOverride) { return; }
+        pushUndo();
+        FrameYJK.clearStoryWallOverride(proj, stId, wlId);
+        ui.lastSummaryMsg = "已恢复剪力墙 " + wlId + " 为标准层默认属性。";
+        recompileAndSync();
+      });
+    }
+    var bL3WlExcl = $("yjk-l3-wl-excl");
+    if (bL3WlExcl) {
+      bL3WlExcl.addEventListener("click", function () {
+        var stId = this.getAttribute("data-stid"), wlId = this.getAttribute("data-wlid");
+        if (!stId || !wlId || !FrameYJK.toggleStoryItemExclusion) { return; }
+        pushUndo();
+        FrameYJK.toggleStoryItemExclusion(proj, stId, "walls", wlId, true);
+        ui.lastSummaryMsg = "已仅在本自然层排除剪力墙 " + wlId + "。";
+        recompileAndSync();
+      });
+    }
+    document.querySelectorAll(".yjk-l3-jump").forEach(function (row) {
+      row.addEventListener("click", function (ev) {
+        if (ev.target && ev.target.classList && ev.target.classList.contains("yjk-l3-revert-one")) { return; }
+        var knd = this.getAttribute("data-kind");
+        var stId = this.getAttribute("data-stid");
+        var itemId = this.getAttribute("data-itemid");
+        var mapKind = (knd === "member" || knd === "memberLoad") ? "member"
+          : ((knd === "slab" || knd === "slabLoad") ? "slab"
+          : ((knd === "wall" || knd === "wallLoad") ? "wall" : null));
+        if (host && host.selectCompiledByStoryItem && mapKind) {
+          host.selectCompiledByStoryItem(stId, itemId, mapKind);
+        }
+      });
+    });
+    document.querySelectorAll(".yjk-l3-revert-one").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var knd = this.getAttribute("data-kind");
+        var stId = this.getAttribute("data-stid");
+        var itemId = this.getAttribute("data-itemid");
+        var cat = this.getAttribute("data-cat");
+        pushUndo();
+        if (knd === "member") {
+          FrameYJK.clearStoryMemberOverride(proj, stId, itemId, null, { includeLoads: false });
+        } else if (knd === "memberLoad") {
+          FrameYJK.clearStoryMemberLoadOverride(proj, stId, itemId);
+        } else if (knd === "nodeLoad" && proj.storyLoadOverrides && proj.storyLoadOverrides.nodeLoads) {
+          Object.keys(proj.storyLoadOverrides.nodeLoads).forEach(function (k) {
+            if (k.indexOf(stId + ":" + itemId + ":") === 0) { delete proj.storyLoadOverrides.nodeLoads[k]; }
+          });
+        } else if (knd === "slab") {
+          ["t", "mat", "loadMode"].forEach(function (f) { FrameYJK.clearStorySlabOverride(proj, stId, itemId, f); });
+        } else if (knd === "slabLoad") {
+          FrameYJK.clearStorySlabOverride(proj, stId, itemId, "loads");
+        } else if (knd === "wall") {
+          ["t", "mat"].forEach(function (f) { FrameYJK.clearStoryWallOverride(proj, stId, itemId, f); });
+        } else if (knd === "wallLoad") {
+          FrameYJK.clearStoryWallOverride(proj, stId, itemId, "loads");
+        } else if (knd === "exclusion" && cat) {
+          FrameYJK.toggleStoryItemExclusion(proj, stId, cat, itemId, false);
+        } else if (knd === "nodeBC" && proj.nodeBcOverrides) {
+          Object.keys(proj.nodeBcOverrides).forEach(function (k) {
+            if (k.indexOf("story:" + stId + ":" + itemId) === 0) { delete proj.nodeBcOverrides[k]; }
+          });
+        }
+        ui.lastSummaryMsg = "已恢复 " + stId + " · " + itemId + " 为标准层默认。";
+        recompileAndSync();
+      });
+    });
     var bSpRoof = $("ysp-roof-demo");
     if (bSpRoof) {
       bSpRoof.addEventListener("click", function () {
@@ -5780,6 +6150,16 @@
       });
     }
 
+    var layerDiffBtn = $("yjk-rib-layer-diff");
+    if (layerDiffBtn && !layerDiffBtn._wired) {
+      layerDiffBtn._wired = true;
+      layerDiffBtn.addEventListener("click", function () {
+        ui.showLayerDiffIn3D = !isLayerDiffHighlightActive();
+        refreshYjkRibbonState();
+        if (host && host.draw) { host.draw(); }
+      });
+    }
+
     var subTabs = $("yjkSubTabs");
     if (subTabs && !subTabs._wired) {
       subTabs._wired = true;
@@ -6145,6 +6525,7 @@
     isDesignPlanActive: isDesignPlanActive,
     isSpaceEditActive: isSpaceEditActive,
     isDimMainActive: isDimMainActive,
+    isLayerDiffHighlightActive: isLayerDiffHighlightActive,
     isSpaceNodeSnapActive: isSpaceNodeSnapActive,
     getSpaceTool: getSpaceTool,
     setSpaceHoverNode: setSpaceHoverNode,

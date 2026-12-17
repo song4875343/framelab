@@ -82,6 +82,10 @@
     { code: "GEO-06",  category: "geo", stage: "data",  severity: "error",   name: "退化/凹形/翘曲面单元",     desc: "面面积过小、凹四边形、严重翘曲或长宽比 > 5", defaultEnabled: true },
     { code: "GEO-07",  category: "geo", stage: "model", severity: "warning", name: "YJK 上下层柱位错位/悬空",  desc: "上层柱底在下层无承托或出现微量偏移", defaultEnabled: true },
     { code: "GEO-08",  category: "geo", stage: "data",  severity: "error",   name: "YJK 空间层锚定引用失效",   desc: "空间层构件锚定的楼层节点已不存在", defaultEnabled: true },
+    { code: "GEO-09",  category: "geo", stage: "data",  severity: "error",   name: "YJK 层排除与空间层锚定冲突", desc: "Layer 3 单层排除柱/梁/墙后，Layer 2 空间构件仍锚定该位且失去支承", defaultEnabled: true },
+    { code: "GEO-10",  category: "geo", stage: "data",  severity: "warning", name: "YJK 孤儿/失效 Layer 3 覆写", desc: "存在指向已删楼层或已删标准层构件的残留 Layer 3 覆写记录", defaultEnabled: true },
+    { code: "GEO-11",  category: "geo", stage: "model", severity: "warning", name: "YJK 单层删板导致隔板分裂/大开洞", desc: "Layer 3 排除楼板使同层剩余板分裂为多个不连通岛屿或全层开洞", defaultEnabled: true },
+    { code: "GEO-12",  category: "geo", stage: "model", severity: "info",    name: "空间节点落入 2D 壳面内部协调", desc: "检测到节点落在墙/壳板面内部，Layer 4 已通过 us×vs 网格自动共节点", defaultEnabled: true },
     // 2. 边界与稳定
     { code: "BC-01",   category: "bc",  stage: "data",  severity: "error",   name: "缺失支座 / 整体约束不足",   desc: "无支座、自由度不足或 3D 铰支座共线失稳", defaultEnabled: true },
     { code: "BC-02",   category: "bc",  stage: "model", severity: "warning", name: "基础/支座不在同一标高",     desc: "支座分布于多个标高，核实是否为分台阶基础", defaultEnabled: true },
@@ -93,6 +97,7 @@
     { code: "PROP-02", category: "prop", stage: "model", severity: "warning", name: "极端高跨比/细长比/墙厚比", desc: "梁 h/L < 1/24 或 > 1/2.5、柱 H/b > 25 等极端值", defaultEnabled: true },
     { code: "PROP-03", category: "prop", stage: "model", severity: "warning", name: "杆件刚性偏心量过大",       desc: "偏心 > 0.5m 或超过截面最大尺寸 60%", defaultEnabled: true },
     { code: "PROP-04", category: "prop", stage: "model", severity: "warning", name: "上下层柱截面/标号倒置",    desc: "上层柱截面面积或混凝土标号大于下层柱", defaultEnabled: true },
+    { code: "PROP-05", category: "prop", stage: "model", severity: "warning", name: "YJK Layer 3 局部属性突变/柱铰接", desc: "单层覆写使柱截面面积骤减 > 25%、标号降低或对柱施加铰接释放", defaultEnabled: true },
     // 4. 荷载与导荷
     { code: "LOAD-01", category: "load", stage: "data",  severity: "error",   name: "全模型零荷载 / 恒载缺失",   desc: "未开启自重且恒载/全工况无输入", defaultEnabled: true },
     { code: "LOAD-02", category: "load", stage: "data",  severity: "warning", name: "活载工况 (L) 为空",         desc: "有楼层/楼板但活载工况无任何输入", defaultEnabled: true },
@@ -104,9 +109,11 @@
     { code: "LOAD-06", category: "load", stage: "param", severity: "warning", name: "同向自动与手动风载重复",   desc: "同一方向同时存在自动风荷载与手动风荷载，可能重复计入", defaultEnabled: true },
     { code: "LOAD-06B",category: "load", stage: "param", severity: "info",    name: "反应谱地震状态提示",       desc: "已启用反应谱地震但尚未计算或结果已过期", defaultEnabled: true },
     { code: "LOAD-07", category: "load", stage: "param", severity: "warning", name: "荷载组合覆盖完整性",       desc: "存在活跃工况未被规范荷载组合覆盖", defaultEnabled: true },
+    { code: "LOAD-08", category: "load", stage: "data",  severity: "warning", name: "YJK Layer 3 荷载替换归零/落空导荷", desc: "单层 replace 荷载覆写将杆载清空，或单层删梁导致相邻导荷板失去支承边", defaultEnabled: true },
     // 5. 规范参数
     { code: "CODE-02", category: "code", stage: "param", severity: "info",    name: "倾斜杆件自动归类提醒",     desc: "25°~65° 斜杆自动归为斜撑，提请确认", defaultEnabled: true },
     { code: "CODE-02B",category: "code", stage: "param", severity: "warning", name: "地下室层数与总信息一致",   desc: "YJK 地下室层数与总信息嵌固设置不一致", defaultEnabled: true },
+    { code: "L4-AUDIT",category: "code", stage: "model", severity: "info",    name: "YJK 四层架构局部修改审图台账", desc: "汇总全楼 Layer 2 空间层、Layer 3 单层覆写/排除与 Layer 4 自动打断清单供审图核对", defaultEnabled: true },
     // 6. 超常规预警（不一定是错的，提请设计人员重点核实）
     { code: "ABN-01",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过大（过柔梁）",     desc: "RC 梁 L/h > 18 或钢梁 L/h > 25，关注挠度裂缝与舒适度", defaultEnabled: true },
     { code: "ABN-02",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过小（深梁/短梁）",   desc: "L/h < 4.0 (L ≥ 1m)，平截面假定偏差大，需按深梁构造", defaultEnabled: true },
@@ -1801,18 +1808,23 @@
         });
       }
 
-      // GEO-08: 空间层锚定失效
+      // GEO-08: 空间层锚定失效（兼容 story 与旧版 storyNode）
       var sp = proj.spaceLayer;
       if (sp) {
         var stSet = {};
         asm.forEach(function (st) { stSet[st.id] = sfMap[st.stdFloorId] || null; });
         var brokenAnchors = [];
         function checkRef(ref, owner) {
-          if (!ref || ref.kind !== "storyNode") { return; }
+          if (!ref || (ref.kind !== "story" && ref.kind !== "storyNode")) { return; }
           var sfRef = stSet[ref.storyId];
           var okNode = sfRef && (sfRef.nodes || []).some(function (n) { return n.id === ref.stdNodeId; });
           if (!okNode) { brokenAnchors.push(owner + " → " + ref.storyId + "/" + ref.stdNodeId); }
         }
+        (sp.nodes || []).forEach(function (sn) {
+          if (sn && sn.anchor && sn.anchor.storyId && sn.anchor.stdNodeId) {
+            checkRef({ kind: "story", storyId: sn.anchor.storyId, stdNodeId: sn.anchor.stdNodeId }, "空间点 " + sn.id);
+          }
+        });
         (sp.members || []).forEach(function (sm) { checkRef(sm.aRef, "空间杆 " + sm.id); checkRef(sm.bRef, "空间杆 " + sm.id); });
         (sp.areas || []).forEach(function (sa) { (sa.nodeRefs || []).forEach(function (rf) { checkRef(rf, "空间面 " + sa.id); }); });
         if (brokenAnchors.length) {
@@ -1824,6 +1836,163 @@
           });
         }
       }
+
+      // GEO-09: Layer 3 单层排除与 Layer 2 空间层锚定冲突
+      var cmY = ctx.yjkCompileMap || null;
+      if (cmY && Array.isArray(cmY.excludedItems) && cmY.excludedItems.length && Array.isArray(cmY.spaceAnchorDeps) && cmY.spaceAnchorDeps.length) {
+        var exclAtNode = {};
+        cmY.excludedItems.forEach(function (ex) {
+          if (ex.category === "slabs") { return; }
+          (ex.stdNodeIds || []).forEach(function (snid) {
+            var k = ex.storyId + ":" + snid;
+            if (!exclAtNode[k]) { exclAtNode[k] = []; }
+            exclAtNode[k].push(ex);
+          });
+        });
+        var anchorConflicts = [];
+        cmY.spaceAnchorDeps.forEach(function (dep) {
+          var k = dep.storyId + ":" + dep.stdNodeId;
+          var hits = exclAtNode[k];
+          if (hits && hits.length) {
+            var stMapC = cmY.storyNodes && cmY.storyNodes[dep.storyId];
+            var nidC = stMapC && stMapC[dep.zEnd === "bot" ? "bot" : "top"] ? stMapC[dep.zEnd === "bot" ? "bot" : "top"][dep.stdNodeId] : null;
+            // 检查该锚定节点是否仍有非空间层主体构件支承
+            var hasMainSup = false;
+            if (nidC != null) {
+              members.forEach(function (m) {
+                var cmi = cmY.members && cmY.members[m.id];
+                if (cmi && cmi.source !== "space" && (m.a === nidC || m.b === nidC)) { hasMainSup = true; }
+              });
+              areas.forEach(function (a) {
+                var cai = cmY.areas && cmY.areas[a.id];
+                if (cai && cai.source !== "space" && (a.nodes || []).indexOf(nidC) >= 0) { hasMainSup = true; }
+              });
+            }
+            if (!hasMainSup) {
+              anchorConflicts.push(dep.ownerId + " 锚定于 " + dep.storyId + "/" + dep.stdNodeId + "，该处已被 Layer 3 排除 " + hits.map(function (x) { return x.itemId; }).join(","));
+            }
+          }
+        });
+        if (anchorConflicts.length) {
+          pushIssue({
+            code: "GEO-09", category: "geo", severity: "error",
+            title: "YJK Layer 3 排除导致空间层锚定失支（" + anchorConflicts.length + " 处）",
+            summary: "Layer 3 局部排除主结构构件后，依赖该节点的 Layer 2 空间构件已无主体承托，请恢复构件或修改空间锚定。",
+            lines: anchorConflicts.slice(0, 8)
+          });
+        }
+      }
+
+      // GEO-10: 孤儿/失效 Layer 3 覆写检查（支持一键安全清理）
+      (function checkOrphanL3Overrides() {
+        var stLookup = {};
+        asm.forEach(function (st) { stLookup[st.id] = st; });
+        function existsInStory(stId, itemId, cats) {
+          var st = stLookup[stId];
+          var sf = st ? sfMap[st.stdFloorId] : null;
+          if (!sf) { return false; }
+          for (var ci = 0; ci < cats.length; ci++) {
+            if ((sf[cats[ci]] || []).some(function (x) { return x && x.id === itemId; })) { return true; }
+          }
+          return false;
+        }
+        var orphans = [];
+        var ov = proj.storyOverrides || {};
+        if (ov.members) {
+          Object.keys(ov.members).forEach(function (k) {
+            var p = k.split(":");
+            if (p.length < 2 || !existsInStory(p[0], p[1], ["columns", "beams", "braces"])) { orphans.push("杆件覆写 " + k); }
+          });
+        }
+        if (ov.slabs) {
+          Object.keys(ov.slabs).forEach(function (k) {
+            var p = k.split(":");
+            if (p.length < 2 || !existsInStory(p[0], p[1], ["slabs"])) { orphans.push("楼板覆写 " + k); }
+          });
+        }
+        if (ov.walls) {
+          Object.keys(ov.walls).forEach(function (k) {
+            var p = k.split(":");
+            if (p.length < 2 || !existsInStory(p[0], p[1], ["walls"])) { orphans.push("剪力墙覆写 " + k); }
+          });
+        }
+        var lov = proj.storyLoadOverrides || {};
+        if (lov.memberLoads) {
+          Object.keys(lov.memberLoads).forEach(function (k) {
+            var p = k.split(":");
+            if (p.length < 2 || !existsInStory(p[0], p[1], ["columns", "beams", "braces"])) { orphans.push("杆件局部荷载 " + k); }
+          });
+        }
+        if (lov.nodeLoads) {
+          Object.keys(lov.nodeLoads).forEach(function (k) {
+            var p = k.split(":");
+            if (p.length < 3 || !existsInStory(p[0], p[1], ["nodes"])) { orphans.push("节点局部荷载 " + k); }
+          });
+        }
+        if (orphans.length) {
+          pushIssue({
+            code: "GEO-10", category: "geo", severity: "warning",
+            title: "存在孤儿/失效的 Layer 3 局部覆写（" + orphans.length + " 处）",
+            summary: "部分 Layer 3 覆写指向已删除或更换标准层的构件，建议一键清理以免误导审图。",
+            lines: orphans.slice(0, 8),
+            fixAction: "cleanup_orphan_l3_overrides", fixLabel: "一键清理失效覆写"
+          });
+        }
+      })();
+
+      // GEO-11: 单层删板导致刚性楼板隔板分裂或全层开洞
+      if (cmY && cmY.storyDiaphragmIslands) {
+        var splitDiaphLines = [];
+        Object.keys(cmY.storyDiaphragmIslands).forEach(function (stId) {
+          var info = cmY.storyDiaphragmIslands[stId];
+          var stObj = asm.filter(function (s) { return s.id === stId; })[0];
+          var sName = stObj ? stObj.name : stId;
+          if (!info || info.excludedSlabs <= 0) { return; }
+          if (info.count > 1) {
+            splitDiaphLines.push(sName + "：排除 " + info.excludedSlabs + " 块板后楼面分裂为 " + info.count + " 个不连通板岛（Layer 4 已自动拆分刚性隔板，节点数 " + info.islandSizes.join("+") + "）");
+          } else if (info.totalSlabs > 0 && info.activeSlabs === 0) {
+            splitDiaphLines.push(sName + "：全层 " + info.totalSlabs + " 块楼板均被排除（全开洞中庭层，Layer 4 已取消该层刚性隔板）");
+          } else if (info.totalSlabs > 0 && info.excludedSlabs / info.totalSlabs >= 0.3) {
+            splitDiaphLines.push(sName + "：Layer 3 排除 " + info.excludedSlabs + "/" + info.totalSlabs + " 块楼板（大开洞 ≥30%），请核查弹性楼板假定");
+          }
+        });
+        if (splitDiaphLines.length) {
+          pushIssue({
+            code: "GEO-11", category: "geo", severity: "warning",
+            title: "Layer 3 单层删板引发楼板隔板分裂或大开洞（" + splitDiaphLines.length + " 层）",
+            summary: "Layer 4 已按楼板连通分量拆分刚性隔板以避免跨空气虚假连桥；大开洞楼层建议同步评估弹性楼板假定。",
+            lines: splitDiaphLines.slice(0, 8)
+          });
+        }
+      }
+    }
+
+    // GEO-12: 空间节点落入 2D 壳面内部共节点协调确认（2D/3D 通用）
+    if (areas.length && global.FrameSolver && typeof global.FrameSolver.buildConformingMeshPlan === "function") {
+      try {
+        var nByIdC = {};
+        nodes.forEach(function (n) { nByIdC[n.id] = n; });
+        var planC = global.FrameSolver.buildConformingMeshPlan(
+          model,
+          function (id) { return nByIdC[id]; },
+          function (n) { return nodeCoord(n); },
+          function () { return { nx: 2, ny: 2, hmaxUsed: 1.0 }; },
+          function () { return 1; }
+        );
+        if (planC && Array.isArray(planC.interiorNodeConforms) && planC.interiorNodeConforms.length) {
+          var icLines = planC.interiorNodeConforms.slice(0, 8).map(function (c) {
+            return "节点 #" + c.nodeId + " 落入面 #" + c.areaId + " 内部 (u=" + c.u.toFixed(3) + ", v=" + c.v.toFixed(3) + ") → 已自动插入共节点网格线";
+          });
+          pushIssue({
+            code: "GEO-12", category: "geo", severity: "info",
+            title: "检测到 " + planC.interiorNodeConforms.length + " 处节点落入 2D 壳面内部（已自动共节点）",
+            summary: "Layer 4 求解器网格协调器已对四边形壳面按双线性逆映射插入内部 (u, v) 网格线并向外传播，消除悬空节点。",
+            nodeIds: planC.interiorNodeConforms.map(function (c) { return c.nodeId; }),
+            areaIds: planC.interiorNodeConforms.map(function (c) { return c.areaId; }),
+            lines: icLines
+          });
+        }
+      } catch (eG12) {}
     }
 
     /* ---------- 2. 边界与机构稳定 (BC-01 ~ BC-05) ---------- */
@@ -2171,6 +2340,73 @@
       });
     }
 
+    // PROP-05: YJK Layer 3 单层局部属性突变 / 柱铰接释放核查
+    if (isYJK && ctx.yjkProject && ctx.yjkProject.storyOverrides && ctx.yjkProject.storyOverrides.members) {
+      var projP5 = ctx.yjkProject;
+      var cmP5 = ctx.yjkCompileMap || null;
+      var sfByIdP5 = {}, stByIdP5 = {};
+      (projP5.stdFloors || []).forEach(function (sf) { sfByIdP5[sf.id] = sf; });
+      (projP5.storyAssembly || []).forEach(function (st) { stByIdP5[st.id] = st; });
+      var p5Lines = [], p5Mems = [];
+      function secAreaOf(s) {
+        if (!s) { return 0; }
+        if (s.type === "circle") { var d = num(s.d, 0); return Math.PI * d * d / 4; }
+        if (s.type === "i" || s.type === "h") {
+          var b = num(s.b, 0), h = num(s.h, 0), tw = num(s.tw, 0.01), tf = num(s.tf, 0.015);
+          return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
+        }
+        return num(s.b, 0) * num(s.h, 0);
+      }
+      function concGradeOf(m) {
+        var lbl = (m && m.label) ? String(m.label) : "";
+        var mt = lbl.match(/C(\d+)/i);
+        return mt ? Number(mt[1]) : 0;
+      }
+      Object.keys(projP5.storyOverrides.members).forEach(function (k) {
+        var sp = projP5.storyOverrides.members[k];
+        var parts = k.split(":");
+        if (!sp || parts.length < 2) { return; }
+        var st = stByIdP5[parts[0]], sf = st ? sfByIdP5[st.stdFloorId] : null;
+        if (!st || !sf) { return; }
+        var col = (sf.columns || []).filter(function (c) { return c.id === parts[1]; })[0];
+        if (!col) { return; }
+        var matchedMids = [];
+        if (cmP5 && cmP5.members) {
+          Object.keys(cmP5.members).forEach(function (mid) {
+            var ci = cmP5.members[mid];
+            if (ci && ci.storyId === st.id && ci.itemId === col.id) { matchedMids.push(+mid); }
+          });
+        }
+        if (sp.sec) {
+          var a0 = secAreaOf(col.sec), a1 = secAreaOf(sp.sec);
+          if (a0 > 1e-6 && a1 < a0 * 0.75) {
+            p5Lines.push(st.name + " · 柱 " + col.id + "：Layer 3 截面面积骤减 " + Math.round((1 - a1 / a0) * 100) + "%");
+            p5Mems = p5Mems.concat(matchedMids);
+          }
+        }
+        if (sp.mat) {
+          var g0 = concGradeOf(col.mat), g1 = concGradeOf(sp.mat);
+          if (g0 > 0 && g1 > 0 && g1 < g0) {
+            p5Lines.push(st.name + " · 柱 " + col.id + "：Layer 3 混凝土标号降低 (C" + g0 + " → C" + g1 + ")");
+            p5Mems = p5Mems.concat(matchedMids);
+          }
+        }
+        if (sp.releaseA || sp.releaseB) {
+          p5Lines.push(st.name + " · 柱 " + col.id + "：Layer 3 施加了柱端铰接释放 (" + (sp.releaseA ? "柱底" : "") + (sp.releaseA && sp.releaseB ? "+" : "") + (sp.releaseB ? "柱顶" : "") + ")，请核实抗侧刚度与稳定");
+          p5Mems = p5Mems.concat(matchedMids);
+        }
+      });
+      if (p5Lines.length) {
+        pushIssue({
+          code: "PROP-05", category: "prop", severity: "warning",
+          title: "YJK Layer 3 单层柱属性突变或铰接释放（" + p5Lines.length + " 处）",
+          summary: "单层局部修改缩小了柱截面/标号或对框架柱设置了铰接释放，提请重点复核该层竖向刚度连续性与稳定性。",
+          lines: p5Lines.slice(0, 8),
+          memberIds: p5Mems
+        });
+      }
+    }
+
     /* ---------- 4. 荷载与导荷 (LOAD-01 ~ LOAD-07) ---------- */
 
     var totalLoadItems = 0;
@@ -2394,6 +2630,82 @@
           title: combos.length === 0 ? "荷载组合列表为空" : ("活跃工况未被任何荷载组合覆盖：" + uncovered.join(", ")),
           summary: "当前存在荷载但未参与规范组合，可能导致设计包络漏项。",
           fixAction: "reset_combos", fixLabel: "按规范重置组合"
+        });
+      }
+    }
+
+    // LOAD-08: YJK Layer 3 荷载替换归零 或 单层删梁引发楼板导荷边落空
+    if (isYJK && ctx.yjkProject) {
+      var l8Lines = [];
+      var lov8 = ctx.yjkProject.storyLoadOverrides;
+      if (lov8 && lov8.memberLoads) {
+        Object.keys(lov8.memberLoads).forEach(function (k) {
+          var byC = lov8.memberLoads[k];
+          if (!byC) { return; }
+          Object.keys(byC).forEach(function (cid) {
+            var sp = byC[cid];
+            if (sp && sp.mode === "replace" && (!Array.isArray(sp.loads) || sp.loads.length === 0)) {
+              l8Lines.push(k + "（" + cid + " 工况）：Layer 3 采用 replace 模式将该杆标准层附加荷载清空，请确认非误操作");
+            }
+          });
+        });
+      }
+      var cmL8 = ctx.yjkCompileMap || null;
+      if (cmL8 && Array.isArray(cmL8.lostSlabSupportEdges) && cmL8.lostSlabSupportEdges.length) {
+        // 仅报告因 Layer 3 单层排除梁或无梁导致的导荷边回退（按楼层+板汇总）
+        var exclBeamsByStory = {};
+        (cmL8.excludedItems || []).forEach(function (ex) {
+          if (ex.category === "beams") { exclBeamsByStory[ex.storyId] = true; }
+        });
+        cmL8.lostSlabSupportEdges.forEach(function (le) {
+          if (exclBeamsByStory[le.storyId]) {
+            l8Lines.push(le.storyName + " · 楼板 " + le.slabId + " 边#" + (le.edgeIdx + 1) + " 缺少承托梁（疑似受本层删梁影响，D=" + le.forceD + "kN / L=" + le.forceL + "kN 已守恒回退至端节点）");
+          }
+        });
+      }
+      if (l8Lines.length) {
+        pushIssue({
+          code: "LOAD-08", category: "load", severity: "warning",
+          title: "YJK Layer 3 荷载覆写/单层删梁导荷核查（" + l8Lines.length + " 处）",
+          summary: "检测到单层 replace 荷载清空或因单层删梁导致的楼板导荷无梁边回退，请核实传力路径与荷载完整性。",
+          lines: l8Lines.slice(0, 8)
+        });
+      }
+    }
+
+    // L4-AUDIT: 四层架构局部修改审图台账（供工程师与审图集中确认）
+    var l4Audit = null;
+    if (isYJK && ctx.yjkProject && global.FrameYJK && typeof global.FrameYJK.getStoryOverridesSummary === "function") {
+      var l3SumA = global.FrameYJK.getStoryOverridesSummary(ctx.yjkProject);
+      var cmA = ctx.yjkCompileMap || null;
+      var spMCount = (ctx.yjkProject.spaceLayer && Array.isArray(ctx.yjkProject.spaceLayer.members)) ? ctx.yjkProject.spaceLayer.members.length : 0;
+      var spACount = (ctx.yjkProject.spaceLayer && Array.isArray(ctx.yjkProject.spaceLayer.areas)) ? ctx.yjkProject.spaceLayer.areas.length : 0;
+      var splitCnt = (cmA && cmA.splitNodes) ? Object.keys(cmA.splitNodes).length : 0;
+      var exclCnt = (cmA && Array.isArray(cmA.excludedItems)) ? cmA.excludedItems.length : 0;
+      l4Audit = {
+        totalOverrides: l3SumA.total,
+        modelCount: l3SumA.modelCount,
+        loadCount: l3SumA.loadCount,
+        excludedCount: exclCnt,
+        spaceMemberCount: spMCount,
+        spaceAreaCount: spACount,
+        splitNodeCount: splitCnt,
+        items: l3SumA.items
+      };
+      if (l3SumA.total > 0 || spMCount > 0 || spACount > 0 || splitCnt > 0) {
+        var audLines = [
+          "Layer 2 空间层补充：" + spMCount + " 根空间杆件 / " + spACount + " 块空间面",
+          "Layer 3 单层局部修改：建模类 " + l3SumA.modelCount + " 处（含单层排除 " + exclCnt + " 处）、荷载类 " + l3SumA.loadCount + " 处",
+          "Layer 4 自动接触打断交点：" + splitCnt + " 处"
+        ];
+        l3SumA.items.slice(0, 8).forEach(function (it) {
+          audLines.push("[" + (it.scope === "load" ? "荷载" : "建模") + "] " + it.storyName + " · " + it.itemId + " · " + it.label + (it.diffText ? (" (" + it.diffText + ")") : ""));
+        });
+        pushIssue({
+          code: "L4-AUDIT", category: "code", severity: "info",
+          title: "四层架构局部修改审图台账（L2:" + (spMCount + spACount) + " · L3:" + l3SumA.total + " · L4打断:" + splitCnt + "）",
+          summary: "本模型使用了空间层补充或单层局部覆写/排除，请在全楼 3D「✎ 显式修改」与模型核查「四层差异」中逐项确认。",
+          lines: audLines
         });
       }
     }
@@ -3126,7 +3438,8 @@
       },
       issues: issues,
       modelStats: modelStats,
-      loadStats: loadStats
+      loadStats: loadStats,
+      l4Audit: l4Audit
     };
   }
 

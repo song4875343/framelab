@@ -1481,7 +1481,46 @@
       nodeCoords[ni] = { id: nodes[ni].id, p: coord3Fn(nodes[ni]) };
     }
 
-    // 1) 构建各面与各杆的初始几何与参数网格
+    function projectPointInQuad(pt, P3, planeTol) {
+      var p0 = P3[0], p1 = P3[1], p2 = P3[2], p3 = P3[3];
+      var u = 0.5, v = 0.5;
+      var tolP = planeTol || 1e-4;
+      for (var iter = 0; iter < 8; iter++) {
+        var omU = 1 - u, omV = 1 - v;
+        var sx = omU * omV * p0[0] + u * omV * p1[0] + u * v * p2[0] + omU * v * p3[0];
+        var sy = omU * omV * p0[1] + u * omV * p1[1] + u * v * p2[1] + omU * v * p3[1];
+        var sz = omU * omV * p0[2] + u * omV * p1[2] + u * v * p2[2] + omU * v * p3[2];
+        var rx = sx - pt[0], ry = sy - pt[1], rz = sz - pt[2];
+        var dux = omV * (p1[0] - p0[0]) + v * (p2[0] - p3[0]);
+        var duy = omV * (p1[1] - p0[1]) + v * (p2[1] - p3[1]);
+        var duz = omV * (p1[2] - p0[2]) + v * (p2[2] - p3[2]);
+        var dvx = omU * (p3[0] - p0[0]) + u * (p2[0] - p1[0]);
+        var dvy = omU * (p3[1] - p0[1]) + u * (p2[1] - p1[1]);
+        var dvz = omU * (p3[2] - p0[2]) + u * (p2[2] - p1[2]);
+        var a11 = dux * dux + duy * duy + duz * duz;
+        var a12 = dux * dvx + duy * dvy + duz * dvz;
+        var a22 = dvx * dvx + dvy * dvy + dvz * dvz;
+        var det = a11 * a22 - a12 * a12;
+        if (det <= 1e-18) { return null; }
+        var b1 = -(dux * rx + duy * ry + duz * rz);
+        var b2 = -(dvx * rx + dvy * ry + dvz * rz);
+        var du = (a22 * b1 - a12 * b2) / det;
+        var dv = (a11 * b2 - a12 * b1) / det;
+        u += du; v += dv;
+        if (Math.abs(du) < 1e-10 && Math.abs(dv) < 1e-10) { break; }
+      }
+      if (u <= 1e-4 || u >= 1 - 1e-4 || v <= 1e-4 || v >= 1 - 1e-4) { return null; }
+      var omU2 = 1 - u, omV2 = 1 - v;
+      var fx = omU2 * omV2 * p0[0] + u * omV2 * p1[0] + u * v * p2[0] + omU2 * v * p3[0];
+      var fy = omU2 * omV2 * p0[1] + u * omV2 * p1[1] + u * v * p2[1] + omU2 * v * p3[1];
+      var fz = omU2 * omV2 * p0[2] + u * omV2 * p1[2] + u * v * p2[2] + omU2 * v * p3[2];
+      var dist = Math.hypot(fx - pt[0], fy - pt[1], fz - pt[2]);
+      if (dist > tolP) { return null; }
+      return { u: u, v: v, dist: dist };
+    }
+
+    var interiorNodeConforms = [];
+    // 1) 构建各面与各杆的初始几何与参数网格（含面边与面内部空间节点共节点硬断点）
     var quadRecs = [], quadById = {}, triRecs = {}, memRecs = [], memById = {};
     for (var ai = 0; ai < areas.length; ai++) {
       var a = areas[ai];
@@ -1505,6 +1544,7 @@
         for (var nj = 0; nj < nodeCoords.length; nj++) {
           var nc = nodeCoords[nj];
           if (ownSet[nc.id] || !ptInBox(nc.p, boxA)) { continue; }
+          var hitEdge = false;
           for (var ei = 0; ei < 4; ei++) {
             var ed = edges[ei];
             if (!ptInBox(nc.p, ed.box)) { continue; }
@@ -1513,6 +1553,16 @@
               var param = ed.flip ? (1 - tProj) : tProj;
               if (ed.axis === "u") { insertParam(uBrk, param); }
               else { insertParam(vBrk, param); }
+              hitEdge = true;
+            }
+          }
+          if (!hitEdge) {
+            // 高级次级影响①：空间节点/斜撑/柱落入四边形壳面内部时，按双线性逆映射插入 (u, v) 共节点网格线
+            var inQ = projectPointInQuad(nc.p, P3, 1e-4);
+            if (inQ) {
+              insertParam(uBrk, inQ.u);
+              insertParam(vBrk, inQ.v);
+              interiorNodeConforms.push({ areaId: a.id, nodeId: nc.id, u: inQ.u, v: inQ.v, dist: inQ.dist });
             }
           }
         }
@@ -1689,7 +1739,7 @@
     for (var mk = 0; mk < memRecs.length; mk++) {
       memPlan[memRecs[mk].id] = memRecs[mk].ts;
     }
-    return { areaPlan: areaPlan, memPlan: memPlan };
+    return { areaPlan: areaPlan, memPlan: memPlan, interiorNodeConforms: interiorNodeConforms };
   }
   function triSubCells(corners, n) {
     n = Math.max(1, Math.min(50, n));
