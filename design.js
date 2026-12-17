@@ -179,6 +179,13 @@
     }
     return null;
   }
+  function getEffLenEngine() {
+    if (global.FrameEffectiveLength) { return global.FrameEffectiveLength; }
+    if (typeof require === "function") {
+      try { return require("./effective_length.js"); } catch (e) {}
+    }
+    return null;
+  }
 
   /* ---------------- 2. 构件自动识别（梁 / 柱 / 斜撑）+ 手动覆盖 ---------------- */
 
@@ -358,7 +365,35 @@
     }
     return Math.PI / (0.5 * (lo + hi));
   }
-  function computeSteelFrameEffectiveLength(m, model, nodesMap, memMat, memSec, swayMode, overrides) {
+  function computeConcreteColumnEffectiveLength(m, model, nodesMap, memMat, memSec, opts, overrides, effLenCtx) {
+    overrides = overrides || {};
+    var L = Math.max(0.1, (m && m.L) || 4.0);
+    var effEng = getEffLenEngine();
+    if (effEng && m && (effLenCtx || (model && nodesMap))) {
+      var ctxC = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec);
+      return effEng.computeConcreteEffectiveLength(m, ctxC, opts || {}, overrides);
+    }
+    var fac = (overrides.l0Factor != null && overrides.l0Factor > 0) ? overrides.l0Factor : 1.0;
+    return {
+      material: "conc",
+      codeRef: "GB 50010 §6.2.20",
+      manual: !!(overrides.l0Factor != null && overrides.l0Factor > 0),
+      mechanism: false,
+      segL: L, LuX: L, LuY: L,
+      chainX: m ? [m.id] : [], chainY: m ? [m.id] : [],
+      mergedX: false, mergedY: false,
+      muX: fac, muY: fac,
+      l0x: fac * L, l0y: fac * L, l0Max: fac * L,
+      effFactorX: fac, effFactorY: fac,
+      note: "回退按单段几何长度计算 l0=" + (fac * L).toFixed(2) + "m"
+    };
+  }
+  function computeSteelFrameEffectiveLength(m, model, nodesMap, memMat, memSec, swayMode, overrides, effLenCtx) {
+    var effEng = getEffLenEngine();
+    if (effEng && m && (effLenCtx || (model && nodesMap))) {
+      var ctxS = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec);
+      return effEng.computeSteelEffectiveLength(m, ctxS, swayMode, overrides);
+    }
     overrides = overrides || {};
     var L = Math.max(0.1, (m && m.L) || 4.0);
     var mode = overrides.swayMode || swayMode || "sway";
@@ -1234,8 +1269,11 @@
   function calcColumnZone(zInput, geom, L_m, cc, rb, cage, stir, codeConc, seismicInfo, l0Factor, pmmMode) {
     var b = geom.b, h = geom.h;
     var pmmEng = getPMMEngine();
-    var l0 = (l0Factor || 1.0) * L_m * 1000; // mm
-    var slendX = l0 / h, slendY = l0 / b;
+    var hasObjL0 = (l0Factor && typeof l0Factor === "object");
+    var l0x = (hasObjL0 && l0Factor.l0x > 0) ? (l0Factor.l0x * 1000) : ((Number(l0Factor) || 1.0) * L_m * 1000);
+    var l0y = (hasObjL0 && l0Factor.l0y > 0) ? (l0Factor.l0y * 1000) : l0x;
+    var l0 = Math.max(l0x, l0y); // mm
+    var slendX = l0x / h, slendY = l0y / b;
     var slendMax = Math.max(slendX, slendY);
     var phi = pmmEng ? pmmEng.colAxialPhi(slendMax) : 1.0;
 
@@ -1256,17 +1294,17 @@
     var eaY = Math.max(20, b / 30);
     var e0x = Math.abs(Nd) > 1e-3 ? (Mx * 1e6 / (Math.abs(Nd) * 1000)) : 0;
     var e0y = Math.abs(Nd) > 1e-3 ? (My * 1e6 / (Math.abs(Nd) * 1000)) : 0;
-    // 二阶弯矩增大系数 ηns（仅受压且长细比大时 >1）
-    function calcEtaNs(l0_mm, dim_mm, e0_mm, N_kN) {
+    // 二阶弯矩增大系数 ηns（仅受压且长细比大时 >1，按 X/Y 各自真实计算长度分别计算）
+    function calcEtaNs(l0_mm, dim_mm, e0_mm, ea_mm, N_kN) {
       if (N_kN <= 1e-3 || l0_mm / dim_mm <= 5) { return 1.0; }
       var h0d = Math.max(50, dim_mm - 40);
       var zetaC = clamp(0.5 * cc.fc * b * h / Math.max(N_kN * 1000, 1e-9), 0, 1.0);
-      var denom = Math.max(1300 * (e0_mm + eaX) / h0d, 1e-6);
+      var denom = Math.max(1300 * (e0_mm + ea_mm) / h0d, 1e-6);
       var raw = 1 + (1 / denom) * Math.pow(l0_mm / dim_mm, 2) * zetaC;
       return clamp(raw, 1.0, 2.5);
     }
-    var etaNsX = calcEtaNs(l0, h, e0x, Nd);
-    var etaNsY = calcEtaNs(l0, b, e0y, Nd);
+    var etaNsX = calcEtaNs(l0x, h, e0x, eaX, Nd);
+    var etaNsY = calcEtaNs(l0y, b, e0y, eaY, Nd);
     var MxAmp = Math.max(Mx * etaNsX, Math.abs(Nd) * eaX / 1000);
     var MyAmp = My > 1e-6 ? Math.max(My * etaNsY, Math.abs(Nd) * eaY / 1000) : 0;
 
@@ -1313,7 +1351,7 @@
       xRange: zInput.xRange, sampleCount: zInput.sampleCount,
       forces: zInput,
       Nd: Nd, NmaxComp: NmaxComp, Mx: Mx, My: My, MxAmp: MxAmp, MyAmp: MyAmp,
-      l0: l0, slendX: slendX, slendY: slendY, slendMax: slendMax, phi: phi,
+      l0: l0, l0x: l0x, l0y: l0y, slendX: slendX, slendY: slendY, slendMax: slendMax, phi: phi,
       eaX: eaX, eaY: eaY, e0x: e0x, e0y: e0y, etaNsX: etaNsX, etaNsY: etaNsY,
       muN: muN, muLim: seismicInfo.muLim, axialOk: axialOk,
       eccType: eccType, pmm: pmm, etaPMM: etaPMM, pmmOk: pmmOk,
@@ -1759,7 +1797,7 @@
         var bSC = (whSC.b || 0.3) * 1000, hSC = (whSC.h || 0.3) * 1000;
         var colZonesSC = extractColZones(profile, L, bSC, hSC, S3raw);
         var effLen = (kind === "col")
-          ? computeSteelFrameEffectiveLength(mObj, opts.model, opts.nodesMap, opts.memMat, opts.memSec, opts.steelSwayMode || "sway", ov)
+          ? computeSteelFrameEffectiveLength(mObj, opts.model, opts.nodesMap, opts.memMat, opts.memSec, opts.steelSwayMode || "sway", ov, opts.effLenCtx)
           : {
               swayMode: "nonsway", swayLabel: "斜撑/拉压杆（取 μ=1.00）", manual: false, mechanism: false,
               K1x: null, K2x: null, K1y: null, K2y: null, muX: 1.0, muY: 1.0, l0x: L, l0y: L,
@@ -1995,7 +2033,15 @@
 
     /* ========== C. 混凝土柱 / 斜撑 三区段设计 ========== */
     if (kind === "col" || kind === "brace") {
-      var l0Factor = ov.l0Factor || (kind === "col" ? 1.0 : 1.0);
+      var effLenConc = (kind === "col")
+        ? computeConcreteColumnEffectiveLength(mObj, opts.model, opts.nodesMap, opts.memMat, opts.memSec, { swayMode: opts.steelSwayMode || "sway" }, ov, opts.effLenCtx)
+        : {
+            material: "conc", codeRef: "GB 50010（斜撑按两端铰接）", manual: false, mechanism: false,
+            segL: L, LuX: L, LuY: L, chainX: mObj ? [mObj.id] : [], chainY: mObj ? [mObj.id] : [],
+            mergedX: false, mergedY: false, muX: 1.0, muY: 1.0, l0x: L, l0y: L, l0Max: L,
+            effFactorX: 1.0, effFactorY: 1.0, note: "斜撑构件按两端铰接取 l0x=l0y=L"
+          };
+      var l0Factor = ov.l0Factor || (effLenConc ? Math.max(effLenConc.effFactorX || 1.0, effLenConc.effFactorY || 1.0) : 1.0);
       var colZonesIn = extractColZones(profile, L, b, h, S3raw);
       var pmmEng = getPMMEngine();
       var cage;
@@ -2007,7 +2053,7 @@
           nx: ov.colCage.nx || 3, ny: ov.colCage.ny || 3, rb: rb
         });
       } else {
-        cage = autoPickColCage(colZonesIn, geom, L, cc, rb, codeConc, seismic, l0Factor);
+        cage = autoPickColCage(colZonesIn, geom, L, cc, rb, codeConc, seismic, effLenConc);
       }
 
       // 箍筋选配（满足三区段最大剪力与最小配箍率）
@@ -2019,13 +2065,13 @@
         : pickStirrupSmart(asvNeedCol, b, true, rb.tag);
 
       var zonesC = colZonesIn.map(function (zi) {
-        return calcColumnZone(zi, geom, L, cc, rb, cage, stirCol, codeConc, seismic, l0Factor);
+        return calcColumnZone(zi, geom, L, cc, rb, cage, stirCol, codeConc, seismic, effLenConc);
       });
       // 若自动箍筋仍未通过某区段抗剪，升级箍筋重算一次
       if (!(ov.colStir && ov.colStir.d > 0) && zonesC.some(function (z) { return !z.shear.ok; })) {
         stirCol = makeStirrupSpec(b >= 350 ? 4 : 2, 10, 100, rb.tag);
         zonesC = colZonesIn.map(function (zi) {
-          return calcColumnZone(zi, geom, L, cc, rb, cage, stirCol, codeConc, seismic, l0Factor);
+          return calcColumnZone(zi, geom, L, cc, rb, cage, stirCol, codeConc, seismic, effLenConc);
         });
       }
 
@@ -2053,7 +2099,7 @@
       return {
         mid: mid, type: "conc", mat: matLabel, kind: kind, cls: cls, L: L,
         sec: sec, geom: geom, cc: cc, rb: rb, env: env, seismic: seismic,
-        codeConc: codeConc, codeSteel: codeSteel, l0Factor: l0Factor,
+        codeConc: codeConc, codeSteel: codeSteel, l0Factor: l0Factor, effLen: effLenConc,
         profile: compactProfile(profile, kind, colZonesIn), zones: zonesC, worstZone: worstZoneC,
         cage: cage, colBars: colBarsCompat,
         ctrl: { N: -worstZoneC.Nd, V: worstZoneC.shear.Vx, M: worstZoneC.Mx },
@@ -3826,6 +3872,8 @@
         });
       }
     }
+    var effLenEngAll = getEffLenEngine();
+    var effLenCtxAll = (effLenEngAll && model) ? effLenEngAll.buildTopologyContext(model, nodesMap, args.memMat, args.memSec) : null;
     var onProgress = (typeof args.onProgress === "function") ? args.onProgress : null;
     allMems.forEach(function (m, mIdx) {
       if (onProgress && (mIdx === 0 || (mIdx + 1) % 16 === 0 || mIdx + 1 === totalMems)) {
@@ -3890,7 +3938,7 @@
         });
       }
       var r = designMember(m.id, m.type || "user", m.L || 4, sec, mat, rb, f, codeConc, codeSteel, sf, {
-        member: m, model: model, nodesMap: nodesMap, memMat: args.memMat, memSec: args.memSec,
+        member: m, model: model, nodesMap: nodesMap, memMat: args.memMat, memSec: args.memSec, effLenCtx: effLenCtxAll,
         manualKind: manualKind,
         profile: adjRes.profile, elasticDeflK_mm: elDeflK,
         envId: overrides.envId || args.envId || "1",
@@ -4218,6 +4266,7 @@
     solveMuNonSway: solveMuNonSway,
     solveMuSway: solveMuSway,
     computeSteelFrameEffectiveLength: computeSteelFrameEffectiveLength,
+    computeConcreteColumnEffectiveLength: computeConcreteColumnEffectiveLength,
     filterBarDias: filterBarDias,
     layoutBeamBars: layoutBeamBars,
     pickBeamBars: pickBeamBars,

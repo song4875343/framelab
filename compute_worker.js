@@ -18,6 +18,7 @@ function ensureScriptsLoaded() {
     "load_cases.js",
     "response_spectrum.js",
     "column_pmm.js",
+    "effective_length.js",
     "design.js",
     "overall_report.js"
   );

@@ -905,8 +905,12 @@
         '控制内力组合（' + esc(z.forces.ctrl.comboName) + '，x=' + fx(z.forces.ctrl.x, 2) + 'm）：<code>Nd = ' + fx(z.Nd, 2) + ' kN</code>（' + (z.Nd >= 0 ? "受压" : "受拉") + '），<code>Mx = ' + fx(z.Mx, 2) + ' kN·m</code>，<code>My = ' + fx(z.My, 2) + ' kN·m</code>'
       ];
       if (isDetail) {
-        pmmLines.push('计算长度与稳定：<code>l0 = ' + fx(r.l0Factor, 2) + '×L = ' + fx(z.l0, 0) + ' mm</code>，<code>l0/h = ' + fx(z.slendX, 2) + '</code>，<code>l0/b = ' + fx(z.slendY, 2) + '</code> → 稳定系数 <code>φ = ' + fx(z.phi, 3) + '</code>');
-        pmmLines.push('附加偏心与二阶效应：<code>ea,x = max(20, h/30) = ' + fx(z.eaX, 1) + ' mm</code>，<code>ηns,x = ' + fx(z.etaNsX, 3) + '</code> → 设计放大弯矩 <code>Mx* = <b>' + fx(z.MxAmp, 2) + ' kN·m</b></code>，<code>My* = <b>' + fx(z.MyAmp, 2) + ' kN·m</b></code>');
+        if (r.effLen && isFinite(r.effLen.LuX) && isFinite(r.effLen.LuY)) {
+          pmmLines.push('双向无支撑与计算长度（' + esc(r.effLen.codeRef || 'GB 50010') + '）：<code>l0x = ' + fx(r.effLen.muX, 2) + '×Lu,x(' + fx(r.effLen.LuX, 2) + 'm) = ' + fx((z.l0x || z.l0), 0) + ' mm</code>，<code>l0y = ' + fx(r.effLen.muY, 2) + '×Lu,y(' + fx(r.effLen.LuY, 2) + 'm) = ' + fx((z.l0y || z.l0), 0) + ' mm</code>，<code>l0x/h = ' + fx(z.slendX, 2) + '</code>，<code>l0y/b = ' + fx(z.slendY, 2) + '</code> → 稳定系数 <code>φ = ' + fx(z.phi, 3) + '</code>' + (r.effLen.note ? ('<br><span style="color:' + pal.dim + '">' + esc(r.effLen.note) + '</span>') : ''));
+        } else {
+          pmmLines.push('计算长度与稳定：<code>l0 = ' + fx(r.l0Factor, 2) + '×L = ' + fx(z.l0, 0) + ' mm</code>，<code>l0/h = ' + fx(z.slendX, 2) + '</code>，<code>l0/b = ' + fx(z.slendY, 2) + '</code> → 稳定系数 <code>φ = ' + fx(z.phi, 3) + '</code>');
+        }
+        pmmLines.push('附加偏心与二阶效应：<code>ea,x = max(20, h/30) = ' + fx(z.eaX, 1) + ' mm</code>，<code>ηns,x = ' + fx(z.etaNsX, 3) + '</code>，<code>ηns,y = ' + fx(z.etaNsY, 3) + '</code> → 设计放大弯矩 <code>Mx* = <b>' + fx(z.MxAmp, 2) + ' kN·m</b></code>，<code>My* = <b>' + fx(z.MyAmp, 2) + ' kN·m</b></code>');
       }
       if (z.pmm) {
         var eccCn = z.eccType === "tension" ? "偏心受拉" : (z.eccType === "large" ? "大偏心受压" : "小偏心受压");
@@ -1025,8 +1029,8 @@
       var out = '<div class="cb-sec"><h3>' + esc(secTitle) + '</h3>';
       out += '<div class="cb-kv-grid">'
         + '<div><span>框架侧移类型</span><b>' + esc(el.swayLabel || (el.swayMode === "nonsway" ? "无侧移框架" : "有侧移框架")) + '</b></div>'
-        + '<div><span>强轴平面（x）</span><b>K1x=' + fmtK(el.K1x) + ' / K2x=' + fmtK(el.K2x) + ' → μx=' + fx(el.muX, 3) + '（l0x=' + fx(el.l0x, 2) + ' m）</b></div>'
-        + '<div><span>弱轴平面（y）</span><b>K1y=' + fmtK(el.K1y) + ' / K2y=' + fmtK(el.K2y) + ' → μy=' + fx(el.muY, 3) + '（l0y=' + fx(el.l0y, 2) + ' m）</b></div>'
+        + '<div><span>强轴平面（x）</span><b>' + (isFinite(el.LuX) ? ('Lu,x=' + fx(el.LuX, 2) + 'm · ') : '') + 'K1x=' + fmtK(el.K1x) + ' / K2x=' + fmtK(el.K2x) + ' → μx=' + fx(el.muX, 3) + '（l0x=' + fx(el.l0x, 2) + ' m）</b></div>'
+        + '<div><span>弱轴平面（y）</span><b>' + (isFinite(el.LuY) ? ('Lu,y=' + fx(el.LuY, 2) + 'm · ') : '') + 'K1y=' + fmtK(el.K1y) + ' / K2y=' + fmtK(el.K2y) + ' → μy=' + fx(el.muY, 3) + '（l0y=' + fx(el.l0y, 2) + ' m）</b></div>'
         + '<div><span>长细比限值 [λ]</span><b>' + (r.lamLim || 150) + (r.seismic && r.seismic.id && r.seismic.id !== "none" ? ('（' + esc(r.seismic.label) + '）') : '（非抗震受压）') + '</b></div>'
         + '</div>';
       if (el.note) {

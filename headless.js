@@ -18,6 +18,7 @@ const CORE_MODULES = [
   "load_cases.js",
   "column_pmm.js",
   "steel_toolbox.js",
+  "effective_length.js",
   "design.js",
   "overall_report.js",
   "calcbook.js",
