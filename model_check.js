@@ -1669,7 +1669,7 @@
 
     // GEO-05: T 形未打断交叉（节点落在杆件内部未连接 + 同标高水平梁交叉无交点）
     var tHits = [], tNodeIds = [], tMemIds = [];
-    var tTol = Math.max(tol, 0.01);
+    var tTol = (ctx && isFinite(ctx.splitTol) && ctx.splitTol >= 0) ? Number(ctx.splitTol) : Math.max(tol, 0.01);
     members.forEach(function (m) {
       var pA = nCoord[m.a], pB = nCoord[m.b];
       if (!pA || !pB) { return; }

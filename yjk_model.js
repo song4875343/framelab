@@ -288,6 +288,12 @@
       spaceLayer: createEmptySpaceLayer(),
       autoSlabSelfWeight: raw.autoSlabSelfWeight === true,
       nodeBcOverrides: (raw.nodeBcOverrides && typeof raw.nodeBcOverrides === "object") ? clone(raw.nodeBcOverrides) : {},
+      storyLoadOverrides: (raw.storyLoadOverrides && typeof raw.storyLoadOverrides === "object")
+        ? {
+            memberLoads: (raw.storyLoadOverrides.memberLoads && typeof raw.storyLoadOverrides.memberLoads === "object") ? clone(raw.storyLoadOverrides.memberLoads) : {},
+            nodeLoads: (raw.storyLoadOverrides.nodeLoads && typeof raw.storyLoadOverrides.nodeLoads === "object") ? clone(raw.storyLoadOverrides.nodeLoads) : {}
+          }
+        : { memberLoads: {}, nodeLoads: {} },
       acknowledgedNotices: (raw.acknowledgedNotices && typeof raw.acknowledgedNotices === "object") ? clone(raw.acknowledgedNotices) : {},
       windAutoCfg: (raw.windAutoCfg && typeof raw.windAutoCfg === "object") ? {
         enabled: raw.windAutoCfg.enabled !== false,
@@ -1129,19 +1135,63 @@
     return before !== after;
   }
 
-  function addSpaceNode(proj, x, y, z, bc, tol) {
+  function addSpaceNode(proj, x, y, z, bc, tol, anchor) {
     tol = num(tol, 1e-3);
     x = round6(num(x, 0)); y = round6(num(y, 0)); z = round6(num(z, 0));
     var nodes = proj.spaceLayer.nodes;
-    for (var i = 0; i < nodes.length; i++) {
-      if (Math.hypot(nodes[i].x - x, nodes[i].y - y, nodes[i].z - z) <= tol) {
-        if (bc) { nodes[i].bc = mergeBC(nodes[i].bc, bc); }
-        return nodes[i];
+    if (!anchor) {
+      for (var i = 0; i < nodes.length; i++) {
+        if (!nodes[i].anchor && Math.hypot(nodes[i].x - x, nodes[i].y - y, nodes[i].z - z) <= tol) {
+          if (bc) { nodes[i].bc = mergeBC(nodes[i].bc, bc); }
+          return nodes[i];
+        }
       }
     }
     var nd = { id: nextId("SPN", nodes), x: x, y: y, z: z, bc: normBC(bc) };
+    if (anchor && typeof anchor === "object") { nd.anchor = clone(anchor); }
     nodes.push(nd);
     return nd;
+  }
+
+  // 第三层：针对组装后局部自然层的单层荷载覆盖/附加（不污染共享标准层）
+  function ensureStoryLoadOverrides(proj) {
+    if (!proj.storyLoadOverrides || typeof proj.storyLoadOverrides !== "object") {
+      proj.storyLoadOverrides = { memberLoads: {}, nodeLoads: {} };
+    }
+    if (!proj.storyLoadOverrides.memberLoads) { proj.storyLoadOverrides.memberLoads = {}; }
+    if (!proj.storyLoadOverrides.nodeLoads) { proj.storyLoadOverrides.nodeLoads = {}; }
+    return proj.storyLoadOverrides;
+  }
+
+  function setStoryMemberLoadOverride(proj, storyId, itemId, caseId, loads, mode) {
+    if (!proj || !storyId || !itemId || !caseId) { return false; }
+    var ov = ensureStoryLoadOverrides(proj);
+    var key = storyId + ":" + itemId;
+    if (!ov.memberLoads[key]) { ov.memberLoads[key] = {}; }
+    ov.memberLoads[key][caseId] = { mode: mode === "replace" ? "replace" : "add", loads: clone(loads || []) };
+    return true;
+  }
+
+  function clearStoryMemberLoadOverride(proj, storyId, itemId, caseId) {
+    if (!proj || !proj.storyLoadOverrides || !proj.storyLoadOverrides.memberLoads) { return false; }
+    var key = storyId + ":" + itemId;
+    if (!proj.storyLoadOverrides.memberLoads[key]) { return false; }
+    if (caseId) {
+      delete proj.storyLoadOverrides.memberLoads[key][caseId];
+      if (!Object.keys(proj.storyLoadOverrides.memberLoads[key]).length) { delete proj.storyLoadOverrides.memberLoads[key]; }
+    } else {
+      delete proj.storyLoadOverrides.memberLoads[key];
+    }
+    return true;
+  }
+
+  function setStoryNodeLoadOverride(proj, storyId, stdNodeId, zEnd, caseId, loadObj, mode) {
+    if (!proj || !storyId || !stdNodeId || !caseId) { return false; }
+    var ov = ensureStoryLoadOverrides(proj);
+    var key = storyId + ":" + stdNodeId + ":" + (zEnd === "bot" ? "bot" : "top");
+    if (!ov.nodeLoads[key]) { ov.nodeLoads[key] = {}; }
+    ov.nodeLoads[key][caseId] = { mode: mode === "replace" ? "replace" : "add", load: clone(loadObj || {}) };
+    return true;
   }
 
   function addSpaceMember(proj, aRef, bRef, opts) {
@@ -1348,6 +1398,132 @@
       if (wl) { out.push(wl); }
     }
     return out;
+  }
+
+  // 按局部区间 [x0, x1] 等效拆分杆件荷载列表：均布延续、梯形线性插值、集中力按真实位置唯一归属（绝不翻倍或偏移）
+  function splitLoadListForInterval(list, x0, x1, isLast) {
+    if (!Array.isArray(list) || !list.length) { return []; }
+    var segL = Math.max(0, x1 - x0);
+    if (segL <= 1e-9) { return []; }
+    var out = [];
+    list.forEach(function (ld) {
+      if (!ld || typeof ld !== "object") { return; }
+      if (ld.type === "udl") {
+        out.push(clone(ld));
+        return;
+      }
+      if (ld.type === "point") {
+        var a = num(ld.a, 0);
+        var inSeg = isLast ? (a >= x0 - 1e-9 && a <= x1 + 1e-9) : (a >= x0 - 1e-9 && a < x1 - 1e-9);
+        if (inSeg) {
+          var cp = clone(ld);
+          cp.a = round6(Math.max(0, Math.min(segL, a - x0)));
+          out.push(cp);
+        }
+        return;
+      }
+      if (ld.type === "trap") {
+        var lc = num(ld.c, 0), ldEnd = num(ld.d, 0);
+        var c = Math.max(lc, x0), d = Math.min(ldEnd, x1);
+        if (d <= c + 1e-9) { return; }
+        var span = ldEnd - lc;
+        var q1 = num(ld.q1, 0), q2 = num(ld.q2, 0);
+        var qAt = function (x) { return Math.abs(span) <= 1e-9 ? q1 : (q1 + (q2 - q1) * (x - lc) / span); };
+        var cpT = clone(ld);
+        cpT.q1 = round6(qAt(c));
+        cpT.q2 = round6(qAt(d));
+        cpT.c = round6(Math.max(0, c - x0));
+        cpT.d = round6(Math.min(segL, d - x0));
+        out.push(cpT);
+      }
+    });
+    return out;
+  }
+
+  function splitCaseLoadsForInterval(loadsByCase, x0, x1, isLast) {
+    var res = {};
+    if (!loadsByCase || typeof loadsByCase !== "object") { return res; }
+    Object.keys(loadsByCase).forEach(function (cid) {
+      var arr = splitLoadListForInterval(loadsByCase[cid], x0, x1, isLast);
+      if (arr.length) { res[cid] = arr; }
+    });
+    return res;
+  }
+
+  // SAP2000 风格：按指定节点集合打断标准层梁，完整保留属性、斜梁标高、外端释放与全工况等效荷载
+  function splitStdBeamAtNodes(sf, beamId, candidateNodeIds, opts) {
+    opts = opts || {};
+    var splitTol = num(opts.tol, 5e-3);
+    if (!sf || !beamId || !Array.isArray(candidateNodeIds) || !candidateNodeIds.length) { return null; }
+    var idx = -1;
+    for (var i = 0; i < (sf.beams || []).length; i++) {
+      if (sf.beams[i].id === beamId) { idx = i; break; }
+    }
+    if (idx < 0) { return null; }
+    var bm = sf.beams[idx];
+    var nMap = {};
+    (sf.nodes || []).forEach(function (n) { nMap[n.id] = n; });
+    var nA = nMap[bm.a], nB = nMap[bm.b];
+    if (!nA || !nB) { return null; }
+    var dx = nB.x - nA.x, dy = nB.y - nA.y;
+    var L = Math.hypot(dx, dy);
+    if (L <= 1e-6) { return null; }
+    var L2 = L * L;
+
+    var hits = [];
+    var seen = {};
+    candidateNodeIds.forEach(function (nid) {
+      if (!nid || nid === bm.a || nid === bm.b || seen[nid]) { return; }
+      seen[nid] = true;
+      var nd = nMap[nid];
+      if (!nd) { return; }
+      var px = nd.x - nA.x, py = nd.y - nA.y;
+      var t = (px * dx + py * dy) / L2;
+      if (t <= 1e-5 || t >= 1 - 1e-5) { return; }
+      var dA = Math.hypot(nd.x - nA.x, nd.y - nA.y);
+      var dB = Math.hypot(nd.x - nB.x, nd.y - nB.y);
+      if (dA <= splitTol || dB <= splitTol) { return; }
+      var dist = Math.hypot(nd.x - (nA.x + dx * t), nd.y - (nA.y + dy * t));
+      if (dist <= splitTol) { hits.push({ id: nid, t: t }); }
+    });
+    if (!hits.length) { return null; }
+    hits.sort(function (u, v) { return u.t - v.t; });
+    var chain = [{ id: bm.a, t: 0 }];
+    hits.forEach(function (h) {
+      if (h.id !== chain[chain.length - 1].id && h.t - chain[chain.length - 1].t > 1e-5) { chain.push(h); }
+    });
+    chain.push({ id: bm.b, t: 1 });
+    if (chain.length < 3) { return null; }
+
+    sf.beams.splice(idx, 1);
+    var dzA0 = num(bm.dzA, 0), dzB0 = num(bm.dzB, 0);
+    var created = [];
+    for (var s = 0; s < chain.length - 1; s++) {
+      var t0 = chain[s].t, t1 = chain[s + 1].t;
+      var isLast = (s === chain.length - 2);
+      var seg = addStdBeam(sf, chain[s].id, chain[s + 1].id, {
+        role: bm.role,
+        dzA: round6(dzA0 + (dzB0 - dzA0) * t0),
+        dzB: round6(dzA0 + (dzB0 - dzA0) * t1),
+        mat: bm.mat ? clone(bm.mat) : null,
+        sec: bm.sec ? clone(bm.sec) : null,
+        rebar: bm.rebar ? clone(bm.rebar) : null,
+        releaseA: s === 0 ? !!bm.releaseA : false,
+        releaseB: isLast ? !!bm.releaseB : false,
+        loads: splitCaseLoadsForInterval(bm.loads, t0 * L, t1 * L, isLast)
+      });
+      if (seg) {
+        if (bm.ecc) {
+          var eSeg = {
+            dxA: s === 0 ? num(bm.ecc.dxA, 0) : 0, dyA: s === 0 ? num(bm.ecc.dyA, 0) : 0, dzA: s === 0 ? num(bm.ecc.dzA, 0) : 0,
+            dxB: isLast ? num(bm.ecc.dxB, 0) : 0, dyB: isLast ? num(bm.ecc.dyB, 0) : 0, dzB: isLast ? num(bm.ecc.dzB, 0) : 0
+          };
+          seg.ecc = (eSeg.dxA || eSeg.dyA || eSeg.dzA || eSeg.dxB || eSeg.dyB || eSeg.dzB) ? eSeg : null;
+        }
+        created.push(seg);
+      }
+    }
+    return created;
   }
 
   function subdivideStdBeam(sf, beamId, nSegs) {
@@ -2642,7 +2818,7 @@
         var m = addCompiledMember(
           nBot.id, nTop.id, "col", "col",
           col.mat, col.sec, col.rebar, col.stiffFactor, col.loads,
-          { source: "stdCol", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: col.id },
+          { source: "stdCol", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: col.id, stdNodeId: col.nodeId },
           { storyNo: st.storyNo, storyId: st.id, isSpace: false, kind: "col" }
         );
         if (m) {
@@ -2959,8 +3135,30 @@
       var spNodeLookup = {};
       (sl.nodes || []).forEach(function (sn) {
         spNodeLookup[sn.id] = sn;
-        var nd = getOrCreateNode(sn.x, sn.y, sn.z, sn.bc, {
-          source: "space", spaceNodeId: sn.id
+        var sx = sn.x, sy = sn.y, sz = sn.z;
+        if (sn.anchor && sn.anchor.storyId && sn.anchor.stdNodeId) {
+          var anc = sn.anchor;
+          var stMapA = compileMap.storyNodes[anc.storyId];
+          var zEndA = anc.zEnd === "bot" ? "bot" : "top";
+          var baseNd = (stMapA && stMapA[zEndA] && stMapA[zEndA][anc.stdNodeId]) ? nodeById[stMapA[zEndA][anc.stdNodeId]] : null;
+          if (baseNd) {
+            sx = round6(baseNd.x + num(anc.dx, 0));
+            sy = round6(baseNd.y + num(anc.dy, 0));
+            sz = round6(baseNd.z + num(anc.dz, 0));
+          } else {
+            var stA = storyById(proj, anc.storyId);
+            var sfA = stA ? stdFloorById(proj, stA.stdFloorId) : null;
+            var sNdA = sfA ? (sfA.nodes || []).filter(function (x) { return x.id === anc.stdNodeId; })[0] : null;
+            if (stA && sNdA) {
+              sx = round6(sNdA.x + num(anc.dx, 0));
+              sy = round6(sNdA.y + num(anc.dy, 0));
+              sz = round6((zEndA === "bot" ? stA.baseElev : (stA.topElev + num(sNdA.dzTop, 0))) + num(anc.dz, 0));
+            }
+          }
+          sn.x = sx; sn.y = sy; sn.z = sz;
+        }
+        var nd = getOrCreateNode(sx, sy, sz, sn.bc, {
+          source: "space", spaceNodeId: sn.id, anchor: sn.anchor ? clone(sn.anchor) : undefined
         });
         compileMap.spaceNodes[sn.id] = nd.id;
         if (!nodeStoryMap[nd.id]) {
@@ -2981,8 +3179,24 @@
         }
         if (ref.kind === "story") {
           var stMap = compileMap.storyNodes[ref.storyId];
-          var zEnd = ref.zEnd === "bot" ? "bot" : "top";
+          var zEnd = (ref.zEnd === "bot" || ref.zEnd === "bottom") ? "bot" : "top";
           var dz = num(ref.dz, 0);
+          var stR = storyById(proj, ref.storyId);
+          // 支持按层高比例锚定（如 zRatio=0.5 表示半层高，随层高自动联动）
+          if (isFiniteNum(ref.zRatio) && stR) {
+            var refBot = stMap && stMap.bot && stMap.bot[ref.stdNodeId] ? nodeById[stMap.bot[ref.stdNodeId]] : null;
+            var refTop = stMap && stMap.top && stMap.top[ref.stdNodeId] ? nodeById[stMap.top[ref.stdNodeId]] : null;
+            if (refBot && refTop) {
+              var rr = Math.max(0, Math.min(1, Number(ref.zRatio)));
+              return getOrCreateNode(
+                refBot.x + (refTop.x - refBot.x) * rr,
+                refBot.y + (refTop.y - refBot.y) * rr,
+                refBot.z + (refTop.z - refBot.z) * rr + dz,
+                null,
+                { source: "space", anchor: clone(ref) }
+              );
+            }
+          }
           if (stMap && stMap[zEnd] && stMap[zEnd][ref.stdNodeId]) {
             var baseNode = nodeById[stMap[zEnd][ref.stdNodeId]];
             if (Math.abs(dz) <= 1e-6) { return baseNode; }
@@ -3083,6 +3297,219 @@
       });
     }
 
+    // 5.22 第三层：针对组装后局部自然层的单层荷载增加/修改（在打断之前施加，确保打断后同样严格等效拆分）
+    (function applyStoryLocalLoadOverrides() {
+      var ov = proj.storyLoadOverrides;
+      if (!ov || typeof ov !== "object") { return; }
+      if (ov.memberLoads && typeof ov.memberLoads === "object") {
+        members.forEach(function (m) {
+          var ci = compileMap.members[m.id];
+          if (!ci || ci.source === "space" || !ci.storyId || !ci.itemId) { return; }
+          var key = ci.storyId + ":" + ci.itemId;
+          var byCase = ov.memberLoads[key];
+          if (!byCase) { return; }
+          CASE_IDS.forEach(function (cid) {
+            var spec = byCase[cid];
+            if (!spec || !Array.isArray(spec.loads)) { return; }
+            if (spec.mode === "replace") {
+              if (spec.loads.length) { loadCaseStore[cid].memLoads[m.id] = clone(spec.loads); }
+              else { delete loadCaseStore[cid].memLoads[m.id]; }
+            } else if (spec.loads.length) {
+              var cur = loadCaseStore[cid].memLoads[m.id] || [];
+              loadCaseStore[cid].memLoads[m.id] = cur.concat(clone(spec.loads));
+            }
+          });
+        });
+      }
+      if (ov.nodeLoads && typeof ov.nodeLoads === "object") {
+        Object.keys(ov.nodeLoads).forEach(function (key) {
+          var parts = key.split(":");
+          if (parts.length < 3) { return; }
+          var stId = parts[0], snId = parts[1], zEnd = parts[2] === "bot" ? "bot" : "top";
+          var stMapL = compileMap.storyNodes[stId];
+          var nid = stMapL && stMapL[zEnd] ? stMapL[zEnd][snId] : null;
+          if (!nid) { return; }
+          var byCase = ov.nodeLoads[key];
+          CASE_IDS.forEach(function (cid) {
+            var spec = byCase[cid];
+            if (!spec || !spec.load) { return; }
+            var nl = spec.load;
+            if (spec.mode === "replace") {
+              loadCaseStore[cid].nodeLoads[nid] = {
+                fx: round6(num(nl.fx, 0)), fy: round6(num(nl.fy, 0)), fz: round6(num(nl.fz, 0)),
+                mx: round6(num(nl.mx, 0)), my: round6(num(nl.my, 0)), mz: round6(num(nl.mz, 0))
+              };
+            } else {
+              var dst = loadCaseStore[cid].nodeLoads[nid] || (loadCaseStore[cid].nodeLoads[nid] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+              ["fx", "fy", "fz", "mx", "my", "mz"].forEach(function (k) {
+                dst[k] = round6((dst[k] || 0) + num(nl[k], 0));
+              });
+            }
+          });
+        });
+      }
+    })();
+
+    // 5.25 第四层（Pass 1.5）：空间节点 / 空间梁柱交叉 / 梁上柱自动打断柱与梁，所有荷载（含集中力）按真实位置严格等效拆分
+    (function autoSplitTouchingCompiledMembers() {
+      var splitTol = (opts && isFiniteNum(opts.splitTol) && opts.splitTol >= 0) ? Number(opts.splitTol) : Math.max(tol || 1e-3, 1e-2);
+      // 先检测空间杆件与既有柱/梁的 3D 空间相交（无现成交点时自动补建交点），再统一按节点打断
+      var spMemSet0 = {};
+      spaceMemberIds.forEach(function (id) { spMemSet0[id] = true; });
+      if (spaceMemberIds.length > 0 && members.length >= 2) {
+        function segClosest3D(p1, p2, p3, p4) {
+          var u = [p2.x - p1.x, p2.y - p1.y, p2.z - p1.z];
+          var v = [p4.x - p3.x, p4.y - p3.y, p4.z - p3.z];
+          var w = [p1.x - p3.x, p1.y - p3.y, p1.z - p3.z];
+          var a = u[0]*u[0] + u[1]*u[1] + u[2]*u[2];
+          var b = u[0]*v[0] + u[1]*v[1] + u[2]*v[2];
+          var c = v[0]*v[0] + v[1]*v[1] + v[2]*v[2];
+          var d = u[0]*w[0] + u[1]*w[1] + u[2]*w[2];
+          var e = v[0]*w[0] + v[1]*w[1] + v[2]*w[2];
+          var D = a * c - b * b;
+          if (a < 1e-10 || c < 1e-10 || D < 1e-10) { return null; }
+          var s = (b * e - c * d) / D;
+          var t = (a * e - b * d) / D;
+          if (s <= 1e-4 || s >= 1 - 1e-4 || t <= 1e-4 || t >= 1 - 1e-4) { return null; }
+          var q1 = [p1.x + s * u[0], p1.y + s * u[1], p1.z + s * u[2]];
+          var q2 = [p3.x + t * v[0], p3.y + t * v[1], p3.z + t * v[2]];
+          var dist = Math.hypot(q1[0] - q2[0], q1[1] - q2[1], q1[2] - q2[2]);
+          return { dist: dist, x: 0.5 * (q1[0] + q2[0]), y: 0.5 * (q1[1] + q2[1]), z: 0.5 * (q1[2] + q2[2]) };
+        }
+        for (var si = 0; si < members.length; si++) {
+          var sm = members[si];
+          if (!sm || !spMemSet0[sm.id] || sm.isWallEmbed) { continue; }
+          var sA = nodeById[sm.a], sB = nodeById[sm.b];
+          if (!sA || !sB) { continue; }
+          for (var oj = 0; oj < members.length; oj++) {
+            if (oj === si) { continue; }
+            var om = members[oj];
+            if (!om || om.isWallEmbed) { continue; }
+            if (om.a === sm.a || om.a === sm.b || om.b === sm.a || om.b === sm.b) { continue; }
+            var oA = nodeById[om.a], oB = nodeById[om.b];
+            if (!oA || !oB) { continue; }
+            var cl = segClosest3D(sA, sB, oA, oB);
+            if (cl && cl.dist <= splitTol) {
+              getOrCreateNode(cl.x, cl.y, cl.z, null, { source: "space" });
+            }
+          }
+        }
+      }
+      var allNodesSnapshot = nodes.slice();
+      if (allNodesSnapshot.length < 3 || !members.length) { return; }
+      var origMembers = members.slice();
+      var nextMembers = [];
+      var spMemSet = {};
+      spaceMemberIds.forEach(function (id) { spMemSet[id] = true; });
+      var nextSpaceMemberIds = [];
+
+      origMembers.forEach(function (m) {
+        if (!m || m.isWallEmbed) {
+          nextMembers.push(m);
+          if (spMemSet[m.id]) { nextSpaceMemberIds.push(m.id); }
+          return;
+        }
+        var nA = nodeById[m.a], nB = nodeById[m.b];
+        if (!nA || !nB) { nextMembers.push(m); return; }
+        var dx = nB.x - nA.x, dy = nB.y - nA.y, dz = nB.z - nA.z;
+        var L = Math.hypot(dx, dy, dz);
+        if (L <= 1e-6) { nextMembers.push(m); return; }
+        var L2 = L * L;
+        var minX = Math.min(nA.x, nB.x) - splitTol, maxX = Math.max(nA.x, nB.x) + splitTol;
+        var minY = Math.min(nA.y, nB.y) - splitTol, maxY = Math.max(nA.y, nB.y) + splitTol;
+        var minZ = Math.min(nA.z, nB.z) - splitTol, maxZ = Math.max(nA.z, nB.z) + splitTol;
+
+        var hits = [];
+        for (var i = 0; i < allNodesSnapshot.length; i++) {
+          var nd = allNodesSnapshot[i];
+          if (!nd || nd.id === m.a || nd.id === m.b) { continue; }
+          if (nd.x < minX || nd.x > maxX || nd.y < minY || nd.y > maxY || nd.z < minZ || nd.z > maxZ) { continue; }
+          var t = ((nd.x - nA.x) * dx + (nd.y - nA.y) * dy + (nd.z - nA.z) * dz) / L2;
+          if (t <= 1e-5 || t >= 1 - 1e-5) { continue; }
+          var dA = Math.hypot(nd.x - nA.x, nd.y - nA.y, nd.z - nA.z);
+          var dB = Math.hypot(nd.x - nB.x, nd.y - nB.y, nd.z - nB.z);
+          if (dA <= splitTol || dB <= splitTol) { continue; }
+          var px = nA.x + dx * t, py = nA.y + dy * t, pz = nA.z + dz * t;
+          if (Math.hypot(nd.x - px, nd.y - py, nd.z - pz) <= splitTol) {
+            hits.push({ id: nd.id, t: t });
+          }
+        }
+        if (!hits.length) {
+          nextMembers.push(m);
+          if (spMemSet[m.id]) { nextSpaceMemberIds.push(m.id); }
+          return;
+        }
+        hits.sort(function (u, v) { return u.t - v.t; });
+        var chain = [{ id: m.a, t: 0 }];
+        hits.forEach(function (h) {
+          if (h.id !== chain[chain.length - 1].id && h.t - chain[chain.length - 1].t > 1e-5) { chain.push(h); }
+        });
+        chain.push({ id: m.b, t: 1 });
+        if (chain.length < 3) {
+          nextMembers.push(m);
+          if (spMemSet[m.id]) { nextSpaceMemberIds.push(m.id); }
+          return;
+        }
+
+        var oldId = m.id;
+        var oMat = memMat[oldId], oSec = memSec[oldId], oRbr = memRebar[oldId];
+        var oStf = memStiff[oldId], oDiv = memDiv[oldId], oDK = memDesignKind[oldId];
+        var oRel = memReleases[oldId], oEcc = memEcc[oldId];
+        var oCInfo = compileMap.members[oldId], oStoryMeta = memberStoryMap[oldId];
+        var oLoadsByCase = {};
+        CASE_IDS.forEach(function (cid) {
+          if (loadCaseStore[cid] && loadCaseStore[cid].memLoads && loadCaseStore[cid].memLoads[oldId]) {
+            oLoadsByCase[cid] = loadCaseStore[cid].memLoads[oldId];
+            delete loadCaseStore[cid].memLoads[oldId];
+          }
+        });
+        delete memMat[oldId]; delete memSec[oldId]; delete memRebar[oldId];
+        delete memStiff[oldId]; delete memDiv[oldId]; delete memDesignKind[oldId];
+        delete memReleases[oldId]; delete memEcc[oldId];
+        delete compileMap.members[oldId]; delete memberStoryMap[oldId];
+
+        for (var s = 0; s < chain.length - 1; s++) {
+          var t0 = chain[s].t, t1 = chain[s + 1].t;
+          var isLast = (s === chain.length - 2);
+          var nid = nextMemberId++;
+          var segM = { id: nid, a: chain[s].id, b: chain[s + 1].id, type: m.type };
+          if (m.yjkRole) { segM.yjkRole = m.yjkRole; }
+          nextMembers.push(segM);
+          if (oMat) { memMat[nid] = clone(oMat); }
+          if (oSec) { memSec[nid] = clone(oSec); }
+          if (oRbr) { memRebar[nid] = clone(oRbr); }
+          if (oStf) { memStiff[nid] = clone(oStf); }
+          if (oDiv) { memDiv[nid] = clone(oDiv); }
+          if (oDK) { memDesignKind[nid] = oDK; }
+          if (oEcc) {
+            var eSeg = {
+              dxA: s === 0 ? num(oEcc.dxA, 0) : 0, dyA: s === 0 ? num(oEcc.dyA, 0) : 0, dzA: s === 0 ? num(oEcc.dzA, 0) : 0,
+              dxB: isLast ? num(oEcc.dxB, 0) : 0, dyB: isLast ? num(oEcc.dyB, 0) : 0, dzB: isLast ? num(oEcc.dzB, 0) : 0
+            };
+            if (eSeg.dxA || eSeg.dyA || eSeg.dzA || eSeg.dxB || eSeg.dyB || eSeg.dzB) { memEcc[nid] = eSeg; }
+          }
+          if (oRel) {
+            var segRel = {};
+            if (s === 0 && oRel.startM) { segRel.startM = true; }
+            if (isLast && oRel.endM) { segRel.endM = true; }
+            if (segRel.startM || segRel.endM) { memReleases[nid] = segRel; }
+          }
+          if (oCInfo) { compileMap.members[nid] = clone(oCInfo); }
+          if (oStoryMeta) { memberStoryMap[nid] = clone(oStoryMeta); }
+          if (spMemSet[oldId]) { nextSpaceMemberIds.push(nid); }
+          CASE_IDS.forEach(function (cid) {
+            if (oLoadsByCase[cid]) {
+              var segLds = splitLoadListForInterval(oLoadsByCase[cid], t0 * L, t1 * L, isLast);
+              if (segLds.length) { loadCaseStore[cid].memLoads[nid] = segLds; }
+            }
+          });
+        }
+      });
+
+      members = nextMembers;
+      spaceMemberIds = nextSpaceMemberIds;
+    })();
+
     // 5.3 Pass 2：拓扑支座自动判定 + 实例级用户约束覆盖（修复多层污染，并自动识别分台阶落地柱）
     var hasBelowVertical = {}; // nodeId -> true（下方已有下层柱或剪力墙连接至此节点）
     var hasConnectedBeam = {}; // nodeId -> true（该节点处有梁或水平楼板支承）
@@ -3116,6 +3543,20 @@
         }
       } else if (aInfo && aInfo.kind === "slab") {
         aNodes.forEach(function (n) { hasConnectedBeam[n.id] = true; });
+        var zSlab = 0;
+        aNodes.forEach(function (n) { zSlab += n.z; });
+        zSlab /= aNodes.length;
+        nodes.forEach(function (cand) {
+          if (hasConnectedBeam[cand.id] || Math.abs(cand.z - zSlab) > tol) { return; }
+          var inside = false;
+          for (var pi = 0, pj = aNodes.length - 1; pi < aNodes.length; pj = pi++) {
+            var xi = aNodes[pi].x, yi = aNodes[pi].y, xj = aNodes[pj].x, yj = aNodes[pj].y;
+            if (((yi > cand.y) !== (yj > cand.y)) && (cand.x < (xj - xi) * (cand.y - yi) / ((yj - yi) || 1e-12) + xi)) {
+              inside = !inside;
+            }
+          }
+          if (inside) { hasConnectedBeam[cand.id] = true; }
+        });
       }
     });
 
@@ -4137,6 +4578,11 @@
     addStdBeam: addStdBeam,
     addStdBeamAutoSplit: addStdBeamAutoSplit,
     subdivideStdBeam: subdivideStdBeam,
+    splitStdBeamAtNodes: splitStdBeamAtNodes,
+    splitLoadListForInterval: splitLoadListForInterval,
+    setStoryMemberLoadOverride: setStoryMemberLoadOverride,
+    clearStoryMemberLoadOverride: clearStoryMemberLoadOverride,
+    setStoryNodeLoadOverride: setStoryNodeLoadOverride,
     addStdWall: addStdWall,
     addStdWallAutoSplit: addStdWallAutoSplit,
     addWallOpening: addWallOpening,

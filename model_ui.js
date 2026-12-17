@@ -741,6 +741,66 @@
     }).join("");
   }
 
+  /* -------------------- 共享节点边界条件卡片（自由模式 & YJK 全楼3D 共用） -------------------- */
+  function renderNodeBcCardHTML(prefix, bc, opts) {
+    opts = opts || {};
+    var b = bc || {};
+    var bcKeySel = (B && B.bcKeyOf) ? B.bcKeyOf(b) : "free";
+    var title = opts.title || "边界条件 (支座约束)";
+    var applyText = opts.applyText || "应用";
+    var acts = '';
+    if (opts.resetText) {
+      acts += '<button type="button" class="ibtn" id="' + esc(prefix) + '-bcreset" style="margin-right:4px">' + esc(opts.resetText) + '</button>';
+    }
+    acts += '<button type="button" class="ibtn pri" id="' + esc(prefix) + '-bcapply">' + esc(applyText) + '</button>';
+    var html = '<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">' + esc(title) + '</span>' +
+      '<span class="sec-acts">' + acts + '</span></div>' +
+      '<div class="sec-body">';
+    if (opts.noteHtml) {
+      html += '<div style="font-size:10.5px;color:var(--tx-3);margin-bottom:5px">' + opts.noteHtml + '</div>';
+    }
+    html += '<select id="' + esc(prefix) + '-bc" style="width:100%;margin-bottom:6px">' + bcPresetOptionsHTML(bcKeySel) + '</select>' +
+      '<div class="bc-dof-grid">' +
+        ["ux", "uy", "uz", "rx", "ry", "rz"].map(function (k) {
+          return '<label class="chk"><input type="checkbox" class="' + esc(prefix) + '-dof" data-dof="' + k + '"' + (b[k] ? " checked" : "") + ' /> ' + k.toUpperCase() + '</label>';
+        }).join("") +
+      '</div></div></div>';
+    return html;
+  }
+
+  function bindNodeBcCardEvents(prefix, container, opts) {
+    opts = opts || {};
+    var rootEl = container || document;
+    var selEl = rootEl.querySelector("#" + prefix + "-bc") || $(prefix + "-bc");
+    var dofs = rootEl.querySelectorAll("." + prefix + "-dof");
+    var applyEl = rootEl.querySelector("#" + prefix + "-bcapply") || $(prefix + "-bcapply");
+    var resetEl = rootEl.querySelector("#" + prefix + "-bcreset") || $(prefix + "-bcreset");
+    function readDofs() {
+      var bc = { ux: false, uy: false, uz: false, rx: false, ry: false, rz: false };
+      dofs.forEach(function (cb) { bc[cb.getAttribute("data-dof")] = !!cb.checked; });
+      return bc;
+    }
+    if (selEl) {
+      selEl.onchange = function () {
+        var p = B && B.BC_PRESETS && B.BC_PRESETS[this.value];
+        if (p) {
+          dofs.forEach(function (cb) { cb.checked = !!p[cb.getAttribute("data-dof")]; });
+        }
+      };
+    }
+    dofs.forEach(function (cb) {
+      cb.onchange = function () {
+        if (selEl && B && B.bcKeyOf) { selEl.value = B.bcKeyOf(readDofs()); }
+      };
+    });
+    if (applyEl && opts.onApply) {
+      applyEl.onclick = function () { opts.onApply(readDofs()); };
+    }
+    if (resetEl && opts.onReset) {
+      resetEl.onclick = function () { opts.onReset(); };
+    }
+  }
+
   function matOptionsHTML(selId, allowMixed) {
     ensureLibraries();
     var h = [];
@@ -1088,6 +1148,14 @@
 
     var maps = B.getMaps();
 
+    if (mIds.length > 0 && nIds.length > 0) {
+      h.push('<div class="prop-sec" style="border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.06)">' +
+        '<div class="sec-body" style="padding:7px 8px">' +
+          '<div style="font-size:11px;color:var(--tx-2);margin-bottom:5px">已同时选中 <b>' + mIds.length + '</b> 根杆件与 <b>' + nIds.length + '</b> 个节点</div>' +
+          '<button type="button" class="ibtn pri" id="mui-ctx-split-by-nodes" style="width:100%">✂ 按已选节点打断杆件（保留截面与荷载）</button>' +
+        '</div></div>');
+    }
+
     if (activeType === "node") {
       var nObjs = nIds.map(function (id) { return B.nodeById(id); }).filter(Boolean);
       var n0 = nObjs[0] || B.nodeById(nIds[0]);
@@ -1104,16 +1172,8 @@
           '<label>Z<input type="number" id="mui-sn-z" step="0.1" value="' + (nzSame && n0 ? round3(B.lenO(B.nv(n0))) : '') + '"' + (nzSame ? '' : ' placeholder="混合"') + ' /></label>' +
         '</div>' + (nIds.length > 1 ? '<div style="font-size:10px;color:var(--tx-3);margin-top:3px">留空坐标轴保持各节点原值，仅修改填写的轴</div>' : '') + '</div></div>');
 
-      h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">边界条件 (支座约束)</span>' +
-        '<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-sn-bcapply">应用</button></span></div>' +
-        '<div class="sec-body">' +
-          '<select id="mui-sn-bc" style="width:100%;margin-bottom:6px">' + bcPresetOptionsHTML(bcKeySel) + '</select>' +
-          '<div class="bc-dof-grid">' +
-            ["ux", "uy", "uz", "rx", "ry", "rz"].map(function (k) {
-              return '<label class="chk"><input type="checkbox" class="mui-sn-dof" data-dof="' + k + '"' + (bc[k] ? " checked" : "") + ' /> ' + k.toUpperCase() + '</label>';
-            }).join("") +
-          '</div>' +
-        '</div></div>');
+      h.push(renderNodeBcCardHTML("mui-sn", bc, { title: "边界条件 (支座约束)" }));
+      h.push('<div style="margin-top:6px"><button type="button" class="ibtn" id="mui-sn-del" style="width:100%;color:#ef4444;border-color:rgba(239,68,68,0.35)">✕ 删除已选 ' + nIds.length + ' 个节点（含相连杆件）</button></div>');
     } else if (activeType === "member") {
       // 检查多选截面/材料是否一致
       var secIds = mIds.map(function (id) { return matchSecIdForObj(maps.memSec[id]); });
@@ -1181,6 +1241,7 @@
         '</div>' +
         '<button type="button" class="ibtn" id="mui-sm-stapply" style="width:100%">覆盖刚度 (EA/EI/GA)</button>' +
       '</div></details>');
+      h.push('<div style="margin-top:6px"><button type="button" class="ibtn" id="mui-sm-break" style="width:100%">✂ 打断已选 ' + mIds.length + ' 根杆件（按节点/等分/距离）</button></div>');
     } else if (activeType === "area") {
       var a0 = B.areaById(aIds[0]);
       var asecIds = aIds.map(function (id) { return matchAreaSecIdForObj(maps.areaSec[id]); });
@@ -1318,23 +1379,28 @@
         B.rebuild();
       };
     }
-    if ($("mui-sn-bc")) {
-      $("mui-sn-bc").onchange = function () {
-        var p = B.BC_PRESETS[this.value];
-        if (p) {
-          host.querySelectorAll(".mui-sn-dof").forEach(function (cb) { cb.checked = !!p[cb.getAttribute("data-dof")]; });
-        }
+    if ($("mui-ctx-split-by-nodes")) {
+      $("mui-ctx-split-by-nodes").onclick = function () {
+        if (B.breakSelectedMembers) { B.breakSelectedMembers({ useSelectedNodesOnly: true }); }
       };
     }
-    if ($("mui-sn-bcapply")) {
-      $("mui-sn-bcapply").onclick = function () {
-        var bc = { ux: false, uy: false, uz: false, rx: false, ry: false, rz: false };
-        host.querySelectorAll(".mui-sn-dof").forEach(function (cb) { bc[cb.getAttribute("data-dof")] = cb.checked; });
+    bindNodeBcCardEvents("mui-sn", host, {
+      onApply: function (bc) {
         nIds.forEach(function (id) {
           var n = B.nodeById(id);
           if (n) { n.bc = Object.assign({}, bc); }
         });
         B.rebuild();
+      }
+    });
+    if ($("mui-sn-del")) {
+      $("mui-sn-del").onclick = function () {
+        if (B.deleteSelectedNodes) { B.deleteSelectedNodes(); }
+      };
+    }
+    if ($("mui-sm-break")) {
+      $("mui-sm-break").onclick = function () {
+        if (B.breakSelectedMembers) { B.breakSelectedMembers(); }
       };
     }
 
@@ -2258,6 +2324,9 @@
     secOptionsHTML: secOptionsHTML,
     matOptionsHTML: matOptionsHTML,
     areaSecOptionsHTML: areaSecOptionsHTML,
+    bcPresetOptionsHTML: bcPresetOptionsHTML,
+    renderNodeBcCardHTML: renderNodeBcCardHTML,
+    bindNodeBcCardEvents: bindNodeBcCardEvents,
     findSec: findSec,
     findMat: findMat,
     findAreaSec: findAreaSec,
