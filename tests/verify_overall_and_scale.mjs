@@ -146,13 +146,16 @@ function setTopScale(v) {
   getEl("top-gscale").dispatchEvent(new Event("input"));
 }
 
-D.view = "model"; D.showLoads = true; D.showLoadVals = true; D.showIds = true; D.showMat = true;
+D.menu = "load"; D.view = "model"; D.showLoads = true; D.showLoadVals = true; D.showIds = true; D.showMat = true;
 cvTexts = []; setTopScale(1.0);
 const load1 = fontPxOf(t => /^(q=|P=|Fx|Fz)/.test(t.txt));
+cvTexts = []; setTopScale(2.0);
+const load2 = fontPxOf(t => /^(q=|P=|Fx|Fz)/.test(t.txt));
+D.menu = "model";
+cvTexts = []; setTopScale(1.0);
 const id1 = fontPxOf(t => /^[NM]\d+$/.test(t.txt));
 const mat1 = fontPxOf(t => /C30/.test(t.txt));
 cvTexts = []; setTopScale(2.0);
-const load2 = fontPxOf(t => /^(q=|P=|Fx|Fz)/.test(t.txt));
 const id2 = fontPxOf(t => /^[NM]\d+$/.test(t.txt));
 const mat2 = fontPxOf(t => /C30/.test(t.txt));
 

@@ -1196,38 +1196,56 @@
   .sb-cm-caret { font-size: 9px; opacity: .75; margin-left: 1px; }
   .cm-pop {
     position: fixed; left: 10px; bottom: 30px; z-index: 9520;
-    min-width: 214px; padding: 5px;
+    min-width: 212px; padding: 6px;
     background: var(--bg-panel); border: 1px solid var(--bd-strong); border-radius: 7px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, .42); color: var(--tx-1); font-size: 11.5px;
-    display: flex; flex-direction: column; gap: 2px;
+    display: flex; flex-direction: column; gap: 3px;
   }
   body.light .cm-pop { box-shadow: 0 8px 24px rgba(15, 23, 42, .16); }
   .cm-pop.hidden { display: none !important; }
-  .cm-pop-toggle {
-    display: flex; align-items: center; gap: 8px; width: 100%;
-    padding: 5px 8px; margin-bottom: 2px;
-    border: 1px solid transparent; border-radius: 5px;
-    background: transparent; color: var(--tx-1); text-align: left;
-    cursor: pointer; user-select: none; font-family: inherit;
-    transition: background .1s;
+  .cm-pop-checks {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 2px 6px;
+    padding-bottom: 4px; border-bottom: 1px solid var(--bd-hair);
   }
-  .cm-pop-toggle.cm-pop-toggle-last {
-    margin-bottom: 4px; padding-bottom: 7px;
-    border-bottom: 1px solid var(--bd-hair); border-radius: 5px 5px 0 0;
+  .cm-pop-toggle {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+    padding: 4px 6px; margin: 0;
+    border: 1px solid transparent; border-radius: 4px;
+    background: transparent; color: var(--tx-1); text-align: left;
+    cursor: pointer; user-select: none; font-family: inherit; font-size: 11.5px;
+    white-space: nowrap; transition: background .1s;
   }
   .cm-pop-toggle:hover { background: var(--bg-btn-hover); }
   .cm-pop-toggle input[type="checkbox"] {
     margin: 0; width: 13px; height: 13px; accent-color: var(--accent-tx); cursor: pointer; flex: 0 0 auto;
   }
+  .cm-pop-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 3px 6px 5px; border-bottom: 1px solid var(--bd-hair);
+    font-size: 11px; color: var(--tx-2);
+  }
+  .cm-pop-row-lbl { white-space: nowrap; font-weight: 600; color: var(--tx-1); }
+  .cm-pop-seg { display: inline-flex; align-items: center; gap: 2px; }
+  .cm-pop-seg button {
+    height: 20px; padding: 0 7px; border-radius: 4px;
+    border: 1px solid var(--bd-ctrl); background: var(--bg-input);
+    color: var(--tx-2); font-size: 10.5px; cursor: pointer; font-family: inherit;
+    transition: background .1s, border-color .1s, color .1s;
+  }
+  .cm-pop-seg button:hover { border-color: var(--accent); color: var(--tx-1); }
+  .cm-pop-seg button.active {
+    background: var(--bg-btn-active); border-color: var(--accent-bd);
+    color: var(--accent-tx); font-weight: 600;
+  }
+  body:not(.yjk-mode) .cm-yjk-only { display: none !important; }
   .cm-pop-head {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 3px 7px 5px; margin-bottom: 2px;
-    border-bottom: 1px solid var(--bd-hair);
+    padding: 2px 6px 3px;
     font-size: 10.5px; font-weight: 600; color: var(--tx-2);
   }
   .cm-pop-item {
     display: flex; align-items: center; gap: 8px; width: 100%;
-    padding: 6px 8px; border: 1px solid transparent; border-radius: 5px;
+    padding: 4px 7px; border: 1px solid transparent; border-radius: 4px;
     background: transparent; color: var(--tx-1); text-align: left;
     cursor: pointer; font-family: inherit; transition: background .1s, border-color .1s;
   }
@@ -1240,12 +1258,40 @@
     flex: 0 0 auto; width: 14px; height: 14px; align-content: center; justify-content: center;
   }
   .cm-pop-sw i { display: block; width: 6px; height: 6px; border-radius: 2px; }
-  .cm-pop-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .cm-pop-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; }
   .cm-pop-ttl { font-size: 11.5px; font-weight: 600; line-height: 1.25; }
-  .cm-pop-desc { font-size: 10px; color: var(--tx-3); line-height: 1.25; }
-  .cm-pop-item.active .cm-pop-desc { color: var(--tx-2); }
   .cm-pop-chk { flex: 0 0 auto; width: 14px; text-align: center; font-weight: 700; color: var(--accent-tx); opacity: 0; }
   .cm-pop-item.active .cm-pop-chk { opacity: 1; }
+  .sel-flt-caret { display: none; }
+  body.yjk-mode .sel-flt-caret { display: inline; }
+  #ribbonBar button[data-rmode="select"].has-filter {
+    border-color: rgba(245, 158, 11, 0.75);
+    color: #f59e0b;
+  }
+  .yjk-sel-pop {
+    position: fixed; z-index: 265; padding: 5px 6px;
+    border-radius: 6px; border: 1px solid var(--bd-strong);
+    background: var(--bg-panel); color: var(--tx-1);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, .32);
+    display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
+  }
+  body.light .yjk-sel-pop { box-shadow: 0 8px 22px rgba(15, 23, 42, .16); }
+  .yjk-sel-pop.hidden { display: none !important; }
+  .yjk-sel-pop-item {
+    display: inline-flex; align-items: center; gap: 4px;
+    height: 24px; padding: 0 7px; border-radius: 4px;
+    border: 1px solid transparent; background: transparent;
+    color: var(--tx-1); font-size: 11.5px; cursor: pointer;
+    white-space: nowrap; font-family: inherit; user-select: none;
+    transition: background .1s, border-color .1s, color .1s;
+  }
+  .yjk-sel-pop-item:hover { background: var(--bg-btn-hover); border-color: var(--bd-hair); }
+  .yjk-sel-pop-item.active {
+    background: var(--bg-btn-active); border-color: var(--accent-bd); color: var(--accent-tx); font-weight: 600;
+  }
+  .yjk-sel-pop-item input[type="checkbox"] {
+    margin: 0; width: 12px; height: 12px; accent-color: var(--accent-tx); cursor: pointer; pointer-events: none;
+  }
   .sb-design-status {
     display: none !important;
   }
@@ -1705,24 +1751,24 @@
       <div class="ribbon" id="ribbonBar">
         <!-- 固定通用命令 -->
         <div class="rib-group">
-          <button type="button" class="rbtn active" data-rmode="select" data-i18n="rib.select" data-i18n-title="rib.selectTip" title="选择模式（左键多选 / 右键取消）">▸ 选择</button>
+          <button type="button" class="rbtn active yjk-has-flyout" data-rmode="select" data-i18n-title="rib.selectTip" title="选择模式（左键多选 / 右键取消；YJK 下悬停可临时按类型筛选，不选默认全选）"><span data-i18n="rib.select">▸ 选择</span><span class="yjk-fl-caret sel-flt-caret">▾</span></button>
           <button type="button" class="rbtn" id="fitview" data-i18n="rib.fit" data-i18n-title="rib.fitTip" title="适应窗口">⊞ 适应</button>
           <div class="rib-seg" id="dimseg" data-i18n-title="rib.dimTip" title="切换 2D 平面 / 3D 空间视图">
             <button type="button" data-dim="2d" class="active">2D</button>
             <button type="button" data-dim="3d">3D</button>
           </div>
-          <div class="rib-seg" id="modelModeSeg" title="切换 SAP2000 自由模型模式 / YJK 标准层平面组装模式">
-            <button type="button" data-mmode="free" class="active">模型</button>
-            <button type="button" data-mmode="yjk">YJK</button>
+          <div class="rib-seg" id="modelModeSeg" title="切换 SAP空间自由模式 / YJK层组装模式">
+            <button type="button" data-mmode="free" class="active">SAP空间自由</button>
+            <button type="button" data-mmode="yjk">YJK层组装</button>
           </div>
         </div>
         <span class="rib-sep"></span>
 
-        <!-- YJK 建模命令条（视角 | 平面构件 | 空间构件 | 移动·拷贝·镜像；撤销/重做使用 Ctrl+Z / Ctrl+Y） -->
+        <!-- YJK 建模命令条（视角 | 平面构件 | 空间构件；移动·拷贝·镜像在左侧「编辑」页，换截面在「属性」页，显示选项在右下角） -->
         <div id="yjkRibStrip" class="hidden">
-          <div class="rib-seg" id="yjkViewScope" title="切换当前标准层平面 / 全楼 3D 视图">
-            <button type="button" data-yscope="std" class="active">平面</button>
-            <button type="button" data-yscope="assembly3d">全楼 3D</button>
+          <div class="rib-seg" id="yjkViewScope" title="切换当前标准层 / 全楼视图">
+            <button type="button" data-yscope="std" class="active">标准层</button>
+            <button type="button" data-yscope="assembly3d">全楼</button>
           </div>
           <button type="button" class="rbtn toggle hidden" id="yjk-rib-layer-diff" title="显示开关：在全楼 3D 与切片视图中灰显未改主体，高亮 Layer 3 构件覆写/排除、Layer 2 空间层与 Layer 4 自动打断点">👁 构件修改</button>
           <span class="rib-sep"></span>
@@ -1739,40 +1785,7 @@
             <button type="button" class="rbtn yjk-has-flyout" data-ytool="brace" data-yflyout="brace" title="布层内斜撑（悬停可切换「🌐 空间杆」）"><span class="yjk-fl-lbl">╱ 撑</span><span class="yjk-fl-caret">▾</span></button>
             <button type="button" class="rbtn yjk-has-flyout" id="yjk-rib-autoslab" data-yflyout="slab" title="楼板：点击进入「选择生板」（点击封闭区域或框选范围生板），悬停可切换「手动添板」或「全楼重新生板」"><span class="yjk-fl-lbl">▣ 板</span><span class="yjk-fl-caret">▾</span></button>
           </span>
-          <span class="rib-sep" id="yjkEditSep"></span>
-          <span id="yjkEditTools" style="display:inline-flex;align-items:center;gap:3px">
-            <button type="button" class="rbtn" data-ytool="move" title="移动选中轴线/节点/构件（图面两点或左侧输入 Δx,Δy）[M]">✥ 移动</button>
-            <button type="button" class="rbtn" data-ytool="copy" title="拷贝/阵列选中轴线/节点/构件（图面两点或左侧输入 Δx,Δy,N）[C]">❐ 拷贝</button>
-            <button type="button" class="rbtn" data-ytool="mirror" title="镜像拷贝选中轴线/节点/构件（图面两点定义对称轴）">⇄ 镜像</button>
-            <button type="button" class="rbtn" id="yjk-rib-secreplace" title="全楼/当前标准层截面查找与批量替换">⇄ 换截面</button>
-          </span>
-          <span class="rib-sep" id="yjkPlanViewSep"></span>
-          <span id="yjkPlanViewOpts" style="display:inline-flex;align-items:center;gap:3px">
-            <select class="rib-select" id="yjk-rib-selfilter" title="平面选择过滤器（只选指定类型构件）" style="max-width:86px">
-              <option value="all">选:全部</option>
-              <option value="col">仅柱</option>
-              <option value="beam">仅梁</option>
-              <option value="wall">仅墙</option>
-              <option value="slab">仅板</option>
-              <option value="brace">仅撑</option>
-              <option value="node">仅点</option>
-            </select>
-            <select class="rib-select" id="yjk-rib-onion" title="相邻标准层淡显参照（核对上下层柱墙梁对位）" style="max-width:86px">
-              <option value="off">参照:关</option>
-              <option value="below">下层</option>
-              <option value="above">上层</option>
-            </select>
-            <button type="button" class="rbtn toggle active" id="yjk-rib-dims" title="显示/隐藏轴网外包两道尺寸线（分跨间距 + 总尺寸）">尺寸</button>
-            <button type="button" class="rbtn toggle" id="yjk-rib-bmdouble" title="梁真实宽度双线轮廓与偏轴对齐显示">双线</button>
-          </span>
           <span class="rib-spacer"></span>
-          <select class="rib-select" data-rib-colormode="1" title="模型着色模式（默认 / 按截面 / 按材料 / 按类型 / 特殊构件：铰接·偏心·刚度）">
-            <option value="default">显色:默认</option>
-            <option value="sec">按截面</option>
-            <option value="mat">按材料</option>
-            <option value="role">按类型</option>
-            <option value="special">特殊构件(铰/偏)</option>
-          </select>
           <div class="rbtn-split" data-id-split="yjk">
             <button type="button" class="rbtn toggle rbtn-split-main" data-id-master="1" title="一键开关编号标注（点击右侧箭头可按节点/梁/柱/墙分别控制）"><span data-i18n="rib.ids">编号</span><span class="rbtn-sec-cnt" data-id-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-id-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示编号的对象类型（节点/梁/柱/墙）">▾</button>
           </div>
@@ -1789,23 +1802,18 @@
 
         <!-- YJK 平面荷载精简工具条 -->
         <div id="yjkLoadStrip" class="hidden">
-          <div class="rib-seg" id="yjkLoadScopePlan" title="切换当前标准层平面（Layer 1 联动多层） / 全楼 3D（Layer 2/3 单层与空间荷载）">
-            <button type="button" data-yloadscope="plan" class="active">平面</button>
-            <button type="button" id="yjk-load-to3d" data-yloadscope="3d" title="切换到全楼 3D 对单层实例或空间构件施加局部荷载">全楼 3D</button>
+          <div class="rib-seg" id="yjkLoadScopePlan" title="切换当前标准层（Layer 1 联动多层） / 全楼（Layer 2/3 单层与空间荷载）">
+            <button type="button" data-yloadscope="plan" class="active">标准层</button>
+            <button type="button" id="yjk-load-to3d" data-yloadscope="3d" title="切换到全楼对单层实例或空间构件施加局部荷载">全楼</button>
           </div>
           <span class="rib-sep"></span>
           <button type="button" class="rbtn" data-ytool="loadCopy" title="荷载复制：先选中一块楼板或一根梁，点击后再点击其他同类板/梁复制相同荷载（也可先点此按钮再选样本，右键/Esc 退出）">📋 荷载复制</button>
-          <span class="rib-sep"></span>
-          <button type="button" class="rbtn" id="yjk-rib-story-tbl" title="算前全楼逐层荷载分项统计表（含柱梁墙板自重、附加恒活、单位面积指标与层比）">⊞ 逐层表</button>
-          <button type="button" class="rbtn toggle" id="yjk-rib-vt-toggle" title="在 2D 平面各柱旁显示竖向几何导荷累计轴力 (ND/NL) 与估算轴压比 (μN)">↓ 竖向导荷</button>
-          <button type="button" class="rbtn" id="yjk-rib-vt-tbl" title="查看竖向几何导荷详表及与 FEM 柱底轴力的逐柱偏差对比">对比</button>
-          <button type="button" class="rbtn" id="yjk-rib-load-dxf" title="导出当前标准层荷载平面图 DXF">DXF</button>
           <span class="rib-sep"></span>
           <button type="button" class="rbtn toggle" id="yjk-rib-auto-wind" data-i18n="rib.autoWind" title="勾选后按总信息实时生成 Wx/Wy 自动风荷载">风 自动风载</button>
           <button type="button" class="rbtn toggle" id="yjk-rib-auto-spectrum" data-i18n="rib.autoSpectrum" title="启用反应谱地震工况 Ex/Ey 并入荷载组合">震 反应谱地震</button>
           <span class="rib-spacer"></span>
           <div class="rbtn-split" data-load-split="yjk">
-            <button type="button" class="rbtn toggle rbtn-split-main" data-load-master="1" title="一键开关荷载显示（点击右侧箭头可分别控制节点/梁荷载、板面与板自重、板导荷线）"><span data-i18n="rib.loadSym">符号</span><span class="rbtn-sec-cnt" data-load-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-load-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示的荷载类型（节点/梁、板面与板自重、板导荷线）">▾</button>
+            <button type="button" class="rbtn toggle rbtn-split-main" data-load-master="1" title="一键开关荷载显示（点击右侧箭头可分别控制节点/梁荷载、板面与板自重、板导荷线、板导荷到梁）"><span data-i18n="rib.loadSym">符号</span><span class="rbtn-sec-cnt" data-load-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-load-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示的荷载类型（节点/梁、板面与板自重、板导荷线、板导荷到梁）">▾</button>
           </div>
           <button type="button" class="rbtn toggle" data-rchk="showLoadVals" data-i18n="rib.loadVal">数值</button>
         </div>
@@ -1819,18 +1827,7 @@
           <button type="button" class="rbtn" data-rmode="plane" data-i18n="rib.plane">▭ 平面</button>
           <button type="button" class="rbtn" data-rmode="shell" data-i18n="rib.shell">◇ 壳</button>
           <button type="button" class="rbtn yjk-has-flyout" id="rib-free-slab" data-freeflyout="slab" title="楼板：点击进入「选择生板」（点选或框选闭合水平梁格生板），悬停可切换「手动布板」或「全楼重新生板」"><span class="yjk-fl-lbl">▣ 板</span><span class="yjk-fl-caret">▾</span></button>
-          <span class="rib-sep"></span>
-          <button type="button" class="rbtn" data-medit="move" title="平移选中对象（自动跳转至编辑子面板）">✥ 移动</button>
-          <button type="button" class="rbtn" data-medit="copy" title="复制/阵列选中对象（自动跳转至编辑子面板）">❐ 复制</button>
-          <button type="button" class="rbtn" data-medit="mirror" title="镜像选中对象（自动跳转至编辑子面板）">⇄ 镜像</button>
           <span class="rib-spacer"></span>
-          <select class="rib-select" data-rib-colormode="1" title="模型着色模式（默认 / 按截面 / 按材料 / 按类型 / 特殊构件：铰接·偏心·刚度）">
-            <option value="default">显色:默认</option>
-            <option value="sec">按截面</option>
-            <option value="mat">按材料</option>
-            <option value="role">按类型</option>
-            <option value="special">特殊构件(铰/偏)</option>
-          </select>
           <div class="rbtn-split" data-id-split="free">
             <button type="button" class="rbtn toggle rbtn-split-main" data-id-master="1" title="一键开关编号标注（点击右侧箭头可按节点/梁/柱/墙分别控制）"><span data-i18n="rib.ids">编号</span><span class="rbtn-sec-cnt" data-id-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-id-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示编号的对象类型（节点/梁/柱/墙）">▾</button>
           </div>
@@ -1847,9 +1844,9 @@
 
         <!-- 2. 荷载常用命令（选中单元后在左侧面板直接填写，无需冗余伪工具按钮） -->
         <div class="rib-strip" data-rib="load">
-          <div class="rib-seg hidden" id="yjkLoadScope3d" title="切换当前标准层平面（Layer 1 联动多层） / 全楼 3D（Layer 2/3 单层与空间荷载）">
-            <button type="button" data-yloadscope="plan" title="返回 YJK 标准层平面以布置标准层楼面与梁荷载">平面</button>
-            <button type="button" data-yloadscope="3d" class="active">全楼 3D</button>
+          <div class="rib-seg hidden" id="yjkLoadScope3d" title="切换当前标准层（Layer 1 联动多层） / 全楼（Layer 2/3 单层与空间荷载）">
+            <button type="button" data-yloadscope="plan" title="返回 YJK 标准层以布置标准层楼面与梁荷载">标准层</button>
+            <button type="button" data-yloadscope="3d" class="active">全楼</button>
           </div>
           <button type="button" class="rbtn toggle hidden" id="yjk-load-layer-diff" title="显示开关：在全楼 3D 与切片视图中灰显无局部荷载主体，翠绿高亮 Layer 3 单层荷载覆写与 Layer 2 空间荷载">👁 荷载修改</button>
           <span class="rib-sep hidden" id="yjkLoadScope3dSep"></span>
@@ -1866,7 +1863,7 @@
           <button type="button" class="rbtn toggle" id="rib-auto-spectrum" data-i18n="rib.autoSpectrum" title="启用反应谱地震工况 Ex/Ey 并入荷载组合">震 反应谱地震</button>
           <span class="rib-spacer"></span>
           <div class="rbtn-split" data-load-split="free">
-            <button type="button" class="rbtn toggle rbtn-split-main" data-load-master="1" title="一键开关荷载显示（点击右侧箭头可分别控制节点/梁荷载、板面与板自重、板导荷线）"><span data-i18n="rib.loadSym">符号</span><span class="rbtn-sec-cnt" data-load-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-load-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示的荷载类型（节点/梁、板面与板自重、板导荷线）">▾</button>
+            <button type="button" class="rbtn toggle rbtn-split-main" data-load-master="1" title="一键开关荷载显示（点击右侧箭头可分别控制节点/梁荷载、板面与板自重、板导荷线、板导荷到梁）"><span data-i18n="rib.loadSym">符号</span><span class="rbtn-sec-cnt" data-load-cnt="1"></span></button><button type="button" class="rbtn toggle rbtn-split-drop" data-load-drop="1" aria-haspopup="true" aria-expanded="false" title="选择显示的荷载类型（节点/梁、板面与板自重、板导荷线、板导荷到梁）">▾</button>
           </div>
           <button type="button" class="rbtn toggle" data-rchk="showLoadVals" data-i18n="rib.loadVal">数值</button>
           <button type="button" class="rbtn toggle" data-rchk="showExtrude" data-i18n="rib.extrude" title="开关真实截面拉伸（3D 实体显示）">拉伸3D</button>
@@ -2131,6 +2128,11 @@
                   <label class="chk" style="margin:0"><input type="checkbox" id="chk-src-manual" checked /> 手动荷载</label>
                   <label class="chk" style="margin:0"><input type="checkbox" id="chk-show-trib" checked /> 45°导荷区</label>
                 </div>
+                <div class="inline-row cm-yjk-only" style="gap:4px;margin-top:6px">
+                  <button type="button" class="ibtn" id="chk-btn-story-tbl" style="flex:1;padding:2px 4px;font-size:10.5px" title="算前全楼逐层荷载分项统计表（含柱梁墙板自重、附加恒活、单位面积指标与层比）">⊞ 逐层表</button>
+                  <button type="button" class="ibtn" id="chk-btn-vt-toggle" style="flex:1;padding:2px 4px;font-size:10.5px" title="在 2D 平面各柱旁显示竖向几何导荷累计轴力 (ND/NL) 与估算轴压比 (μN)">↓ 竖向导荷</button>
+                  <button type="button" class="ibtn" id="chk-btn-vt-tbl" style="padding:2px 7px;font-size:10.5px" title="查看竖向几何导荷详表及与 FEM 柱底轴力的逐柱偏差对比">对比</button>
+                </div>
                 <div id="chk-case-summary" style="margin-top:6px"></div>
               </div>
             </div>
@@ -2386,7 +2388,7 @@
           <div id="dispOpts">
             <div class="fcol">
               <label class="chk" data-i18n="chk.ids"><input type="checkbox" id="showIds" /> 节点编号</label>
-              <label class="chk" data-i18n="chk.loads"><input type="checkbox" id="showLoads" checked /> 荷载符号</label>
+              <label class="chk" data-i18n="chk.loads"><input type="checkbox" id="showLoads" /> 荷载符号</label>
               <label class="chk" data-i18n="chk.loadVals"><input type="checkbox" id="showLoadVals" checked /> 荷载数值</label>
             </div>
             <div class="fcol">
@@ -3067,8 +3069,8 @@
             <span class="rp-sep"></span>
             <button type="button" data-rplayer="slabs" title="切换至楼板配筋简图（板底双向正筋+四边支座负筋，与梁柱墙核互斥）">板</button>
             <span class="rp-sep"></span>
-            <button type="button" id="rp-svg" title="导出当前楼层计算图纸（可选 截面/配筋简图/实配图/裂缝图/挠度图，输出 SVG / DXF / PDF）">⬇ 单层</button>
-            <button type="button" id="rp-print-all" title="导出全楼各层计算图纸（可选 截面/配筋简图/实配图/裂缝图/挠度图，输出 SVG / DXF / PDF）">🖨 全楼</button>
+            <button type="button" id="rp-svg" title="导出当前楼层计算图纸（可选 截面/荷载/配筋简图/实配图/裂缝图/挠度图，输出 SVG / DXF / PDF）">⬇ 单层</button>
+            <button type="button" id="rp-print-all" title="导出全楼各层计算图纸（可选 截面/荷载/配筋简图/实配图/裂缝图/挠度图，输出 SVG / DXF / PDF）">🖨 全楼</button>
           </div>
           <div id="checkGateBanner" class="hidden" role="alert">
             <span class="cg-txt" id="cg-txt">⚠ 检测到模型存在阻断级错误</span>
@@ -3127,7 +3129,7 @@
     </div>
     <div class="sb-right">
       <div class="sb-coord" id="status-coord">X —　Y —</div>
-      <button type="button" class="sb-colormode" id="sb-colormode-btn" aria-haspopup="true" aria-expanded="false" title="构件显色模式（点击或悬停选择，选中后持续按此显色）"><span class="sb-cm-dots"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#34d399"></i></span><span id="sb-colormode-lbl">显色: 默认</span><span class="sb-cm-caret">▴</span></button>
+      <button type="button" class="sb-colormode" id="sb-colormode-btn" aria-haspopup="true" aria-expanded="false" title="显示选项与构件显色（点击或悬停打开：节点 / 轴线 / 轴线尺寸 / 双线梁 / 参考层 / 显色模式）"><span class="sb-cm-dots"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#34d399"></i></span><span id="sb-colormode-lbl">显色: 默认</span><span class="sb-cm-caret">▴</span></button>
     </div>
   </div>
 
@@ -3160,45 +3162,66 @@
     </button>
   </div>
 
-  <!-- 底部状态栏左下角：持续显色模式悬浮菜单（SAP2000 风格） -->
-  <div id="colorModePopover" class="cm-pop hidden" role="menu" aria-label="构件显色模式">
-    <label class="cm-pop-toggle" id="cmShowNodesWrap" title="显示或隐藏图面上的节点圆点（默认显示，选中节点仍高亮）">
-      <input type="checkbox" id="cmShowNodesChk" checked />
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.showNodes">显示节点</span><span class="cm-pop-desc" data-i18n="sb.showNodesDesc">显示图面节点圆点（默认开启，可取消）</span></span>
-    </label>
-    <label class="cm-pop-toggle cm-pop-toggle-last" id="cmShowAxesWrap" title="显示或隐藏平面轴网线与轴号（默认显示，可取消）">
-      <input type="checkbox" id="cmShowAxesChk" checked />
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.showAxes">显示轴线</span><span class="cm-pop-desc" data-i18n="sb.showAxesDesc">显示平面轴网线与轴号（默认开启，可取消）</span></span>
-    </label>
-    <div class="cm-pop-head">
-      <span data-i18n="sb.colorTitle">构件显色模式（选中后持续生效）</span>
+  <!-- 底部状态栏右下角：显示选项与持续显色模式悬浮菜单（注释均置于 tip，保持紧凑） -->
+  <div id="colorModePopover" class="cm-pop hidden" role="menu" aria-label="显示选项与显色模式">
+    <div class="cm-pop-checks">
+      <label class="cm-pop-toggle" id="cmShowNodesWrap" data-i18n-title="sb.showNodesDesc" title="显示图面节点圆点（默认开启，选中节点仍高亮）">
+        <input type="checkbox" id="cmShowNodesChk" checked />
+        <span data-i18n="sb.showNodes">显示节点</span>
+      </label>
+      <label class="cm-pop-toggle" id="cmShowAxesWrap" data-i18n-title="sb.showAxesDesc" title="显示平面轴网线与轴号（默认开启，可取消）">
+        <input type="checkbox" id="cmShowAxesChk" checked />
+        <span data-i18n="sb.showAxes">显示轴线</span>
+      </label>
+      <label class="cm-pop-toggle cm-yjk-only" id="cmShowDimsWrap" title="显示/隐藏轴网外包两道尺寸线（分跨间距 + 总尺寸）">
+        <input type="checkbox" id="cmShowDimsChk" checked />
+        <span>轴线尺寸</span>
+      </label>
+      <label class="cm-pop-toggle cm-yjk-only" id="cmShowBeamDoubleWrap" title="梁真实宽度双线轮廓与偏轴对齐显示">
+        <input type="checkbox" id="cmShowBeamDoubleChk" />
+        <span>双线梁</span>
+      </label>
     </div>
-    <button type="button" class="cm-pop-item active" data-colormode="default" role="menuitemradio" aria-checked="true">
+    <div class="cm-pop-row cm-yjk-only" title="相邻标准层淡显参照（核对上下层柱墙梁对位）">
+      <span class="cm-pop-row-lbl">参考层</span>
+      <div class="cm-pop-seg" id="cmOnionSeg">
+        <button type="button" data-onion="off" class="active" title="关闭相邻标准层参照">关</button>
+        <button type="button" data-onion="below" title="淡显下层标准层构件以核对对位">下层</button>
+        <button type="button" data-onion="above" title="淡显上层标准层构件以核对对位">上层</button>
+      </div>
+    </div>
+    <div class="cm-pop-head" data-i18n-title="sb.colorTitle" title="构件显色模式（选中后持续生效）">
+      <span data-i18n="sb.color">显色</span>
+    </div>
+    <button type="button" class="cm-pop-item active" data-colormode="default" role="menuitemradio" aria-checked="true" data-i18n-title="sb.colorDefaultDesc" title="按当前视图常规配色">
       <span class="cm-pop-sw"><i style="background:#60a5fa"></i><i style="background:#94a3b8"></i><i style="background:#94a3b8"></i><i style="background:#60a5fa"></i></span>
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorDefault">默认</span><span class="cm-pop-desc" data-i18n="sb.colorDefaultDesc">按当前视图常规配色</span></span>
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorDefault">默认</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
-    <button type="button" class="cm-pop-item" data-colormode="role" role="menuitemradio" aria-checked="false">
+    <button type="button" class="cm-pop-item" data-colormode="role" role="menuitemradio" aria-checked="false" data-i18n-title="sb.colorRoleDesc" title="柱 / 梁 / 撑 / 墙 / 板分类着色">
       <span class="cm-pop-sw"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#a78bfa"></i><i style="background:#34d399"></i></span>
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorRole">按类型</span><span class="cm-pop-desc" data-i18n="sb.colorRoleDesc">柱 / 梁 / 撑 / 墙 / 板分类着色</span></span>
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorRole">按类型</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
-    <button type="button" class="cm-pop-item" data-colormode="sec" role="menuitemradio" aria-checked="false">
+    <button type="button" class="cm-pop-item" data-colormode="sec" role="menuitemradio" aria-checked="false" data-i18n-title="sb.colorSecDesc" title="相同截面规格同色">
       <span class="cm-pop-sw"><i style="background:#38bdf8"></i><i style="background:#fb7185"></i><i style="background:#facc15"></i><i style="background:#2dd4bf"></i></span>
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorSec">按截面</span><span class="cm-pop-desc" data-i18n="sb.colorSecDesc">相同截面规格同色</span></span>
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorSec">按截面</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
-    <button type="button" class="cm-pop-item" data-colormode="mat" role="menuitemradio" aria-checked="false">
+    <button type="button" class="cm-pop-item" data-colormode="mat" role="menuitemradio" aria-checked="false" data-i18n-title="sb.colorMatDesc" title="相同材料标号同色（如 C30 / Q355）">
       <span class="cm-pop-sw"><i style="background:#34d399"></i><i style="background:#f59e0b"></i><i style="background:#60a5fa"></i><i style="background:#f472b6"></i></span>
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorMat">按材料</span><span class="cm-pop-desc" data-i18n="sb.colorMatDesc">相同材料标号同色（如 C30 / Q355）</span></span>
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorMat">按材料</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
-    <button type="button" class="cm-pop-item" data-colormode="special" role="menuitemradio" aria-checked="false">
+    <button type="button" class="cm-pop-item" data-colormode="special" role="menuitemradio" aria-checked="false" title="高亮端铰接 / 刚性偏心 / 刚度折减，其余灰显">
       <span class="cm-pop-sw"><i style="background:#f59e0b"></i><i style="background:#a855f7"></i><i style="background:#06b6d4"></i><i style="background:#94a3b8"></i></span>
-      <span class="cm-pop-main"><span class="cm-pop-ttl">特殊构件</span><span class="cm-pop-desc">高亮端铰接 / 刚性偏心 / 刚度折减，其余灰显</span></span>
+      <span class="cm-pop-main"><span class="cm-pop-ttl">特殊构件</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
   </div>
+
+  <!-- 「选择」按钮悬停按类型选择下拉条（不选分项默认全选，不记录） -->
+  <div id="selFilterPopover" class="yjk-sel-pop hidden" role="menu" aria-label="按类型选择" title="仅当前选择临时生效，不记录；不勾选分项时默认选择全部"></div>
 
   <!-- 编号分对象显示下拉浮层（节点/梁/柱/墙，与截面多选一致） -->
   <div id="idFilterPopover" class="sec-pop hidden" role="menu" aria-label="编号显示对象">
@@ -3524,7 +3547,7 @@
             winAssign: ["plan", "secX", "secY", "persp"], planeZ: 0, secY0: 0, secX0: 0,
             showAxial: false, showMoment: true, showShear: false, showLoadVals: true, showForceVals: false, showDispVals: false, showExtreme: false,
             dispCurveSegs: 0, acknowledgedNotices: {},
-            showNodes: true, showAxes: true, showIds: false, idFilter: { node: true, beam: true, col: true, wall: true }, showLoads: true, loadFilter: { nodeBeam: true, slab: true, trib: true, slabTransfer: false },
+            showNodes: true, showAxes: true, showIds: false, idFilter: { node: true, beam: true, col: true, wall: true }, showLoads: false, loadFilter: { nodeBeam: true, slab: true, trib: true, slabTransfer: false },
             isolateStory3d: false,
             showMat: false, showSec: false, secFilter: { col: true, beam: true, wall: true, slab: true, brace: true }, showAreaMesh: true, showAreaCloud: true, cloudVar: "vm", showAreaShrink: false,
             dispVar: "mag",
@@ -3548,9 +3571,15 @@
             cam3: null, prot3: null };
   var DEF_STIFF = { col: { EA: 4.5e6, EI: 93750, GA: 1.0e9 }, beam: { EA: 4.5e6, EI: 150000, GA: 1.0e9 }, user: { EA: 4.5e6, EI: 150000, GA: 1.0e9 } };
 
-  // 编号分对象显示开关（节点/梁/柱/墙；YJK 2D 平面与 3D 视图共用）
+  // 编号分对象显示开关（节点/梁/柱/墙；仅在建模与检查菜单显示，避免干扰荷载/结果/设计视图，开关状态仍保留）
   var ID_FILTER_KEYS = ["node", "beam", "col", "wall"];
   var ID_FILTER_NAMES = { node: "节点", beam: "梁", col: "柱", wall: "墙" };
+  function isIdDisplayScene() {
+    return D.menu === "model" || D.menu === "check";
+  }
+  function isModelAnnotScene() {
+    return D.menu === "model";
+  }
   function defaultIdFilter() {
     return { node: true, beam: true, col: true, wall: true };
   }
@@ -3569,13 +3598,13 @@
     return ID_FILTER_KEYS.filter(function (k) { return f[k] !== false; });
   }
   function isIdTypeOn(kind) {
-    if (!D.showIds) { return false; }
+    if (!isIdDisplayScene() || !D.showIds) { return false; }
     if (!kind) { return true; }
     var f = D.idFilter;
     return !f || f[kind] !== false;
   }
 
-  // 截面分构件显示开关（柱/梁/墙/板/撑；YJK 2D 平面与 3D 视图共用）
+  // 截面分构件显示开关（柱/梁/墙/板/撑；仅在建模菜单显示，避免干扰荷载/检查/结果/设计视图，开关状态仍保留）
   var SEC_FILTER_KEYS = ["col", "beam", "wall", "slab", "brace"];
   var SEC_FILTER_NAMES = { col: "柱", beam: "梁", wall: "墙", slab: "板", brace: "撑" };
   function defaultSecFilter() {
@@ -3596,10 +3625,13 @@
     return SEC_FILTER_KEYS.filter(function (k) { return f[k] !== false; });
   }
   function isSecTypeOn(kind) {
-    if (!D.showSec) { return false; }
+    if (!isModelAnnotScene() || !D.showSec) { return false; }
     if (!kind) { return true; }
     var f = D.secFilter;
     return !f || f[kind] !== false;
+  }
+  function isMatDisplayOn() {
+    return isModelAnnotScene() && !!D.showMat;
   }
   function secKindOfMember(m) {
     if (!m) { return "beam"; }
@@ -3739,7 +3771,7 @@
   }
   function isLoadValsOn(kind) {
     if (!isLoadDisplayScene()) { return false; }
-    if (!D.showLoadVals) { return false; }
+    if (!D.showLoads || !D.showLoadVals) { return false; }
     if (!kind) { return true; }
     var f = D.loadFilter || defaultLoadFilter();
     return kind === "slabTransfer" ? !!f[kind] : (f[kind] !== false);
@@ -5535,6 +5567,22 @@
       return;
     }
     if (isMain) { window.__lastPlanRebar = null; }
+    // YJK 全楼模式下的楼层平面窗（建模 / 荷载视图）→ 复用 FrameYJKUI 同一套完善平面渲染管线（合并 L3 覆写与排除，显示方式与标准层完全一致）
+    if (D.modelMode === "yjk" && is3dDim && kind === "plan" && D.view !== "design" && D.menu !== "check" && D.menu !== "result" && (D.view === "model" || D.menu === "model" || D.menu === "load") && window.FrameYJKUI && FrameYJKUI.drawStoryPlanView) {
+      var stPlanMeta = activeStoryMetaAtZ(D.planeZ || 0);
+      var stPlanId = (stPlanMeta && stPlanMeta.storyId)
+        ? stPlanMeta.storyId
+        : (yjkProject && yjkProject.storyAssembly && yjkProject.storyAssembly[0] ? yjkProject.storyAssembly[0].id : null);
+      if (stPlanId) {
+        var drawnStory = FrameYJKUI.drawStoryPlanView(cvId, stPlanId, {
+          toX: ft.X, toY: ft.Y, bs: ft.bs,
+          cw: cw, ch: ch, ctx: ctx, isMain: isMain,
+          selMembers: selMembers, selNodes: selNodes, selAreas: selAreas, selYjkSlab: selYjkSlab,
+          compileMap: yjkCompileMap
+        });
+        if (drawnStory) { return; }
+      }
+    }
     function sliceEps3() { try { return Math.max(nodeTol(), 1e-6) + 1e-9; } catch (eS3) { return 1e-6; } }
     var isoStoryRange3 = null;
     if (D.isolateStory3d && !isSlice3 && is3dDim) {
@@ -7774,8 +7822,8 @@
         });
       }
     })();
-    // 荷载（仅在荷载菜单或检查-导荷视图显示，按四类子项 nodeBeam / slabTransfer / slab / trib 与数值开关精细控制）
-    if (isLoadDisplayScene() && (D.showLoads || D.showLoadVals)) {
+    // 荷载（仅在荷载菜单或检查-导荷视图且「符号」开关开启时显示，按四类子项 nodeBeam / slabTransfer / slab / trib 与数值开关精细控制）
+    if (isLoadDisplayScene() && D.showLoads) {
       var showNodeBeamSym3 = isLoadTypeOn("nodeBeam"), showNodeBeamVal3 = isLoadValsOn("nodeBeam");
       var showSlabTransferSym3 = isLoadTypeOn("slabTransfer"), showSlabTransferVal3 = isLoadValsOn("slabTransfer");
       var showSlabSym3 = isLoadTypeOn("slab"), showSlabVal3 = isLoadValsOn("slab");
@@ -8713,7 +8761,7 @@
       }
       // 材料 / 截面标注（与 2D drawMatSec 同内容，按柱/梁/墙/板/撑分项过滤；展示最终 L1⊕L2⊕L3⊕L4 合并结果）
       // 当开启「👁 构件修改」差分视图时跳过常规静态标注，避免与橙色「原值→新值」修改徽章重叠；关掉后即清晰显示最终模型
-      if ((D.showMat || D.showSec) && isMain && !(l4Dim3 && l4Scope3 === "model")) {
+      if (isModelAnnotScene() && (D.showMat || D.showSec) && isMain && !(l4Dim3 && l4Scope3 === "model")) {
         ctx.save();
         var fs2 = +(clamp(10 * gScale, 7, 32)).toFixed(1);
         ctx.font = "600 " + fs2 + "px Segoe UI, Microsoft YaHei"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -8726,7 +8774,7 @@
           var parts = [];
           var mat = (typeof memMat !== "undefined") ? memMat[m.id] : null;
           var sec = (typeof memSec !== "undefined") ? memSec[m.id] : null;
-          if (D.showMat && mat) {
+          if (isMatDisplayOn() && mat) {
             try {
               parts.push((typeof MATERIALS !== "undefined" && MATERIALS[mat.label]) ? MATERIALS[mat.label].short : (mat.label || "自定义"));
               if (/^C\d/i.test(String(mat.label || ""))) {
@@ -8757,7 +8805,7 @@
           var aParts = [];
           var matA = (typeof areaMat !== "undefined") ? areaMat[a.id] : null;
           var secA = (typeof areaSec !== "undefined") ? areaSec[a.id] : null;
-          if (D.showMat && matA) {
+          if (isMatDisplayOn() && matA) {
             try {
               aParts.push((typeof MATERIALS !== "undefined" && MATERIALS[matA.label]) ? MATERIALS[matA.label].short : (matA.label || "自定义"));
             } catch (eMA) {}
@@ -8787,12 +8835,12 @@
           ctx.fillText(ta, pxa, ascr[1]);
         });
         // YJK 导荷楼板（非有限元壳）在 3D 视图下的最终板厚/材质/模式标注（严格读取 L1⊕L3 编译后的 yjkSlabs3）
-        if (D.modelMode === "yjk" && yjkSlabs3 && yjkSlabs3.length && !spaceLock3 && (D.showMat || isSecTypeOn("slab")) && (!isSlice3 || kind === "plan")) {
+        if (D.modelMode === "yjk" && yjkSlabs3 && yjkSlabs3.length && !spaceLock3 && (isMatDisplayOn() || isSecTypeOn("slab")) && (!isSlice3 || kind === "plan")) {
           ctx.fillStyle = D.light ? "#1e40af" : "#93c5fd";
           var modeShort3 = { oneWayX: "[单X]", oneWayY: "[单Y]" };
           yjkSlabs3.forEach(function (ys) {
             var sParts = [];
-            if (D.showMat && ys.mat) {
+            if (isMatDisplayOn() && ys.mat) {
               try {
                 sParts.push((typeof MATERIALS !== "undefined" && MATERIALS[ys.mat.label]) ? MATERIALS[ys.mat.label].short : (ys.mat.label || "C30"));
               } catch (eSM) {}
@@ -10870,7 +10918,7 @@
       var tx = cx + ux * len, ty = cy + uy * len;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke();
       arrowHead(ctx, cx, cy, tx, ty, 10);
-      if (D.showLoadVals) { tag(ctx, "q=(" + roundN(aO(qx), 3) + "," + roundN(aO(qy), 3) + ")", tx + ux * 12, ty + uy * 12, ldFont, D.light ? "#7a5100" : "#f2f3f7"); }
+      if (isLoadValsOn("slab")) { tag(ctx, "q=(" + roundN(aO(qx), 3) + "," + roundN(aO(qy), 3) + ")", tx + ux * 12, ty + uy * 12, ldFont, D.light ? "#7a5100" : "#f2f3f7"); }
     });
   }
 
@@ -11627,6 +11675,7 @@
     return "工" + fmtDim(sec.h) + "x" + fmtDim(sec.b);
   }
   function drawMatSec(ctx, small) {
+    if (!isModelAnnotScene()) { return; }
     var fs2 = clamp(small * D.loadScale, 7, 40);
     ctx.save();
     ctx.font = "600 " + fs2 + "px Segoe UI, Microsoft YaHei";
@@ -11637,7 +11686,7 @@
       if (m.L == null) { return; }
       var parts = [];
       var mat = memMat[m.id], sec = memSec[m.id];
-      if (D.showMat && mat) {
+      if (isMatDisplayOn() && mat) {
         parts.push(MATERIALS[mat.label] ? MATERIALS[mat.label].short : (mat.label || "自定义"));
         if (isConcLabel(mat.label)) {
           var rb0 = memRebar[m.id];
@@ -12683,9 +12732,27 @@
         draw();
       });
     }
+    var dmChk = $("cmShowDimsChk");
+    if (dmChk) {
+      dmChk.addEventListener("change", function () {
+        if (window.FrameYJKUI && FrameYJKUI.setShowDims) { FrameYJKUI.setShowDims(!!dmChk.checked); }
+      });
+    }
+    var bdChk = $("cmShowBeamDoubleChk");
+    if (bdChk) {
+      bdChk.addEventListener("change", function () {
+        if (window.FrameYJKUI && FrameYJKUI.setBeamDouble) { FrameYJKUI.setBeamDouble(!!bdChk.checked); }
+      });
+    }
     pop.addEventListener("click", function (ev) {
       var t = ev && ev.target;
       while (t && t !== pop) {
+        if (t.getAttribute && t.getAttribute("data-onion")) {
+          var om = t.getAttribute("data-onion");
+          if (window.FrameYJKUI && FrameYJKUI.setOnionSkin) { FrameYJKUI.setOnionSkin(om); }
+          syncColorModeUI();
+          return;
+        }
         if (t.getAttribute && t.getAttribute("data-colormode")) {
           setColorMode(t.getAttribute("data-colormode"));
           closeColorModePop(true);
@@ -12708,12 +12775,6 @@
         closeColorModePop(true);
       }
     });
-    var ribSels = qAll("select[data-rib-colormode]");
-    for (var ri = 0; ri < ribSels.length; ri++) {
-      ribSels[ri].addEventListener("change", function () {
-        setColorMode(this.value);
-      });
-    }
   })();
 
   /* ================= 模型与荷载检查控制器（YJK/PKPM 数检 + 手动核查 + 守门） ================= */
@@ -13717,17 +13778,21 @@
     var pref = _t("sb.color") !== "sb.color" ? _t("sb.color") : "显色";
     if (lbl) { lbl.textContent = pref + ": " + (modeMap[cm] || "默认"); }
     if (btn) { btn.classList.toggle("active", cm !== "default"); }
-    var ribSels = qAll("select[data-rib-colormode]");
-    for (var rsi = 0; rsi < ribSels.length; rsi++) {
-      ribSels[rsi].value = cm;
-      ribSels[rsi].classList.toggle("active", cm !== "default");
-    }
     var pop = $("colorModePopover");
     if (pop) {
       var ndChk = $("cmShowNodesChk");
       if (ndChk) { ndChk.checked = (D.showNodes !== false); }
       var axChk = $("cmShowAxesChk");
       if (axChk) { axChk.checked = (D.showAxes !== false); }
+      var dmChk = $("cmShowDimsChk");
+      if (dmChk && window.FrameYJKUI && FrameYJKUI.getShowDims) { dmChk.checked = (FrameYJKUI.getShowDims() !== false); }
+      var bdChk = $("cmShowBeamDoubleChk");
+      if (bdChk && window.FrameYJKUI && FrameYJKUI.getShowBeamDouble) { bdChk.checked = !!FrameYJKUI.getShowBeamDouble(); }
+      var onionVal = (window.FrameYJKUI && FrameYJKUI.getOnionSkin) ? (FrameYJKUI.getOnionSkin() || "off") : "off";
+      var onionBtns = pop.querySelectorAll("button[data-onion]");
+      for (var oi = 0; oi < onionBtns.length; oi++) {
+        onionBtns[oi].classList.toggle("active", onionBtns[oi].getAttribute("data-onion") === onionVal);
+      }
       var items = pop.querySelectorAll("button[data-colormode]");
       for (var i = 0; i < items.length; i++) {
         var on = items[i].getAttribute("data-colormode") === cm;
@@ -20563,7 +20628,7 @@
       var chks = pop.querySelectorAll("input[data-idkind]");
       for (var j = 0; j < chks.length; j++) {
         var k = chks[j].getAttribute("data-idkind");
-        chks[j].checked = isIdTypeOn(k);
+        chks[j].checked = !!(D.showIds && (!D.idFilter || D.idFilter[k] !== false));
       }
       var stat = $("idPopStat");
       if (stat) { stat.textContent = cnt + "/" + total; }
@@ -20680,7 +20745,7 @@
       var chks = pop.querySelectorAll("input[data-seckind]");
       for (var j = 0; j < chks.length; j++) {
         var k = chks[j].getAttribute("data-seckind");
-        chks[j].checked = isSecTypeOn(k);
+        chks[j].checked = !!(D.showSec && (!D.secFilter || D.secFilter[k] !== false));
       }
       var stat = $("secPopStat");
       if (stat) { stat.textContent = cnt + "/" + total; }
@@ -20778,10 +20843,10 @@
     D.checkShowTrib = isLoadTypeOn("trib") || (D.showLoads && (!D.loadFilter || D.loadFilter.trib !== false));
     if ($("chk-show-trib")) { $("chk-show-trib").checked = !!D.checkShowTrib; }
     var tip = !on
-      ? "一键开关荷载显示（点击右侧箭头可按节点/梁、板面与板自重、板导荷线分别控制）"
+      ? "一键开关荷载显示（点击右侧箭头可按节点/梁、板面与板自重、板导荷线、板导荷到梁分别控制）"
       : (partial
         ? ("已显示荷载：" + keys.map(function (k) { return LOAD_FILTER_NAMES[k] || k; }).join("、") + "（点击总开关可一键隐藏）")
-        : "已显示全部三类荷载（节点/梁、板面与自重、导荷线；仅在荷载与检查-导荷视图生效）");
+        : "已显示全部四类荷载（节点/梁、板面与自重、板导荷线、板导荷到梁；仅在荷载与检查-导荷视图生效）");
     var splits = qAll("#ribbonBar [data-load-split]");
     for (var i = 0; i < splits.length; i++) {
       var sp = splits[i];
@@ -20799,7 +20864,7 @@
       var chks = pop.querySelectorAll("input[data-loadkind]");
       for (var j = 0; j < chks.length; j++) {
         var k = chks[j].getAttribute("data-loadkind");
-        chks[j].checked = !!(D.showLoads && (!D.loadFilter || D.loadFilter[k] !== false));
+        chks[j].checked = !!(D.showLoads && (k === "slabTransfer" ? (D.loadFilter && D.loadFilter[k]) : (!D.loadFilter || D.loadFilter[k] !== false)));
       }
       var stat = $("loadPopStat");
       if (stat) { stat.textContent = cnt + "/" + total; }
@@ -20893,6 +20958,7 @@
       var cid = btns[i].getAttribute("data-rchk"), el = $(cid);
       if (el) { btns[i].classList.toggle("on", !!el.checked); }
     }
+    syncIdSplitUI();
     syncSecSplitUI();
     syncLoadSplitUI();
     var exBtn = $("rib-extrude");
@@ -21013,7 +21079,6 @@
         D.view = "model";
       } else if (D.menu === "load") {
         D.view = "model";
-        if (!D.showLoads) { D.showLoads = true; $("showLoads").checked = true; }
       } else if (D.menu === "check") {
         D.view = "model";
       } else if (D.menu === "result") {
@@ -21687,7 +21752,7 @@
     if ($("rib-reset-disp")) {
       $("rib-reset-disp").addEventListener("click", function () {
         D.mag = 1; D.dscale = 1; D.loadScale = 1; D.displayScale = 1; D.colorMode = "default";
-        D.showNodes = true; D.showAxes = true; D.showIds = false; D.idFilter = defaultIdFilter(); D.showLoads = true; D.showLoadVals = true; D.loadFilter = defaultLoadFilter();
+        D.showNodes = true; D.showAxes = true; D.showIds = false; D.idFilter = defaultIdFilter(); D.showLoads = false; D.showLoadVals = true; D.loadFilter = defaultLoadFilter();
         D.showNodes = true; D.showAxes = true; D.showIds = false; D.idFilter = defaultIdFilter();
     D.showMat = false; D.showSec = false; D.secFilter = defaultSecFilter(); D.showAreaShrink = false;
         D.showAreaMesh = true; D.showExtreme = false;
@@ -21908,7 +21973,7 @@
     syncGscaleUI();
     syncColorModeUI();
     applyOverallCfgToUI();
-    $("showIds").checked = !!D.showIds; $("showLoads").checked = D.showLoads !== false;
+    $("showIds").checked = !!D.showIds; $("showLoads").checked = !!D.showLoads;
     $("showLoadVals").checked = !!D.showLoadVals; $("showMat").checked = !!D.showMat; $("showSec").checked = !!D.showSec;
     $("showAreaMesh").checked = D.showAreaMesh !== false; $("areaShrink").checked = !!D.showAreaShrink;
     $("cloud-var").value = D.cloudVar;
@@ -24220,24 +24285,12 @@
       draw: draw
     });
     (function wireYjkGapTools() {
-      var bSr = $("yjk-rib-secreplace");
-      if (bSr) { bSr.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.openSectionReplaceModal) { FrameYJKUI.openSectionReplaceModal(); } }); }
-      var sFlt = $("yjk-rib-selfilter");
-      if (sFlt) { sFlt.addEventListener("change", function () { if (window.FrameYJKUI && FrameYJKUI.setSelFilter) { FrameYJKUI.setSelFilter(this.value); } }); }
-      var sOn = $("yjk-rib-onion");
-      if (sOn) { sOn.addEventListener("change", function () { if (window.FrameYJKUI && FrameYJKUI.setOnionSkin) { FrameYJKUI.setOnionSkin(this.value); } }); }
-      var bDm = $("yjk-rib-dims");
-      if (bDm) { bDm.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.toggleDims) { this.classList.toggle("active", !!FrameYJKUI.toggleDims()); } }); }
-      var bBd = $("yjk-rib-bmdouble");
-      if (bBd) { bBd.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.toggleBeamDouble) { this.classList.toggle("active", !!FrameYJKUI.toggleBeamDouble()); } }); }
-      var bStT = $("yjk-rib-story-tbl");
+      var bStT = $("chk-btn-story-tbl");
       if (bStT) { bStT.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.openStoryLoadTableModal) { FrameYJKUI.openStoryLoadTableModal(); } }); }
-      var bVt = $("yjk-rib-vt-toggle");
-      if (bVt) { bVt.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.toggleVertTakedown) { this.classList.toggle("active", !!FrameYJKUI.toggleVertTakedown()); } }); }
-      var bVtT = $("yjk-rib-vt-tbl");
+      var bVt = $("chk-btn-vt-toggle");
+      if (bVt) { bVt.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.toggleVertTakedown) { var on = !!FrameYJKUI.toggleVertTakedown(); this.classList.toggle("active", on); this.classList.toggle("pri", on); } }); }
+      var bVtT = $("chk-btn-vt-tbl");
       if (bVtT) { bVtT.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.openVertTakedownModal) { FrameYJKUI.openVertTakedownModal(); } }); }
-      var bLdX = $("yjk-rib-load-dxf");
-      if (bLdX) { bLdX.addEventListener("click", function () { if (window.FrameYJKUI && FrameYJKUI.exportCurrentLoadPlanDXF) { FrameYJKUI.exportCurrentLoadPlanDXF(); } }); }
     })();
   }
 
@@ -24409,28 +24462,101 @@
     });
   }
 
+  function attachLoadDataToScene(sc) {
+    if (!sc) { return sc; }
+    var dStore = (loadCaseStore && loadCaseStore.D) || {};
+    var lStore = (loadCaseStore && loadCaseStore.L) || {};
+    var mLD = dStore.memLoads || {}, mLL = lStore.memLoads || {};
+    var aLD = dStore.areaLoads || {}, aLL = lStore.areaLoads || {};
+    sc.autoSlabSelfWeight = !!(D.modelMode === "yjk" && yjkProject && yjkProject.autoSlabSelfWeight);
+    function sumUdl(arr) {
+      var q = 0;
+      if (!Array.isArray(arr)) { return 0; }
+      arr.forEach(function (ld) {
+        if (!ld || ld._fromSlab) { return; }
+        if (ld.type === "udl") { q += Math.abs(Number(ld.q) || 0); }
+        else if (ld.type === "trap") { q = Math.max(q, Math.abs(Number(ld.q1) || 0), Math.abs(Number(ld.q2) || 0)); }
+      });
+      return q;
+    }
+    var sfObj = null, xferMap = null;
+    if (D.modelMode === "yjk" && yjkProject && yjkProject.stdFloors) {
+      var stRef = (sc.storyId && yjkProject.storyAssembly) ? yjkProject.storyAssembly.filter(function (s) { return s.id === sc.storyId; })[0] : null;
+      sfObj = stRef ? yjkProject.stdFloors.filter(function (f) { return f.id === stRef.stdFloorId; })[0] : null;
+      if (sfObj && window.FrameYJK && FrameYJK.computeStdFloorSlabTransfer) {
+        try { xferMap = FrameYJK.computeStdFloorSlabTransfer(sfObj, { proj: yjkProject }); } catch (eX) {}
+      }
+    }
+    function matchYjkBeamId(b) {
+      if (!sfObj || !sfObj.beams || !sfObj.nodes) { return null; }
+      var nMap = {};
+      sfObj.nodes.forEach(function (n) { nMap[n.id] = n; });
+      var mx = 0.5 * ((b.x1 || 0) + (b.x2 || 0)), my = 0.5 * ((b.y1 || 0) + (b.y2 || 0));
+      var best = null, bd = 0.15;
+      sfObj.beams.forEach(function (yb) {
+        var A = nMap[yb.a], B = nMap[yb.b];
+        if (!A || !B) { return; }
+        var d = Math.hypot(0.5 * (A.x + B.x) - mx, 0.5 * (A.y + B.y) - my);
+        if (d < bd) { bd = d; best = yb; }
+      });
+      return best;
+    }
+    (sc.beams || []).forEach(function (b) {
+      var qD = 0, qL = 0;
+      if (b.memberId != null) {
+        qD = sumUdl(mLD[b.memberId]);
+        qL = sumUdl(mLL[b.memberId]);
+      }
+      var yb = matchYjkBeamId(b);
+      if (yb) {
+        if (qD <= 1e-6 && yb.loads && Array.isArray(yb.loads.D)) { qD = sumUdl(yb.loads.D); }
+        if (qL <= 1e-6 && yb.loads && Array.isArray(yb.loads.L)) { qL = sumUdl(yb.loads.L); }
+        if (xferMap && xferMap[yb.id]) {
+          b.xferLoad = xferMap[yb.id];
+        }
+      }
+      b.directLoad = { qD: qD, qL: qL };
+    });
+    (sc.slabs || []).forEach(function (sl) {
+      if (sl.loads && (sl.loads.D != null || sl.loads.L != null)) { return; }
+      if (sl.areaId != null) {
+        var ldD = aLD[sl.areaId], ldL = aLL[sl.areaId];
+        if (ldD || ldL) {
+          var qDs = ldD ? (ldD.qz != null ? ldD.qz : (ldD.qy != null ? ldD.qy : 0)) : 0;
+          var qLs = ldL ? (ldL.qz != null ? ldL.qz : (ldL.qy != null ? ldL.qy : 0)) : 0;
+          sl.loads = { D: Number(qDs) || 0, L: Number(qLs) || 0 };
+        }
+      }
+    });
+    return sc;
+  }
+
   function buildCurrentRebarSceneForExport(opts) {
     opts = opts || {};
     if (!window.FrameRebarPlan) { return null; }
+    var sc = null;
     if (D.modelMode === "yjk" && yjkProject && yjkCompileMap) {
       var lastY = window.FrameYJKUI && FrameYJKUI.getLastRebarScene && FrameYJKUI.getLastRebarScene();
-      if (lastY && !opts.storyId && !opts.stdFloorId) { return lastY; }
-      var tgt = opts.target || (opts.stdFloorId ? { kind: "envelope", stdFloorId: opts.stdFloorId }
-        : (opts.storyId ? { kind: "story", storyId: opts.storyId }
-          : (window.FrameYJKUI && FrameYJKUI.getRebarTarget ? FrameYJKUI.getRebarTarget() : null)));
-      return FrameRebarPlan.buildFloorRebarSceneFromYJK(yjkProject, yjkCompileMap, model, designRes, tgt, {
-        memSec: memSec, areaSec: areaSec
-      });
+      if (lastY && !opts.storyId && !opts.stdFloorId) { sc = lastY; }
+      else {
+        var tgt = opts.target || (opts.stdFloorId ? { kind: "envelope", stdFloorId: opts.stdFloorId }
+          : (opts.storyId ? { kind: "story", storyId: opts.storyId }
+            : (window.FrameYJKUI && FrameYJKUI.getRebarTarget ? FrameYJKUI.getRebarTarget() : null)));
+        sc = FrameRebarPlan.buildFloorRebarSceneFromYJK(yjkProject, yjkCompileMap, model, designRes, tgt, {
+          memSec: memSec, areaSec: areaSec
+        });
+      }
+    } else if (window.__lastPlanRebar && window.__lastPlanRebar.scene && opts.zElev == null) {
+      sc = window.__lastPlanRebar.scene;
+    } else {
+      var zE = opts.zElev != null ? Number(opts.zElev) : (Number(D.planeZ) || 0);
+      if (zE === 0 && opts.zElev == null) {
+        var ms = FrameRebarPlan.listModelStories(model);
+        if (ms.length) { zE = ms[0].topElev; }
+      }
+      sc = FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, zE, { memSec: memSec, areaSec: areaSec });
     }
-    if (window.__lastPlanRebar && window.__lastPlanRebar.scene && opts.zElev == null) {
-      return window.__lastPlanRebar.scene;
-    }
-    var zE = opts.zElev != null ? Number(opts.zElev) : (Number(D.planeZ) || 0);
-    if (zE === 0 && opts.zElev == null) {
-      var ms = FrameRebarPlan.listModelStories(model);
-      if (ms.length) { zE = ms[0].topElev; }
-    }
-    return FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, zE, { memSec: memSec, areaSec: areaSec });
+    return attachLoadDataToScene(sc);
   }
 
   function collectAllFloorRebarScenes() {
@@ -24439,19 +24565,19 @@
     var yStories = (yjkProject && (yjkProject.storyAssembly || yjkProject.stories)) || [];
     if (D.modelMode === "yjk" && yjkProject && yjkCompileMap && yStories.length) {
       yStories.forEach(function (st) {
-        scenes.push(FrameRebarPlan.buildFloorRebarSceneFromYJK(yjkProject, yjkCompileMap, model, designRes,
-          { kind: "story", storyId: st.id }, { memSec: memSec, areaSec: areaSec }));
+        scenes.push(attachLoadDataToScene(FrameRebarPlan.buildFloorRebarSceneFromYJK(yjkProject, yjkCompileMap, model, designRes,
+          { kind: "story", storyId: st.id }, { memSec: memSec, areaSec: areaSec })));
       });
     } else {
       var mStories = FrameRebarPlan.listModelStories(model);
       if (!mStories.length) {
-        scenes.push(FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, Number(D.planeZ) || 0, { memSec: memSec, areaSec: areaSec }));
+        scenes.push(attachLoadDataToScene(FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, Number(D.planeZ) || 0, { memSec: memSec, areaSec: areaSec })));
       } else {
         mStories.forEach(function (st) {
-          scenes.push(FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, st.topElev, {
+          scenes.push(attachLoadDataToScene(FrameRebarPlan.buildFloorRebarSceneFromModel(model, designRes, st.topElev, {
             memSec: memSec, areaSec: areaSec,
             title: st.name + " 平面配筋简图 · Z=" + st.topElev.toFixed(2) + "m"
-          }));
+          })));
         });
       }
     }
@@ -24460,12 +24586,13 @@
 
   var REBAR_EXPORT_KIND_DEFS = [
     { key: "section", label: "截面" },
+    { key: "load", label: "荷载" },
     { key: "rebar", label: "配筋简图" },
     { key: "real", label: "实配图" },
     { key: "crack_only", label: "裂缝图" },
     { key: "defl", label: "挠度图" }
   ];
-  var rebarExportSelectedKinds = ["section", "rebar", "real", "crack_only", "defl"];
+  var rebarExportSelectedKinds = ["section", "load", "rebar", "real", "crack_only", "defl"];
 
   function getSharedRebarExportBounds(opts) {
     if (opts && opts.bounds) { return opts.bounds; }
@@ -24753,7 +24880,7 @@
         '<div class="pio-cards">' +
           '<button type="button" class="pio-card primary" id="rexp-btn-pdf">' +
             '<div class="pio-card-main"><div class="pio-card-ttl">📄 输出 PDF 矢量图纸（打印 / 另存 PDF）</div>' +
-            '<div class="pio-card-desc">按图种依次分页：先输出所选楼层的全部截面，再输出配筋简图、实配图、裂缝图、挠度图；300mm 细文字、无轴线。</div></div>' +
+            '<div class="pio-card-desc">按图种依次分页：先输出所选楼层的全部截面，再输出荷载、配筋简图、实配图、裂缝图、挠度图；300mm 细文字、无轴线。</div></div>' +
             '<span class="ibtn solid">输出 PDF</span>' +
           '</button>' +
           '<button type="button" class="pio-card" id="rexp-btn-dxf">' +
@@ -24791,7 +24918,7 @@
         var ks = readCheckedKinds();
         rebarExportSelectedKinds = ks;
         if (!ks.length) {
-          showProjToast("⚠ 请至少勾选一种图纸（截面 / 配筋简图 / 实配图 / 裂缝图 / 挠度图）");
+          showProjToast("⚠ 请至少勾选一种图纸（截面 / 荷载 / 配筋简图 / 实配图 / 裂缝图 / 挠度图）");
           return null;
         }
         return ks;

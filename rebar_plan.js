@@ -820,6 +820,7 @@
         cx: cx, cy: cy, t: num(sl.t, 0.12),
         mat: sl.mat || { label: "C30" },
         loadMode: sl.loadMode || "twoWay",
+        isOpening: !!sl.isOpening,
         loads: sl.loads || { D: -5, L: -2 },
         r: null, pi: null, ok: true,
         ctrlStory: scene.storyName
@@ -1798,18 +1799,19 @@
 
     // 标题框
     var modeNames = slabOnly
-      ? { section: "楼板厚度图 (mm)", rebar: "楼板计算配筋简图 (cm²/m)", real: "楼板实配钢筋图", crack_only: "楼板裂缝验算图", defl: "楼板挠度验算图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
-      : { section: "截面尺寸图 (mm)", rebar: "配筋简图 (cm²)", real: "实配钢筋图", crack_only: "裂缝宽度图 (mm)", defl: "挠度验算图 (mm)", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
+      ? { section: "楼板厚度图 (mm)", load: "楼板荷载平面图 (kN/m²)", rebar: "楼板计算配筋简图 (cm²/m)", real: "楼板实配钢筋图", crack_only: "楼板裂缝验算图", defl: "楼板挠度验算图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
+      : { section: "截面尺寸图 (mm)", load: "荷载平面图 (kN/m² · kN/m)", rebar: "配筋简图 (cm²)", real: "实配钢筋图", crack_only: "裂缝宽度图 (mm)", defl: "挠度验算图 (mm)", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
     var st = (scene && scene.stats) || {};
     var uCnt = slabOnly ? (st.unsafeSlabCount || 0) : (st.unsafeCount || 0);
     S.push('<rect x="14" y="10" width="' + (W - 28) + '" height="34" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>');
     S.push('<text x="26" y="31" font-size="13.5" font-weight="500" fill="#0f172a">' + escXml((scene.storyName || "楼层") + " · " + (modeNames[mode] || "配筋简图")) + '</text>');
     var rightText = slabOnly
-      ? ((uCnt > 0 ? ("✘ 楼板超限 " + uCnt + " 处") : "✔ 楼板全部通过") + " · 共 " + (st.slabs || 0) + " 块板")
-      : (mode === "section"
-          ? ("梁" + (st.beams || 0) + " 柱" + (st.columns || 0) + " 墙" + (st.walls || 0) + " 板" + (st.slabs || 0))
+      ? (mode === "load" ? ("共 " + (st.slabs || 0) + " 块板" + (scene.autoSlabSelfWeight ? " · 板面为附加D/L" : " · 板面为总D/L"))
+          : ((uCnt > 0 ? ("✘ 楼板超限 " + uCnt + " 处") : "✔ 楼板全部通过") + " · 共 " + (st.slabs || 0) + " 块板"))
+      : ((mode === "section" || mode === "load")
+          ? ("梁" + (st.beams || 0) + " 柱" + (st.columns || 0) + " 墙" + (st.walls || 0) + " 板" + (st.slabs || 0) + (mode === "load" ? (scene.autoSlabSelfWeight ? " · 附D/L" : " · 总D/L") : ""))
           : ((uCnt > 0 ? ("✘ 超限 " + uCnt + " 处") : "✔ 全部通过") + " · 梁" + (st.beams || 0) + " 柱" + (st.columns || 0) + " 墙" + (st.walls || 0) + " 板" + (st.slabs || 0)));
-    S.push('<text x="' + (W - 26) + '" y="31" text-anchor="end" font-size="11.5" font-weight="400" fill="' + ((mode !== "section" && uCnt > 0) ? '#dc2626' : '#334155') + '">' + escXml(rightText) + '</text>');
+    S.push('<text x="' + (W - 26) + '" y="31" text-anchor="end" font-size="11.5" font-weight="400" fill="' + ((mode !== "section" && mode !== "load" && uCnt > 0) ? '#dc2626' : '#334155') + '">' + escXml(rightText) + '</text>');
 
     // 1. 轴网（默认导出不显示轴线，仅 opts.showAxes === true 时绘制）
     if (showAxes && layers.grid) (scene.gridLines || []).forEach(function (ln) {
@@ -1831,14 +1833,17 @@
       S.push('<polygon points="' + pStr + '" fill="' + fillS + '" stroke="' + strokeS + '" stroke-width="1"/>');
     });
 
+    var showBeams = mode === "load" ? true : layers.beam;
+    var showCols = mode === "load" ? false : layers.col;
+    var showWalls = mode === "load" ? false : layers.wall;
     // 3. 剪力墙（几何墙线始终保留；layers.wall=true 时附加分布筋/边缘构件文字）
     (scene.walls || []).forEach(function (w) {
       var x1 = toX(w.x1), y1 = toY(w.y1), x2 = toX(w.x2), y2 = toY(w.y2);
       var caW = canonicalLineAngle(x1, y1, x2, y2);
       var drawDeg = caW.ang * 180 / Math.PI;
-      var colW = !layers.wall ? "#cbd5e1" : (!w.ok ? "#dc2626" : "#be123c");
+      var colW = !showWalls ? "#94a3b8" : (!w.ok ? "#dc2626" : "#be123c");
       S.push('<line x1="' + fx(x1, 1) + '" y1="' + fx(y1, 1) + '" x2="' + fx(x2, 1) + '" y2="' + fx(y2, 1) + '" stroke="' + colW + '" stroke-width="' + fx(Math.max(5, Math.min(12, w.t * bs * 0.72)), 1) + '"/>');
-      if (!layers.wall) { return; }
+      if (!showWalls) { return; }
       var wt = formatWallTexts(w, mode);
       if (wt.mid || wt.edge) {
         var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
@@ -1855,10 +1860,33 @@
       var x1 = toX(b.x1), y1 = toY(b.y1), x2 = toX(b.x2), y2 = toY(b.y2);
       var len = Math.hypot(x2 - x1, y2 - y1);
       if (len < 4) { return; }
-      var sc = !layers.beam ? "#94a3b8" : (!b.ok ? "#dc2626" : (b.isCoupling ? "#d97706" : "#334155"));
-      var sw = !layers.beam ? "1.4" : (b.ok ? (b.isCoupling ? "3" : "2") : "3.5");
+      var sc = (mode === "load") ? "#334155" : (!layers.beam ? "#94a3b8" : (!b.ok ? "#dc2626" : (b.isCoupling ? "#d97706" : "#334155")));
+      var sw = (mode === "load") ? "1.8" : (!layers.beam ? "1.4" : (b.ok ? (b.isCoupling ? "3" : "2") : "3.5"));
       S.push('<line x1="' + fx(x1, 1) + '" y1="' + fx(y1, 1) + '" x2="' + fx(x2, 1) + '" y2="' + fx(y2, 1) + '" stroke="' + sc + '" stroke-width="' + sw + '"' + (b.isCoupling ? ' stroke-dasharray="6 3"' : '') + '/>');
-      if (!layers.beam) { return; }
+      if (mode === "load") {
+        var dl = b.directLoad || {}, xl = b.xferLoad || null;
+        var dParts = [], xParts = [];
+        if (Math.abs(num(dl.qD, 0)) > 1e-4) { dParts.push("恒" + fx(Math.abs(num(dl.qD, 0)), 1)); }
+        if (Math.abs(num(dl.qL, 0)) > 1e-4) { dParts.push("活" + fx(Math.abs(num(dl.qL, 0)), 1)); }
+        if (xl) {
+          if (Math.abs(num(xl.peakD, 0)) > 1e-4) { xParts.push("导恒" + fx(Math.abs(num(xl.peakD, 0)), 1)); }
+          if (Math.abs(num(xl.peakL, 0)) > 1e-4) { xParts.push("导活" + fx(Math.abs(num(xl.peakL, 0)), 1)); }
+        }
+        if (dParts.length || xParts.length) {
+          var caL = canonicalLineAngle(x1, y1, x2, y2);
+          var mxL = (x1 + x2) / 2, myL = (y1 + y2) / 2;
+          S.push('<g transform="translate(' + fx(mxL, 1) + ',' + fx(myL, 1) + ') rotate(' + fx(caL.ang * 180 / Math.PI, 1) + ')">');
+          if (dParts.length) {
+            S.push('<text class="lbl" x="0" y="' + fx(-fs300 * 0.48, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="#b45309">' + escXml(dParts.join(" ")) + '</text>');
+          }
+          if (xParts.length) {
+            S.push('<text class="lbl" x="0" y="' + fx(fs300 * 1.15, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="#0284c7">' + escXml(xParts.join(" ")) + '</text>');
+          }
+          S.push('</g>');
+        }
+        return;
+      }
+      if (!showBeams) { return; }
       var ca = canonicalLineAngle(x1, y1, x2, y2);
       var drawDeg = ca.ang * 180 / Math.PI, flipped = ca.flipped;
       var bt = formatBeamTexts(b, mode, scene.isEnvelope);
@@ -1900,9 +1928,9 @@
       var cx = toX(c.x), cy = toY(c.y);
       var bw = Math.max(9, Math.min(26, num(c.sec && (c.sec.b || c.sec.d), 0.5) * bs));
       var bh = Math.max(9, Math.min(26, num(c.sec && (c.sec.h || c.sec.d), 0.5) * bs));
-      var fillC = !layers.col ? '#cbd5e1' : (!c.ok ? '#dc2626' : '#0f172a');
+      var fillC = !showCols ? '#475569' : (!c.ok ? '#dc2626' : '#0f172a');
       var stSvg = (c.sec && c.sec.type) || "rect";
-      var stAttr = !layers.col ? ' stroke="#64748b" stroke-width="0.8"' : '';
+      var stAttr = !showCols ? ' stroke="#334155" stroke-width="0.8"' : '';
       if (stSvg === "circle") {
         S.push('<circle cx="' + fx(cx, 1) + '" cy="' + fx(cy, 1) + '" r="' + fx(Math.max(bw, bh) / 2, 1) + '" fill="' + fillC + '"' + stAttr + '/>');
       } else if (stSvg === "pipe") {
@@ -1928,7 +1956,7 @@
       } else {
         S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + fillC + '"' + stAttr + '/>');
       }
-      if (!layers.col) { return; }
+      if (!showCols) { return; }
       var cLines = formatColumnLines(c, mode, scene.isEnvelope);
       if (!cLines.length) { return; }
       var q = c.quadrant || QUADRANTS[0];
@@ -1966,8 +1994,25 @@
       }
     });
 
-    // 5B. 楼板标注（截面模式显示板厚 h=xxx；配筋/实配模式在 layers.slab=true 时绘制双向底筋与支座负筋）
-    if (mode === "section" && (scene.slabs || []).length) {
+    // 5B. 楼板标注（截面模式显示板厚 h=xxx；荷载模式显示板荷载 D/L；配筋/实配模式在 layers.slab=true 时绘制双向底筋与支座负筋）
+    if (mode === "load" && (scene.slabs || []).length) {
+      (scene.slabs || []).forEach(function (sl) {
+        if (!sl.pts || sl.pts.length < 3) { return; }
+        var bbL = slabBBox(sl.pts);
+        var cxL = 0.5 * (toX(bbL.minX) + toX(bbL.maxX)), cyL = 0.5 * (toY(bbL.maxY) + toY(bbL.minY));
+        if (sl.isOpening) {
+          S.push('<text class="lbl" x="' + fx(cxL, 1) + '" y="' + fx(cyL + fs300 * 0.35, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="#64748b">板洞</text>');
+          return;
+        }
+        var sld = sl.loads || {};
+        var qDs = Math.abs(num(sld.D, 0)), qLs = Math.abs(num(sld.L, 0));
+        var dPrefix = scene.autoSlabSelfWeight ? "附D=" : "D=";
+        var l1 = dPrefix + fx(qDs, 1) + " L=" + fx(qLs, 1);
+        var hMmL = (sl.pi && sl.pi.hMm) || Math.round(num(sl.t, 0.12) * 1000);
+        S.push('<text class="lbl" x="' + fx(cxL, 1) + '" y="' + fx(cyL - fs300 * 0.15, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="#0f766e">' + escXml(l1) + '</text>');
+        S.push('<text class="lbl" x="' + fx(cxL, 1) + '" y="' + fx(cyL + fs300 * 1.1, 1) + '" text-anchor="middle" font-size="' + fs300 + '" fill="#475569">h=' + hMmL + '</text>');
+      });
+    } else if (mode === "section" && (scene.slabs || []).length) {
       (scene.slabs || []).forEach(function (sl) {
         if (!sl.pts || sl.pts.length < 3) { return; }
         var bb = slabBBox(sl.pts);
@@ -2142,7 +2187,7 @@
   }
 
   function normalizeExportKinds(kinds) {
-    var def = ["section", "rebar", "real", "crack_only", "defl"];
+    var def = ["section", "load", "rebar", "real", "crack_only", "defl"];
     if (!Array.isArray(kinds) || !kinds.length) { return def; }
     var out = [];
     kinds.forEach(function (k) {

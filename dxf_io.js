@@ -97,7 +97,7 @@
   }
 
   function _normalizeDxfKinds(kinds) {
-    var def = ["section", "rebar", "real", "crack_only", "defl"];
+    var def = ["section", "load", "rebar", "real", "crack_only", "defl"];
     if (!Array.isArray(kinds) || !kinds.length) { return def; }
     var out = [];
     kinds.forEach(function (k) {
@@ -109,6 +109,7 @@
 
   var DXF_KIND_TITLES = {
     section: "截面尺寸图",
+    load: "荷载平面图",
     rebar: "配筋简图",
     real: "实配钢筋图",
     crack_only: "裂缝宽度图",
@@ -131,7 +132,7 @@
     var showJoints = !slabOnly && layers.joints !== false;
     var showSlabs = !!layers.slabs;
     var mode = opts.mode || "rebar";
-    var isCleanKind = (mode === "section" || mode === "crack_only" || mode === "crack" || mode === "defl");
+    var isCleanKind = (mode === "section" || mode === "load" || mode === "crack_only" || mode === "crack" || mode === "defl");
 
     var bnd = opts.bounds || (scene && scene.bounds) || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
     // 严格 1:1 真实模型坐标（m -> mm），所有楼层共享同一坐标系原点，确保上下楼层空间位置精确对齐
@@ -173,18 +174,28 @@
       });
     }
 
-    // 1. 楼板（截面模式标注板厚；板模式或开启板图层时标注配筋）
-    if (scene && Array.isArray(scene.slabs) && (showSlabs || mode === "section")) {
+    // 1. 楼板（截面模式标注板厚；荷载模式标注板荷载 D/L；板模式或开启板图层时标注配筋）
+    if (scene && Array.isArray(scene.slabs) && (showSlabs || mode === "section" || mode === "load")) {
       scene.slabs.forEach(function (sl) {
         if (!sl || !sl.pts || sl.pts.length < 3) { return; }
-        var failS = (mode !== "section") && sl.ok === false;
+        var failS = (mode !== "section" && mode !== "load") && sl.ok === false;
         var lyS = failS ? "OVER_FAIL" : "SLAB";
         var colS = failS ? 1 : 9;
         var poly = sl.pts.map(function (p) { return [sx(p.x), sy(p.y)]; });
         addPolyline(out, lyS, poly, true, colS);
         var cx = sx(sl.cx), cy = sy(sl.cy);
         var hMm = Math.round((sl.t || 0.12) * 1000);
-        if (mode === "section") {
+        if (mode === "load") {
+          if (sl.isOpening) {
+            addText(out, "LOAD", cx - 300, cy - TEXT_H * 0.5, "板洞", TEXT_H, 0, 8);
+          } else {
+            var sld = sl.loads || {};
+            var qDs = Math.abs(Number(sld.D) || 0), qLs = Math.abs(Number(sld.L) || 0);
+            var dPre = scene.autoSlabSelfWeight ? "附D=" : "D=";
+            addText(out, "LOAD", cx - 750, cy + TEXT_H * 0.2, dPre + _fx(qDs, 1) + " L=" + _fx(qLs, 1), TEXT_H, 0, 4);
+            addText(out, "LOAD", cx - 450, cy - TEXT_H * 1.15, "h=" + hMm, TEXT_H, 0, 8);
+          }
+        } else if (mode === "section") {
           addText(out, "REBAR_TEXT", cx - 450, cy - TEXT_H * 0.5, "h=" + hMm, TEXT_H, 0, 7);
         } else if (showSlabs && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
           var txtS = "h=" + hMm;
@@ -213,7 +224,7 @@
           [x1 + nx, y1 + ny], [x2 + nx, y2 + ny],
           [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]
         ], true, colW);
-        if (showWalls && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
+        if (showWalls && mode !== "load" && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
           var angW = Math.atan2(dy, dx) * 180 / Math.PI;
           if (angW > 120) { angW -= 180; }
           else if (angW <= -60) { angW += 180; }
@@ -277,7 +288,26 @@
         var offBot1 = -(TEXT_H + 160);
         var offBot2 = -(2 * TEXT_H + 280);
 
-        if (mode === "section") {
+        if (mode === "load") {
+          var dl = b.directLoad || {}, xl = b.xferLoad || null;
+          var dP = [], xP = [];
+          if (Math.abs(Number(dl.qD) || 0) > 1e-4) { dP.push("恒" + _fx(Math.abs(Number(dl.qD) || 0), 1)); }
+          if (Math.abs(Number(dl.qL) || 0) > 1e-4) { dP.push("活" + _fx(Math.abs(Number(dl.qL) || 0), 1)); }
+          if (xl) {
+            if (Math.abs(Number(xl.peakD) || 0) > 1e-4) { xP.push("导恒" + _fx(Math.abs(Number(xl.peakD) || 0), 1)); }
+            if (Math.abs(Number(xl.peakL) || 0) > 1e-4) { xP.push("导活" + _fx(Math.abs(Number(xl.peakL) || 0), 1)); }
+          }
+          if (dP.length) {
+            var txtDL = dP.join(" ");
+            var halfDL = Math.min(2400, txtDL.length * TEXT_H * 0.30);
+            addText(out, "LOAD", mx - ux * halfDL + nx * offTop, my - uy * halfDL + ny * offTop, txtDL, TEXT_H, ang, 2);
+          }
+          if (xP.length) {
+            var txtXL = xP.join(" ");
+            var halfXL = Math.min(2400, txtXL.length * TEXT_H * 0.30);
+            addText(out, "LOAD", mx - ux * halfXL + nx * offBot1, my - uy * halfXL + ny * offBot1, txtXL, TEXT_H, ang, 4);
+          }
+        } else if (mode === "section") {
           putBeamTxt(_secDimDxf(b.sec, 0.25, 0.5), offTop, 7);
         } else if (mode === "crack_only" || mode === "crack") {
           if (pi && pi.kind !== "steel" && isFinite(pi.crack)) {
@@ -366,7 +396,7 @@
         } else {
           addRect(out, lyC, cx, cy, bw, bh, colColor);
         }
-        if (!showCols || mode === "crack_only" || mode === "crack" || mode === "defl") { return; }
+        if (!showCols || mode === "load" || mode === "crack_only" || mode === "crack" || mode === "defl") { return; }
 
         var r = c.r || null;
         var pi = c.pi || (r && r.planInfo) || null;
@@ -399,7 +429,7 @@
     }
 
     // 4B. 上层梁上柱 / 转换柱投影轮廓
-    if (showCols && scene && Array.isArray(scene.upperColumns) && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
+    if (showCols && scene && Array.isArray(scene.upperColumns) && mode !== "load" && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
       scene.upperColumns.forEach(function (uc) {
         if (!uc) { return; }
         var uxC = sx(uc.x), uyC = sy(uc.y);
@@ -438,6 +468,7 @@
       { name: "COL", color: 5 },
       { name: "WALL", color: 6 },
       { name: "SLAB", color: 9 },
+      { name: "LOAD", color: 4 },
       { name: "REBAR_TEXT", color: 2 },
       { name: "OVER_FAIL", color: 1 }
     ];
@@ -548,6 +579,7 @@
       { name: "COL", color: 5 },
       { name: "WALL", color: 6 },
       { name: "SLAB", color: 9 },
+      { name: "LOAD", color: 4 },
       { name: "REBAR_TEXT", color: 2 },
       { name: "OVER_FAIL", color: 1 }
     ];

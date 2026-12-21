@@ -298,7 +298,7 @@ function maxArcR(filterFn) {
   return arr.length ? Math.max(...arr) : 0;
 }
 
-D.dim = "2d"; D.showExtrude = false; D.menu = "load"; D.view = "model";
+D.dim = "2d"; D.showExtrude = false; D.menu = "model"; D.view = "model";
 D.showIds = true; D.showLoads = true; D.showLoadVals = true; D.showMat = true; D.showSec = true;
 app.addCut(0, 2, 6, 2);
 
@@ -393,18 +393,24 @@ check("YJK 切换标准层时同步更新 D.planeZ（侧栏三窗参考面与标
 window.FrameYJKUI.setViewTarget("std", sf0.id);
 app.setColorMode("default");
 
-// YJK 2D 平面全局显示比例（0.5× vs 2.0×）
+// YJK 2D 平面全局显示比例（0.5× vs 2.0×）：荷载与建模标注分别在其对应菜单下验证
+D.menu = "load";
 resetRec(); setTopScale(0.5); window.FrameYJKUI.drawPlanView("cv");
 const yAx05 = maxTextPx(t => /^[1A]$/.test(t.txt));
-const yBm05 = maxTextPx(t => /300×600|300×500|B1/.test(t.txt));
 const yLd05 = maxTextPx(t => /qD=/.test(t.txt));
 const yAxR05 = maxArcR(a => a.r >= 5 && a.r <= 30);
 
 resetRec(); setTopScale(2.0); window.FrameYJKUI.drawPlanView("cv");
 const yAx20 = maxTextPx(t => /^[1A]$/.test(t.txt));
-const yBm20 = maxTextPx(t => /300×600|300×500|B1/.test(t.txt));
 const yLd20 = maxTextPx(t => /qD=/.test(t.txt));
 const yAxR20 = maxArcR(a => a.r >= 5 && a.r <= 30);
+
+D.menu = "model";
+resetRec(); setTopScale(0.5); window.FrameYJKUI.drawPlanView("cv");
+const yBm05 = maxTextPx(t => /300×600|300×500|B1/.test(t.txt));
+resetRec(); setTopScale(2.0); window.FrameYJKUI.drawPlanView("cv");
+const yBm20 = maxTextPx(t => /300×600|300×500|B1/.test(t.txt));
+D.menu = "load";
 
 check("YJK 2D 平面轴号文字随顶栏显示比例缩放", yAx05 > 0 && yAx20 > yAx05 * 2.5, `${yAx05}px -> ${yAx20}px`);
 check("YJK 2D 平面轴号圆气泡半径随顶栏显示比例缩放", yAxR05 > 0 && yAxR20 > yAxR05 * 2, `${yAxR05.toFixed(1)} -> ${yAxR20.toFixed(1)}`);

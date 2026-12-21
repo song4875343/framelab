@@ -40,7 +40,7 @@
     "menu.settings": "设置",
 
     "rib.select": "▸ 选择",
-    "rib.selectTip": "选择模式（左键多选 / 右键取消）",
+    "rib.selectTip": "选择模式（左键多选 / 右键取消；YJK 下悬停可临时按类型筛选，不选默认全选）",
     "rib.fit": "⊞ 适应",
     "rib.fitTip": "适应窗口",
     "rib.dimTip": "切换 2D 平面 / 3D 空间视图",
@@ -86,6 +86,7 @@
     "loadPop.nodeBeam": "节点/梁荷载",
     "loadPop.slab": "板面与板自重",
     "loadPop.trib": "板导荷线",
+    "loadPop.slabTransfer": "板导荷到梁",
     "rib.scale": "比例",
 
     "rib.chkRun": "体检",
@@ -425,7 +426,7 @@
     "menu.settings": "Settings",
 
     "rib.select": "▸ Select",
-    "rib.selectTip": "Select mode (Left-click multi-select / Right-click cancel)",
+    "rib.selectTip": "Select mode (Left-click multi-select / Right-click cancel; hover in YJK for temporary type filter, default all)",
     "rib.fit": "⊞ Fit",
     "rib.fitTip": "Fit to view",
     "rib.dimTip": "Switch 2D Planar / 3D Space view",
@@ -471,6 +472,7 @@
     "loadPop.nodeBeam": "Node / Beam",
     "loadPop.slab": "Slab & Self-Wt",
     "loadPop.trib": "Yield Lines",
+    "loadPop.slabTransfer": "Slab→Beam",
     "rib.scale": "Scale",
 
     "rib.chkRun": "Full Check",
