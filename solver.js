@@ -561,6 +561,30 @@
   }
 
   /* ---------------- 截面几何 ---------------- */
+  var TAPER_MIN_SEG = 12;
+  function isTaperedSec(sec) {
+    if (!sec) { return false; }
+    if (sec.type !== "I" && sec.type !== "rect" && sec.type !== "box") { return false; }
+    var h0 = Number(sec.h), h1 = Number(sec.hEnd);
+    if (isFinite(h0) && isFinite(h1) && h1 > 1e-6 && Math.abs(h1 - h0) > 1e-4) { return true; }
+    var b0 = Number(sec.b), b1 = Number(sec.bEnd);
+    if (isFinite(b0) && isFinite(b1) && b1 > 1e-6 && Math.abs(b1 - b0) > 1e-4) { return true; }
+    return false;
+  }
+  function sectionAtT(sec, t) {
+    if (!sec || !isTaperedSec(sec)) { return sec; }
+    var tt = Math.max(0, Math.min(1, Number(t) || 0));
+    var out = Object.assign({}, sec);
+    if (isFinite(Number(sec.hEnd)) && Number(sec.hEnd) > 1e-6) {
+      out.h = Number(sec.h) + (Number(sec.hEnd) - Number(sec.h)) * tt;
+    }
+    if (isFinite(Number(sec.bEnd)) && Number(sec.bEnd) > 1e-6) {
+      out.b = Number(sec.b) + (Number(sec.bEnd) - Number(sec.b)) * tt;
+    }
+    delete out.hEnd;
+    delete out.bEnd;
+    return out;
+  }
   function sectionProps(sec) {
     if (!sec) { return null; }
     if (sec.type === "rect") {
@@ -1037,6 +1061,8 @@
       var isConc = !mat || /^C\d/i.test(String(mat.label || "C30"));
       var ov = memMods[m.id] || {};
       var eiF = ov.eiFactor != null ? Number(ov.eiFactor) : 1.0;
+      var eiyF = ov.eiyFactor != null ? Number(ov.eiyFactor) : null;
+      var eaF = ov.eaFactor != null ? Number(ov.eaFactor) : 1.0;
       var gjF = ov.gjFactor != null ? Number(ov.gjFactor) : 1.0;
       var rA = ov.rigidA != null ? Number(ov.rigidA) : 0;
       var rB = ov.rigidB != null ? Number(ov.rigidB) : 0;
@@ -1061,7 +1087,7 @@
         if (rzOn && ov.rigidA == null && colSizeAtNode[m.a]) { rA = 0.5 * colSizeAtNode[m.a] * rzFac; }
         if (rzOn && ov.rigidB == null && colSizeAtNode[m.b]) { rB = 0.5 * colSizeAtNode[m.b] * rzFac; }
       }
-      out[m.id] = { eiFactor: eiF, gjFactor: gjF, rigidA: rA, rigidB: rB };
+      out[m.id] = { eiFactor: eiF, eiyFactor: eiyF, eaFactor: eaF, gjFactor: gjF, rigidA: rA, rigidB: rB };
     });
     return out;
   }
@@ -2117,6 +2143,7 @@
         if (o.lmax > 0 && m.L > 0) { n = Math.max(n, Math.ceil(m.L / o.lmax)); }
         n = clampInt(n, 1, 50);
       }
+      if (isTaperedSec(C.memSec[m.id])) { n = Math.max(n, TAPER_MIN_SEG); }
       return n;
     }
     function nzS(n) { return yo(n); }
@@ -2125,11 +2152,12 @@
       var pts = (a.nodes || []).map(nodeById).filter(Boolean).map(function (n) { return [n.x, yo(n), nv(n)]; });
       return computeAreaDivSpec(pts, C.areaDiv[a.id], C.HMAX, C.AMESH);
     }
-    function stiffOf(m) {
+    function stiffOf(m, tMid) {
       if (C.memStiff[m.id]) { return C.memStiff[m.id]; }
       var mat = C.memMat[m.id], sec = C.memSec[m.id];
       if (mat && sec) {
-        var p = sectionProps(sec);
+        var useSec = (tMid != null && isTaperedSec(sec)) ? sectionAtT(sec, tMid) : sec;
+        var p = sectionProps(useSec);
         if (p && p.A > 0) {
           var G = mat.E / (2 * (1 + (mat.nu || 0.3)));
           return { EA: mat.E * p.A, EI: mat.E * p.I, GA: G * p.As };
@@ -2313,8 +2341,9 @@
         elems.push({
           key: m.id, member: m, a: ids2[k], b: ids2[k + 1],
           xa: tsU[k] * Lm, Lsub: (tsU[k + 1] - tsU[k]) * Lm,
+          tMid: 0.5 * (tsU[k] + tsU[k + 1]),
           isFirst: k === 0, isLast: (k + 1 === ids2.length - 1),
-          isRigidZone: isRz, eiFactor: mod.eiFactor || 1
+          isRigidZone: isRz, eiFactor: mod.eiFactor || 1, eaFactor: mod.eaFactor || 1
         });
       }
     });
@@ -2324,10 +2353,10 @@
     var zeroP6 = [0, 0, 0, 0, 0, 0];
     elems.forEach(function (el) {
       var p1 = all[el.a], p2 = all[el.b];
-      var st = stiffOf(el.member);
+      var st = stiffOf(el.member, el.tMid);
       var rzMul = el.isRigidZone ? 100 : 1;
       var eiUse = st.EI * (el.eiFactor || 1) * rzMul;
-      var eaUse = st.EA * rzMul, gaUse = st.GA * rzMul;
+      var eaUse = st.EA * (el.eaFactor || 1) * rzMul, gaUse = st.GA * rzMul;
       var mm = elemMatrices(p1[0], p1[1], p2[0], p2[1], eaUse, eiUse, gaUse);
       var klRaw = mm.kl;
       var klUse = klRaw;
@@ -2459,7 +2488,7 @@
         var maxU0 = 0;
         for (var ii0 = 0; ii0 < all.length; ii0++) { maxU0 = Math.max(maxU0, Math.hypot(u[3 * ii0], u[3 * ii0 + 1])); }
         var iters = 0;
-        for (var it = 0; it < 3; it++) {
+        for (var it = 0; it < 10; it++) {
           var Ktot = K.clone();
           caseElems.forEach(function (el) {
             var ue = [u[3 * el.a], u[3 * el.a + 1], u[3 * el.a + 2], u[3 * el.b], u[3 * el.b + 1], u[3 * el.b + 2]];
@@ -2639,6 +2668,7 @@
         if (o.lmax > 0 && m.L > 0) { n = Math.max(n, Math.ceil(m.L / o.lmax)); }
         n = clampInt(n, 1, 50);
       }
+      if (isTaperedSec(C.memSec[m.id])) { n = Math.max(n, TAPER_MIN_SEG); }
       return n;
     }
     function effAreaDiv(a) {
@@ -2654,12 +2684,13 @@
       var a = areaById(aid);
       return { kind: (a && a.etype === "shell") ? "shell-thin" : "stress", t: 0.2 };
     }
-    function stiff3Of(m) {
+    function stiff3Of(m, tMid) {
       var ov = C.memStiff[m.id];
       if (ov) { return { EA: ov.EA, EIz: ov.EI, EIy: ov.EI, GJ: 0.77 * ov.EI }; }
       var mat = C.memMat[m.id], sec = C.memSec[m.id];
       if (mat && sec) {
-        var p = sectionProps3D(sec);
+        var useSec = (tMid != null && isTaperedSec(sec)) ? sectionAtT(sec, tMid) : sec;
+        var p = sectionProps3D(useSec);
         if (p && p.A > 0) {
           var G = mat.E / (2 * (1 + (mat.nu || 0.3)));
           return { EA: mat.E * p.A, EIz: mat.E * p.Iz, EIy: mat.E * p.Iy, GJ: G * p.J };
@@ -2748,8 +2779,9 @@
         elems.push({
           key: m.id, member: m, a: ids2[k], b: ids2[k + 1],
           xa: tu[k] * L3, Lsub: (tu[k + 1] - tu[k]) * L3,
+          tMid: 0.5 * (tu[k] + tu[k + 1]),
           isFirst: k === 0, isLast: (k + 1 === ids2.length - 1),
-          isRigidZone: isRz, eiFactor: mod.eiFactor || 1, gjFactor: mod.gjFactor || 1
+          isRigidZone: isRz, eiFactor: mod.eiFactor || 1, eiyFactor: mod.eiyFactor, eaFactor: mod.eaFactor || 1, gjFactor: mod.gjFactor || 1
         });
       }
     });
@@ -2955,14 +2987,15 @@
     var zeroP12 = new Array(12).fill(0);
     elems.forEach(function (el) {
       var p1 = all[el.a], p2 = all[el.b];
-      var st = stiff3Of(el.member);
+      var st = stiff3Of(el.member, el.tMid);
       var ax3 = beamAxes3D(p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]);
       var Lsub = Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]) || el.Lsub;
       var rzMul = el.isRigidZone ? 100 : 1;
       var eizUse = st.EIz * (el.eiFactor || 1) * rzMul;
-      var eiyUse = st.EIy * (el.member.isCouplingBeam ? (el.eiFactor || 1) : 1) * rzMul;
+      var eiyMul = (el.eiyFactor != null) ? el.eiyFactor : (el.member.isCouplingBeam ? (el.eiFactor || 1) : 1);
+      var eiyUse = st.EIy * eiyMul * rzMul;
       var klRaw = beamKe3D(
-        st.EA * rzMul,
+        st.EA * (el.eaFactor || 1) * rzMul,
         eizUse,
         eiyUse,
         st.GJ * (el.gjFactor || 1) * rzMul,
@@ -3256,7 +3289,7 @@
         var maxU03 = 0;
         for (var ii03 = 0; ii03 < all.length; ii03++) { maxU03 = Math.max(maxU03, Math.hypot(u[6 * ii03], u[6 * ii03 + 1], u[6 * ii03 + 2])); }
         var iters3 = 0;
-        for (var it3 = 0; it3 < 3; it3++) {
+        for (var it3 = 0; it3 < 10; it3++) {
           var Ktot3 = K.clone();
           caseElems.forEach(function (el) {
             var ue = [u[6 * el.a], u[6 * el.a + 1], u[6 * el.a + 2], u[6 * el.a + 3], u[6 * el.a + 4], u[6 * el.a + 5],
@@ -3831,8 +3864,9 @@
     buildConformingMeshPlan: buildConformingMeshPlan,
     info: info,
     utils: {
-      sectionProps: sectionProps, sectionProps3D: sectionProps3D, planeD: planeD,
-      solveLin: solveLin, SparseSym: SparseSym, factorizeSparseSym: factorizeSparseSym
+      sectionProps: sectionProps, sectionProps3D: sectionProps3D,
+      isTaperedSec: isTaperedSec, sectionAtT: sectionAtT, TAPER_MIN_SEG: TAPER_MIN_SEG,
+      planeD: planeD, solveLin: solveLin, SparseSym: SparseSym, factorizeSparseSym: factorizeSparseSym
     }
   };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }

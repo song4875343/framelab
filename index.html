@@ -1610,6 +1610,24 @@
   .mui-form-ttl{font-size:11px;font-weight:600;color:var(--accent-tx);margin-bottom:6px}
   .mui-form-acts{display:flex;gap:6px;margin-top:7px}
   .mui-form-acts .ibtn{flex:1}
+  .prop-sec.collapsed>.sec-head{border-bottom:none}
+  .mui-lib-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding:2px 0;margin:0;border:none;background:transparent;color:var(--tx-head);cursor:pointer;font-family:inherit;text-align:left}
+  .mui-lib-toggle:hover .sec-ttl{color:var(--tx-1)}
+  .mui-lib-toggle .caret{display:inline-block;font-size:11px;line-height:1;color:var(--accent);transition:transform .14s;flex:0 0 auto}
+  .mui-lib-toggle.open .caret{transform:rotate(90deg)}
+  .mui-lib-count{font-size:10.5px;font-weight:500;color:var(--tx-3);font-variant-numeric:tabular-nums;flex:0 0 auto}
+  .mui-lib-modal-box{width:min(480px,94vw);max-height:86vh}
+  .mui-lib-modal-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+  .mui-lib-modal-grid label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--tx-2);min-width:0}
+  .mui-lib-modal-grid input[type="text"],
+  .mui-lib-modal-grid input[type="number"],
+  .mui-lib-modal-grid select{width:100%;height:28px;padding:0 8px;font-size:12px;font-family:inherit;background:var(--bg-input);border:1px solid var(--bd-ctrl);border-radius:4px;color:var(--tx-1);outline:none;box-sizing:border-box;font-variant-numeric:tabular-nums}
+  .mui-lib-modal-grid input[type="text"]:focus,
+  .mui-lib-modal-grid input[type="number"]:focus,
+  .mui-lib-modal-grid select:focus{border-color:var(--accent)}
+  .mui-lib-modal-grid .span2{grid-column:1/-1}
+  .mui-lib-modal-preview{padding:8px 10px;border-radius:4px;background:var(--bg-input);border:1px solid var(--bd-hair);font-size:11.5px;color:var(--tx-2);line-height:1.5}
+  .mui-lib-modal-note{font-size:11px;color:var(--tx-3);line-height:1.45}
   .mui-ctx-banner{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;margin-bottom:6px;border-radius:4px;border:1px solid var(--accent-bd);background:var(--accent-bg);color:var(--accent-tx);font-size:11.5px;font-weight:600}
   .mui-row-lab{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--tx-2);margin-bottom:6px}
   .mui-row-lab select,.mui-row-lab input{width:100%}
@@ -1625,7 +1643,7 @@
   .mui-adv{margin-top:6px;border:1px solid var(--bd-hair);border-radius:4px;background:var(--bg-surface)}
   .mui-adv summary{padding:6px 8px;font-size:11px;font-weight:600;color:var(--tx-2);cursor:pointer;user-select:none}
   .mui-adv-body{padding:6px 8px 8px;border-top:1px solid var(--bd-hair)}
-  .tpl-modal-box{width:min(820px,94vw);max-height:88vh;display:flex;flex-direction:column}
+  .tpl-modal-box{width:min(980px,95vw);max-height:92vh;display:flex;flex-direction:column}
 .mui-sec-wrap{display:flex;flex-direction:column;gap:4px}
 .mui-sec-inline{background:var(--bg-sub,rgba(148,163,184,0.08));border:1px solid var(--bd-hair,var(--bd));border-radius:5px;padding:5px 6px}
 .mui-sec-head{display:flex;align-items:center;gap:4px;margin-bottom:4px}
@@ -1658,14 +1676,38 @@
   .tpl-tabs{display:flex;gap:4px;padding:8px 14px;border-bottom:1px solid var(--bd-hair);background:var(--bg-surface)}
   .tpl-tabs button{padding:5px 14px;font-size:12px;border:1px solid var(--bd-ctrl);border-radius:4px;background:var(--bg-btn);color:var(--tx-2);cursor:pointer;font-family:inherit}
   .tpl-tabs button.active{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
-  .tpl-split{display:grid;grid-template-columns:300px 1fr;min-height:340px;flex:1;overflow:hidden}
-  .tpl-left{padding:12px 14px;border-right:1px solid var(--bd-hair);overflow-y:auto}
-  .tpl-right{position:relative;display:flex;flex-direction:column;background:var(--bg-app);padding:10px}
-  .tpl-sec-ttl{font-size:12px;font-weight:600;color:var(--tx-1);margin-bottom:8px}
-  #tplPreviewCanvas{width:100%;height:100%;min-height:300px;border:1px solid var(--bd-hair);border-radius:4px;cursor:grab;display:block}
+  .tpl-split{display:grid;grid-template-columns:368px 1fr;min-height:465px;flex:1;overflow:hidden}
+  .tpl-left{padding:10px 13px;border-right:1px solid var(--bd-hair);overflow-y:auto;scrollbar-width:thin}
+  .tpl-right{position:relative;display:flex;flex-direction:column;background:var(--bg-app);padding:10px;gap:6px}
+  .tpl-sec-ttl{font-size:12px;font-weight:600;color:var(--tx-1);margin-bottom:6px;display:flex;align-items:center;gap:5px}
+  .tpl-tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid var(--bd-strong);background:var(--bg-input);color:var(--tx-2);font-size:10px;font-weight:700;cursor:help;position:relative;flex:0 0 auto;line-height:1}
+  .tpl-tip:hover,.tpl-tip:focus{border-color:var(--accent-solid);color:var(--accent-tx)}
+  .tpl-tip::after{content:attr(data-tip);position:fixed;left:var(--tip-x,50%);top:var(--tip-y,40%);z-index:9999;max-width:290px;padding:6px 9px;border-radius:5px;background:#0f172a;color:#f1f5f9;border:1px solid rgba(148,163,184,.35);box-shadow:0 8px 22px rgba(0,0,0,.35);font-size:11px;font-weight:400;line-height:1.45;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s}
+  .tpl-tip:hover::after{opacity:1;visibility:visible}
+  .tpl-tip-inline{display:inline-flex;align-items:center;gap:4px}
+  .tpl-subtabs{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-bottom:8px;padding:2px;background:var(--bg-input);border:1px solid var(--bd-ctrl);border-radius:4px}
+  .tpl-subtabs button{padding:4px 2px;font-size:11px;border:none;border-radius:3px;background:transparent;color:var(--tx-2);cursor:pointer;font-family:inherit;white-space:nowrap}
+  .tpl-subtabs button.active{background:var(--accent-solid);color:#fff;font-weight:600}
+  .tpl-preview-bar{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+  .tpl-preview-bar.hidden{display:none}
+  .tpl-preview-bar button{padding:3px 8px;font-size:11px;border:1px solid var(--bd-ctrl);border-radius:3px;background:var(--bg-btn);color:var(--tx-2);cursor:pointer;font-family:inherit}
+  .tpl-preview-bar button.active{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
+  .tpl-kpi-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:6px}
+  .tpl-kpi{padding:4px 6px;border:1px solid var(--bd-hair);border-radius:4px;background:var(--bg-input);font-size:10px;color:var(--tx-3)}
+  .tpl-kpi b{display:block;font-size:11px;color:var(--tx-1);margin-top:1px}
+  .tpl-chk-row{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px}
+  .tpl-chk-row .chk{margin:0;font-size:11px}
+  .tpl-sec-row{display:flex;flex-direction:column;gap:2px;margin-top:5px}
+  .tpl-sec-row label{font-size:11px;color:var(--tx-2);display:flex;flex-direction:column;gap:2px}
+  .tpl-sec-row input,.tpl-sec-row select{height:25px;font-size:11.5px;padding:1px 6px}
+  .tpl-left .pp-grid2{gap:5px 7px}
+  .tpl-left .pp-grid2 label{font-size:11px;gap:2px}
+  .tpl-left .pp-grid2 input,.tpl-left .pp-grid2 select{height:25px;font-size:11.5px;padding:1px 6px}
+  .tpl-left .tpl-preset-box{margin-top:8px;padding-top:7px}
+  #tplPreviewCanvas{width:100%;height:100%;min-height:380px;flex:1;border:1px solid var(--bd-hair);border-radius:4px;cursor:grab;display:block}
   #tplPreviewCanvas:active{cursor:grabbing}
   .tpl-preview-meta{position:absolute;right:18px;bottom:16px;font-size:11px;padding:3px 8px;border-radius:3px;background:rgba(15,23,42,.72);color:#e2e8f0;pointer-events:none}
-  .tpl-foot{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-top:1px solid var(--bd-hair);background:var(--bg-surface)}
+  .tpl-foot{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;border-top:1px solid var(--bd-hair);background:var(--bg-surface)}
 </style>
 </head>
 <body>
@@ -3446,6 +3488,7 @@
     <div class="tpl-split">
       <div class="tpl-left" id="tplParamBody"></div>
       <div class="tpl-right">
+        <div class="tpl-preview-bar hidden" id="tplPreviewBar"></div>
         <canvas id="tplPreviewCanvas"></canvas>
         <div class="tpl-preview-meta" id="tplPreviewMeta">—</div>
       </div>
@@ -4431,7 +4474,9 @@
           return enrichWithFreeSlabs({ memLoads: loadCaseStore[cidM].memLoads, nodeLoads: loadCaseStore[cidM].nodeLoads, areaLoads: loadCaseStore[cidM].areaLoads, caseLabel: cidM });
         }
       }
-      var order = (window.FrameLoadCases && FrameLoadCases.CASE_ORDER) || ["D", "L", "Wx", "Wy", "Ex", "Ey"];
+      var order = (window.FrameLoadCases && FrameLoadCases.listDisplayCaseIds)
+        ? FrameLoadCases.listDisplayCaseIds(loadCaseStore)
+        : ((window.FrameLoadCases && FrameLoadCases.CASE_ORDER) || ["D", "L", "Wx", "Wy", "Ex", "Ey"]);
       for (var i = 0; i < order.length; i++) {
         var k = order[i];
         if (loadCaseStore[k] && hasFn(loadCaseStore[k])) {
@@ -6994,15 +7039,27 @@
             Zlist.push(zOrth);
             yCur = yOrth;
           }
-          // 3) 构建所有断面外环（及空心管件内腔环）顶点
+          // 3) 构建所有断面外环（及空心管件内腔环）顶点（原生支持变截面 hEnd/bEnd 线性放样）
+          var isTapExt = (sec.type === "I" || sec.type === "rect" || sec.type === "box") &&
+            ((isFinite(Number(sec.hEnd)) && Number(sec.hEnd) > 1e-6 && Math.abs(Number(sec.hEnd) - Number(sec.h)) > 1e-4) ||
+             (isFinite(Number(sec.bEnd)) && Number(sec.bEnd) > 1e-6 && Math.abs(Number(sec.bEnd) - Number(sec.b)) > 1e-4));
           var rings = [], inRings = inOut ? [] : null;
           for (var kr = 0; kr < nPts; kr++) {
             var Pk = Plist[kr], Yk = Ylist[kr], Zk = Zlist[kr], ring = [], inRing = inOut ? [] : null;
-            for (var oi = 0; oi < out.length; oi++) {
-              var yy = out[oi][0], zz = out[oi][1];
+            var outK = out, inOutK = inOut;
+            if (isTapExt) {
+              var tk = nPts > 1 ? (kr / (nPts - 1)) : 0;
+              var secK = Object.assign({}, sec);
+              if (isFinite(Number(sec.hEnd)) && Number(sec.hEnd) > 1e-6) { secK.h = Number(sec.h) + (Number(sec.hEnd) - Number(sec.h)) * tk; }
+              if (isFinite(Number(sec.bEnd)) && Number(sec.bEnd) > 1e-6) { secK.b = Number(sec.b) + (Number(sec.bEnd) - Number(sec.b)) * tk; }
+              outK = secOutline(secK, m.type);
+              inOutK = secInnerOutline(secK, m.type);
+            }
+            for (var oi = 0; oi < outK.length; oi++) {
+              var yy = outK[oi][0], zz = outK[oi][1];
               ring.push([Pk[0] + Yk[0] * yy + Zk[0] * zz, Pk[1] + Yk[1] * yy + Zk[1] * zz, Pk[2] + Yk[2] * yy + Zk[2] * zz]);
-              if (inOut) {
-                var iyy = inOut[oi][0], izz = inOut[oi][1];
+              if (inOutK) {
+                var iyy = inOutK[oi][0], izz = inOutK[oi][1];
                 inRing.push([Pk[0] + Yk[0] * iyy + Zk[0] * izz, Pk[1] + Yk[1] * iyy + Zk[1] * izz, Pk[2] + Yk[2] * iyy + Zk[2] * izz]);
               }
             }
@@ -17899,6 +17956,9 @@
       v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
       structSys: (D.overallCfg && D.overallCfg.structSys) || "frame",
       steelSwayMode: (D.overallCfg && D.overallCfg.steelSwayMode) || "sway",
+      inPlaneMethod: (D.overallCfg && D.overallCfg.inPlaneMethod) || "gb51022_a08",
+      outPlaneMethod: (D.overallCfg && D.overallCfg.outPlaneMethod) || "brace_spacing",
+      memReleases: (typeof memReleases !== "undefined") ? memReleases : {},
       secForces: secForces
     });
     dirtyFlags.design = false;
@@ -17969,6 +18029,9 @@
         v02qAdj: !!(D.overallCfg && D.overallCfg.v02qAdj),
         structSys: (D.overallCfg && D.overallCfg.structSys) || "frame",
         steelSwayMode: (D.overallCfg && D.overallCfg.steelSwayMode) || "sway",
+      inPlaneMethod: (D.overallCfg && D.overallCfg.inPlaneMethod) || "gb51022_a08",
+      outPlaneMethod: (D.overallCfg && D.overallCfg.outPlaneMethod) || "brace_spacing",
+      memReleases: (typeof memReleases !== "undefined") ? memReleases : {},
         secForces: secForces
       };
       var overallArgs = window.FrameOverallReport ? {
@@ -18599,6 +18662,9 @@
         envId: ov.envId || D.designEnv || "1",
         seismicId: effSeismic,
         steelSwayMode: (D.overallCfg && D.overallCfg.steelSwayMode) || "sway",
+      inPlaneMethod: (D.overallCfg && D.overallCfg.inPlaneMethod) || "gb51022_a08",
+      outPlaneMethod: (D.overallCfg && D.overallCfg.outPlaneMethod) || "brace_spacing",
+      memReleases: (typeof memReleases !== "undefined") ? memReleases : {},
         minBarDia: (D.overallCfg && D.overallCfg.minBarDia != null) ? Number(D.overallCfg.minBarDia) : undefined,
         maxBarDia: (D.overallCfg && D.overallCfg.maxBarDia != null) ? Number(D.overallCfg.maxBarDia) : undefined,
         slsControlRebar: !(D.overallCfg && D.overallCfg.slsControlRebar === false),
@@ -19298,8 +19364,9 @@
     if (!window.FrameLoadCases) { return; }
     var bar = $("lc-edit-bar");
     if (bar) {
-      bar.innerHTML = FrameLoadCases.CASE_ORDER.map(function (cid) {
-        var meta = FrameLoadCases.STANDARD_CASES[cid];
+      var dispIds = FrameLoadCases.listDisplayCaseIds ? FrameLoadCases.listDisplayCaseIds(loadCaseStore) : FrameLoadCases.CASE_ORDER;
+      bar.innerHTML = dispIds.map(function (cid) {
+        var meta = FrameLoadCases.STANDARD_CASES[cid] || { short: cid, name: cid, desc: cid };
         var cnt = FrameLoadCases.countCaseItems(loadCaseStore[cid]);
         var extra = (cid === "D" && D.autoSelfWeight) ? "+自重" : "";
         return '<button type="button" class="lc-pill' + (activeEditCase === cid ? " active" : "") + '" data-lc="' + cid + '" title="' + meta.desc + '">'
@@ -24168,6 +24235,19 @@
           memDesignKind = {}; memDesignOverrides = {};
           syncDimUI();
           if (window.FrameYJKUI && FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
+        },
+        getLoadCaseStore: function () { return loadCaseStore; },
+        setLoadCaseBucket: function (cid, bucket) {
+          if (!loadCaseStore) { loadCaseStore = {}; }
+          loadCaseStore[cid] = bucket || { memLoads: {}, nodeLoads: {}, areaLoads: {} };
+        },
+        syncTemplateLoads: function (opts) {
+          opts = opts || {};
+          if (opts.autoSelfWeight != null) { D.autoSelfWeight = !!opts.autoSelfWeight; }
+          if (opts.activeCase && loadCaseStore && loadCaseStore[opts.activeCase]) { activeEditCase = opts.activeCase; }
+          if (typeof syncActiveCaseRefs === "function") { syncActiveCaseRefs(); }
+          if (typeof ensureCombosUpToDate === "function") { ensureCombosUpToDate(true); }
+          if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
         },
         getMaps: function () {
           return {

@@ -13,26 +13,74 @@
     defEditMat: null,    // mat id being edited or "__new__"
     defEditSec: null,    // sec id being edited or "__new__"
     defEditArea: null,   // area sec id being edited or "__new__"
+    defFold: { mat: false, sec: false, area: false }, // 各类库折叠状态
     tplType: "portal",   // "portal" | "frame2d" | "frame3d" | "truss"
     tplReplace: true,
     tplApplyPreset: true,
     tplPresetMap: { portal: "portal", frame2d: "rc_multi", frame3d: "rc_multi", truss: "space_steel" },
+    tplPortalSub: "geo", // "geo" | "sec" | "wind" | "snow"
+    tplPortalPreview: "geo", // "geo" | "WxL" | "WxR" | "S1" | "S2" | "S3" | "S4"
     tplYaw: -0.62,
     tplPitch: 0.36,
     tplDrag: null
   };
 
+  var PORTAL_WIND_PRESETS = {
+    gb51022_closed:   { name: "GB 51022 封闭式（内区）", wallW: 0.25, roofW: -0.60, roofL: -0.40, wallL: -0.35 },
+    gb51022_halfopen: { name: "GB 51022 半封闭式",       wallW: 0.45, roofW: -0.80, roofL: -0.60, wallL: -0.55 },
+    gb50009:          { name: "GB 50009 常规体形",       wallW: 0.80, roofW: -0.60, roofL: -0.50, wallL: -0.50 }
+  };
+
   var TPL_PARAMS = {
     portal: {
-      span: 18,         // 跨度 L (m)
-      baySpacing: 6,    // 柱距 S (m)
-      baysY: 1,         // 开间数 (1=单榀2D, >=2=3D门刚)
-      eaveH: 6.5,       // 檐口高度 H (m)
-      slope: 0.1,       // 屋面坡度 (1:10 = 0.1)
-      midCol: false,    // 是否设摇摆中柱
-      support: "pin",   // "pin" | "fixed"
-      colSec: "H500×250×8×14",
-      beamSec: "H450×220×8×12"
+      // 几何与多跨（PKPM STS 门式刚架）
+      spans: "18, 18",        // 各跨跨度序列 (m)，逗号分隔支持单跨/多跨/不等跨
+      roofType: "double",     // "double" 多跨双坡带天沟 | "single" 单坡 | "multiDouble" 单一大双坡
+      baySpacing: 6,          // 柱距 S (m)
+      baysY: 1,               // 纵向开间数 (1=单榀2D, >=2=3D门刚)
+      eaveH: 6.5,             // 檐口高度 H (m)
+      slope: 0.05,            // 屋面坡度 i (1:20 = 0.05)
+      outerSupport: "pin",    // 边柱脚: "pin" 铰接 | "fixed" 刚接
+      innerSupport: "pin",    // 中柱脚: "pin" 铰接 | "fixed" 刚接
+      innerRocker: false,     // 中柱作为摇摆柱（两端铰接）
+      midCol: false,          // 单一大双坡时跨中增设摇摆柱
+      hasBracing: true,       // 3D 模式下首尾开间增设柱间交叉支撑
+      // 截面与材料（原生支持楔形变截面 H(h1~h2)×b×tw×tf）
+      matKey: "Q355",
+      colSecStr: "H(350~600)×220×8×12",
+      midColSecStr: "H350×200×8×12",
+      beamSecStr: "H(600~350)×220×8×12",
+      tieSecStr: "Ø140×5",
+      haunchApprox: false,    // 可选：额外切分檐口加腋段
+      haunchLen: 1.8,
+      haunchSecStr: "H(700~500)×220×8×12",
+      // 计算长度与面外支撑（默认 GB 51022 附录 A.0.8 整体侧向刚度法）
+      inPlaneMethod: "gb51022_a08", // "gb51022_a08" | "gb51022_a" | "buckling" | "second_order_elastic" | "direct_elastic"
+      l1Top: 1.5,             // 上翼缘檩条/墙梁侧向支撑间距 (m)
+      l1Bot: 3.0,             // 下翼缘隅撑侧向支撑间距 (m)
+      // 恒活与风荷载（GB 51022-2015）
+      applyLoads: true,
+      autoSelfWeight: true,
+      roofD: 0.30,            // 屋面附加恒载 (kN/m²)
+      roofL: 0.50,            // 屋面活载 (kN/m²)
+      applyWind: true,
+      w0: 0.45,               // 基本风压 w0 (kN/m²)
+      windRoughness: "B",     // 地面粗糙度 A/B/C/D
+      windBeta: 1.0,          // 风荷载调整系数 β
+      windPreset: "gb51022_closed",
+      muWallW: 0.25,          // 迎风墙体型系数
+      muRoofW: -0.60,         // 迎风屋面体型系数（负=吸）
+      muRoofL: -0.40,         // 背风/内区屋面体型系数（负=吸）
+      muWallL: -0.35,         // 背风墙体型系数（负=吸）
+      windBothDir: true,      // 同时生成左风 WxL 与右风 WxR
+      // 雪荷载多种工况（GB 50009 表 7.2.1）
+      applySnow: true,
+      s0: 0.40,               // 基本雪压 s0 (kN/m²)
+      snowMode: "0.5_1.0",    // "0.5_1.0" | "0_1.0"
+      snowUni: true,          // S1 均匀全跨积雪
+      snowLeft: true,         // S2 左不均匀积雪
+      snowRight: true,        // S3 右不均匀积雪
+      snowValley: true        // S4 多跨谷线/天沟梯形堆积积雪
     },
     frame2d: {
       spans: "6, 6, 6", // 各跨跨度 (m)
@@ -155,18 +203,30 @@
     return B.D.areaLib.find(function (x) { return x.id === id; }) || null;
   }
 
+  function isTaperedSecUI(s) {
+    if (!s || (s.type !== "I" && s.type !== "rect" && s.type !== "box")) { return false; }
+    var h0 = Number(s.h), h1 = Number(s.hEnd);
+    return isFinite(h0) && isFinite(h1) && h1 > 1e-6 && Math.abs(h1 - h0) > 1e-4;
+  }
+
   function secDesc(s) {
     if (!s) { return "—"; }
-    if (s.type === "rect") { return Math.round(s.b * 1000) + "×" + Math.round(s.h * 1000) + "mm"; }
+    var tap = isTaperedSecUI(s);
+    if (s.type === "rect") {
+      var hStrR = tap ? ("(" + Math.round(s.h * 1000) + "~" + Math.round(s.hEnd * 1000) + ")") : Math.round(s.h * 1000);
+      return Math.round(s.b * 1000) + "×" + hStrR + "mm";
+    }
     if (s.type === "circle") { return "Ø" + Math.round(s.d * 1000) + "mm"; }
     if (s.type === "box") {
       var twB = Math.round((s.tw || s.t || 0.01) * 1000), tfB = Math.round((s.tf || s.t || s.tw || 0.01) * 1000);
-      return "□" + Math.round(s.h * 1000) + "×" + Math.round(s.b * 1000) + "×" + (twB === tfB ? twB : (twB + "×" + tfB));
+      var hStrB = tap ? ("(" + Math.round(s.h * 1000) + "~" + Math.round(s.hEnd * 1000) + ")") : Math.round(s.h * 1000);
+      return "□" + hStrB + "×" + Math.round(s.b * 1000) + "×" + (twB === tfB ? twB : (twB + "×" + tfB));
     }
     if (s.type === "pipe") {
       return "Ø" + Math.round(s.d * 1000) + "×" + Math.round((s.t || 0.008) * 1000);
     }
-    return "H" + Math.round(s.h * 1000) + "×" + Math.round(s.b * 1000) + "×" + Math.round(s.tw * 1000) + "×" + Math.round(s.tf * 1000);
+    var hStrI = tap ? ("(" + Math.round(s.h * 1000) + "~" + Math.round(s.hEnd * 1000) + ")") : Math.round(s.h * 1000);
+    return "H" + hStrI + "×" + Math.round(s.b * 1000) + "×" + Math.round(s.tw * 1000) + "×" + Math.round(s.tf * 1000);
   }
 
   function matchSecIdForObj(secObj) {
@@ -174,9 +234,12 @@
     if (secObj.libId && findSec(secObj.libId)) { return secObj.libId; }
     ensureLibraries();
     var eps = 1e-4;
+    var heO = isTaperedSecUI(secObj) ? Number(secObj.hEnd) : 0;
     for (var i = 0; i < B.D.secLib.length; i++) {
       var s = B.D.secLib[i];
       if (s.type !== secObj.type) { continue; }
+      var heS = isTaperedSecUI(s) ? Number(s.hEnd) : 0;
+      if (Math.abs(heS - heO) >= eps) { continue; }
       if (s.type === "rect" && Math.abs(s.b - secObj.b) < eps && Math.abs(s.h - secObj.h) < eps) { return s.id; }
       if (s.type === "circle" && Math.abs(s.d - secObj.d) < eps) { return s.id; }
       if (s.type === "I" && Math.abs(s.h - secObj.h) < eps && Math.abs(s.b - secObj.b) < eps &&
@@ -215,11 +278,14 @@
   }
 
   function makeMemSecPayload(s) {
-    if (s.type === "rect") { return { type: "rect", b: s.b, h: s.h, libId: s.id }; }
-    if (s.type === "circle") { return { type: "circle", d: s.d, libId: s.id }; }
-    if (s.type === "box") { return { type: "box", h: s.h, b: s.b, tw: s.tw || s.t || 0.01, tf: s.tf || s.t || s.tw || 0.01, libId: s.id }; }
-    if (s.type === "pipe") { return { type: "pipe", d: s.d, t: s.t || 0.008, libId: s.id }; }
-    return { type: "I", h: s.h, b: s.b, tw: s.tw, tf: s.tf, libId: s.id };
+    var out;
+    if (s.type === "rect") { out = { type: "rect", b: s.b, h: s.h, libId: s.id }; }
+    else if (s.type === "circle") { return { type: "circle", d: s.d, libId: s.id }; }
+    else if (s.type === "box") { out = { type: "box", h: s.h, b: s.b, tw: s.tw || s.t || 0.01, tf: s.tf || s.t || s.tw || 0.01, libId: s.id }; }
+    else if (s.type === "pipe") { return { type: "pipe", d: s.d, t: s.t || 0.008, libId: s.id }; }
+    else { out = { type: "I", h: s.h, b: s.b, tw: s.tw, tf: s.tf, libId: s.id }; }
+    if (isTaperedSecUI(s)) { out.hEnd = Number(s.hEnd); }
+    return out;
   }
 
   function makeMatPayload(m) {
@@ -346,6 +412,361 @@
     renderDefineTab(_defineTargetHost);
   }
 
+  function libSecHeadHTML(key, title, count, addId) {
+    var open = !ui.defFold[key];
+    return '<div class="sec-head">' +
+      '<button type="button" class="mui-lib-toggle' + (open ? ' open' : '') + '" data-fold-key="' + key + '" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? '折叠' : '展开') + '">' +
+        '<span class="caret" aria-hidden="true">▸</span>' +
+        '<span class="sec-ttl">' + esc(title) + '</span>' +
+        '<span class="mui-lib-count">(' + count + ')</span>' +
+      '</button>' +
+      '<span class="sec-acts"><button type="button" class="ibtn pri" id="' + addId + '">＋ 新增</button></span>' +
+    '</div>';
+  }
+
+  var _libModalKeyHandler = null;
+
+  function closeLibModal(skipRender) {
+    var old = $("muiLibModal");
+    if (old) { old.remove(); }
+    if (_libModalKeyHandler) {
+      document.removeEventListener("keydown", _libModalKeyHandler, true);
+      _libModalKeyHandler = null;
+    }
+    var hadEdit = !!(ui.defEditMat || ui.defEditSec || ui.defEditArea);
+    ui.defEditMat = null;
+    ui.defEditSec = null;
+    ui.defEditArea = null;
+    if (!skipRender && hadEdit) { renderDefineTab(); }
+  }
+
+  function openLibModal(kind) {
+    if (!B) { return; }
+    ensureLibraries();
+    var D = B.D;
+    var old = $("muiLibModal");
+    if (old) { old.remove(); }
+    if (_libModalKeyHandler) {
+      document.removeEventListener("keydown", _libModalKeyHandler, true);
+      _libModalKeyHandler = null;
+    }
+
+    var title = "";
+    var bodyHTML = "";
+    var saveId = "";
+    var saveText = "";
+    var focusId = "";
+
+    if (kind === "mat") {
+      var isNewMat = ui.defEditMat === "__new__";
+      var em = isNewMat
+        ? { id: "", name: "C35", E: 3.15e7, nu: 0.20, isConc: true, rebar: "HRB400" }
+        : (findMat(ui.defEditMat) || D.matLib[0]);
+      title = isNewMat ? "新增材料" : ("编辑材料 · " + em.name);
+      saveId = "mui-mf-save";
+      saveText = "保存材料";
+      focusId = "mui-mf-name";
+      bodyHTML =
+        '<div class="mui-lib-modal-grid">' +
+          '<label>名称<input type="text" id="mui-mf-name" placeholder="如 C35 / C50 / Q355" value="' + esc(em.name) + '" /></label>' +
+          '<label>类型<select id="mui-mf-conc">' +
+            '<option value="1"' + (em.isConc ? " selected" : "") + '>混凝土</option>' +
+            '<option value="0"' + (!em.isConc ? " selected" : "") + '>钢材/其他</option>' +
+          '</select></label>' +
+          '<label>E (kPa)<input type="number" id="mui-mf-E" step="1e6" value="' + em.E + '" /></label>' +
+          '<label>泊松比 ν<input type="number" id="mui-mf-nu" step="0.01" value="' + em.nu + '" /></label>' +
+        '</div>' +
+        '<div id="mui-mf-conc-str" class="mui-lib-modal-grid' + (!em.isConc ? ' hidden' : '') + '">' +
+          '<label title="留空即按牌号（C20~C80）自动查 GB 50010 规范表或线性插值；填写则覆盖设计值">fc (MPa, 可选)<input type="number" id="mui-mf-fc" step="0.1" placeholder="自动查表" value="' + (Number(em.fc) > 0 ? em.fc : '') + '" /></label>' +
+          '<label title="留空即按牌号自动查 GB 50010 规范表；填写则覆盖设计值">ft (MPa, 可选)<input type="number" id="mui-mf-ft" step="0.01" placeholder="自动查表" value="' + (Number(em.ft) > 0 ? em.ft : '') + '" /></label>' +
+        '</div>' +
+        '<div id="mui-mf-steel-str" class="mui-lib-modal-grid' + (em.isConc ? ' hidden' : '') + '">' +
+          '<label class="span2" title="留空即按牌号（Q235~Q460）自动查 GB 50017 规范表；填写则覆盖设计值">强度 f (MPa, 可选)<input type="number" id="mui-mf-f" step="5" placeholder="自动查表" value="' + (Number(em.f) > 0 ? em.f : '') + '" /></label>' +
+        '</div>' +
+        '<div id="mui-mf-preview" class="mui-lib-modal-preview">' + esc(matDesignPreview(em)) + '</div>' +
+        (!isNewMat ? '<div class="mui-lib-modal-note">保存后将自动同步更新已引用该材料的杆件与面。</div>' : '');
+    } else if (kind === "sec") {
+      var isNewSec = ui.defEditSec === "__new__";
+      var es = isNewSec
+        ? { id: "", name: "", type: "rect", b: 0.3, h: 0.5, d: 0.4, tw: 0.010, tf: 0.012, t: 0.010 }
+        : Object.assign({ b: 0.3, h: 0.5, d: 0.4, tw: 0.010, tf: 0.012, t: 0.010 }, findSec(ui.defEditSec) || D.secLib[0]);
+      title = isNewSec ? "新增杆件截面" : ("编辑截面 · " + es.name);
+      saveId = "mui-sf-save";
+      saveText = "保存截面";
+      focusId = "mui-sf-name";
+      bodyHTML =
+        '<div class="mui-lib-modal-grid">' +
+          '<label>名称<input type="text" id="mui-sf-name" placeholder="留空自动命名" value="' + esc(es.name) + '" /></label>' +
+          '<label>形状<select id="mui-sf-type">' +
+            '<option value="rect"' + (es.type === "rect" ? " selected" : "") + '>矩形 b×h</option>' +
+            '<option value="I"' + (es.type === "I" ? " selected" : "") + '>工字形 H</option>' +
+            '<option value="box"' + (es.type === "box" ? " selected" : "") + '>矩形钢管 □</option>' +
+            '<option value="pipe"' + (es.type === "pipe" ? " selected" : "") + '>圆钢管 Ø×t</option>' +
+            '<option value="circle"' + (es.type === "circle" ? " selected" : "") + '>实心圆 Ø</option>' +
+          '</select></label>' +
+        '</div>' +
+        '<div id="mui-sf-rect" class="mui-lib-modal-grid' + (es.type !== "rect" ? " hidden" : "") + '">' +
+          '<label>宽 b (m)<input type="number" id="mui-sf-b" step="0.05" value="' + es.b + '" /></label>' +
+          '<label>高 h (m)<input type="number" id="mui-sf-h" step="0.05" value="' + es.h + '" /></label>' +
+        '</div>' +
+        '<div id="mui-sf-circle" class="mui-lib-modal-grid' + (es.type !== "circle" ? " hidden" : "") + '">' +
+          '<label class="span2">直径 d (m)<input type="number" id="mui-sf-d" step="0.05" value="' + es.d + '" /></label>' +
+        '</div>' +
+        '<div id="mui-sf-I" class="mui-lib-modal-grid' + (es.type !== "I" && es.type !== "box" ? " hidden" : "") + '">' +
+          '<label>始端高 h₁ (m)<input type="number" id="mui-sf-Ih" step="0.05" value="' + es.h + '" /></label>' +
+          '<label>末端高 h₂ (m，留空等截)<input type="number" id="mui-sf-IhEnd" step="0.05" placeholder="同 h₁" value="' + (isTaperedSecUI(es) ? es.hEnd : '') + '" /></label>' +
+          '<label>宽 b (m)<input type="number" id="mui-sf-Ib" step="0.02" value="' + es.b + '" /></label>' +
+          '<label>腹板/侧壁 tw (m)<input type="number" id="mui-sf-Itw" step="0.002" value="' + es.tw + '" /></label>' +
+          '<label>翼缘/顶底 tf (m)<input type="number" id="mui-sf-Itf" step="0.002" value="' + es.tf + '" /></label>' +
+        '</div>' +
+        '<div id="mui-sf-pipe" class="mui-lib-modal-grid' + (es.type !== "pipe" ? " hidden" : "") + '">' +
+          '<label>外径 D (m)<input type="number" id="mui-sf-pd" step="0.02" value="' + es.d + '" /></label>' +
+          '<label>壁厚 t (m)<input type="number" id="mui-sf-pt" step="0.002" value="' + (es.t || 0.010) + '" /></label>' +
+        '</div>' +
+        (!isNewSec ? '<div class="mui-lib-modal-note">保存后将自动同步更新已引用该截面的所有杆件。</div>' : '');
+    } else if (kind === "area") {
+      var isNewArea = ui.defEditArea === "__new__";
+      var ea = isNewArea
+        ? { id: "", name: "", kind: "shell-thick", t: 0.15 }
+        : (findAreaSec(ui.defEditArea) || D.areaLib[0]);
+      title = isNewArea ? "新增面/壳截面" : ("编辑面/壳截面 · " + ea.name);
+      saveId = "mui-af-save";
+      saveText = "保存";
+      focusId = "mui-af-name";
+      bodyHTML =
+        '<div class="mui-lib-modal-grid">' +
+          '<label>名称<input type="text" id="mui-af-name" placeholder="留空自动命名" value="' + esc(ea.name) + '" /></label>' +
+          '<label>厚度 t (m)<input type="number" id="mui-af-t" step="0.02" value="' + ea.t + '" /></label>' +
+          '<label class="span2">力学假设<select id="mui-af-kind">' +
+            '<option value="shell-thick"' + (ea.kind === "shell-thick" ? " selected" : "") + '>壳 - 厚板 (Mindlin)</option>' +
+            '<option value="shell-thin"' + (ea.kind === "shell-thin" ? " selected" : "") + '>壳 - 薄板 (Kirchhoff)</option>' +
+            '<option value="stress"' + (ea.kind === "stress" ? " selected" : "") + '>平面应力</option>' +
+            '<option value="strain"' + (ea.kind === "strain" ? " selected" : "") + '>平面应变</option>' +
+          '</select></label>' +
+        '</div>' +
+        (!isNewArea ? '<div class="mui-lib-modal-note">保存后将自动同步更新已引用该面/壳截面的构件。</div>' : '');
+    } else {
+      return;
+    }
+
+    var mask = document.createElement("div");
+    mask.id = "muiLibModal";
+    mask.className = "modal-mask";
+    mask.setAttribute("role", "dialog");
+    mask.setAttribute("aria-modal", "true");
+    mask.setAttribute("aria-label", title);
+    mask.innerHTML =
+      '<div class="modal-box mui-lib-modal-box">' +
+        '<div class="modal-head"><span>' + esc(title) + '</span><button type="button" class="ibtn" data-mclose="1">关闭</button></div>' +
+        '<div class="modal-body">' + bodyHTML + '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="ibtn ghost" data-mclose="1">取消</button>' +
+          '<button type="button" class="ibtn solid" id="' + saveId + '">' + saveText + '</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(mask);
+
+    mask.addEventListener("click", function (ev) {
+      if (ev.target === mask || (ev.target && ev.target.closest && ev.target.closest("[data-mclose]"))) {
+        closeLibModal();
+      }
+    });
+
+    _libModalKeyHandler = function (ev) {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeLibModal();
+      }
+    };
+    document.addEventListener("keydown", _libModalKeyHandler, true);
+
+    if (kind === "mat") {
+      function refreshMatFormPreview() {
+        var prevEl = $("mui-mf-preview");
+        if (!prevEl) { return; }
+        var isC = $("mui-mf-conc") && $("mui-mf-conc").value === "1";
+        if ($("mui-mf-conc-str")) { $("mui-mf-conc-str").classList.toggle("hidden", !isC); }
+        if ($("mui-mf-steel-str")) { $("mui-mf-steel-str").classList.toggle("hidden", isC); }
+        var fcV = $("mui-mf-fc") ? parseFloat($("mui-mf-fc").value) : NaN;
+        var ftV = $("mui-mf-ft") ? parseFloat($("mui-mf-ft").value) : NaN;
+        var fV = $("mui-mf-f") ? parseFloat($("mui-mf-f").value) : NaN;
+        var ev = $("mui-mf-E") ? parseFloat($("mui-mf-E").value) : NaN;
+        var mock = {
+          name: ($("mui-mf-name") ? $("mui-mf-name").value : "").trim() || "C30",
+          isConc: isC,
+          E: isFinite(ev) && ev > 0 ? ev : undefined,
+          fc: isFinite(fcV) && fcV > 0 ? fcV : undefined,
+          ft: isFinite(ftV) && ftV > 0 ? ftV : undefined,
+          f: isFinite(fV) && fV > 0 ? fV : undefined
+        };
+        prevEl.textContent = matDesignPreview(mock);
+      }
+      if ($("mui-mf-name")) {
+        $("mui-mf-name").oninput = function () {
+          var nm = ($("mui-mf-name").value || "").trim().toUpperCase();
+          var fd = global.FrameDesign;
+          if (ui.defEditMat === "__new__" && fd) {
+            if (/^C\d{2}$/.test(nm)) {
+              var ccAuto = fd.concOf(nm);
+              if ($("mui-mf-conc")) { $("mui-mf-conc").value = "1"; }
+              if ($("mui-mf-E")) { $("mui-mf-E").value = ccAuto.Ec * 1000; }
+              if ($("mui-mf-nu")) { $("mui-mf-nu").value = 0.20; }
+            } else if (/^Q\d{3}$/.test(nm)) {
+              if ($("mui-mf-conc")) { $("mui-mf-conc").value = "0"; }
+              if ($("mui-mf-E")) { $("mui-mf-E").value = 2.06e8; }
+              if ($("mui-mf-nu")) { $("mui-mf-nu").value = 0.30; }
+            }
+          }
+          refreshMatFormPreview();
+        };
+      }
+      ["mui-mf-conc", "mui-mf-fc", "mui-mf-ft", "mui-mf-f", "mui-mf-E"].forEach(function (id) {
+        if ($(id)) { $(id).oninput = refreshMatFormPreview; $(id).onchange = refreshMatFormPreview; }
+      });
+      if ($("mui-mf-save")) {
+        $("mui-mf-save").onclick = function () {
+          var name = ($("mui-mf-name").value || "").trim() || "MAT";
+          var E = Math.max(1, numVal($("mui-mf-E").value, 3e7));
+          var nu = Math.max(0, Math.min(0.49, numVal($("mui-mf-nu").value, 0.2)));
+          var isConc = $("mui-mf-conc").value === "1";
+          var fcRaw = $("mui-mf-fc") ? parseFloat($("mui-mf-fc").value) : NaN;
+          var ftRaw = $("mui-mf-ft") ? parseFloat($("mui-mf-ft").value) : NaN;
+          var fRaw = $("mui-mf-f") ? parseFloat($("mui-mf-f").value) : NaN;
+          var fcVal = (isConc && isFinite(fcRaw) && fcRaw > 0) ? fcRaw : undefined;
+          var ftVal = (isConc && isFinite(ftRaw) && ftRaw > 0) ? ftRaw : undefined;
+          var fVal = (!isConc && isFinite(fRaw) && fRaw > 0) ? fRaw : undefined;
+          if (ui.defEditMat === "__new__") {
+            var nid = name.replace(/\s+/g, "_");
+            if (findMat(nid)) { nid += "_" + (D.matLib.length + 1); }
+            var newMat = { id: nid, name: name, E: E, nu: nu, isConc: isConc, rebar: isConc ? "HRB400" : "" };
+            if (fcVal !== undefined) { newMat.fc = fcVal; }
+            if (ftVal !== undefined) { newMat.ft = ftVal; }
+            if (fVal !== undefined) { newMat.f = fVal; }
+            D.matLib.push(newMat);
+            ui.defFold.mat = false;
+          } else {
+            var item = findMat(ui.defEditMat);
+            if (item) {
+              item.name = name; item.E = E; item.nu = nu; item.isConc = isConc;
+              if (fcVal !== undefined) { item.fc = fcVal; } else { delete item.fc; }
+              if (ftVal !== undefined) { item.ft = ftVal; } else { delete item.ft; }
+              if (fVal !== undefined) { item.f = fVal; } else { delete item.f; }
+              // 联动更新已引用该材料的杆件与面
+              var maps = B.getMaps();
+              Object.keys(maps.memMat).forEach(function (k) {
+                if (matchMatIdForObj(maps.memMat[k]) === item.id) {
+                  maps.memMat[k] = makeMatPayload(item);
+                  delete maps.memStiff[k];
+                }
+              });
+              Object.keys(maps.areaMat).forEach(function (k) {
+                if (matchMatIdForObj(maps.areaMat[k]) === item.id) {
+                  maps.areaMat[k] = makeMatPayload(item);
+                }
+              });
+              B.rebuild();
+            }
+          }
+          ensureLibraries();
+          closeLibModal(true);
+          renderAll();
+        };
+      }
+    } else if (kind === "sec") {
+      if ($("mui-sf-type")) {
+        $("mui-sf-type").onchange = function () {
+          var t = $("mui-sf-type").value;
+          $("mui-sf-rect").classList.toggle("hidden", t !== "rect");
+          $("mui-sf-circle").classList.toggle("hidden", t !== "circle");
+          $("mui-sf-I").classList.toggle("hidden", t !== "I" && t !== "box");
+          if ($("mui-sf-pipe")) { $("mui-sf-pipe").classList.toggle("hidden", t !== "pipe"); }
+        };
+      }
+      if ($("mui-sf-save")) {
+        $("mui-sf-save").onclick = function () {
+          var t = $("mui-sf-type").value;
+          var spec = { type: t };
+          if (t === "rect") {
+            spec.b = Math.max(0.01, numVal($("mui-sf-b").value, 0.3));
+            spec.h = Math.max(0.01, numVal($("mui-sf-h").value, 0.5));
+          } else if (t === "circle") {
+            spec.d = Math.max(0.01, numVal($("mui-sf-d").value, 0.4));
+          } else if (t === "pipe") {
+            spec.d = Math.max(0.02, numVal($("mui-sf-pd").value, 0.299));
+            spec.t = Math.max(0.002, Math.min(spec.d * 0.45, numVal($("mui-sf-pt").value, 0.010)));
+          } else {
+            spec.h = Math.max(0.02, numVal($("mui-sf-Ih").value, t === "box" ? 0.3 : 0.4));
+            spec.b = Math.max(0.02, numVal($("mui-sf-Ib").value, t === "box" ? 0.3 : 0.2));
+            spec.tw = Math.max(0.002, numVal($("mui-sf-Itw").value, 0.010));
+            spec.tf = Math.max(0.002, numVal($("mui-sf-Itf").value, t === "box" ? spec.tw : 0.012));
+            var heRaw = $("mui-sf-IhEnd") ? parseFloat($("mui-sf-IhEnd").value) : NaN;
+            if (isFinite(heRaw) && heRaw > 0.02 && Math.abs(heRaw - spec.h) > 1e-4) {
+              spec.hEnd = heRaw;
+            }
+          }
+          var name = ($("mui-sf-name").value || "").trim() || secDesc(spec);
+          if (ui.defEditSec === "__new__") {
+            var sid = "SEC_" + (D.secLib.length + 1) + "_" + Math.floor(Math.random() * 900 + 100);
+            D.secLib.push(Object.assign({ id: sid, name: name }, spec));
+            ui.defFold.sec = false;
+          } else {
+            var item = findSec(ui.defEditSec);
+            if (item) {
+              item.name = name; item.type = spec.type;
+              item.b = spec.b; item.h = spec.h; item.d = spec.d; item.tw = spec.tw; item.tf = spec.tf; item.t = spec.t;
+              if (spec.hEnd > 0) { item.hEnd = spec.hEnd; } else { delete item.hEnd; }
+              // 联动更新已引用该截面的所有杆件
+              var maps = B.getMaps();
+              Object.keys(maps.memSec).forEach(function (k) {
+                if (maps.memSec[k] && maps.memSec[k].libId === item.id) {
+                  maps.memSec[k] = makeMemSecPayload(item);
+                  delete maps.memStiff[k];
+                }
+              });
+              B.rebuild();
+            }
+          }
+          closeLibModal(true);
+          renderAll();
+        };
+      }
+    } else if (kind === "area") {
+      if ($("mui-af-save")) {
+        $("mui-af-save").onclick = function () {
+          var t = Math.max(0.01, numVal($("mui-af-t").value, 0.15));
+          var kindVal = $("mui-af-kind").value || "shell-thick";
+          var prefix = kindVal.indexOf("shell") === 0 ? "S" : "P";
+          var name = ($("mui-af-name").value || "").trim() || (prefix + Math.round(t * 1000));
+          if (ui.defEditArea === "__new__") {
+            var aid = "ASEC_" + (D.areaLib.length + 1) + "_" + Math.floor(Math.random() * 900 + 100);
+            D.areaLib.push({ id: aid, name: name, kind: kindVal, t: t });
+            ui.defFold.area = false;
+          } else {
+            var item = findAreaSec(ui.defEditArea);
+            if (item) {
+              item.name = name; item.kind = kindVal; item.t = t;
+              var maps = B.getMaps();
+              Object.keys(maps.areaSec).forEach(function (k) {
+                if (maps.areaSec[k] && maps.areaSec[k].libId === item.id) {
+                  maps.areaSec[k] = { t: item.t, kind: item.kind, libId: item.id };
+                }
+              });
+              B.rebuild();
+            }
+          }
+          closeLibModal(true);
+          renderAll();
+        };
+      }
+    }
+
+    var focusEl = focusId ? $(focusId) : null;
+    if (focusEl && typeof focusEl.focus === "function") {
+      try { focusEl.focus(); focusEl.select && focusEl.select(); } catch (e) {}
+    }
+  }
+
   function renderDefineTab(targetEl) {
     var host = targetEl || (_defineTargetHost && _defineTargetHost.isConnected ? _defineTargetHost : null) || $("host-model-define");
     if (!host || !B) { return; }
@@ -357,10 +778,9 @@
     var h = [];
 
     // ---- 1. 材料库 ----
-    h.push('<div class="prop-sec">');
-    h.push('<div class="sec-head"><span class="sec-ttl">材料库</span>');
-    h.push('<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-add-mat">＋ 新增</button></span></div>');
-    h.push('<div class="sec-body">');
+    h.push('<div class="prop-sec' + (ui.defFold.mat ? ' collapsed' : '') + '">');
+    h.push(libSecHeadHTML("mat", "材料库", D.matLib.length, "mui-add-mat"));
+    h.push('<div class="sec-body' + (ui.defFold.mat ? ' hidden' : '') + '">');
     h.push('<div class="mui-lib-list">');
     D.matLib.forEach(function (m) {
       var act = ui.defEditMat === m.id ? " active" : "";
@@ -380,43 +800,12 @@
           (D.matLib.length > 1 ? '<button type="button" class="mui-icbtn del mui-mat-del" data-id="' + esc(m.id) + '" title="删除">×</button>' : '') +
         '</span></div>');
     });
-    h.push('</div>');
-
-    if (ui.defEditMat) {
-      var em = ui.defEditMat === "__new__"
-        ? { id: "", name: "C35", E: 3.15e7, nu: 0.20, isConc: true, rebar: "HRB400" }
-        : (findMat(ui.defEditMat) || D.matLib[0]);
-      h.push('<div class="mui-form-box">');
-      h.push('<div class="mui-form-ttl">' + (ui.defEditMat === "__new__" ? "新增材料" : ("编辑材料 · " + esc(em.name))) + '</div>');
-      h.push('<div class="pp-grid2">' +
-        '<label>名称<input type="text" id="mui-mf-name" placeholder="如 C35 / C50 / Q355" value="' + esc(em.name) + '" /></label>' +
-        '<label>类型<select id="mui-mf-conc">' +
-          '<option value="1"' + (em.isConc ? " selected" : "") + '>混凝土</option>' +
-          '<option value="0"' + (!em.isConc ? " selected" : "") + '>钢材/其他</option>' +
-        '</select></label>' +
-        '<label>E (kPa)<input type="number" id="mui-mf-E" step="1e6" value="' + em.E + '" /></label>' +
-        '<label>泊松比 ν<input type="number" id="mui-mf-nu" step="0.01" value="' + em.nu + '" /></label>' +
-      '</div>');
-      h.push('<div id="mui-mf-conc-str" class="pp-grid2' + (!em.isConc ? ' hidden' : '') + '" style="margin-top:4px">' +
-        '<label title="留空即按牌号（C20~C80）自动查 GB 50010 规范表或线性插值；填写则覆盖设计值">fc (MPa, 可选)<input type="number" id="mui-mf-fc" step="0.1" placeholder="自动查表" value="' + (Number(em.fc) > 0 ? em.fc : '') + '" /></label>' +
-        '<label title="留空即按牌号自动查 GB 50010 规范表；填写则覆盖设计值">ft (MPa, 可选)<input type="number" id="mui-mf-ft" step="0.01" placeholder="自动查表" value="' + (Number(em.ft) > 0 ? em.ft : '') + '" /></label>' +
-      '</div>');
-      h.push('<div id="mui-mf-steel-str" class="pp-grid2' + (em.isConc ? ' hidden' : '') + '" style="margin-top:4px">' +
-        '<label title="留空即按牌号（Q235~Q460）自动查 GB 50017 规范表；填写则覆盖设计值">强度 f (MPa, 可选)<input type="number" id="mui-mf-f" step="5" placeholder="自动查表" value="' + (Number(em.f) > 0 ? em.f : '') + '" /></label>' +
-      '</div>');
-      h.push('<div id="mui-mf-preview" style="margin-top:4px;font-size:11px;color:var(--muted,#94a3b8);line-height:1.4">' + esc(matDesignPreview(em)) + '</div>');
-      h.push('<div class="mui-form-acts">' +
-        '<button type="button" class="ibtn pri" id="mui-mf-save">保存材料</button>' +
-        '<button type="button" class="ibtn ghost" id="mui-mf-cancel">取消</button>' +
-      '</div></div>');
-    }
-    h.push('</div></div>');
+    h.push('</div></div></div>');
 
     // ---- 2. 杆件截面库 ----
-    h.push('<div class="prop-sec">');
-    h.push('<div class="sec-head"><span class="sec-ttl">杆件截面库</span>');
-    h.push('<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-add-sec">＋ 新增</button></span></div>');
-    h.push('<div class="sec-body">');
+    h.push('<div class="prop-sec' + (ui.defFold.sec ? ' collapsed' : '') + '">');
+    h.push(libSecHeadHTML("sec", "杆件截面库", D.secLib.length, "mui-add-sec"));
+    h.push('<div class="sec-body' + (ui.defFold.sec ? ' hidden' : '') + '">');
     h.push('<div class="mui-lib-list">');
     D.secLib.forEach(function (s) {
       var act = ui.defEditSec === s.id ? " active" : "";
@@ -428,53 +817,12 @@
           (D.secLib.length > 1 ? '<button type="button" class="mui-icbtn del mui-sec-del" data-id="' + esc(s.id) + '" title="删除">×</button>' : '') +
         '</span></div>');
     });
-    h.push('</div>');
-
-    if (ui.defEditSec) {
-      var es = ui.defEditSec === "__new__"
-        ? { id: "", name: "", type: "rect", b: 0.3, h: 0.5, d: 0.4, tw: 0.010, tf: 0.012, t: 0.010 }
-        : Object.assign({ b: 0.3, h: 0.5, d: 0.4, tw: 0.010, tf: 0.012, t: 0.010 }, findSec(ui.defEditSec) || D.secLib[0]);
-      h.push('<div class="mui-form-box">');
-      h.push('<div class="mui-form-ttl">' + (ui.defEditSec === "__new__" ? "新增截面" : ("编辑截面 · " + esc(es.name))) + '</div>');
-      h.push('<div class="pp-grid2">' +
-        '<label>名称<input type="text" id="mui-sf-name" placeholder="留空自动命名" value="' + esc(es.name) + '" /></label>' +
-        '<label>形状<select id="mui-sf-type">' +
-          '<option value="rect"' + (es.type === "rect" ? " selected" : "") + '>矩形 b×h</option>' +
-          '<option value="I"' + (es.type === "I" ? " selected" : "") + '>工字形 H</option>' +
-          '<option value="box"' + (es.type === "box" ? " selected" : "") + '>矩形钢管 □</option>' +
-          '<option value="pipe"' + (es.type === "pipe" ? " selected" : "") + '>圆钢管 Ø×t</option>' +
-          '<option value="circle"' + (es.type === "circle" ? " selected" : "") + '>实心圆 Ø</option>' +
-        '</select></label>' +
-      '</div>');
-      h.push('<div id="mui-sf-rect" class="pp-grid2' + (es.type !== "rect" ? " hidden" : "") + '" style="margin-top:4px">' +
-        '<label>宽 b (m)<input type="number" id="mui-sf-b" step="0.05" value="' + es.b + '" /></label>' +
-        '<label>高 h (m)<input type="number" id="mui-sf-h" step="0.05" value="' + es.h + '" /></label>' +
-      '</div>');
-      h.push('<div id="mui-sf-circle" class="pp-grid2' + (es.type !== "circle" ? " hidden" : "") + '" style="margin-top:4px">' +
-        '<label>直径 d (m)<input type="number" id="mui-sf-d" step="0.05" value="' + es.d + '" /></label>' +
-      '</div>');
-      h.push('<div id="mui-sf-I" class="pp-grid2' + (es.type !== "I" && es.type !== "box" ? " hidden" : "") + '" style="margin-top:4px">' +
-        '<label>高 h (m)<input type="number" id="mui-sf-Ih" step="0.05" value="' + es.h + '" /></label>' +
-        '<label>宽 b (m)<input type="number" id="mui-sf-Ib" step="0.02" value="' + es.b + '" /></label>' +
-        '<label>腹板/侧壁 tw<input type="number" id="mui-sf-Itw" step="0.002" value="' + es.tw + '" /></label>' +
-        '<label>翼缘/顶底 tf<input type="number" id="mui-sf-Itf" step="0.002" value="' + es.tf + '" /></label>' +
-      '</div>');
-      h.push('<div id="mui-sf-pipe" class="pp-grid2' + (es.type !== "pipe" ? " hidden" : "") + '" style="margin-top:4px">' +
-        '<label>外径 D (m)<input type="number" id="mui-sf-pd" step="0.02" value="' + es.d + '" /></label>' +
-        '<label>壁厚 t (m)<input type="number" id="mui-sf-pt" step="0.002" value="' + (es.t || 0.010) + '" /></label>' +
-      '</div>');
-      h.push('<div class="mui-form-acts">' +
-        '<button type="button" class="ibtn pri" id="mui-sf-save">保存截面</button>' +
-        '<button type="button" class="ibtn ghost" id="mui-sf-cancel">取消</button>' +
-      '</div></div>');
-    }
-    h.push('</div></div>');
+    h.push('</div></div></div>');
 
     // ---- 3. 面/壳截面库 ----
-    h.push('<div class="prop-sec">');
-    h.push('<div class="sec-head"><span class="sec-ttl">面 / 壳截面库</span>');
-    h.push('<span class="sec-acts"><button type="button" class="ibtn pri" id="mui-add-area">＋ 新增</button></span></div>');
-    h.push('<div class="sec-body">');
+    h.push('<div class="prop-sec' + (ui.defFold.area ? ' collapsed' : '') + '">');
+    h.push(libSecHeadHTML("area", "面 / 壳截面库", D.areaLib.length, "mui-add-area"));
+    h.push('<div class="sec-body' + (ui.defFold.area ? ' hidden' : '') + '">');
     h.push('<div class="mui-lib-list">');
     D.areaLib.forEach(function (a) {
       var act = ui.defEditArea === a.id ? " active" : "";
@@ -487,29 +835,7 @@
           (D.areaLib.length > 1 ? '<button type="button" class="mui-icbtn del mui-asec-del" data-id="' + esc(a.id) + '" title="删除">×</button>' : '') +
         '</span></div>');
     });
-    h.push('</div>');
-    if (ui.defEditArea) {
-      var ea = ui.defEditArea === "__new__"
-        ? { id: "", name: "", kind: "shell-thick", t: 0.15 }
-        : (findAreaSec(ui.defEditArea) || D.areaLib[0]);
-      h.push('<div class="mui-form-box">');
-      h.push('<div class="mui-form-ttl">' + (ui.defEditArea === "__new__" ? "新增面/壳截面" : ("编辑 · " + esc(ea.name))) + '</div>');
-      h.push('<div class="pp-grid2">' +
-        '<label>名称<input type="text" id="mui-af-name" placeholder="留空自动命名" value="' + esc(ea.name) + '" /></label>' +
-        '<label>厚度 t (m)<input type="number" id="mui-af-t" step="0.02" value="' + ea.t + '" /></label>' +
-        '<label style="grid-column:1/-1">力学假设<select id="mui-af-kind">' +
-          '<option value="shell-thick"' + (ea.kind === "shell-thick" ? " selected" : "") + '>壳 - 厚板 (Mindlin)</option>' +
-          '<option value="shell-thin"' + (ea.kind === "shell-thin" ? " selected" : "") + '>壳 - 薄板 (Kirchhoff)</option>' +
-          '<option value="stress"' + (ea.kind === "stress" ? " selected" : "") + '>平面应力</option>' +
-          '<option value="strain"' + (ea.kind === "strain" ? " selected" : "") + '>平面应变</option>' +
-        '</select></label>' +
-      '</div>');
-      h.push('<div class="mui-form-acts">' +
-        '<button type="button" class="ibtn pri" id="mui-af-save">保存</button>' +
-        '<button type="button" class="ibtn ghost" id="mui-af-cancel">取消</button>' +
-      '</div></div>');
-    }
-    h.push('</div></div>');
+    h.push('</div></div></div>');
 
     host.innerHTML = h.join("");
     bindDefineEvents(host);
@@ -517,218 +843,90 @@
 
   function bindDefineEvents(host) {
     var D = B.D;
-    if ($("mui-add-mat")) { $("mui-add-mat").onclick = function () { ui.defEditMat = "__new__"; renderDefineTab(); }; }
-    if ($("mui-add-sec")) { $("mui-add-sec").onclick = function () { ui.defEditSec = "__new__"; renderDefineTab(); }; }
-    if ($("mui-add-area")) { $("mui-add-area").onclick = function () { ui.defEditArea = "__new__"; renderDefineTab(); }; }
+    host.querySelectorAll(".mui-lib-toggle").forEach(function (btn) {
+      btn.onclick = function () {
+        var key = btn.getAttribute("data-fold-key");
+        if (!key) { return; }
+        ui.defFold[key] = !ui.defFold[key];
+        renderDefineTab(host);
+      };
+    });
+
+    if ($("mui-add-mat")) {
+      $("mui-add-mat").onclick = function () {
+        ui.defEditMat = "__new__"; ui.defEditSec = null; ui.defEditArea = null;
+        renderDefineTab(host);
+        openLibModal("mat");
+      };
+    }
+    if ($("mui-add-sec")) {
+      $("mui-add-sec").onclick = function () {
+        ui.defEditMat = null; ui.defEditSec = "__new__"; ui.defEditArea = null;
+        renderDefineTab(host);
+        openLibModal("sec");
+      };
+    }
+    if ($("mui-add-area")) {
+      $("mui-add-area").onclick = function () {
+        ui.defEditMat = null; ui.defEditSec = null; ui.defEditArea = "__new__";
+        renderDefineTab(host);
+        openLibModal("area");
+      };
+    }
 
     host.querySelectorAll(".mui-mat-edit").forEach(function (b) {
-      b.onclick = function (e) { e.stopPropagation(); ui.defEditMat = b.getAttribute("data-id"); renderDefineTab(); };
+      b.onclick = function (e) {
+        e.stopPropagation();
+        ui.defEditMat = b.getAttribute("data-id"); ui.defEditSec = null; ui.defEditArea = null;
+        renderDefineTab(host);
+        openLibModal("mat");
+      };
     });
     host.querySelectorAll(".mui-mat-del").forEach(function (b) {
       b.onclick = function (e) {
         e.stopPropagation();
         var id = b.getAttribute("data-id");
         D.matLib = D.matLib.filter(function (x) { return x.id !== id; });
-        if (ui.defEditMat === id) { ui.defEditMat = null; }
+        if (ui.defEditMat === id) { closeLibModal(true); }
         renderAll();
       };
     });
-    if ($("mui-mf-cancel")) { $("mui-mf-cancel").onclick = function () { ui.defEditMat = null; renderDefineTab(); }; }
-    function refreshMatFormPreview() {
-      var prevEl = $("mui-mf-preview");
-      if (!prevEl) { return; }
-      var isC = $("mui-mf-conc") && $("mui-mf-conc").value === "1";
-      if ($("mui-mf-conc-str")) { $("mui-mf-conc-str").classList.toggle("hidden", !isC); }
-      if ($("mui-mf-steel-str")) { $("mui-mf-steel-str").classList.toggle("hidden", isC); }
-      var fcV = $("mui-mf-fc") ? parseFloat($("mui-mf-fc").value) : NaN;
-      var ftV = $("mui-mf-ft") ? parseFloat($("mui-mf-ft").value) : NaN;
-      var fV = $("mui-mf-f") ? parseFloat($("mui-mf-f").value) : NaN;
-      var ev = $("mui-mf-E") ? parseFloat($("mui-mf-E").value) : NaN;
-      var mock = {
-        name: ($("mui-mf-name") ? $("mui-mf-name").value : "").trim() || "C30",
-        isConc: isC,
-        E: isFinite(ev) && ev > 0 ? ev : undefined,
-        fc: isFinite(fcV) && fcV > 0 ? fcV : undefined,
-        ft: isFinite(ftV) && ftV > 0 ? ftV : undefined,
-        f: isFinite(fV) && fV > 0 ? fV : undefined
-      };
-      prevEl.textContent = matDesignPreview(mock);
-    }
-    if ($("mui-mf-name")) {
-      $("mui-mf-name").oninput = function () {
-        var nm = ($("mui-mf-name").value || "").trim().toUpperCase();
-        var fd = global.FrameDesign;
-        if (ui.defEditMat === "__new__" && fd) {
-          if (/^C\d{2}$/.test(nm)) {
-            var ccAuto = fd.concOf(nm);
-            if ($("mui-mf-conc")) { $("mui-mf-conc").value = "1"; }
-            if ($("mui-mf-E")) { $("mui-mf-E").value = ccAuto.Ec * 1000; }
-            if ($("mui-mf-nu")) { $("mui-mf-nu").value = 0.20; }
-          } else if (/^Q\d{3}$/.test(nm)) {
-            if ($("mui-mf-conc")) { $("mui-mf-conc").value = "0"; }
-            if ($("mui-mf-E")) { $("mui-mf-E").value = 2.06e8; }
-            if ($("mui-mf-nu")) { $("mui-mf-nu").value = 0.30; }
-          }
-        }
-        refreshMatFormPreview();
-      };
-    }
-    ["mui-mf-conc", "mui-mf-fc", "mui-mf-ft", "mui-mf-f", "mui-mf-E"].forEach(function (id) {
-      if ($(id)) { $(id).oninput = refreshMatFormPreview; $(id).onchange = refreshMatFormPreview; }
-    });
-    if ($("mui-mf-save")) {
-      $("mui-mf-save").onclick = function () {
-        var name = ($("mui-mf-name").value || "").trim() || "MAT";
-        var E = Math.max(1, numVal($("mui-mf-E").value, 3e7));
-        var nu = Math.max(0, Math.min(0.49, numVal($("mui-mf-nu").value, 0.2)));
-        var isConc = $("mui-mf-conc").value === "1";
-        var fcRaw = $("mui-mf-fc") ? parseFloat($("mui-mf-fc").value) : NaN;
-        var ftRaw = $("mui-mf-ft") ? parseFloat($("mui-mf-ft").value) : NaN;
-        var fRaw = $("mui-mf-f") ? parseFloat($("mui-mf-f").value) : NaN;
-        var fcVal = (isConc && isFinite(fcRaw) && fcRaw > 0) ? fcRaw : undefined;
-        var ftVal = (isConc && isFinite(ftRaw) && ftRaw > 0) ? ftRaw : undefined;
-        var fVal = (!isConc && isFinite(fRaw) && fRaw > 0) ? fRaw : undefined;
-        if (ui.defEditMat === "__new__") {
-          var nid = name.replace(/\s+/g, "_");
-          if (findMat(nid)) { nid += "_" + (D.matLib.length + 1); }
-          var newMat = { id: nid, name: name, E: E, nu: nu, isConc: isConc, rebar: isConc ? "HRB400" : "" };
-          if (fcVal !== undefined) { newMat.fc = fcVal; }
-          if (ftVal !== undefined) { newMat.ft = ftVal; }
-          if (fVal !== undefined) { newMat.f = fVal; }
-          D.matLib.push(newMat);
-        } else {
-          var item = findMat(ui.defEditMat);
-          if (item) {
-            item.name = name; item.E = E; item.nu = nu; item.isConc = isConc;
-            if (fcVal !== undefined) { item.fc = fcVal; } else { delete item.fc; }
-            if (ftVal !== undefined) { item.ft = ftVal; } else { delete item.ft; }
-            if (fVal !== undefined) { item.f = fVal; } else { delete item.f; }
-            // 联动更新已引用该材料的杆件与面
-            var maps = B.getMaps();
-            Object.keys(maps.memMat).forEach(function (k) {
-              if (matchMatIdForObj(maps.memMat[k]) === item.id) {
-                maps.memMat[k] = makeMatPayload(item);
-                delete maps.memStiff[k];
-              }
-            });
-            Object.keys(maps.areaMat).forEach(function (k) {
-              if (matchMatIdForObj(maps.areaMat[k]) === item.id) {
-                maps.areaMat[k] = makeMatPayload(item);
-              }
-            });
-            B.rebuild();
-          }
-        }
-        ensureLibraries();
-        ui.defEditMat = null;
-        renderAll();
-      };
-    }
 
     host.querySelectorAll(".mui-sec-edit").forEach(function (b) {
-      b.onclick = function (e) { e.stopPropagation(); ui.defEditSec = b.getAttribute("data-id"); renderDefineTab(); };
+      b.onclick = function (e) {
+        e.stopPropagation();
+        ui.defEditMat = null; ui.defEditSec = b.getAttribute("data-id"); ui.defEditArea = null;
+        renderDefineTab(host);
+        openLibModal("sec");
+      };
     });
     host.querySelectorAll(".mui-sec-del").forEach(function (b) {
       b.onclick = function (e) {
         e.stopPropagation();
         var id = b.getAttribute("data-id");
         D.secLib = D.secLib.filter(function (x) { return x.id !== id; });
-        if (ui.defEditSec === id) { ui.defEditSec = null; }
+        if (ui.defEditSec === id) { closeLibModal(true); }
         renderAll();
       };
     });
-    if ($("mui-sf-type")) {
-      $("mui-sf-type").onchange = function () {
-        var t = $("mui-sf-type").value;
-        $("mui-sf-rect").classList.toggle("hidden", t !== "rect");
-        $("mui-sf-circle").classList.toggle("hidden", t !== "circle");
-        $("mui-sf-I").classList.toggle("hidden", t !== "I" && t !== "box");
-        if ($("mui-sf-pipe")) { $("mui-sf-pipe").classList.toggle("hidden", t !== "pipe"); }
-      };
-    }
-    if ($("mui-sf-cancel")) { $("mui-sf-cancel").onclick = function () { ui.defEditSec = null; renderDefineTab(); }; }
-    if ($("mui-sf-save")) {
-      $("mui-sf-save").onclick = function () {
-        var t = $("mui-sf-type").value;
-        var spec = { type: t };
-        if (t === "rect") {
-          spec.b = Math.max(0.01, numVal($("mui-sf-b").value, 0.3));
-          spec.h = Math.max(0.01, numVal($("mui-sf-h").value, 0.5));
-        } else if (t === "circle") {
-          spec.d = Math.max(0.01, numVal($("mui-sf-d").value, 0.4));
-        } else if (t === "pipe") {
-          spec.d = Math.max(0.02, numVal($("mui-sf-pd").value, 0.299));
-          spec.t = Math.max(0.002, Math.min(spec.d * 0.45, numVal($("mui-sf-pt").value, 0.010)));
-        } else {
-          spec.h = Math.max(0.02, numVal($("mui-sf-Ih").value, t === "box" ? 0.3 : 0.4));
-          spec.b = Math.max(0.02, numVal($("mui-sf-Ib").value, t === "box" ? 0.3 : 0.2));
-          spec.tw = Math.max(0.002, numVal($("mui-sf-Itw").value, 0.010));
-          spec.tf = Math.max(0.002, numVal($("mui-sf-Itf").value, t === "box" ? spec.tw : 0.012));
-        }
-        var name = ($("mui-sf-name").value || "").trim() || secDesc(spec);
-        if (ui.defEditSec === "__new__") {
-          var sid = "SEC_" + (D.secLib.length + 1) + "_" + Math.floor(Math.random() * 900 + 100);
-          D.secLib.push(Object.assign({ id: sid, name: name }, spec));
-        } else {
-          var item = findSec(ui.defEditSec);
-          if (item) {
-            item.name = name; item.type = spec.type;
-            item.b = spec.b; item.h = spec.h; item.d = spec.d; item.tw = spec.tw; item.tf = spec.tf; item.t = spec.t;
-            // 联动更新已引用该截面的所有杆件
-            var maps = B.getMaps();
-            Object.keys(maps.memSec).forEach(function (k) {
-              if (maps.memSec[k] && maps.memSec[k].libId === item.id) {
-                maps.memSec[k] = makeMemSecPayload(item);
-                delete maps.memStiff[k];
-              }
-            });
-            B.rebuild();
-          }
-        }
-        ui.defEditSec = null;
-        renderAll();
-      };
-    }
 
     host.querySelectorAll(".mui-asec-edit").forEach(function (b) {
-      b.onclick = function (e) { e.stopPropagation(); ui.defEditArea = b.getAttribute("data-id"); renderDefineTab(); };
+      b.onclick = function (e) {
+        e.stopPropagation();
+        ui.defEditMat = null; ui.defEditSec = null; ui.defEditArea = b.getAttribute("data-id");
+        renderDefineTab(host);
+        openLibModal("area");
+      };
     });
     host.querySelectorAll(".mui-asec-del").forEach(function (b) {
       b.onclick = function (e) {
         e.stopPropagation();
         var id = b.getAttribute("data-id");
         D.areaLib = D.areaLib.filter(function (x) { return x.id !== id; });
-        if (ui.defEditArea === id) { ui.defEditArea = null; }
+        if (ui.defEditArea === id) { closeLibModal(true); }
         renderAll();
       };
     });
-    if ($("mui-af-cancel")) { $("mui-af-cancel").onclick = function () { ui.defEditArea = null; renderDefineTab(); }; }
-    if ($("mui-af-save")) {
-      $("mui-af-save").onclick = function () {
-        var t = Math.max(0.01, numVal($("mui-af-t").value, 0.15));
-        var kind = $("mui-af-kind").value || "shell-thick";
-        var prefix = kind.indexOf("shell") === 0 ? "S" : "P";
-        var name = ($("mui-af-name").value || "").trim() || (prefix + Math.round(t * 1000));
-        if (ui.defEditArea === "__new__") {
-          var aid = "ASEC_" + (D.areaLib.length + 1) + "_" + Math.floor(Math.random() * 900 + 100);
-          D.areaLib.push({ id: aid, name: name, kind: kind, t: t });
-        } else {
-          var item = findAreaSec(ui.defEditArea);
-          if (item) {
-            item.name = name; item.kind = kind; item.t = t;
-            var maps = B.getMaps();
-            Object.keys(maps.areaSec).forEach(function (k) {
-              if (maps.areaSec[k] && maps.areaSec[k].libId === item.id) {
-                maps.areaSec[k] = { t: item.t, kind: item.kind, libId: item.id };
-              }
-            });
-            B.rebuild();
-          }
-        }
-        ui.defEditArea = null;
-        renderAll();
-      };
-    }
   }
 
   /* ==================== 2. 「属性」子面板（上下文驱动） ==================== */
@@ -846,10 +1044,12 @@
   function normalizeSecObj(secObj) {
     var s = secObj || {};
     var type = (s.type === "I" || s.type === "circle" || s.type === "box" || s.type === "pipe") ? s.type : "rect";
+    var he = Number(s.hEnd);
     return {
       type: type,
       b: numVal(s.b, type === "I" ? 0.20 : 0.30),
       h: numVal(s.h, type === "I" ? 0.40 : (type === "box" ? 0.30 : 0.50)),
+      hEnd: (isFinite(he) && he > 1e-4) ? he : 0,
       d: numVal(s.d, type === "pipe" ? 0.299 : 0.40),
       tw: numVal(s.tw, 0.010),
       tf: numVal(s.tf, type === "box" ? numVal(s.tw, 0.010) : 0.012),
@@ -892,10 +1092,11 @@
       '<label>直径 d(m)<input type="number" step="0.05" min="0.02" id="' + esc(prefix) + '-sd" value="' + s.d + '" /></label>' +
     '</div>');
     h.push('<div class="mui-sec-dims mui-sec-dims4" id="' + esc(prefix) + '-dims-I"' + (s.type !== "I" && s.type !== "box" ? ' style="display:none"' : '') + '>' +
-      '<label>h(m)<input type="number" step="0.05" min="0.05" id="' + esc(prefix) + '-sIh" value="' + s.h + '" /></label>' +
+      '<label>h₁(m)<input type="number" step="0.05" min="0.05" id="' + esc(prefix) + '-sIh" value="' + s.h + '" /></label>' +
       '<label>b(m)<input type="number" step="0.02" min="0.03" id="' + esc(prefix) + '-sIb" value="' + s.b + '" /></label>' +
       '<label>tw<input type="number" step="0.002" min="0.002" id="' + esc(prefix) + '-sItw" value="' + s.tw + '" /></label>' +
       '<label>tf<input type="number" step="0.002" min="0.002" id="' + esc(prefix) + '-sItf" value="' + s.tf + '" /></label>' +
+      '<label style="grid-column:1/3" title="留空或等于 h₁ 为等截面；填写不同高度自动启用变截面求解与 3D 放样">h₂ 末端(m)<input type="number" step="0.05" min="0" placeholder="等截面" id="' + esc(prefix) + '-sIhEnd" value="' + (s.hEnd > 0 && Math.abs(s.hEnd - s.h) > 1e-4 ? s.hEnd : '') + '" /></label>' +
     '</div>');
     h.push('<div class="mui-sec-dims" id="' + esc(prefix) + '-dims-pipe"' + (s.type !== "pipe" ? ' style="display:none"' : '') + '>' +
       '<label>D(m)<input type="number" step="0.02" min="0.03" id="' + esc(prefix) + '-spd" value="' + s.d + '" /></label>' +
@@ -924,6 +1125,9 @@
       sec.b = Math.max(0.03, numVal($(prefix + "-sIb") && $(prefix + "-sIb").value, type === "box" ? 0.3 : 0.2));
       sec.tw = Math.max(0.002, numVal($(prefix + "-sItw") && $(prefix + "-sItw").value, 0.010));
       sec.tf = Math.max(0.002, numVal($(prefix + "-sItf") && $(prefix + "-sItf").value, type === "box" ? sec.tw : 0.012));
+      var heEl = $(prefix + "-sIhEnd");
+      var heV = heEl ? parseFloat(heEl.value) : NaN;
+      if (isFinite(heV) && heV > 0.05 && Math.abs(heV - sec.h) > 1e-4) { sec.hEnd = heV; }
     }
     var sv = selEl ? selEl.value : "";
     if (sv && sv !== "__custom__" && sv !== "__mixed__") {
@@ -944,6 +1148,7 @@
     if ($(prefix + "-sh")) { $(prefix + "-sh").value = s.h; }
     if ($(prefix + "-sd")) { $(prefix + "-sd").value = s.d; }
     if ($(prefix + "-sIh")) { $(prefix + "-sIh").value = s.h; }
+    if ($(prefix + "-sIhEnd")) { $(prefix + "-sIhEnd").value = (s.hEnd > 0 && Math.abs(s.hEnd - s.h) > 1e-4) ? s.hEnd : ""; }
     if ($(prefix + "-sIb")) { $(prefix + "-sIb").value = s.b; }
     if ($(prefix + "-sItw")) { $(prefix + "-sItw").value = s.tw; }
     if ($(prefix + "-sItf")) { $(prefix + "-sItf").value = s.tf; }
@@ -987,7 +1192,7 @@
         fireChange(mid || null);
       });
     }
-    ["-sb", "-sh", "-sd", "-sIh", "-sIb", "-sItw", "-sItf", "-spd", "-spt"].forEach(function (suf) {
+    ["-sb", "-sh", "-sd", "-sIh", "-sIhEnd", "-sIb", "-sItw", "-sItf", "-spd", "-spt"].forEach(function (suf) {
       var el = $(prefix + suf);
       if (el) {
         el.addEventListener("change", function () {
@@ -1002,11 +1207,11 @@
       saveBtn.addEventListener("click", function () {
         var sec = readCompactSec(prefix);
         if (!sec) { return; }
-        var id = ensureSecInLib({
+        var id = ensureSecInLib(Object.assign({
           name: secDesc(sec),
           type: sec.type,
           b: sec.b, h: sec.h, d: sec.d, tw: sec.tw, tf: sec.tf, t: sec.t
-        });
+        }, sec.hEnd > 0 ? { hEnd: sec.hEnd } : {}));
         if (selEl) {
           var optsHtml = '<option value="__custom__">(零星修改 / 自定义)</option>';
           B.D.secLib.forEach(function (item) {
@@ -1726,11 +1931,116 @@
     return arr.length ? arr : fallback;
   }
 
+  function tipHTML(text) {
+    return '<span class="tpl-tip" tabindex="0" data-tip="' + esc(text) + '" title="' + esc(text) + '">?</span>';
+  }
+
+  function parsePortalSection(str, fallback) {
+    var fb = fallback || { type: "I", h: 0.45, b: 0.22, tw: 0.008, tf: 0.012 };
+    var raw = String(str || "").trim();
+    if (!raw) { return Object.assign({}, fb); }
+    var up = raw.toUpperCase();
+    function toM(v, isThick) {
+      if (isThick) { return v > 0.5 ? v / 1000 : v; }
+      return v > 5 ? v / 1000 : v;
+    }
+    // 识别变截面格式：H(350~600)×220×8×12 或 H350~600x220x8x12 或 □(300~500)×200×10
+    var tapM = raw.match(/[\(（]?\s*([0-9.]+)\s*[~～\-—–]\s*([0-9.]+)\s*[\)）]?/);
+    var hEndParsed = 0;
+    var cleanStr = raw;
+    if (tapM) {
+      var hA = toM(parseFloat(tapM[1]), false);
+      var hB = toM(parseFloat(tapM[2]), false);
+      if (isFinite(hA) && isFinite(hB) && hA > 0 && hB > 0) {
+        cleanStr = raw.replace(tapM[0], " " + tapM[1] + " ");
+        if (Math.abs(hB - hA) > 1e-4) { hEndParsed = hB; }
+      }
+    }
+    var nums = cleanStr.replace(/[A-Za-z\u4e00-\u9fa5□ØΦφ×*xX,，_\s\-~～\(\)（）]+/g, " ").trim().split(/\s+/).map(parseFloat).filter(function (v) { return isFinite(v) && v > 0; });
+    if (!nums.length) { return Object.assign({}, fb); }
+    if (/^[□]|^BOX/.test(up)) {
+      var hb = toM(nums[0], false);
+      var bb = nums.length >= 2 ? toM(nums[1], false) : hb;
+      var twb = nums.length >= 3 ? toM(nums[2], true) : 0.010;
+      var tfb = nums.length >= 4 ? toM(nums[3], true) : twb;
+      var resB = { type: "box", h: hb, b: bb, tw: twb, tf: tfb };
+      if (hEndParsed > 0) { resB.hEnd = hEndParsed; }
+      return resB;
+    }
+    if (/^[ØΦφ]|^PIPE|^P\d/.test(up)) {
+      var dp = toM(nums[0], false);
+      if (nums.length >= 2) {
+        return { type: "pipe", d: dp, t: Math.min(dp * 0.45, toM(nums[1], true)) };
+      }
+      return { type: "circle", d: dp };
+    }
+    var h = toM(nums[0], false);
+    var b = nums.length >= 2 ? toM(nums[1], false) : Math.max(0.15, h * 0.45);
+    var tw = nums.length >= 3 ? toM(nums[2], true) : 0.008;
+    var tf = nums.length >= 4 ? toM(nums[3], true) : 0.012;
+    var resI = { type: "I", h: h, b: b, tw: tw, tf: tf };
+    if (hEndParsed > 0) { resI.hEnd = hEndParsed; }
+    return resI;
+  }
+
+  function flipTaperEnds(sec) {
+    if (!sec || !isTaperedSecUI(sec)) { return sec; }
+    var out = Object.assign({}, sec);
+    out.h = Number(sec.hEnd);
+    out.hEnd = Number(sec.h);
+    return out;
+  }
+
+  function windHeightFactorPortal(z, roughness) {
+    if (global.FrameLoadCases && typeof global.FrameLoadCases.windHeightFactor === "function") {
+      return global.FrameLoadCases.windHeightFactor(z, roughness);
+    }
+    var cat = String(roughness || "B").toUpperCase();
+    var tbl = {
+      A: { c: 1.284, alpha: 0.24, zMin: 5,  zMax: 300 },
+      B: { c: 1.000, alpha: 0.30, zMin: 10, zMax: 350 },
+      C: { c: 0.544, alpha: 0.44, zMin: 15, zMax: 450 },
+      D: { c: 0.262, alpha: 0.60, zMin: 30, zMax: 550 }
+    }[cat] || { c: 1.000, alpha: 0.30, zMin: 10, zMax: 350 };
+    var zz = Math.max(tbl.zMin, Math.min(tbl.zMax, Number(z) || 0));
+    return tbl.c * Math.pow(zz / 10.0, tbl.alpha);
+  }
+
+  function snowSlopeFactorPortal(slope) {
+    var deg = Math.atan(Math.max(0, slope || 0)) * 180 / Math.PI;
+    if (deg <= 25) { return 1.0; }
+    if (deg >= 50) { return 0.0; }
+    return (50 - deg) / 25;
+  }
+
+  function getPortalMeta(p) {
+    var rawSpans = p.spans != null ? p.spans : (p.span != null ? String(p.span) : "18, 18");
+    var spans = parseSpansList(rawSpans, [18, 18]).slice(0, 8);
+    var totalL = spans.reduce(function (s, v) { return s + v; }, 0);
+    var roofType = p.roofType || "double";
+    var eaveH = Math.max(2.5, numVal(p.eaveH, 6.5));
+    var slp = Math.max(0, Math.min(0.5, numVal(p.slope, 0.05)));
+    var maxSpan = Math.max.apply(null, spans);
+    var ridgeH = roofType === "single"
+      ? eaveH + totalL * slp
+      : (roofType === "multiDouble" ? eaveH + (totalL / 2) * slp : eaveH + (maxSpan / 2) * slp);
+    var alphaDeg = Math.atan(slp) * 180 / Math.PI;
+    var muZ = windHeightFactorPortal(0.5 * (eaveH + ridgeH), p.windRoughness || "B");
+    var muSlope = snowSlopeFactorPortal(slp);
+    return {
+      spans: spans, totalL: totalL, roofType: roofType, eaveH: eaveH, slope: slp,
+      ridgeH: ridgeH, alphaDeg: alphaDeg, muZ: muZ, muSlope: muSlope,
+      isMultiSpan: spans.length >= 2,
+      hasValley: roofType === "double" && spans.length >= 2
+    };
+  }
+
   function buildTemplateGeometry(type, p) {
     var nodes = []; // { x, y, z, bc }
-    var members = []; // { a, b, role }
+    var members = []; // { a, b, role, ... }
     var areas = []; // { ids: [a,b,c,d], role }
     var is3d = false;
+    var portalMeta = null;
 
     function addN(x, y, z, bc) {
       for (var i = 0; i < nodes.length; i++) {
@@ -1743,52 +2053,216 @@
       nodes.push({ x: x, y: y, z: z, bc: bc || null });
       return nodes.length - 1;
     }
-    function addM(a, b, role) {
-      if (a === b) { return; }
+    function addM(a, b, role, extra) {
+      if (a === b) { return null; }
       for (var i = 0; i < members.length; i++) {
         var m = members[i];
-        if ((m.a === a && m.b === b) || (m.a === b && m.b === a)) { return; }
+        if ((m.a === a && m.b === b) || (m.a === b && m.b === a)) { return m; }
       }
-      members.push({ a: a, b: b, role: role || "beam" });
+      var rec = Object.assign({ a: a, b: b, role: role || "beam" }, extra || {});
+      members.push(rec);
+      return rec;
     }
 
     if (type === "portal") {
-      var L = Math.max(4, numVal(p.span, 18));
+      portalMeta = getPortalMeta(p);
+      var spans = portalMeta.spans;
+      var totalL = portalMeta.totalL;
+      var roofType = portalMeta.roofType;
+      var H = portalMeta.eaveH;
+      var slp = portalMeta.slope;
       var S = Math.max(2, numVal(p.baySpacing, 6));
       var nBay = Math.max(1, Math.min(12, parseInt(p.baysY, 10) || 1));
-      var H = Math.max(2.5, numVal(p.eaveH, 6.5));
-      var slp = Math.max(0, Math.min(0.5, numVal(p.slope, 0.1)));
-      var ridgeH = H + (L / 2) * slp;
       is3d = nBay > 1;
-      var bc = p.support === "fixed"
-        ? (is3d ? { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } : { ux: true, uz: true, ry: true })
-        : (is3d ? { ux: true, uy: true, uz: true } : { ux: true, uz: true });
-      var frames = [];
+      var outerSup = p.outerSupport || p.support || "pin";
+      var innerSup = p.innerSupport || "pin";
+      var bcPin = is3d ? { ux: true, uy: true, uz: true } : { ux: true, uz: true };
+      var bcFix = is3d ? { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } : { ux: true, uz: true, ry: true };
+      var bcOuter = outerSup === "fixed" ? bcFix : bcPin;
+      var bcInner = (p.innerRocker || innerSup !== "fixed") ? bcPin : bcFix;
+
+      var xs = [0];
+      spans.forEach(function (w) { xs.push(xs[xs.length - 1] + w); });
+      var haunchOn = !!p.haunchApprox;
+      var haunchLenCfg = Math.max(0.5, numVal(p.haunchLen, 1.8));
+
+      function roofZAt(x) {
+        if (roofType === "single") { return H + x * slp; }
+        if (roofType === "multiDouble") { return H + Math.min(x, totalL - x) * slp; }
+        // double: per-span gable
+        for (var si = 0; si < spans.length; si++) {
+          var xa = xs[si], xb = xs[si + 1];
+          if (x >= xa - 1e-6 && x <= xb + 1e-6) {
+            var xm = 0.5 * (xa + xb);
+            return H + Math.min(x - xa, xb - x) * slp;
+          }
+        }
+        return H;
+      }
+
+      // 构建一榀门刚斜梁坡段（从左 (x0,z0) -> 右 (x1,z1)），支持可选加腋分段等截面近似
+      function addRafterSlope(y, fi, x0, z0, x1, z1, slopeMeta) {
+        var dxS = x1 - x0, dzS = z1 - z0;
+        var lenS = Math.hypot(dxS, dzS);
+        var pts = [{ x: x0, z: z0, role: "rafter" }, { x: x1, z: z1, role: "rafter" }];
+        if (haunchOn && lenS > 1.8) {
+          var hl = Math.min(haunchLenCfg, lenS * 0.35);
+          var t0 = hl / lenS;
+          // 在檐口端（较低端）及谷线端切分加腋段
+          var lowStart = slopeMeta.haunchStart;
+          var lowEnd = slopeMeta.haunchEnd;
+          var newPts = [{ x: x0, z: z0 }];
+          if (lowStart) { newPts.push({ x: x0 + dxS * t0, z: z0 + dzS * t0, isHaunchStart: true }); }
+          if (lowEnd) { newPts.push({ x: x1 - dxS * t0, z: z1 - dzS * t0, isHaunchEnd: true }); }
+          newPts.push({ x: x1, z: z1 });
+          pts = newPts;
+        }
+        for (var k = 0; k < pts.length - 1; k++) {
+          var pA = pts[k], pB = pts[k + 1];
+          var na = addN(pA.x, y, pA.z, null);
+          var nb = addN(pB.x, y, pB.z, null);
+          var isHaunchSeg = haunchOn && ((k === 0 && slopeMeta.haunchStart) || (k === pts.length - 2 && slopeMeta.haunchEnd));
+          addM(na, nb, isHaunchSeg ? "haunch" : "rafter", {
+            frameIdx: fi,
+            spanIdx: slopeMeta.spanIdx,
+            slopeIdx: slopeMeta.slopeIdx,
+            slopeDir: slopeMeta.slopeDir, // "up" (左升右高) | "down" (左高右低)
+            slopeX0: x0, slopeX1: x1,
+            segX0: pA.x, segX1: pB.x,
+            isFirstWindwardLeft: !!slopeMeta.isFirstWindwardLeft,
+            isFirstWindwardRight: !!slopeMeta.isFirstWindwardRight,
+            valleyLeftX: slopeMeta.valleyLeftX,
+            valleyRightX: slopeMeta.valleyRightX,
+            slopeLenH: Math.abs(dxS)
+          });
+        }
+      }
+
       var fCount = is3d ? (nBay + 1) : 1;
+      var frames = [];
       for (var fi = 0; fi < fCount; fi++) {
         var y = fi * S;
-        var nBL = addN(0, y, 0, bc);
-        var nBR = addN(L, y, 0, bc);
-        var nTL = addN(0, y, H, null);
-        var nTR = addN(L, y, H, null);
-        var nPeak = addN(L / 2, y, ridgeH, null);
-        addM(nBL, nTL, "col");
-        addM(nBR, nTR, "col");
-        addM(nTL, nPeak, "beam");
-        addM(nPeak, nTR, "beam");
-        var rec = { nBL: nBL, nBR: nBR, nTL: nTL, nTR: nTR, nPeak: nPeak };
-        if (p.midCol) {
-          var nBM = addN(L / 2, y, 0, is3d ? { ux: true, uy: true, uz: true } : { ux: true, uz: true });
-          addM(nBM, nPeak, "col");
-          rec.nBM = nBM;
+        var colTopIds = [];
+        var colBotIds = [];
+        var ridgeIds = [];
+        var valleyIds = [];
+        // 边柱与跨间中柱
+        for (var ci = 0; ci < xs.length; ci++) {
+          var x = xs[ci];
+          var isOuter = (ci === 0 || ci === xs.length - 1);
+          var zTop = roofZAt(x);
+          var nBot = addN(x, y, 0, isOuter ? bcOuter : bcInner);
+          var nTop = addN(x, y, zTop, null);
+          var cRole = isOuter ? "colOuter" : (p.innerRocker ? "colRocker" : "colInner");
+          addM(nBot, nTop, cRole, {
+            frameIdx: fi,
+            isOuter: isOuter,
+            wallSide: ci === 0 ? "L" : (ci === xs.length - 1 ? "R" : null),
+            rocker: !isOuter && !!p.innerRocker,
+            releaseA: !isOuter && !!p.innerRocker,
+            releaseB: !isOuter && !!p.innerRocker
+          });
+          colBotIds.push(nBot);
+          colTopIds.push(nTop);
+          if (!isOuter && roofType === "double") { valleyIds.push(nTop); }
         }
-        frames.push(rec);
+
+        // 屋面斜梁坡段
+        var slopeIdxSeq = 0;
+        if (roofType === "double") {
+          for (var si = 0; si < spans.length; si++) {
+            var xa = xs[si], xb = xs[si + 1], xm = 0.5 * (xa + xb);
+            var zm = H + 0.5 * spans[si] * slp;
+            var nPeak = addN(xm, y, zm, null);
+            ridgeIds.push(nPeak);
+            // 左坡 (xa -> xm)
+            addRafterSlope(y, fi, xa, H, xm, zm, {
+              spanIdx: si, slopeIdx: slopeIdxSeq++, slopeDir: "up",
+              haunchStart: true, haunchEnd: false,
+              isFirstWindwardLeft: (si === 0),
+              isFirstWindwardRight: false,
+              valleyLeftX: (si > 0) ? xa : null,
+              valleyRightX: null
+            });
+            // 右坡 (xm -> xb)
+            addRafterSlope(y, fi, xm, zm, xb, H, {
+              spanIdx: si, slopeIdx: slopeIdxSeq++, slopeDir: "down",
+              haunchStart: false, haunchEnd: true,
+              isFirstWindwardLeft: false,
+              isFirstWindwardRight: (si === spans.length - 1),
+              valleyLeftX: null,
+              valleyRightX: (si < spans.length - 1) ? xb : null
+            });
+            // 单跨勾选「跨中摇摆柱」时在屋脊处增设摇摆柱
+            if (spans.length === 1 && p.midCol) {
+              var nBM = addN(xm, y, 0, bcPin);
+              addM(nBM, nPeak, "colRocker", { frameIdx: fi, isOuter: false, rocker: true, releaseA: true, releaseB: true });
+            }
+          }
+        } else if (roofType === "single") {
+          for (var si2 = 0; si2 < spans.length; si2++) {
+            var sx0 = xs[si2], sx1 = xs[si2 + 1];
+            addRafterSlope(y, fi, sx0, roofZAt(sx0), sx1, roofZAt(sx1), {
+              spanIdx: si2, slopeIdx: slopeIdxSeq++, slopeDir: "up",
+              haunchStart: (si2 === 0), haunchEnd: (si2 === spans.length - 1),
+              isFirstWindwardLeft: (si2 === 0),
+              isFirstWindwardRight: false,
+              valleyLeftX: null, valleyRightX: null
+            });
+          }
+        } else {
+          // multiDouble: 单一大双坡，在 x = totalL/2 设唯一屋脊；按各柱位与屋脊拆分坡段
+          var xPeak = 0.5 * totalL, zPeak = H + xPeak * slp;
+          var nPeakM = addN(xPeak, y, zPeak, null);
+          ridgeIds.push(nPeakM);
+          var leftPts = xs.filter(function (vx) { return vx < xPeak - 1e-4; }).concat([xPeak]);
+          var rightPts = [xPeak].concat(xs.filter(function (vx) { return vx > xPeak + 1e-4; }));
+          for (var li = 0; li < leftPts.length - 1; li++) {
+            addRafterSlope(y, fi, leftPts[li], roofZAt(leftPts[li]), leftPts[li + 1], roofZAt(leftPts[li + 1]), {
+              spanIdx: li, slopeIdx: slopeIdxSeq++, slopeDir: "up",
+              haunchStart: (li === 0), haunchEnd: false,
+              isFirstWindwardLeft: (li === 0),
+              isFirstWindwardRight: false,
+              valleyLeftX: null, valleyRightX: null
+            });
+          }
+          for (var ri = 0; ri < rightPts.length - 1; ri++) {
+            addRafterSlope(y, fi, rightPts[ri], roofZAt(rightPts[ri]), rightPts[ri + 1], roofZAt(rightPts[ri + 1]), {
+              spanIdx: ri, slopeIdx: slopeIdxSeq++, slopeDir: "down",
+              haunchStart: false, haunchEnd: (ri === rightPts.length - 2),
+              isFirstWindwardLeft: false,
+              isFirstWindwardRight: (ri === rightPts.length - 2),
+              valleyLeftX: null, valleyRightX: null
+            });
+          }
+          if (p.midCol && !xs.some(function (vx) { return Math.abs(vx - xPeak) < 1e-4; })) {
+            var nBM2 = addN(xPeak, y, 0, bcPin);
+            addM(nBM2, nPeakM, "colRocker", { frameIdx: fi, isOuter: false, rocker: true, releaseA: true, releaseB: true });
+          }
+        }
+        frames.push({ colBotIds: colBotIds, colTopIds: colTopIds, ridgeIds: ridgeIds, valleyIds: valleyIds });
       }
+
       if (is3d) {
         for (var j = 0; j < frames.length - 1; j++) {
-          addM(frames[j].nTL, frames[j + 1].nTL, "tie");
-          addM(frames[j].nTR, frames[j + 1].nTR, "tie");
-          addM(frames[j].nPeak, frames[j + 1].nPeak, "tie");
+          var fA = frames[j], fB = frames[j + 1];
+          // 边柱檐口系杆、屋脊系杆、天沟/中柱系杆
+          addM(fA.colTopIds[0], fB.colTopIds[0], "tie", { frameIdx: -1, releaseA: true, releaseB: true });
+          addM(fA.colTopIds[fA.colTopIds.length - 1], fB.colTopIds[fB.colTopIds.length - 1], "tie", { frameIdx: -1, releaseA: true, releaseB: true });
+          fA.ridgeIds.forEach(function (rid, k) {
+            addM(rid, fB.ridgeIds[k], "tie", { frameIdx: -1, releaseA: true, releaseB: true });
+          });
+          fA.valleyIds.forEach(function (vid, k) {
+            addM(vid, fB.valleyIds[k], "tie", { frameIdx: -1, releaseA: true, releaseB: true });
+          });
+          // 首尾开间柱间交叉支撑（抗纵向水平力）
+          if (p.hasBracing && (j === 0 || j === frames.length - 2)) {
+            var lastC = fA.colTopIds.length - 1;
+            addM(fA.colBotIds[0], fB.colTopIds[0], "brace", { frameIdx: -1, releaseA: true, releaseB: true });
+            addM(fA.colTopIds[0], fB.colBotIds[0], "brace", { frameIdx: -1, releaseA: true, releaseB: true });
+            addM(fA.colBotIds[lastC], fB.colTopIds[lastC], "brace", { frameIdx: -1, releaseA: true, releaseB: true });
+            addM(fA.colTopIds[lastC], fB.colBotIds[lastC], "brace", { frameIdx: -1, releaseA: true, releaseB: true });
+          }
         }
       }
     } else if (type === "frame2d") {
@@ -1917,7 +2391,261 @@
       }
     }
 
-    return { nodes: nodes, members: members, areas: areas, is3d: is3d };
+    return { nodes: nodes, members: members, areas: areas, is3d: is3d, portalMeta: portalMeta };
+  }
+
+  /* ---- 门式刚架荷载生成器（恒/活 + GB 51022 定向风 WxL/WxR + GB 50009 多工况雪 S1..S4） ---- */
+  function buildPortalFrameLoads(p, geo, nodeIds, memberIds) {
+    var buckets = {};
+    if (!geo || !geo.portalMeta) { return buckets; }
+    var meta = geo.portalMeta;
+    var S = Math.max(2, numVal(p.baySpacing, 6));
+    var nBay = Math.max(1, Math.min(12, parseInt(p.baysY, 10) || 1));
+    var is3d = geo.is3d;
+    var fCount = is3d ? (nBay + 1) : 1;
+    var nodes = geo.nodes;
+    var members = geo.members;
+
+    function ensureB(cid) {
+      if (!buckets[cid]) { buckets[cid] = { memLoads: {}, nodeLoads: {}, areaLoads: {} }; }
+      return buckets[cid];
+    }
+    function addMemLoad(cid, mKey, ld) {
+      var b = ensureB(cid);
+      if (!b.memLoads[mKey]) { b.memLoads[mKey] = []; }
+      b.memLoads[mKey].push(ld);
+    }
+    function addNodeForce(cid, nKey, fx, fy, fz) {
+      if (Math.abs(fx) < 1e-12 && Math.abs(fy) < 1e-12 && Math.abs(fz) < 1e-12) { return; }
+      var b = ensureB(cid);
+      var nl = b.nodeLoads[nKey] || (b.nodeLoads[nKey] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+      nl.fx = Math.round(((nl.fx || 0) + fx) * 1e4) / 1e4;
+      nl.fy = Math.round(((nl.fy || 0) + fy) * 1e4) / 1e4;
+      nl.fz = Math.round(((nl.fz || 0) + fz) * 1e4) / 1e4;
+    }
+    function tribOf(frameIdx) {
+      if (!is3d || fCount <= 1) { return S; }
+      return (frameIdx === 0 || frameIdx === fCount - 1) ? (0.5 * S) : S;
+    }
+    // 将竖向水平投影面荷载 wH1->wH2 (kN/m, 向下为正) 精确分解到斜梁法向 q_local 与两端等效节点力
+    // 确保 ΣFx = 0, ΣFz = -0.5*(wH1+wH2)*dx 严格静力平衡！
+    function applyGravityTrap(cid, m, mKey, nKeyA, nKeyB, wH1, wH2) {
+      if (Math.abs(wH1) < 1e-10 && Math.abs(wH2) < 1e-10) { return; }
+      var nA = nodes[m.a], nB = nodes[m.b];
+      var dx = nB.x - nA.x, dz = nB.z - nA.z;
+      var L = Math.hypot(dx, dz);
+      if (L < 1e-6) { return; }
+      var c = dx / L, s = dz / L; // c > 0 (斜梁均由左向右生成)
+      var qn1 = -wH1 * c * c;
+      var qn2 = -wH2 * c * c;
+      if (Math.abs(qn1 - qn2) < 1e-6) {
+        addMemLoad(cid, mKey, { type: "udl", q: Math.round(qn1 * 1e4) / 1e4 });
+      } else {
+        addMemLoad(cid, mKey, { type: "trap", c: 0, d: Math.round(L * 1e4) / 1e4, q1: Math.round(qn1 * 1e4) / 1e4, q2: Math.round(qn2 * 1e4) / 1e4 });
+      }
+      // 沿杆轴向分量（每米杆长）q_t = -wH * c * s；按梯形重心分配到两端节点，消除斜向竖向/水平残差
+      var qt1 = -wH1 * c * s, qt2 = -wH2 * c * s;
+      var Qt = 0.5 * (qt1 + qt2) * L;
+      if (Math.abs(Qt) > 1e-9) {
+        var fracB = Math.abs(qt1 + qt2) > 1e-12 ? ((qt1 + 2 * qt2) / (3 * (qt1 + qt2))) : 0.5;
+        var fracA = 1 - fracB;
+        addNodeForce(cid, nKeyA, Qt * fracA * c, 0, Qt * fracA * s);
+        addNodeForce(cid, nKeyB, Qt * fracB * c, 0, Qt * fracB * s);
+      }
+    }
+
+    // 1. 恒载 D 与屋面活载 L（屋面斜梁）
+    var qD = Math.max(0, numVal(p.roofD, 0.30));
+    var qL = Math.max(0, numVal(p.roofL, 0.50));
+    // 2. 风荷载 WxL / WxR（注意 solver.js 2D/3D 竖向柱局部法向符号相反！）
+    var colSignPlusX = is3d ? 1 : -1;
+    var w0 = Math.max(0.05, numVal(p.w0, 0.45));
+    var beta = Math.max(0.5, numVal(p.windBeta, 1.0));
+    var muZ = meta.muZ;
+    var wk = beta * muZ * w0; // kN/m²
+    var muWW = numVal(p.muWallW, 0.25);
+    var muRW = numVal(p.muRoofW, -0.60);
+    var muRL = numVal(p.muRoofL, -0.40);
+    var muWL = numVal(p.muWallL, -0.35);
+
+    // 3. 雪荷载多种工况（S1 均匀 / S2 左不均 / S3 右不均 / S4 谷线梯形堆积）
+    var s0 = Math.max(0, numVal(p.s0, 0.40));
+    var muSlp = meta.muSlope;
+    var sMin = (p.snowMode === "0_1.0") ? 0.0 : 0.5;
+    function snowCoeffAt(m, xPos, mode) {
+      if (mode === "S1") { return 1.0 * muSlp; }
+      if (mode === "S2" || mode === "S3") {
+        var isLeft = (mode === "S2");
+        if (meta.roofType === "single") {
+          var xmS = 0.5 * meta.totalL;
+          var inLeft = xPos < xmS;
+          return (isLeft ? (inLeft ? sMin : 1.0) : (inLeft ? 1.0 : sMin)) * muSlp;
+        }
+        var up = (m.slopeDir === "up");
+        return (isLeft ? (up ? sMin : 1.0) : (up ? 1.0 : sMin)) * muSlp;
+      }
+      if (mode === "S4") {
+        var vL = m.valleyLeftX, vR = m.valleyRightX;
+        var spanH = Math.max(0.5, m.slopeLenH || 9);
+        if (vL != null) {
+          var tL = Math.max(0, Math.min(1, (xPos - vL) / spanH));
+          return (1.4 - (1.4 - 0.5) * tL) * muSlp;
+        }
+        if (vR != null) {
+          var tR = Math.max(0, Math.min(1, (vR - xPos) / spanH));
+          return (1.4 - (1.4 - 0.5) * tR) * muSlp;
+        }
+        return 1.0 * muSlp;
+      }
+      return 0;
+    }
+
+    members.forEach(function (m, idx) {
+      var mKey = memberIds ? memberIds[idx] : idx;
+      var nKeyA = nodeIds ? nodeIds[m.a] : m.a;
+      var nKeyB = nodeIds ? nodeIds[m.b] : m.b;
+      if (m.frameIdx < 0) { return; }
+      var tr = tribOf(m.frameIdx);
+      var isRafter = (m.role === "rafter" || m.role === "haunch");
+
+      if (isRafter) {
+        if (qD > 1e-9) { applyGravityTrap("D", m, mKey, nKeyA, nKeyB, qD * tr, qD * tr); }
+        if (qL > 1e-9) { applyGravityTrap("L", m, mKey, nKeyA, nKeyB, qL * tr, qL * tr); }
+
+        if (p.applyWind) {
+          // 局部 +q 指向屋面法向外侧（上方）：负体型系数（风吸）=> q > 0
+          var muL = m.isFirstWindwardLeft ? muRW : muRL;
+          var qWL = -muL * wk * tr;
+          if (Math.abs(qWL) > 1e-9) { addMemLoad("WxL", mKey, { type: "udl", q: Math.round(qWL * 1e4) / 1e4 }); }
+          if (p.windBothDir) {
+            var muR = m.isFirstWindwardRight ? muRW : muRL;
+            var qWR = -muR * wk * tr;
+            if (Math.abs(qWR) > 1e-9) { addMemLoad("WxR", mKey, { type: "udl", q: Math.round(qWR * 1e4) / 1e4 }); }
+          }
+        }
+
+        if (p.applySnow && s0 > 1e-9 && muSlp > 1e-9) {
+          var sx0 = m.segX0 != null ? m.segX0 : nodes[m.a].x;
+          var sx1 = m.segX1 != null ? m.segX1 : nodes[m.b].x;
+          var smid = 0.5 * (sx0 + sx1);
+          if (p.snowUni) {
+            var c1 = snowCoeffAt(m, smid, "S1");
+            applyGravityTrap("S1", m, mKey, nKeyA, nKeyB, c1 * s0 * tr, c1 * s0 * tr);
+          }
+          if (p.snowLeft) {
+            if (meta.roofType === "single") {
+              var xmS = 0.5 * meta.totalL;
+              if (sx0 < xmS - 1e-4 && sx1 > xmS + 1e-4) {
+                var w2L = sMin * muSlp * s0 * tr, w2R = 1.0 * muSlp * s0 * tr;
+                var segL = Math.hypot(nodes[m.b].x - nodes[m.a].x, nodes[m.b].z - nodes[m.a].z);
+                var cosA = (nodes[m.b].x - nodes[m.a].x) / (segL || 1), sinA = (nodes[m.b].z - nodes[m.a].z) / (segL || 1);
+                var tMid = (xmS - sx0) / Math.max(1e-6, sx1 - sx0) * segL;
+                addMemLoad("S2", mKey, { type: "trap", c: 0, d: Math.round(tMid * 1e4) / 1e4, q1: Math.round(-w2L * cosA * cosA * 1e4) / 1e4, q2: Math.round(-w2L * cosA * cosA * 1e4) / 1e4 });
+                addMemLoad("S2", mKey, { type: "trap", c: Math.round(tMid * 1e4) / 1e4, d: Math.round(segL * 1e4) / 1e4, q1: Math.round(-w2R * cosA * cosA * 1e4) / 1e4, q2: Math.round(-w2R * cosA * cosA * 1e4) / 1e4 });
+                var qt2L = -w2L * cosA * sinA * tMid, qt2R = -w2R * cosA * sinA * (segL - tMid);
+                var c2Arm = (qt2L * 0.5 * tMid + qt2R * (tMid + 0.5 * (segL - tMid))) / (segL || 1);
+                var c2Tot = qt2L + qt2R;
+                addNodeForce("S2", nKeyA, (c2Tot - c2Arm) * cosA, 0, (c2Tot - c2Arm) * sinA);
+                addNodeForce("S2", nKeyB, c2Arm * cosA, 0, c2Arm * sinA);
+              } else {
+                var c2a = snowCoeffAt(m, sx0 + 1e-4, "S2"), c2b = snowCoeffAt(m, sx1 - 1e-4, "S2");
+                applyGravityTrap("S2", m, mKey, nKeyA, nKeyB, c2a * s0 * tr, c2b * s0 * tr);
+              }
+            } else {
+              var c2 = snowCoeffAt(m, smid, "S2");
+              applyGravityTrap("S2", m, mKey, nKeyA, nKeyB, c2 * s0 * tr, c2 * s0 * tr);
+            }
+          }
+          if (p.snowRight) {
+            if (meta.roofType === "single") {
+              var xmS3 = 0.5 * meta.totalL;
+              if (sx0 < xmS3 - 1e-4 && sx1 > xmS3 + 1e-4) {
+                var w3L = 1.0 * muSlp * s0 * tr, w3R = sMin * muSlp * s0 * tr;
+                var segL3 = Math.hypot(nodes[m.b].x - nodes[m.a].x, nodes[m.b].z - nodes[m.a].z);
+                var cosA3 = (nodes[m.b].x - nodes[m.a].x) / (segL3 || 1), sinA3 = (nodes[m.b].z - nodes[m.a].z) / (segL3 || 1);
+                var tMid3 = (xmS3 - sx0) / Math.max(1e-6, sx1 - sx0) * segL3;
+                addMemLoad("S3", mKey, { type: "trap", c: 0, d: Math.round(tMid3 * 1e4) / 1e4, q1: Math.round(-w3L * cosA3 * cosA3 * 1e4) / 1e4, q2: Math.round(-w3L * cosA3 * cosA3 * 1e4) / 1e4 });
+                addMemLoad("S3", mKey, { type: "trap", c: Math.round(tMid3 * 1e4) / 1e4, d: Math.round(segL3 * 1e4) / 1e4, q1: Math.round(-w3R * cosA3 * cosA3 * 1e4) / 1e4, q2: Math.round(-w3R * cosA3 * cosA3 * 1e4) / 1e4 });
+                var qt3L = -w3L * cosA3 * sinA3 * tMid3, qt3R = -w3R * cosA3 * sinA3 * (segL3 - tMid3);
+                var c3Arm = (qt3L * 0.5 * tMid3 + qt3R * (tMid3 + 0.5 * (segL3 - tMid3))) / (segL3 || 1);
+                var c3Tot = qt3L + qt3R;
+                addNodeForce("S3", nKeyA, (c3Tot - c3Arm) * cosA3, 0, (c3Tot - c3Arm) * sinA3);
+                addNodeForce("S3", nKeyB, c3Arm * cosA3, 0, c3Arm * sinA3);
+              } else {
+                var c3a = snowCoeffAt(m, sx0 + 1e-4, "S3"), c3b = snowCoeffAt(m, sx1 - 1e-4, "S3");
+                applyGravityTrap("S3", m, mKey, nKeyA, nKeyB, c3a * s0 * tr, c3b * s0 * tr);
+              }
+            } else {
+              var c3 = snowCoeffAt(m, smid, "S3");
+              applyGravityTrap("S3", m, mKey, nKeyA, nKeyB, c3 * s0 * tr, c3 * s0 * tr);
+            }
+          }
+          if (p.snowValley && meta.hasValley) {
+            var c4a = snowCoeffAt(m, sx0, "S4");
+            var c4b = snowCoeffAt(m, sx1, "S4");
+            applyGravityTrap("S4", m, mKey, nKeyA, nKeyB, c4a * s0 * tr, c4b * s0 * tr);
+          }
+        }
+      } else if (m.role === "colOuter" && p.applyWind) {
+        // 边柱风荷载：左风(+X)时，左柱迎风压(+muWW 推向+X)，右柱背风吸(muWL 为负则吸向+X)
+        // 右风(-X)时，右柱迎风压(+muWW 推向-X)，左柱背风吸(muWL 为负则吸向-X)
+        if (m.wallSide === "L") {
+          var fxL_plus = muWW * wk * tr;        // 推向 +X
+          addMemLoad("WxL", mKey, { type: "udl", q: Math.round(colSignPlusX * fxL_plus * 1e4) / 1e4 });
+          if (p.windBothDir) {
+            var fxL_minus = muWL * wk * tr;     // μs < 0 吸向左 (-X)
+            addMemLoad("WxR", mKey, { type: "udl", q: Math.round(colSignPlusX * fxL_minus * 1e4) / 1e4 });
+          }
+        } else if (m.wallSide === "R") {
+          var fxR_plus = -muWL * wk * tr;       // μs < 0 背风吸向右 (+X)
+          addMemLoad("WxL", mKey, { type: "udl", q: Math.round(colSignPlusX * fxR_plus * 1e4) / 1e4 });
+          if (p.windBothDir) {
+            var fxR_minus = -muWW * wk * tr;    // 右风迎风推向左 (-X)
+            addMemLoad("WxR", mKey, { type: "udl", q: Math.round(colSignPlusX * fxR_minus * 1e4) / 1e4 });
+          }
+        }
+      }
+    });
+    return buckets;
+  }
+
+  function renderTemplatePreviewBar() {
+    var bar = $("tplPreviewBar");
+    if (!bar) { return; }
+    if (ui.tplType !== "portal") {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    var p = TPL_PARAMS.portal;
+    var meta = getPortalMeta(p);
+    var btns = [{ id: "geo", label: "几何与截面" }];
+    if (p.applyLoads) {
+      if (p.applyWind) {
+        btns.push({ id: "WxL", label: "左风 WxL" });
+        if (p.windBothDir) { btns.push({ id: "WxR", label: "右风 WxR" }); }
+      }
+      if (p.applySnow) {
+        if (p.snowUni) { btns.push({ id: "S1", label: "均匀雪 S1" }); }
+        if (p.snowLeft) { btns.push({ id: "S2", label: "左不均雪 S2" }); }
+        if (p.snowRight) { btns.push({ id: "S3", label: "右不均雪 S3" }); }
+        if (p.snowValley && meta.hasValley) { btns.push({ id: "S4", label: "谷线雪 S4" }); }
+      }
+    }
+    if (!btns.some(function (b) { return b.id === ui.tplPortalPreview; })) {
+      ui.tplPortalPreview = "geo";
+    }
+    bar.classList.remove("hidden");
+    bar.innerHTML = btns.map(function (b) {
+      return '<button type="button" data-tpv="' + b.id + '"' + (ui.tplPortalPreview === b.id ? ' class="active"' : '') + '>' + b.label + '</button>';
+    }).join("");
+    bar.querySelectorAll("button[data-tpv]").forEach(function (btn) {
+      btn.onclick = function () {
+        ui.tplPortalPreview = btn.getAttribute("data-tpv");
+        renderTemplatePreviewBar();
+        renderTemplatePreview();
+      };
+    });
   }
 
   function renderTemplatePreview() {
@@ -1925,8 +2653,8 @@
     if (!cv) { return; }
     var dpr = window.devicePixelRatio || 1;
     var rect = cv.getBoundingClientRect();
-    var W = Math.max(280, Math.round(rect.width || 420));
-    var H = Math.max(220, Math.round(rect.height || 320));
+    var W = Math.max(280, Math.round(rect.width || 480));
+    var H = Math.max(240, Math.round(rect.height || 360));
     if (cv.width !== W * dpr || cv.height !== H * dpr) {
       cv.width = W * dpr; cv.height = H * dpr;
     }
@@ -1950,8 +2678,8 @@
     geo.nodes.forEach(function (n) { cx += n.x; cy0 += n.y; cz += n.z; });
     cx /= geo.nodes.length; cy0 /= geo.nodes.length; cz /= geo.nodes.length;
 
-    function projRaw(n) {
-      var x = n.x - cx, y = n.y - cy0, z = n.z - cz;
+    function projRaw(pt) {
+      var x = pt.x - cx, y = pt.y - cy0, z = pt.z - cz;
       if (!geo.is3d) { return { u: x, v: z }; }
       var rx = x * cy - y * sy;
       var ry = x * sy + y * cy;
@@ -1965,11 +2693,15 @@
       if (p.v < minV) minV = p.v; if (p.v > maxV) maxV = p.v;
     });
     var spanU = Math.max(1, maxU - minU), spanV = Math.max(1, maxV - minV);
-    var pad = 42;
+    var pad = (ui.tplType === "portal" && ui.tplPortalPreview !== "geo") ? 64 : 46;
     var scale = Math.min((W - pad * 2) / spanU, (H - pad * 2) / spanV);
     var offU = W / 2 - ((minU + maxU) / 2) * scale;
-    var offV = H / 2 + ((minV + maxV) / 2) * scale;
+    var offV = H / 2 + ((minV + maxV) / 2) * scale + (ui.tplType === "portal" && ui.tplPortalPreview !== "geo" ? 12 : 0);
 
+    function toScreen(pt) {
+      var pr = projRaw(pt);
+      return { x: pr.u * scale + offU, y: -pr.v * scale + offV };
+    }
     var spts = pts.map(function (p) { return { x: p.u * scale + offU, y: -p.v * scale + offV }; });
 
     // 面单元预览
@@ -1986,30 +2718,165 @@
       });
     }
 
-    // 杆件预览
+    // 杆件预览（门式刚架支持真实楔形变截面轮廓绘制）
+    var pColTap = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.colSecStr) : null;
+    var pMidTap = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.midColSecStr) : null;
+    var pBmTap  = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.beamSecStr) : null;
     geo.members.forEach(function (m) {
       var pa = spts[m.a], pb = spts[m.b];
+      ctx.save();
+      // 若为门刚楔形变截面主构件且 2D/正交投影，绘制真实变高梯形轮廓
+      var secDraw = null;
+      if (ui.tplType === "portal") {
+        if (m.role === "colOuter") { secDraw = pColTap; }
+        else if (m.role === "colInner") { secDraw = pMidTap; }
+        else if (m.role === "rafter") { secDraw = (m.slopeDir === "down") ? flipTaperEnds(pBmTap) : pBmTap; }
+      }
+      if (secDraw && isTaperedSecUI(secDraw)) {
+        var vx = pb.x - pa.x, vy = pb.y - pa.y, vl = Math.hypot(vx, vy) || 1;
+        var nx = -vy / vl, ny = vx / vl;
+        var h0p = Math.max(2, Math.min(20, secDraw.h * scale * 0.9));
+        var h1p = Math.max(2, Math.min(20, secDraw.hEnd * scale * 0.9));
+        var fillC = (m.role === "colOuter" || m.role === "colInner")
+          ? (light ? "rgba(29,78,216,0.28)" : "rgba(96,165,250,0.34)")
+          : (light ? "rgba(217,119,6,0.28)" : "rgba(251,191,36,0.34)");
+        var strokeC = (m.role === "colOuter" || m.role === "colInner")
+          ? (light ? "#1d4ed8" : "#60a5fa")
+          : (light ? "#d97706" : "#fbbf24");
+        ctx.fillStyle = fillC;
+        ctx.strokeStyle = strokeC;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(pa.x + nx * h0p * 0.5, pa.y + ny * h0p * 0.5);
+        ctx.lineTo(pb.x + nx * h1p * 0.5, pb.y + ny * h1p * 0.5);
+        ctx.lineTo(pb.x - nx * h1p * 0.5, pb.y - ny * h1p * 0.5);
+        ctx.lineTo(pa.x - nx * h0p * 0.5, pa.y - ny * h0p * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
       ctx.beginPath();
       ctx.moveTo(pa.x, pa.y);
       ctx.lineTo(pb.x, pb.y);
-      if (m.role === "col") { ctx.strokeStyle = light ? "#1d4ed8" : "#60a5fa"; ctx.lineWidth = 2.2; }
+      if (m.role === "col" || m.role === "colOuter") { ctx.strokeStyle = light ? "#1d4ed8" : "#60a5fa"; ctx.lineWidth = 2.6; }
+      else if (m.role === "colInner") { ctx.strokeStyle = light ? "#2563eb" : "#93c5fd"; ctx.lineWidth = 2.0; }
+      else if (m.role === "colRocker") { ctx.strokeStyle = light ? "#7c3aed" : "#c084fc"; ctx.lineWidth = 1.8; ctx.setLineDash([5, 3]); }
+      else if (m.role === "haunch") { ctx.strokeStyle = light ? "#b45309" : "#f59e0b"; ctx.lineWidth = 3.6; }
+      else if (m.role === "brace") { ctx.strokeStyle = light ? "#059669" : "#34d399"; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]); }
       else if (m.role === "web") { ctx.strokeStyle = light ? "#64748b" : "#94a3b8"; ctx.lineWidth = 1.1; }
       else if (m.role === "tie") { ctx.strokeStyle = light ? "#0d9488" : "#2dd4bf"; ctx.lineWidth = 1.4; }
-      else { ctx.strokeStyle = light ? "#d97706" : "#fbbf24"; ctx.lineWidth = 1.9; }
+      else { ctx.strokeStyle = light ? "#d97706" : "#fbbf24"; ctx.lineWidth = 2.1; }
       ctx.stroke();
+      ctx.restore();
     });
+
+    // 门式刚架荷载叠加预览（风荷载箭头 / 雪荷载分布）
+    var previewCase = (ui.tplType === "portal") ? ui.tplPortalPreview : "geo";
+    if (ui.tplType === "portal" && previewCase !== "geo") {
+      var ldBuckets = buildPortalFrameLoads(TPL_PARAMS.portal, geo, null, null);
+      var lb = ldBuckets[previewCase];
+      if (lb && lb.memLoads) {
+        var maxQ = 0;
+        Object.keys(lb.memLoads).forEach(function (mk) {
+          lb.memLoads[mk].forEach(function (ld) {
+            if (ld.type === "udl") { maxQ = Math.max(maxQ, Math.abs(ld.q)); }
+            else if (ld.type === "trap") { maxQ = Math.max(maxQ, Math.abs(ld.q1), Math.abs(ld.q2)); }
+          });
+        });
+        maxQ = Math.max(0.1, maxQ);
+        var isWindPrev = (previewCase === "WxL" || previewCase === "WxR");
+        var colHex = isWindPrev ? (light ? "#059669" : "#34d399") : (light ? "#0284c7" : "#7dd3fc");
+        var fillRgba = isWindPrev ? "rgba(52,211,153,0.16)" : "rgba(56,189,248,0.22)";
+        var maxOffPx = 38;
+        Object.keys(lb.memLoads).forEach(function (mk) {
+          var mi = +mk;
+          var m = geo.members[mi];
+          if (!m || m.frameIdx > 0) { return; } // 3D 时仅清晰绘制首榀荷载避免遮挡
+          var nA = geo.nodes[m.a], nB = geo.nodes[m.b];
+          var dx = nB.x - nA.x, dz = nB.z - nA.z, L = Math.hypot(dx, dz) || 1;
+          // 局部法向单位矢量（与 solver.js 严格一致）
+          var isVert = Math.abs(dz / L) > 0.99;
+          var nxG = isVert ? (geo.is3d ? 1 : -1) : (-dz / L);
+          var nzG = isVert ? 0 : (dx / L);
+          lb.memLoads[mk].forEach(function (ld) {
+            var c0 = ld.type === "trap" ? ld.c : 0;
+            var d0 = ld.type === "trap" ? ld.d : L;
+            var q1 = ld.type === "trap" ? ld.q1 : ld.q;
+            var q2 = ld.type === "trap" ? ld.q2 : ld.q;
+            if (Math.abs(q1) < 1e-6 && Math.abs(q2) < 1e-6) { return; }
+            var t1 = c0 / L, t2 = d0 / L;
+            var p1 = { x: nA.x + dx * t1, y: nA.y, z: nA.z + dz * t1 };
+            var p2 = { x: nA.x + dx * t2, y: nA.y, z: nA.z + dz * t2 };
+            var sp1 = toScreen(p1), sp2 = toScreen(p2);
+            // 屏幕上的局部 +q 方向
+            var pOff1 = toScreen({ x: p1.x + nxG, y: p1.y, z: p1.z + nzG });
+            var ux = pOff1.x - sp1.x, uy = pOff1.y - sp1.y;
+            var ul = Math.hypot(ux, uy) || 1;
+            ux /= ul; uy /= ul;
+            // 风荷载：箭头指向杆件(压)或背离杆件(吸)；雪荷载：画在屋面上方指向下
+            function tipOf(sp, qVal) {
+              var mag = (Math.abs(qVal) / maxQ) * maxOffPx;
+              if (isWindPrev) {
+                var dirS = qVal >= 0 ? -1 : 1; // +q 方向受力 => 箭头尾在 -nx 侧指向杆件
+                return { x: sp.x + ux * dirS * mag, y: sp.y + uy * dirS * mag, pull: (qVal > 0 && !isVert) || (m.wallSide === "L" && qVal < 0) || (m.wallSide === "R" && qVal > 0) };
+              }
+              var magS = Math.max(8, mag);
+              return { x: sp.x + ux * magS, y: sp.y + uy * magS };
+            }
+            var o1 = tipOf(sp1, q1), o2 = tipOf(sp2, q2);
+            ctx.save();
+            ctx.fillStyle = fillRgba;
+            ctx.strokeStyle = colHex;
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            ctx.moveTo(sp1.x, sp1.y);
+            ctx.lineTo(o1.x, o1.y);
+            ctx.lineTo(o2.x, o2.y);
+            ctx.lineTo(sp2.x, sp2.y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            // 绘制分布箭头
+            var nArr = Math.max(2, Math.min(6, Math.round(Math.hypot(sp2.x - sp1.x, sp2.y - sp1.y) / 28)));
+            for (var ai = 0; ai <= nArr; ai++) {
+              var f = ai / nArr;
+              var qA = q1 + (q2 - q1) * f;
+              var bs = { x: sp1.x + (sp2.x - sp1.x) * f, y: sp1.y + (sp2.y - sp1.y) * f };
+              var tp = tipOf(bs, qA);
+              ctx.beginPath(); ctx.moveTo(tp.x, tp.y); ctx.lineTo(bs.x, bs.y); ctx.stroke();
+            }
+            // 中点标注 kN/m
+            var qMid = 0.5 * (q1 + q2);
+            var xmTxt = 0.5 * (o1.x + o2.x), ymTxt = 0.5 * (o1.y + o2.y);
+            ctx.fillStyle = colHex;
+            ctx.font = "10px Consolas, monospace";
+            ctx.textAlign = "center";
+            var labelTxt = isWindPrev ? ((qMid >= 0 ? "+" : "") + qMid.toFixed(2)) : Math.abs(qMid).toFixed(2);
+            ctx.fillText(labelTxt, xmTxt, ymTxt - 3);
+            ctx.restore();
+          });
+        });
+      }
+    }
 
     // 节点与支座符号
     geo.nodes.forEach(function (n, idx) {
       var q = spts[idx];
       if (n.bc) {
-        ctx.fillStyle = "#10b981";
-        ctx.beginPath();
-        ctx.moveTo(q.x, q.y + 1);
-        ctx.lineTo(q.x - 5, q.y + 9);
-        ctx.lineTo(q.x + 5, q.y + 9);
-        ctx.closePath();
-        ctx.fill();
+        var isFix = !!(n.bc.ry || n.bc.rx);
+        ctx.fillStyle = isFix ? "#3b82f6" : "#10b981";
+        if (isFix) {
+          ctx.fillRect(q.x - 6, q.y, 12, 6);
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(q.x, q.y + 1);
+          ctx.lineTo(q.x - 5, q.y + 9);
+          ctx.lineTo(q.x + 5, q.y + 9);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
       ctx.fillStyle = light ? "#0f172a" : "#e2e8f0";
       ctx.beginPath();
@@ -2018,10 +2885,16 @@
     });
 
     // 右下角统计角标
-    var meta = $("tplPreviewMeta");
-    if (meta) {
-      meta.textContent = (geo.is3d ? "3D 预览（可拖拽旋转） · " : "2D 立面预览 · ") +
-        geo.nodes.length + " 节点 · " + geo.members.length + " 杆件" + (geo.areas.length ? (" · " + geo.areas.length + " 面") : "");
+    var metaEl = $("tplPreviewMeta");
+    if (metaEl) {
+      var extraTxt = "";
+      if (ui.tplType === "portal" && geo.portalMeta) {
+        var pm = geo.portalMeta;
+        extraTxt = " · " + pm.spans.length + "跨(总宽" + pm.totalL.toFixed(1) + "m) · 脊高" + pm.ridgeH.toFixed(2) + "m";
+        if (previewCase !== "geo") { extraTxt += " · 预览:" + previewCase + "(kN/m)"; }
+      }
+      metaEl.textContent = (geo.is3d ? "3D 预览（可拖拽旋转） · " : "2D 立面预览 · ") +
+        geo.nodes.length + " 节点 · " + geo.members.length + " 杆件" + (geo.areas.length ? (" · " + geo.areas.length + " 面") : "") + extraTxt;
     }
   }
 
@@ -2032,20 +2905,136 @@
     var h = [];
 
     if (ui.tplType === "portal") {
-      h.push('<div class="tpl-sec-ttl">门式刚架几何参数（PKPM 风格）</div>');
-      h.push('<div class="pp-grid2">' +
-        '<label>跨度 L (m)<input type="number" data-tp="span" step="1" min="4" value="' + p.span + '" /></label>' +
-        '<label>檐口高度 H (m)<input type="number" data-tp="eaveH" step="0.5" min="2.5" value="' + p.eaveH + '" /></label>' +
-        '<label>屋面坡度 i<input type="number" data-tp="slope" step="0.02" min="0" max="0.5" value="' + p.slope + '" /></label>' +
-        '<label>纵向开间数<input type="number" data-tp="baysY" step="1" min="1" max="12" value="' + p.baysY + '" /></label>' +
-        '<label>柱距 S (m)<input type="number" data-tp="baySpacing" step="0.5" min="2" value="' + p.baySpacing + '" /></label>' +
-        '<label>柱脚支座<select data-tp="support">' +
-          '<option value="pin"' + (p.support === "pin" ? " selected" : "") + '>铰接柱脚</option>' +
-          '<option value="fixed"' + (p.support === "fixed" ? " selected" : "") + '>刚接柱脚</option>' +
-        '</select></label>' +
+      var pm = getPortalMeta(p);
+      var sub = ui.tplPortalSub || "geo";
+      var portalTip = "开间数 = 1 生成单榀 2D 刚架；≥ 2 生成 3D 门式刚架（含系杆及可选柱间支撑）。可在右侧画布上方切换预览风/雪工况。";
+      h.push('<div class="tpl-sec-ttl"><span>门式刚架（PKPM STS 风格）</span>' + tipHTML(portalTip) + '</div>');
+      h.push('<div class="tpl-subtabs">' +
+        '<button type="button" data-psub="geo"' + (sub === "geo" ? ' class="active"' : '') + '>几何多跨</button>' +
+        '<button type="button" data-psub="sec"' + (sub === "sec" ? ' class="active"' : '') + '>截面·稳定</button>' +
+        '<button type="button" data-psub="wind"' + (sub === "wind" ? ' class="active"' : '') + '>恒活·风</button>' +
+        '<button type="button" data-psub="snow"' + (sub === "snow" ? ' class="active"' : '') + '>雪工况</button>' +
       '</div>');
-      h.push('<label class="chk" style="margin-top:8px"><input type="checkbox" data-tp="midCol"' + (p.midCol ? " checked" : "") + ' /> 跨中增设摇摆柱</label>');
-      h.push('<div class="mui-hint" style="margin-top:6px">开间数 = 1 时生成单榀 2D 刚架；≥ 2 时自动生成 3D 门式刚架含屋面系杆，并自动向「定义」库写入工字钢截面。</div>');
+
+      if (sub === "geo") {
+        h.push('<div class="pp-grid2">' +
+          '<label style="grid-column:1/-1">各跨跨度序列 (m，逗号分隔)<input type="text" data-tp="spans" value="' + esc(p.spans) + '" /></label>' +
+          '<label>屋面形式<select data-tp="roofType">' +
+            '<option value="double"' + (p.roofType === "double" ? " selected" : "") + '>多跨双坡（天沟）</option>' +
+            '<option value="multiDouble"' + (p.roofType === "multiDouble" ? " selected" : "") + '>单一大双坡</option>' +
+            '<option value="single"' + (p.roofType === "single" ? " selected" : "") + '>单坡屋面</option>' +
+          '</select></label>' +
+          '<label>檐口高度 H (m)<input type="number" data-tp="eaveH" step="0.5" min="2.5" value="' + p.eaveH + '" /></label>' +
+          '<label>屋面坡度 i<input type="number" data-tp="slope" step="0.01" min="0" max="0.5" value="' + p.slope + '" /></label>' +
+          '<label>纵向开间数<input type="number" data-tp="baysY" step="1" min="1" max="12" value="' + p.baysY + '" /></label>' +
+          '<label>柱距 S (m)<input type="number" data-tp="baySpacing" step="0.5" min="2" value="' + p.baySpacing + '" /></label>' +
+          '<label>边柱脚支座<select data-tp="outerSupport">' +
+            '<option value="pin"' + (p.outerSupport === "pin" ? " selected" : "") + '>铰接柱脚</option>' +
+            '<option value="fixed"' + (p.outerSupport === "fixed" ? " selected" : "") + '>刚接柱脚</option>' +
+          '</select></label>' +
+          '<label>中柱脚支座<select data-tp="innerSupport"' + (p.innerRocker ? ' disabled' : '') + '>' +
+            '<option value="pin"' + (p.innerSupport === "pin" ? " selected" : "") + '>铰接柱脚</option>' +
+            '<option value="fixed"' + (p.innerSupport === "fixed" ? " selected" : "") + '>刚接柱脚</option>' +
+          '</select></label>' +
+          '<label>钢材牌号<select data-tp="matKey">' +
+            '<option value="Q235"' + (p.matKey === "Q235" ? " selected" : "") + '>Q235</option>' +
+            '<option value="Q345"' + (p.matKey === "Q345" ? " selected" : "") + '>Q345</option>' +
+            '<option value="Q355"' + (p.matKey === "Q355" ? " selected" : "") + '>Q355</option>' +
+          '</select></label>' +
+        '</div>');
+        h.push('<div class="tpl-chk-row">' +
+          '<label class="chk"><input type="checkbox" data-tp="innerRocker"' + (p.innerRocker ? " checked" : "") + ' /> 中柱摇摆柱</label>' +
+          ((pm.spans.length === 1 || p.roofType === "multiDouble") ? '<label class="chk"><input type="checkbox" data-tp="midCol"' + (p.midCol ? " checked" : "") + ' /> 屋脊摇摆柱</label>' : '') +
+          '<label class="chk"><input type="checkbox" data-tp="hasBracing"' + (p.hasBracing ? " checked" : "") + ' /> 3D 柱间支撑</label>' +
+        '</div>');
+        h.push('<div class="tpl-kpi-strip">' +
+          '<div class="tpl-kpi">跨数 / 总宽<b>' + pm.spans.length + ' 跨 · ' + pm.totalL.toFixed(1) + ' m</b></div>' +
+          '<div class="tpl-kpi">最大脊高<b>' + pm.ridgeH.toFixed(2) + ' m</b></div>' +
+          '<div class="tpl-kpi">屋面倾角<b>' + pm.alphaDeg.toFixed(1) + '°</b></div>' +
+        '</div>');
+      } else if (sub === "sec") {
+        var secTip = "原生支持变截面：输入 H(h1~h2)×b×tw×tf（单位 mm）。边柱为柱脚→柱顶，斜梁按檐口→屋脊自动左右镜像对称。求解器（内置/OpenSees）均自动按 12 段子单元精确积分。";
+        h.push('<div class="tpl-sec-row">' +
+          '<label><span class="tpl-tip-inline">边柱截面（支持变截面）' + tipHTML(secTip) + '</span><input type="text" data-tp="colSecStr" value="' + esc(p.colSecStr) + '" /></label>' +
+          '<label>中柱截面（摇摆柱可用 Ø219×8）<input type="text" data-tp="midColSecStr" value="' + esc(p.midColSecStr) + '" /></label>' +
+          '<label>屋面斜梁截面（檐口→屋脊）<input type="text" data-tp="beamSecStr" value="' + esc(p.beamSecStr) + '" /></label>' +
+          '<label>系杆/支撑截面<input type="text" data-tp="tieSecStr" value="' + esc(p.tieSecStr) + '" /></label>' +
+        '</div>');
+        h.push('<div class="pp-grid2" style="margin-top:6px">' +
+          '<label style="grid-column:1/-1"><span class="tpl-tip-inline">钢结构稳定设计方法' + tipHTML("1) 门刚附录 A.0.8 整体侧向刚度法（默认，含摇摆柱相互支援）；2) 门刚附录 A.0.1~A.0.6 变截面 Kz 局部法；3) 一阶弹性屈曲模态反算法（Ke·φ=λ·Kg·φ）；4) 钢标 §5.4 二阶弹性法（按组合 P-Δ + μx=1.0）；5) 钢标 §5.5 直接分析法 4A（二阶弹性 DAM-E，假想力+刚度折减0.80+免面内 μ/φ）。") + '</span><select data-tp="inPlaneMethod">' +
+            '<option value="gb51022_a08"' + ((p.inPlaneMethod || "gb51022_a08") === "gb51022_a08" ? " selected" : "") + '>GB 51022 附录 A.0.8 整体侧向刚度法（默认）</option>' +
+            '<option value="gb51022_a"' + (p.inPlaneMethod === "gb51022_a" ? " selected" : "") + '>GB 51022 附录 A.0.1~A.0.6 局部法（Kz）</option>' +
+            '<option value="buckling"' + (p.inPlaneMethod === "buckling" ? " selected" : "") + '>一阶弹性屈曲模态反算法</option>' +
+            '<option value="second_order_elastic"' + (p.inPlaneMethod === "second_order_elastic" ? " selected" : "") + '>GB 50017 §5.4 二阶弹性法（P-Δ + μ=1.0）</option>' +
+            '<option value="direct_elastic"' + (p.inPlaneMethod === "direct_elastic" ? " selected" : "") + '>GB 50017 §5.5 直接分析法 4A（DAM-E，免 μ/φ）</option>' +
+          '</select></label>' +
+          '<label>上翼缘侧撑 l₁,top (m)<input type="number" data-tp="l1Top" step="0.5" min="0.5" value="' + (p.l1Top || 1.5) + '" /></label>' +
+          '<label>下翼缘隅撑 l₁,bot (m)<input type="number" data-tp="l1Bot" step="0.5" min="0.5" value="' + (p.l1Bot || 3.0) + '" /></label>' +
+        '</div>');
+        h.push('<div class="tpl-chk-row">' +
+          '<label class="chk"><input type="checkbox" data-tp="haunchApprox"' + (p.haunchApprox ? " checked" : "") + ' /> 额外切分檐口加腋段</label>' +
+        '</div>');
+        if (p.haunchApprox) {
+          h.push('<div class="pp-grid2" style="margin-top:4px">' +
+            '<label>加腋段长 (m)<input type="number" data-tp="haunchLen" step="0.2" min="0.5" max="6" value="' + p.haunchLen + '" /></label>' +
+            '<label>加腋截面<input type="text" data-tp="haunchSecStr" value="' + esc(p.haunchSecStr) + '" /></label>' +
+          '</div>');
+        }
+      } else if (sub === "wind") {
+        var windTip = "参考高度 0.5(H+H脊)=" + (0.5 * (pm.eaveH + pm.ridgeH)).toFixed(2) + "m → μz=" + pm.muZ.toFixed(3) + "，wk0=" + (numVal(p.windBeta, 1) * pm.muZ * numVal(p.w0, 0.45)).toFixed(3) + " kN/m²；组合中定向风不反号并含 1.0D+1.5W 防上拔。";
+        h.push('<div class="tpl-chk-row" style="margin-top:0">' +
+          '<label class="chk"><input type="checkbox" data-tp="applyLoads"' + (p.applyLoads ? " checked" : "") + ' /> 自动施加荷载与组合</label>' +
+          '<label class="chk"><input type="checkbox" data-tp="autoSelfWeight"' + (p.autoSelfWeight ? " checked" : "") + ' /> 计入自重</label>' +
+          '<label class="chk"><input type="checkbox" data-tp="applyWind"' + (p.applyWind ? " checked" : "") + ' /> 自动风荷载</label>' +
+          tipHTML(windTip) +
+        '</div>');
+        h.push('<div class="pp-grid2" style="margin-top:6px">' +
+          '<label>屋面恒载 D (kN/m²)<input type="number" data-tp="roofD" step="0.05" min="0" value="' + p.roofD + '" /></label>' +
+          '<label>屋面活载 L (kN/m²)<input type="number" data-tp="roofL" step="0.05" min="0" value="' + p.roofL + '" /></label>' +
+        '</div>');
+        if (p.applyWind) {
+          var wpOpts = Object.keys(PORTAL_WIND_PRESETS).map(function (k) {
+            return '<option value="' + k + '"' + (p.windPreset === k ? " selected" : "") + '>' + PORTAL_WIND_PRESETS[k].name + '</option>';
+          }).join("");
+          h.push('<div class="pp-grid2" style="margin-top:5px">' +
+            '<label style="grid-column:1/-1">体型系数规范预设<select data-tp="windPreset">' + wpOpts + '</select></label>' +
+            '<label>基本风压 w₀ (kN/m²)<input type="number" data-tp="w0" step="0.05" min="0.05" value="' + p.w0 + '" /></label>' +
+            '<label>地面粗糙度<select data-tp="windRoughness">' +
+              '<option value="A"' + (p.windRoughness === "A" ? " selected" : "") + '>A 类</option>' +
+              '<option value="B"' + (p.windRoughness === "B" ? " selected" : "") + '>B 类</option>' +
+              '<option value="C"' + (p.windRoughness === "C" ? " selected" : "") + '>C 类</option>' +
+              '<option value="D"' + (p.windRoughness === "D" ? " selected" : "") + '>D 类</option>' +
+            '</select></label>' +
+            '<label>调整系数 β<input type="number" data-tp="windBeta" step="0.05" min="0.5" value="' + p.windBeta + '" /></label>' +
+            '<label>迎风墙 μs<input type="number" data-tp="muWallW" step="0.05" value="' + p.muWallW + '" /></label>' +
+            '<label>迎风屋面 μs<input type="number" data-tp="muRoofW" step="0.05" value="' + p.muRoofW + '" /></label>' +
+            '<label>背风屋面 μs<input type="number" data-tp="muRoofL" step="0.05" value="' + p.muRoofL + '" /></label>' +
+            '<label>背风墙 μs<input type="number" data-tp="muWallL" step="0.05" value="' + p.muWallL + '" /></label>' +
+            '<label style="justify-content:center"><span class="chk" style="margin:14px 0 0"><input type="checkbox" data-tp="windBothDir"' + (p.windBothDir ? " checked" : "") + ' /> 左右双风向</span></label>' +
+          '</div>');
+        }
+      } else if (sub === "snow") {
+        var snowTip = "坡度折减系数 μslope=" + pm.muSlope.toFixed(2) + "（α=" + pm.alphaDeg.toFixed(1) + "°）；斜梁按 cos²α 分解并补偿等效节点轴向力，竖向平衡严格精确。组合时 S1~S4 与屋面活载 L 互斥。";
+        h.push('<div class="tpl-chk-row" style="margin-top:0">' +
+          '<label class="chk"><input type="checkbox" data-tp="applySnow"' + (p.applySnow ? " checked" : "") + ' /> 自动生成雪荷载多工况 (GB 50009 表7.2.1)</label>' +
+          tipHTML(snowTip) +
+        '</div>');
+        if (p.applySnow) {
+          h.push('<div class="pp-grid2" style="margin-top:6px">' +
+            '<label>基本雪压 s₀ (kN/m²)<input type="number" data-tp="s0" step="0.05" min="0" value="' + p.s0 + '" /></label>' +
+            '<label>不均匀轻坡系数<select data-tp="snowMode">' +
+              '<option value="0.5_1.0"' + (p.snowMode === "0.5_1.0" ? " selected" : "") + '>0.5 / 1.0（常用）</option>' +
+              '<option value="0_1.0"' + (p.snowMode === "0_1.0" ? " selected" : "") + '>0.0 / 1.0（单侧全卸）</option>' +
+            '</select></label>' +
+          '</div>');
+          h.push('<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">' +
+            '<label class="chk"><input type="checkbox" data-tp="snowUni"' + (p.snowUni ? " checked" : "") + ' /> <b>S1 均匀全跨积雪</b>（μr = 1.0）</label>' +
+            '<label class="chk"><input type="checkbox" data-tp="snowLeft"' + (p.snowLeft ? " checked" : "") + ' /> <b>S2 左不均匀积雪</b>（左坡 ' + (p.snowMode === "0_1.0" ? "0.0" : "0.5") + ' / 右坡 1.0）</label>' +
+            '<label class="chk"><input type="checkbox" data-tp="snowRight"' + (p.snowRight ? " checked" : "") + ' /> <b>S3 右不均匀积雪</b>（左坡 1.0 / 右坡 ' + (p.snowMode === "0_1.0" ? "0.0" : "0.5") + '）</label>' +
+            '<label class="chk"><input type="checkbox" data-tp="snowValley"' + (p.snowValley ? " checked" : "") + (pm.hasValley ? '' : ' disabled') + ' /> <b>S4 多跨谷线堆积积雪</b>（梯形 μr=1.4→0.5' + (pm.hasValley ? '' : '，仅多跨双坡') + '）</label>' +
+          '</div>');
+        }
+      }
     } else if (ui.tplType === "frame2d") {
       h.push('<div class="tpl-sec-ttl">平面框架几何与截面参数</div>');
       h.push('<label class="mui-row-lab">各跨跨度 (m，逗号分隔支持不等跨)<input type="text" data-tp="spans" value="' + esc(p.spans) + '" /></label>');
@@ -2141,12 +3130,33 @@
         ui.tplApplyPreset = this.checked;
       });
     }
+    body.querySelectorAll(".tpl-tip").forEach(function (tip) {
+      function posTip() {
+        var r = tip.getBoundingClientRect();
+        var tx = Math.min(window.innerWidth - 310, Math.max(12, r.right + 8));
+        var ty = Math.min(window.innerHeight - 110, Math.max(12, r.top - 4));
+        tip.style.setProperty("--tip-x", tx + "px");
+        tip.style.setProperty("--tip-y", ty + "px");
+      }
+      tip.addEventListener("mouseenter", posTip);
+      tip.addEventListener("focus", posTip);
+    });
+    body.querySelectorAll("button[data-psub]").forEach(function (btn) {
+      btn.onclick = function () {
+        ui.tplPortalSub = btn.getAttribute("data-psub");
+        renderTemplateParams();
+      };
+    });
     body.querySelectorAll("[data-tp]").forEach(function (inp) {
       var ev = (inp.tagName === "SELECT" || inp.type === "checkbox") ? "change" : "input";
       inp.addEventListener(ev, function () {
         var k = inp.getAttribute("data-tp");
+        var needRerender = false;
         if (inp.type === "checkbox") {
           p[k] = inp.checked;
+          if (ui.tplType === "portal" && (k === "innerRocker" || k === "haunchApprox" || k === "applyWind" || k === "applySnow" || k === "applyLoads" || k === "windBothDir" || k === "snowUni" || k === "snowLeft" || k === "snowRight" || k === "snowValley")) {
+            needRerender = true;
+          }
           if (k === "autoSlabSelfWeight" && ui.tplType === "frame3d") {
             var sdInp = body.querySelector('[data-tp="slabD"]');
             var sdLab = $("tpl-sd-lab");
@@ -2158,10 +3168,25 @@
           }
         }
         else if (inp.type === "number") { p[k] = parseFloat(inp.value); }
-        else { p[k] = inp.value; }
-        renderTemplatePreview();
+        else {
+          p[k] = inp.value;
+          if (ui.tplType === "portal" && k === "windPreset" && PORTAL_WIND_PRESETS[inp.value]) {
+            var wp = PORTAL_WIND_PRESETS[inp.value];
+            p.muWallW = wp.wallW; p.muRoofW = wp.roofW; p.muRoofL = wp.roofL; p.muWallL = wp.wallL;
+            needRerender = true;
+          } else if (ui.tplType === "portal" && (k === "roofType" || k === "snowMode")) {
+            needRerender = true;
+          }
+        }
+        if (needRerender) {
+          renderTemplateParams();
+        } else {
+          renderTemplatePreviewBar();
+          renderTemplatePreview();
+        }
       });
     });
+    renderTemplatePreviewBar();
     renderTemplatePreview();
   }
 
@@ -2232,16 +3257,26 @@
     var maps = B.getMaps();
 
     // 为对应模板写入规范材料与截面到「定义」库
-    var matId, colSecId, beamSecId, webSecId;
+    var matId, colSecId, midColSecId, beamSecId, haunchSecId, webSecId;
     if (ui.tplType === "portal") {
-      matId = ensureMatInLib({ id: "Q345", name: "Q345", E: 2.06e8, nu: 0.30, isConc: false, rebar: "" });
-      colSecId = ensureSecInLib({ name: "H500×250×8×14", type: "I", h: 0.50, b: 0.25, tw: 0.008, tf: 0.014 });
-      beamSecId = ensureSecInLib({ name: "H450×220×8×12", type: "I", h: 0.45, b: 0.22, tw: 0.008, tf: 0.012 });
-      webSecId = ensureSecInLib({ name: "Ø140", type: "circle", d: 0.14 });
+      var mkP = String(p.matKey || "Q355").toUpperCase();
+      matId = ensureMatInLib({ id: mkP, name: mkP, E: 2.06e8, nu: 0.30, isConc: false, rebar: "" });
+      var cObj = parsePortalSection(p.colSecStr, { type: "I", h: 0.50, b: 0.25, tw: 0.008, tf: 0.014 });
+      var mcObj = parsePortalSection(p.midColSecStr, { type: "I", h: 0.35, b: 0.20, tw: 0.008, tf: 0.012 });
+      var bObj = parsePortalSection(p.beamSecStr, { type: "I", h: 0.45, b: 0.22, tw: 0.008, tf: 0.012 });
+      var hObj = parsePortalSection(p.haunchSecStr, { type: "I", h: 0.65, b: 0.22, tw: 0.008, tf: 0.012 });
+      var tObj = parsePortalSection(p.tieSecStr, { type: "pipe", d: 0.14, t: 0.005 });
+      colSecId = ensureSecInLib(Object.assign({ name: secDesc(cObj) }, cObj));
+      midColSecId = ensureSecInLib(Object.assign({ name: secDesc(mcObj) }, mcObj));
+      beamSecId = ensureSecInLib(Object.assign({ name: secDesc(bObj) }, bObj));
+      haunchSecId = ensureSecInLib(Object.assign({ name: secDesc(hObj) }, hObj));
+      webSecId = ensureSecInLib(Object.assign({ name: secDesc(tObj) }, tObj));
     } else if (ui.tplType === "truss") {
       matId = ensureMatInLib({ id: "Q345", name: "Q345", E: 2.06e8, nu: 0.30, isConc: false, rebar: "" });
       colSecId = ensureSecInLib({ name: "Ø140", type: "circle", d: numVal(p.pipeD, 0.14) });
+      midColSecId = colSecId;
       beamSecId = colSecId;
+      haunchSecId = colSecId;
       webSecId = ensureSecInLib({ name: "Ø114", type: "circle", d: Math.max(0.06, numVal(p.pipeD, 0.14) * 0.8) });
     } else {
       matId = ensureMatInLib({ id: "C30", name: "C30", E: 3.00e7, nu: 0.20, isConc: true, rebar: "HRB400" });
@@ -2249,23 +3284,37 @@
       var bh = Math.max(0.25, numVal(p.beamH, 0.6));
       var bb = Math.max(0.15, numVal(p.beamB, 0.3));
       colSecId = ensureSecInLib({ name: "C" + Math.round(cb * 1000) + "×" + Math.round(cb * 1000), type: "rect", b: cb, h: cb });
+      midColSecId = colSecId;
       beamSecId = ensureSecInLib({ name: "B" + Math.round(bb * 1000) + "×" + Math.round(bh * 1000), type: "rect", b: bb, h: bh });
+      haunchSecId = beamSecId;
       webSecId = beamSecId;
     }
 
     var matObj = findMat(matId);
-    var colSec = findSec(colSecId), beamSec = findSec(beamSecId), webSec = findSec(webSecId);
+    var colSec = findSec(colSecId), midColSec = findSec(midColSecId), beamSec = findSec(beamSecId), haunchSec = findSec(haunchSecId), webSec = findSec(webSecId);
 
     var idMap = geo.nodes.map(function (n) {
       return B.addNode(n.x, n.z, n.bc, n.y).id;
     });
 
-    geo.members.forEach(function (m) {
-      var role = (m.role === "col") ? "col" : "beam";
+    var memIdMap = geo.members.map(function (m) {
+      var role = (m.role === "col" || m.role === "colOuter" || m.role === "colInner" || m.role === "colRocker") ? "col" : "beam";
       var nm = B.addMemberById(idMap[m.a], idMap[m.b], role);
-      if (!nm) { return; }
-      var useSec = (m.role === "col") ? colSec : ((m.role === "web" || m.role === "tie") ? webSec : beamSec);
-      if (useSec) { maps.memSec[nm.id] = makeMemSecPayload(useSec); }
+      if (!nm) { return null; }
+      var useSec = beamSec;
+      var flipRafter = (ui.tplType === "portal" && m.role === "rafter" && m.slopeDir === "down");
+      if (m.role === "col" || m.role === "colOuter") { useSec = colSec; }
+      else if (m.role === "colInner" || m.role === "colRocker") { useSec = midColSec; }
+      else if (m.role === "haunch") { useSec = haunchSec; }
+      else if (m.role === "web" || m.role === "tie" || m.role === "brace") { useSec = webSec; }
+      if (useSec) {
+        var payload = makeMemSecPayload(useSec);
+        maps.memSec[nm.id] = flipRafter ? flipTaperEnds(payload) : payload;
+      }
+      if (ui.tplType === "portal" && (m.role === "rafter" || m.role === "colOuter" || m.role === "colInner")) {
+        if (numVal(p.l1Top, 0) > 0) { nm.l1Top = numVal(p.l1Top, 1.5); }
+        if (numVal(p.l1Bot, 0) > 0) { nm.l1Bot = numVal(p.l1Bot, 3.0); }
+      }
       if (matObj) {
         maps.memMat[nm.id] = makeMatPayload(matObj);
         if (matObj.isConc) {
@@ -2273,10 +3322,29 @@
           maps.memRebar[nm.id] = { grade: matObj.rebar || "HRB400", fyk: rb.fyk, fd: rb.fy };
         } else { delete maps.memRebar[nm.id]; }
       }
-      if (ui.tplType === "truss") {
-        maps.memReleases[nm.id] = { startM: true, endM: true };
+      if (ui.tplType === "truss" || m.releaseA || m.releaseB) {
+        maps.memReleases[nm.id] = {
+          startM: ui.tplType === "truss" ? true : !!m.releaseA,
+          endM: ui.tplType === "truss" ? true : !!m.releaseB
+        };
       }
+      return nm.id;
     });
+
+    if (ui.tplType === "portal" && p.applyLoads && typeof B.setLoadCaseBucket === "function") {
+      var pBuckets = buildPortalFrameLoads(p, geo, idMap, memIdMap);
+      Object.keys(pBuckets).forEach(function (cid) {
+        B.setLoadCaseBucket(cid, pBuckets[cid]);
+      });
+      if (typeof B.syncTemplateLoads === "function") {
+        B.syncTemplateLoads({ autoSelfWeight: !!p.autoSelfWeight, activeCase: "D" });
+      }
+    }
+    if (ui.tplType === "portal" && B.D) {
+      if (!B.D.overallCfg) { B.D.overallCfg = {}; }
+      B.D.overallCfg.inPlaneMethod = p.inPlaneMethod || "gb51022_a08";
+      B.D.overallCfg.outPlaneMethod = "brace_spacing";
+    }
 
     geo.areas.forEach(function (a) {
       var na = B.addAreaByIds(a.ids.map(function (idx) { return idMap[idx]; }), "shell");
@@ -2432,6 +3500,12 @@
     makeMatPayload: makeMatPayload,
     matchSecIdForObj: matchSecIdForObj,
     matchMatIdForObj: matchMatIdForObj,
-    secDesc: secDesc
+    secDesc: secDesc,
+    parsePortalSection: parsePortalSection,
+    flipTaperEnds: flipTaperEnds,
+    buildTemplateGeometry: buildTemplateGeometry,
+    buildPortalFrameLoads: buildPortalFrameLoads,
+    PORTAL_WIND_PRESETS: PORTAL_WIND_PRESETS,
+    TPL_PARAMS: TPL_PARAMS
   };
-})(window);
+})(typeof window !== "undefined" ? window : globalThis);

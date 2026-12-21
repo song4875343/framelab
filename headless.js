@@ -616,7 +616,11 @@ function runPipeline(input, opts) {
       envId: st.D.designEnv || "1", seismicId: st.D.designSeismic || (cfg && cfg.frameSeismicGrade) || "none",
       beamMaxRho: (cfg && cfg.beamMaxRho != null) ? Number(cfg.beamMaxRho) : undefined,
       enableSeismicAdj: st.D.enableSeismicAdj !== false,
-      beamNegFactor: st.D.beamNegFactor != null ? st.D.beamNegFactor : 0.85
+      beamNegFactor: st.D.beamNegFactor != null ? st.D.beamNegFactor : 0.85,
+      inPlaneMethod: opts.inPlaneMethod || (cfg && cfg.inPlaneMethod) || "gb51022_a08",
+      outPlaneMethod: opts.outPlaneMethod || (cfg && cfg.outPlaneMethod) || "brace_spacing",
+      memReleases: st.memReleases || {},
+      NSUB: (st.D && st.D.NSUB) || 1
     });
   }
 

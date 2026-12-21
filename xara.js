@@ -43,6 +43,30 @@
   var backend = "builtin";
 
   /* ---------------- 小工具（自包含，不依赖 index.html） ---------------- */
+  var TAPER_MIN_SEG = 12;
+  function isTaperedSec(sec) {
+    if (!sec) { return false; }
+    if (sec.type !== "I" && sec.type !== "rect" && sec.type !== "box") { return false; }
+    var h0 = Number(sec.h), h1 = Number(sec.hEnd);
+    if (isFinite(h0) && isFinite(h1) && h1 > 1e-6 && Math.abs(h1 - h0) > 1e-4) { return true; }
+    var b0 = Number(sec.b), b1 = Number(sec.bEnd);
+    if (isFinite(b0) && isFinite(b1) && b1 > 1e-6 && Math.abs(b1 - b0) > 1e-4) { return true; }
+    return false;
+  }
+  function sectionAtT(sec, t) {
+    if (!sec || !isTaperedSec(sec)) { return sec; }
+    var tt = Math.max(0, Math.min(1, Number(t) || 0));
+    var out = Object.assign({}, sec);
+    if (isFinite(Number(sec.hEnd)) && Number(sec.hEnd) > 1e-6) {
+      out.h = Number(sec.h) + (Number(sec.hEnd) - Number(sec.h)) * tt;
+    }
+    if (isFinite(Number(sec.bEnd)) && Number(sec.bEnd) > 1e-6) {
+      out.b = Number(sec.b) + (Number(sec.bEnd) - Number(sec.b)) * tt;
+    }
+    delete out.hEnd;
+    delete out.bEnd;
+    return out;
+  }
   function sectionProps(sec) {
     if (!sec) { return null; }
     if (sec.type === "rect") {
@@ -84,6 +108,8 @@
       if (o.lmax > 0 && L > 0) { n = Math.max(n, Math.ceil(L / o.lmax)); }
       n = clampInt(n, 1, 50);
     }
+    var sec = (state && state.memSec || {})[mid];
+    if (isTaperedSec(sec)) { n = Math.max(n, TAPER_MIN_SEG); }
     return n;
   }
   function signedArea(P) {
@@ -461,13 +487,19 @@
       var ids2 = tu.map(function (tt) { return ensureNode(A[0] + (B[0] - A[0]) * tt, A[1] + (B[1] - A[1]) * tt); });
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
-        var xm = 0.5 * (tu[k] + tu[k + 1]) * L;
+        var tMid = 0.5 * (tu[k] + tu[k + 1]);
+        var xm = tMid * L;
         var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > L - rB + 1e-6);
         var rzMul = isRz ? 100 : 1;
+        var Ause = Asec, Iuse = Isec;
+        if (!st && mat && sec && isTaperedSec(sec)) {
+          var pTap = sectionProps(sectionAtT(sec, tMid));
+          if (pTap) { Ause = pTap.A; Iuse = pTap.I; }
+        }
         members.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
           xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, ux: ux, uy: uy, uz: uy,
-          E: E, A: Asec * rzMul, I: Isec * (mod.eiFactor || 1) * rzMul,
+          E: E, A: Ause * rzMul, I: Iuse * (mod.eiFactor || 1) * rzMul,
           isFirst: k === 0, isLast: (k + 1 === ids2.length - 1),
           isRigidZone: isRz, releaseA: (k === 0) && rel.startAny, releaseB: (k + 1 === ids2.length - 1) && rel.endAny
         });
@@ -1179,17 +1211,23 @@
       var maxZm = Math.max(nzX(A), nzX(B));
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
-        var xm = 0.5 * (tu[k] + tu[k + 1]) * L;
+        var tMid3 = 0.5 * (tu[k] + tu[k + 1]);
+        var xm = tMid3 * L;
         var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > L - rB + 1e-6);
         var rzMul = isRz ? 100 : 1;
         var isFirst = (k === 0), isLast = (k + 1 === ids2.length - 1);
+        var Ause3 = Asec, IyUse3 = Iy, IzUse3 = Iz, Juse3 = J;
+        if (!st && mat && sec && isTaperedSec(sec)) {
+          var pTap3 = sectionProps3(sectionAtT(sec, tMid3));
+          if (pTap3) { Ause3 = pTap3.A; IyUse3 = pTap3.Iy; IzUse3 = pTap3.Iz; Juse3 = pTap3.J; }
+        }
         segs.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
           xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, maxZ: maxZm,
-          E: E, A: Asec * rzMul,
-          Iy: Iy * (mod.isCoupling ? (mod.eiFactor || 1) : 1) * rzMul,
-          Iz: Iz * (mod.eiFactor || 1) * rzMul,
-          G: G, J: J * (mod.gjFactor || 1) * rzMul, nu: nu, axes: ax,
+          E: E, A: Ause3 * rzMul,
+          Iy: IyUse3 * (mod.isCoupling ? (mod.eiFactor || 1) : 1) * rzMul,
+          Iz: IzUse3 * (mod.eiFactor || 1) * rzMul,
+          G: G, J: Juse3 * (mod.gjFactor || 1) * rzMul, nu: nu, axes: ax,
           isFirst: isFirst, isLast: isLast, isRigidZone: isRz,
           relA: (isFirst && rel.startAny) ? { my: rel.startMy, mz: rel.startMz } : null,
           relB: (isLast && rel.endAny) ? { my: rel.endMy, mz: rel.endMz } : null,
@@ -1935,10 +1973,16 @@
       var ids2 = tu.map(function (tt) { return ensureNode(A[0] + (B[0] - A[0]) * tt, A[1] + (B[1] - A[1]) * tt); });
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
+        var tMid2m = 0.5 * (tu[k] + tu[k + 1]);
+        var Am = Asec, Im = Isec;
+        if (!st && mat && sec && isTaperedSec(sec)) {
+          var pTap2m = sectionProps(sectionAtT(sec, tMid2m));
+          if (pTap2m) { Am = pTap2m.A; Im = pTap2m.I; }
+        }
         segs.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
           xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, ux: ux, uy: uy, uz: uy,
-          E: E, A: Asec, I: Isec, nu: nu
+          E: E, A: Am, I: Im, nu: nu
         });
       }
     });

@@ -705,13 +705,27 @@
     }
     var okStabIn = etaStabIn <= 1.0 + 1e-6;
     var okStabOut = etaStabOut <= 1.0 + 1e-6;
+    // GB 50017-2017 §5.5 直接分析法 4A（二阶弹性 DAM-E）：
+    // 已在求解阶段显式计入 P-Δ + P-δ、初始缺陷与刚度折减，面内免算 μx / φx，直接以截面强度控制
+    var isDirectAnalysis = !!p.directAnalysis;
+    var skipOutPlanePhi = !!(p.directAnalysis3D);
+    if (isDirectAnalysis) {
+      inTerms = [sigN / mat.f, sigMx / mat.f, sigMy / mat.f];
+      etaStabIn = etaNormal;
+      okStabIn = okNormal;
+    }
+    if (skipOutPlanePhi) {
+      outTerms = [sigN / mat.f, sigMx / mat.f, sigMy / mat.f];
+      etaStabOut = etaNormal;
+      okStabOut = okNormal;
+    }
     var etaStability = Math.max(etaStabIn, etaStabOut);
     var stabilityOk = okStabIn && okStabOut;
 
     var etaMax = Math.max(etaStrength, etaStability);
     var checks = [
       { id: "sec-strength", name: "截面强度（正/剪/扭/折算）", ok: strengthOk },
-      { id: "sec-stab",     name: "整体稳定（面内/面外/侧扭）", ok: stabilityOk },
+      { id: "sec-stab",     name: isDirectAnalysis ? (skipOutPlanePhi ? "直接分析法(免φ)" : "整体稳定（面内DAM-E免φ/面外仍核）") : "整体稳定（面内/面外/侧扭）", ok: stabilityOk },
       { id: "sec-local",    name: "局部稳定（板件宽厚比）", ok: loc.localOk },
       { id: "sec-slender",  name: "长细比验算", ok: lamOk }
     ];
@@ -763,6 +777,7 @@
         betaMx: betaMx, betaMy: betaMy, betaB: betaB, etaSec: etaSec,
         inTerms: inTerms, outTerms: outTerms,
         etaIn: etaStabIn, etaOut: etaStabOut, okIn: okStabIn, okOut: okStabOut,
+        directAnalysis: isDirectAnalysis, skipInPlanePhi: isDirectAnalysis, skipOutPlanePhi: skipOutPlanePhi,
         etaMax: etaStability, ok: stabilityOk
       },
       etaMax: etaMax, checks: checks, failCount: failCount, ok: failCount === 0, advices: advices

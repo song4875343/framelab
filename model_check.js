@@ -618,14 +618,16 @@
 
   function sectionArea(sec) {
     if (!sec) { return 0; }
-    if (sec.type === "rect") { return Math.max(0, num(sec.b, 0) * num(sec.h, 0)); }
+    var hEff = (num(sec.hEnd, 0) > 0 && Math.abs(num(sec.hEnd, 0) - num(sec.h, 0)) > 1e-4) ? 0.5 * (num(sec.h, 0) + num(sec.hEnd, 0)) : num(sec.h, 0);
+    var bEff = (num(sec.bEnd, 0) > 0 && Math.abs(num(sec.bEnd, 0) - num(sec.b, 0)) > 1e-4) ? 0.5 * (num(sec.b, 0) + num(sec.bEnd, 0)) : num(sec.b, 0);
+    if (sec.type === "rect") { return Math.max(0, bEff * hEff); }
     if (sec.type === "circle") { var d = num(sec.d, 0); return Math.PI * d * d / 4; }
     if (sec.type === "I") {
-      var h = num(sec.h, 0), b = num(sec.b, 0), tw = num(sec.tw, 0), tf = num(sec.tf, 0);
+      var h = hEff, b = bEff, tw = num(sec.tw, 0), tf = num(sec.tf, 0);
       return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
     }
     if (sec.type === "box") {
-      var hb = num(sec.h, 0), bb = num(sec.b, 0), twb = num(sec.tw || sec.t, 0), tfb = num(sec.tf || sec.t, twb);
+      var hb = hEff, bb = bEff, twb = num(sec.tw || sec.t, 0), tfb = num(sec.tf || sec.t, twb);
       return Math.max(0, bb * hb - Math.max(0, bb - 2 * twb) * Math.max(0, hb - 2 * tfb));
     }
     if (sec.type === "pipe") {
@@ -637,19 +639,23 @@
 
   function sectionLabel(sec) {
     if (!sec) { return "未指定截面"; }
+    var isTap = num(sec.hEnd, 0) > 0 && Math.abs(num(sec.hEnd, 0) - num(sec.h, 0)) > 1e-4;
     if (sec.type === "rect") {
-      return Math.round(num(sec.b, 0.3) * 1000) + "×" + Math.round(num(sec.h, 0.5) * 1000);
+      var hTagR = isTap ? ("(" + Math.round(num(sec.h, 0.5) * 1000) + "~" + Math.round(num(sec.hEnd, 0.5) * 1000) + ")") : Math.round(num(sec.h, 0.5) * 1000);
+      return Math.round(num(sec.b, 0.3) * 1000) + "×" + hTagR;
     }
     if (sec.type === "circle") {
       return "D" + Math.round(num(sec.d, 0.4) * 1000);
     }
     if (sec.type === "I") {
-      return "H" + Math.round(num(sec.h, 0.4) * 1000) + "×" + Math.round(num(sec.b, 0.2) * 1000) +
+      var hTagI = isTap ? ("(" + Math.round(num(sec.h, 0.4) * 1000) + "~" + Math.round(num(sec.hEnd, 0.4) * 1000) + ")") : Math.round(num(sec.h, 0.4) * 1000);
+      return "H" + hTagI + "×" + Math.round(num(sec.b, 0.2) * 1000) +
         "×" + Math.round(num(sec.tw, 0.008) * 1000) + "×" + Math.round(num(sec.tf, 0.012) * 1000);
     }
     if (sec.type === "box") {
       var twB = Math.round(num(sec.tw || sec.t, 0.01) * 1000), tfB = Math.round(num(sec.tf || sec.t, num(sec.tw, 0.01)) * 1000);
-      return "□" + Math.round(num(sec.h, 0.3) * 1000) + "×" + Math.round(num(sec.b, 0.3) * 1000) +
+      var hTagB = isTap ? ("(" + Math.round(num(sec.h, 0.3) * 1000) + "~" + Math.round(num(sec.hEnd, 0.3) * 1000) + ")") : Math.round(num(sec.h, 0.3) * 1000);
+      return "□" + hTagB + "×" + Math.round(num(sec.b, 0.3) * 1000) +
         "×" + (twB === tfB ? twB : (twB + "×" + tfB));
     }
     if (sec.type === "pipe") {
@@ -660,18 +666,18 @@
 
   function sectionMaxDim(sec) {
     if (!sec) { return 0.5; }
-    if (sec.type === "rect") { return Math.max(num(sec.b, 0), num(sec.h, 0)); }
-    if (sec.type === "circle") { return num(sec.d, 0); }
-    if (sec.type === "I" || sec.type === "box") { return Math.max(num(sec.b, 0), num(sec.h, 0)); }
-    if (sec.type === "pipe") { return num(sec.d, 0); }
+    var hMax = Math.max(num(sec.h, 0), num(sec.hEnd, 0));
+    var bMax = Math.max(num(sec.b, 0), num(sec.bEnd, 0));
+    if (sec.type === "rect" || sec.type === "I" || sec.type === "box") { return Math.max(bMax, hMax); }
+    if (sec.type === "circle" || sec.type === "pipe") { return num(sec.d, 0); }
     return 0.5;
   }
   function sectionMinDim(sec) {
     if (!sec) { return 0.3; }
-    if (sec.type === "rect") { return Math.min(num(sec.b, 0), num(sec.h, 0)); }
-    if (sec.type === "circle") { return num(sec.d, 0); }
-    if (sec.type === "I" || sec.type === "box") { return Math.min(num(sec.b, 0), num(sec.h, 0)); }
-    if (sec.type === "pipe") { return num(sec.d, 0); }
+    var hMin = (num(sec.hEnd, 0) > 0) ? Math.min(num(sec.h, 0), num(sec.hEnd, 0)) : num(sec.h, 0);
+    var bMin = (num(sec.bEnd, 0) > 0) ? Math.min(num(sec.b, 0), num(sec.bEnd, 0)) : num(sec.b, 0);
+    if (sec.type === "rect" || sec.type === "I" || sec.type === "box") { return Math.min(bMin, hMin); }
+    if (sec.type === "circle" || sec.type === "pipe") { return num(sec.d, 0); }
     return 0.3;
   }
 

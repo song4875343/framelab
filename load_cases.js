@@ -12,16 +12,25 @@
   "use strict";
 
   var CASE_ORDER = ["D", "L", "Wx", "Wy", "Ex", "Ey"];
-  var EXTRA_CASE_KEYS = ["L_A", "L_B", "Ex+", "Ex-", "Ey+", "Ey-"];
+  var PORTAL_EXTRA_CASES = ["WxL", "WxR", "S1", "S2", "S3", "S4"];
+  var SNOW_CASE_IDS = ["S1", "S2", "S3", "S4"];
+  var DIR_WIND_IDS = ["WxL", "WxR"];
+  var EXTRA_CASE_KEYS = ["L_A", "L_B", "Ex+", "Ex-", "Ey+", "Ey-"].concat(PORTAL_EXTRA_CASES);
   var ALL_COMBO_KEYS = CASE_ORDER.concat(EXTRA_CASE_KEYS);
 
   var STANDARD_CASES = {
-    D:  { id: "D",  name: "恒载",    short: "D",  kind: "dead",  color: "#e5b567", desc: "永久荷载（结构自重、楼面恒载等）" },
-    L:  { id: "L",  name: "活载",    short: "L",  kind: "live",  color: "#4fd1ff", desc: "楼面/屋面可变活荷载" },
-    Wx: { id: "Wx", name: "X向风载", short: "Wx", kind: "wind",  color: "#63e06a", desc: "X方向水平风荷载（组合时自动考虑 ± 双向）" },
-    Wy: { id: "Wy", name: "Y向风载", short: "Wy", kind: "wind",  color: "#80ed99", desc: "Y方向水平风荷载（3D，组合时自动考虑 ± 双向）" },
-    Ex: { id: "Ex", name: "X向地震", short: "Ex", kind: "quake", color: "#ff7b7b", desc: "X方向水平地震作用（组合时自动考虑 ± 双向）" },
-    Ey: { id: "Ey", name: "Y向地震", short: "Ey", kind: "quake", color: "#ffa8a8", desc: "Y方向水平地震作用（3D，组合时自动考虑 ± 双向）" }
+    D:   { id: "D",   name: "恒载",        short: "D",   kind: "dead",  color: "#e5b567", desc: "永久荷载（结构自重、屋面/楼面恒载等）" },
+    L:   { id: "L",   name: "活载",        short: "L",   kind: "live",  color: "#4fd1ff", desc: "楼面/屋面可变活荷载" },
+    Wx:  { id: "Wx",  name: "X向风载",     short: "Wx",  kind: "wind",  color: "#63e06a", desc: "X方向水平风荷载（组合时自动考虑 ± 双向）" },
+    Wy:  { id: "Wy",  name: "Y向风载",     short: "Wy",  kind: "wind",  color: "#80ed99", desc: "Y方向水平风荷载（3D，组合时自动考虑 ± 双向）" },
+    Ex:  { id: "Ex",  name: "X向地震",     short: "Ex",  kind: "quake", color: "#ff7b7b", desc: "X方向水平地震作用（组合时自动考虑 ± 双向）" },
+    Ey:  { id: "Ey",  name: "Y向地震",     short: "Ey",  kind: "quake", color: "#ffa8a8", desc: "Y方向水平地震作用（3D，组合时自动考虑 ± 双向）" },
+    WxL: { id: "WxL", name: "左风(+X)",    short: "WxL", kind: "wind",  color: "#34d399", desc: "门式刚架左风工况（GB 51022 定向墙面风压/吸 + 屋面法向风吸，不反号）" },
+    WxR: { id: "WxR", name: "右风(-X)",    short: "WxR", kind: "wind",  color: "#2dd4bf", desc: "门式刚架右风工况（GB 51022 定向墙面风压/吸 + 屋面法向风吸，不反号）" },
+    S1:  { id: "S1",  name: "均匀雪",      short: "S1",  kind: "snow",  color: "#a5f3fc", desc: "屋面全跨均匀积雪（GB 50009 表7.2.1，与活载 L 互斥）" },
+    S2:  { id: "S2",  name: "左不均雪",    short: "S2",  kind: "snow",  color: "#bae6fd", desc: "双坡屋面左不均匀积雪（左半坡轻/右半坡满，与 L 及其他雪工况互斥）" },
+    S3:  { id: "S3",  name: "右不均雪",    short: "S3",  kind: "snow",  color: "#c7d2fe", desc: "双坡屋面右不均匀积雪（左半坡满/右半坡轻，与 L 及其他雪工况互斥）" },
+    S4:  { id: "S4",  name: "谷线积雪",    short: "S4",  kind: "snow",  color: "#ddd6fe", desc: "多跨天沟/谷线堆积积雪（梯形 μr=1.4→0.5，与 L 及其他雪工况互斥）" }
   };
 
   function emptyBucket() {
@@ -37,16 +46,20 @@
   function normalizeStore(raw) {
     var store = createEmptyStore();
     if (!raw || typeof raw !== "object") { return store; }
-    CASE_ORDER.forEach(function (id) {
+    CASE_ORDER.concat(PORTAL_EXTRA_CASES).forEach(function (id) {
       var b = raw[id];
+      var isExtra = PORTAL_EXTRA_CASES.indexOf(id) >= 0;
       if (b && typeof b === "object") {
-        store[id] = {
+        var nb = {
           memLoads: b.memLoads ? JSON.parse(JSON.stringify(b.memLoads)) : {},
           nodeLoads: b.nodeLoads ? JSON.parse(JSON.stringify(b.nodeLoads)) : {},
           areaLoads: b.areaLoads ? JSON.parse(JSON.stringify(b.areaLoads)) : {}
         };
         if (b._autoWind && typeof b._autoWind === "object") {
-          store[id]._autoWind = JSON.parse(JSON.stringify(b._autoWind));
+          nb._autoWind = JSON.parse(JSON.stringify(b._autoWind));
+        }
+        if (!isExtra || hasCaseLoads(nb)) {
+          store[id] = nb;
         }
       }
     });
@@ -105,7 +118,22 @@
         ids.push(id);
       }
     });
+    PORTAL_EXTRA_CASES.forEach(function (id) {
+      if (hasCaseLoads(store && store[id])) {
+        ids.push(id);
+      }
+    });
     if (!ids.length) { ids.push("D"); }
+    return ids;
+  }
+
+  function listDisplayCaseIds(store) {
+    var ids = CASE_ORDER.slice();
+    PORTAL_EXTRA_CASES.forEach(function (id) {
+      if (hasCaseLoads(store && store[id])) {
+        ids.push(id);
+      }
+    });
     return ids;
   }
 
@@ -113,14 +141,16 @@
 
   function sectionArea(sec) {
     if (!sec) { return 0.12; }
-    if (sec.type === "rect") { return Math.max(0, (sec.b || 0.3) * (sec.h || 0.5)); }
+    var hEff = (sec.hEnd > 0 && Math.abs(sec.hEnd - (sec.h || 0)) > 1e-4) ? 0.5 * ((sec.h || 0.4) + sec.hEnd) : (sec.h || 0.4);
+    var bEff = (sec.bEnd > 0 && Math.abs(sec.bEnd - (sec.b || 0)) > 1e-4) ? 0.5 * ((sec.b || 0.2) + sec.bEnd) : (sec.b || 0.2);
+    if (sec.type === "rect") { return Math.max(0, bEff * hEff); }
     if (sec.type === "circle") { var d = sec.d || 0.4; return Math.PI * d * d / 4; }
     if (sec.type === "I") {
-      var h = sec.h || 0.4, b = sec.b || 0.2, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
+      var h = hEff, b = bEff, tw = sec.tw || 0.008, tf = sec.tf || 0.012;
       return Math.max(0, 2 * b * tf + Math.max(0, h - 2 * tf) * tw);
     }
     if (sec.type === "box") {
-      var hb = sec.h || 0.3, bb = sec.b || 0.3, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
+      var hb = hEff, bb = bEff, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
       var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
       return Math.max(0, bb * hb - bi * hi);
     }
@@ -1003,7 +1033,9 @@
     var gW = is2012 ? 1.4 : 1.5;
     var gE = is2012 ? 1.3 : 1.4;
     var gGE = is2012 ? 1.2 : 1.3;
-    var psiCL = 0.7, psiQL = 0.5, psiCW = 0.6;
+    var psiCL = 0.7, psiQL = 0.5, psiCW = 0.6, psiCS = 0.7, psiQS = 0.2;
+    var snowIds = SNOW_CASE_IDS.filter(function (s) { return !!has[s]; });
+    var dirWindIds = DIR_WIND_IDS.filter(function (w) { return !!has[w]; });
 
     var list = [], idxU = 1, idxK = 1, idxQ = 1;
     function pushCombo(cat, factors, seismic, note) {
@@ -1042,6 +1074,35 @@
       if (has.L_B) { pushCombo("ULS", { L_B: gL }, false, "活载棋盘不利布置 B"); }
     }
 
+    // 雪荷载基本组合（S1..S4）：与屋面活载 L 及彼此互斥（GB 50009 / GB 51022）
+    snowIds.forEach(function (sid) {
+      var fs = {}; if (has.D) { fs.D = gD; } fs[sid] = gL;
+      pushCombo("ULS", fs, false, "恒+雪(" + sid + ")");
+    });
+
+    // 门式刚架定向风荷载基本组合（WxL / WxR）：已含迎/背风方向与屋面法向吸力，不反号
+    dirWindIds.forEach(function (w) {
+      var wLbl = w === "WxL" ? "左风(+X)" : "右风(-X)";
+      var f1 = {}; if (has.D) { f1.D = gD; } f1[w] = gW;
+      pushCombo("ULS", f1, false, "恒+" + wLbl);
+      if (has.D) {
+        var fFav = { D: gD_fav }; fFav[w] = gW;
+        pushCombo("ULS", fFav, false, "恒(有利)+" + wLbl + "（防上拔/抗风）");
+      }
+      if (has.L) {
+        var fLw = {}; if (has.D) { fLw.D = gD; } fLw.L = gL; fLw[w] = gW * psiCW;
+        pushCombo("ULS", fLw, false, "恒+活主导+" + wLbl);
+        var fWl = {}; if (has.D) { fWl.D = gD; } fWl.L = gL * psiCL; fWl[w] = gW;
+        pushCombo("ULS", fWl, false, "恒+" + wLbl + "主导+活");
+      }
+      snowIds.forEach(function (sid) {
+        var fSw = {}; if (has.D) { fSw.D = gD; } fSw[sid] = gL; fSw[w] = gW * psiCW;
+        pushCombo("ULS", fSw, false, "恒+雪(" + sid + ")主导+" + wLbl);
+        var fWs = {}; if (has.D) { fWs.D = gD; } fWs[sid] = gL * psiCS; fWs[w] = gW;
+        pushCombo("ULS", fWs, false, "恒+" + wLbl + "主导+雪(" + sid + ")");
+      });
+    });
+
     // 风荷载基本组合（Wx / Wy）
     ["Wx", "Wy"].forEach(function (w) {
       if (!has[w]) { return; }
@@ -1058,6 +1119,12 @@
           var fWl = {}; if (has.D) { fWl.D = gD; } fWl.L = gL * psiCL; fWl[w] = sgn * gW;
           pushCombo("ULS", fWl, false, "恒+风主导+活");
         }
+        snowIds.forEach(function (sid) {
+          var fSw = {}; if (has.D) { fSw.D = gD; } fSw[sid] = gL; fSw[w] = sgn * gW * psiCW;
+          pushCombo("ULS", fSw, false, "恒+雪(" + sid + ")主导+风");
+          var fWs = {}; if (has.D) { fWs.D = gD; } fWs[sid] = gL * psiCS; fWs[w] = sgn * gW;
+          pushCombo("ULS", fWs, false, "恒+风主导+雪(" + sid + ")");
+        });
       });
     });
 
@@ -1088,6 +1155,23 @@
     } else if (has.L) {
       pushCombo("SLS-k", { L: 1.0 }, false, "标准组合（活）");
     }
+    snowIds.forEach(function (sid) {
+      var fsk = {}; if (has.D) { fsk.D = 1.0; } fsk[sid] = 1.0;
+      pushCombo("SLS-k", fsk, false, "标准组合（恒+雪" + sid + "）");
+    });
+    dirWindIds.forEach(function (w) {
+      var wLbl = w === "WxL" ? "左风" : "右风";
+      var fkd = {}; if (has.D) { fkd.D = 1.0; } fkd[w] = 1.0;
+      pushCombo("SLS-k", fkd, false, "标准组合（恒+" + wLbl + "）");
+      if (has.L) {
+        var fkl = {}; if (has.D) { fkl.D = 1.0; } fkl.L = 1.0; fkl[w] = psiCW;
+        pushCombo("SLS-k", fkl, false, "标准组合（恒+活+" + wLbl + "）");
+      }
+      snowIds.forEach(function (sid) {
+        var fks = {}; if (has.D) { fks.D = 1.0; } fks[sid] = 1.0; fks[w] = psiCW;
+        pushCombo("SLS-k", fks, false, "标准组合（恒+雪" + sid + "+" + wLbl + "）");
+      });
+    });
     ["Wx", "Wy"].forEach(function (w) {
       if (!has[w]) { return; }
       [1, -1].forEach(function (sgn) {
@@ -1106,6 +1190,12 @@
     } else if (has.L) {
       pushCombo("SLS-q", { L: psiQL }, false, "准永久组合（0.5L）");
     }
+    snowIds.forEach(function (sid) {
+      if (has.D) {
+        var fsq = { D: 1.0 }; fsq[sid] = psiQS;
+        pushCombo("SLS-q", fsq, false, "准永久组合（1.0D+0.2" + sid + "）");
+      }
+    });
 
     // 兜底：若模型全为风/震（无恒活），仍需提供标准/准永久基准
     if (!list.some(function (c) { return c.category === "SLS-k"; })) {
@@ -2428,6 +2518,9 @@
 
   var api = {
     CASE_ORDER: CASE_ORDER,
+    PORTAL_EXTRA_CASES: PORTAL_EXTRA_CASES,
+    SNOW_CASE_IDS: SNOW_CASE_IDS,
+    DIR_WIND_IDS: DIR_WIND_IDS,
     STANDARD_CASES: STANDARD_CASES,
     emptyBucket: emptyBucket,
     createEmptyStore: createEmptyStore,
@@ -2435,6 +2528,7 @@
     countCaseItems: countCaseItems,
     hasCaseLoads: hasCaseLoads,
     activeCaseIds: activeCaseIds,
+    listDisplayCaseIds: listDisplayCaseIds,
     applySelfWeightToBucket: applySelfWeightToBucket,
     inspectFreeSlabSupports: inspectFreeSlabSupports,
     distributeFreeSlabsToBucket: distributeFreeSlabsToBucket,
