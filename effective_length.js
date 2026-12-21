@@ -67,12 +67,48 @@
   }
 
   var IN_PLANE_METHODS = [
-    { id: "gb51022_a08",          name: "GB 51022 附录 A.0.8 整体侧向刚度法（默认）" },
-    { id: "gb51022_a",            name: "GB 51022 附录 A.0.1~A.0.6 局部法（变截面 Kz 法）" },
-    { id: "buckling",             name: "一阶弹性屈曲模态反算法（Ke·φ=λ·Kg·φ）" },
-    { id: "second_order_elastic", name: "GB 50017 §5.4 二阶弹性法（P-Δ + μ=1.0）" },
-    { id: "direct_elastic",       name: "GB 50017 §5.5 直接分析法 4A（二阶弹性 DAM-E，免 μ/φ）" },
-    { id: "manual",               name: "手动覆写 μx / l0x" }
+    {
+      id: "gb51022_a08",
+      name: "GB 51022 附录 A.0.8 整体侧向刚度法（默认 · 仅单层等高无阶形）",
+      scope: "单层、等檐高、无高低跨、无夹层、无阶形柱变截面突变的常规门式刚架（可含摇摆柱）",
+      pros: "计入多跨相互支援与摇摆柱侧向负担，较常规单柱更安全；单层等高门刚实测比屈曲基准系统性偏保守 +4%~+8%",
+      cons: "不适用于带吊车阶形柱、高低跨、夹层及 3D 空间多开间框架（本引擎会自动检测并回退 A.0.1~A.0.6）；不含几何缺陷与二阶效应"
+    },
+    {
+      id: "gb51022_a",
+      name: "GB 51022 附录 A.0.1~A.0.6 局部法（Kz · 未含跨间耦合与阶形柱）",
+      scope: "常规单跨对称门刚（与屈曲误差 < 0.3%）或刚接柱脚初算（偏保守 +8%~+12%）",
+      pros: "概念直观、无需整体轴力迭代，24 点积分精确计算变截面斜梁转动约束 Kz（含双坡屋脊反弯点自动识别）",
+      cons: "忽略多跨相互支援与摇摆柱荷载转移（双跨带摇摆中柱边柱漏算约 -50%）；极柔铰接吊车阶形柱或高低跨低跨柱误差约 -20%~-22%（偏不安全）"
+    },
+    {
+      id: "buckling",
+      name: "一阶弹性屈曲模态反算法（仅 2D 面内 · 不含缺陷）",
+      scope: "复杂 2D 门刚、不等高高低跨、带吊车阶形柱、带摇摆柱及变截面刚架精确计算 μx",
+      pros: "理论基准严格，原生计入 12 段变截面、牛腿截面突变、集中吊车荷载及摇摆柱耦合",
+      cons: "当前仅实现 2D X-Z 平面（3D 空间结构须改用二阶/直接法或 3D 特征值工具）；不含初始缺陷、残余应力与非线性，需配合 φ 验算"
+    },
+    {
+      id: "second_order_elastic",
+      name: "GB 50017 §5.4 二阶弹性法（P-Δ + μ=1.0 · 未含 P-δ）",
+      scope: "中高钢框架、弱支撑框架、强/弱侧移敏感结构及可明确施加整体缺陷的结构",
+      pros: "按每个 ULS 组合独立计入整体 P-Δ 效应，避免强行猜 μ；配合屈曲模态缺陷可用于复杂空间结构",
+      cons: "未显式计入构件初弯曲 P-δ 与残余应力折减，仍须保留 μ=1.0 及 φx/φy 验算；不可线性叠加，计算耗时较一阶法高"
+    },
+    {
+      id: "direct_elastic",
+      name: "GB 50017 §5.5 直接分析法 4A（DAM-E · 免面内 μ/φ，面外仍核）",
+      scope: "复杂门刚、多高层钢框架、大跨空间场馆终审验算（替代传统 μ 法）",
+      pros: "计入 P-Δ+P-δ、假想水平力(θ0≤1/250)与刚度折减(EI×0.80/EA×0.80)，面内彻底免算 μx/φx，直接验算强度",
+      cons: "当前单次默认 +X 单向假想力（需双向包络请切换方向或双算）；2D 下面外仍须按侧撑间距校核；不追踪弹塑性极限承载力拐点；对未显式加 l/1000 缺陷的次杆仍宜保留 φ 兜底"
+    },
+    {
+      id: "manual",
+      name: "手动覆写 μx / l0x（需自行承担规范校核）",
+      scope: "已有权威手算/PKPM/3D3S 阶形柱（GB 50017 附录 D）计算长度结果时人工指定",
+      pros: "完全可控，便于与外部软件对标或复核特殊边界条件",
+      cons: "程序不做拓扑与稳定性自动纠错，误填偏小值会导致严重偏不安全"
+    }
   ];
   var OUT_PLANE_METHODS = [
     { id: "brace_spacing", name: "隅撑/墙梁侧向支承间距法（默认）" },
@@ -1821,17 +1857,32 @@
           var farAdj = ctx.adj[farNid] || [];
           var farRotFix = is3D ? !!(farBc.rx || farBc.ry) : !!(farBc.rz || farBc.ry);
           var farPinSup = !farRotFix && !!(farBc.ux || farBc.uy || farBc.uz) && farAdj.length === 1;
-          // 识别远端是否为摇摆柱（两端铰接）
+          // 识别远端是否为摇摆柱（两端铰接）或双坡屋脊节点（无柱且两梁坡度反号/非共线 -> 反弯点位于屋脊处，取全跨 s）
           var farHasRocker = false;
+          var farHasCol = false;
+          var farOtherBeams = [];
           for (var fi = 0; fi < farAdj.length; fi++) {
             var fm = farAdj[fi];
             if (fm.id === om.id) { continue; }
             var fInfo = ctx.memInfo[fm.id];
-            if (fInfo && fInfo.kind === "col" && (fm.relStart || fm.releaseA) && (fm.relEnd || fm.releaseB)) {
-              farHasRocker = true;
+            if (!fInfo) { continue; }
+            if (fInfo.kind === "col") {
+              farHasCol = true;
+              if ((fm.relStart || fm.releaseA) && (fm.relEnd || fm.releaseB)) {
+                farHasRocker = true;
+              }
+            } else if (fInfo.kind === "beam") {
+              farOtherBeams.push(fInfo);
             }
           }
-          var farPinned = !!(farRel || farPinSup || farHasRocker);
+          // 双坡屋脊判定：远端无柱且仅接另一根非共线坡梁（夹角 > 2°）
+          var farIsRidge = false;
+          if (!farHasCol && !farRotFix && farOtherBeams.length === 1) {
+            var ob = farOtherBeams[0];
+            var dotB = Math.abs(ob.vec.ux * oInfo.vec.ux + ob.vec.uy * oInfo.vec.uy + ob.vec.uz * oInfo.vec.uz);
+            if (dotB < 0.999) { farIsRidge = true; }
+          }
+          var farPinned = !!(farRel || farPinSup || farHasRocker || farIsRidge);
           var nearIsEndB = (om.b === nid);
           var kzBeam = computeTaperedRafterKz(oInfo.sec, oInfo.E, oInfo.vec.L, farPinned, nearIsEndB);
           if (is3D) {

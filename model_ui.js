@@ -2961,12 +2961,12 @@
           '<label>系杆/支撑截面<input type="text" data-tp="tieSecStr" value="' + esc(p.tieSecStr) + '" /></label>' +
         '</div>');
         h.push('<div class="pp-grid2" style="margin-top:6px">' +
-          '<label style="grid-column:1/-1"><span class="tpl-tip-inline">钢结构稳定设计方法' + tipHTML("1) 门刚附录 A.0.8 整体侧向刚度法（默认，含摇摆柱相互支援）；2) 门刚附录 A.0.1~A.0.6 变截面 Kz 局部法；3) 一阶弹性屈曲模态反算法（Ke·φ=λ·Kg·φ）；4) 钢标 §5.4 二阶弹性法（按组合 P-Δ + μx=1.0）；5) 钢标 §5.5 直接分析法 4A（二阶弹性 DAM-E，假想力+刚度折减0.80+免面内 μ/φ）。") + '</span><select data-tp="inPlaneMethod">' +
-            '<option value="gb51022_a08"' + ((p.inPlaneMethod || "gb51022_a08") === "gb51022_a08" ? " selected" : "") + '>GB 51022 附录 A.0.8 整体侧向刚度法（默认）</option>' +
-            '<option value="gb51022_a"' + (p.inPlaneMethod === "gb51022_a" ? " selected" : "") + '>GB 51022 附录 A.0.1~A.0.6 局部法（Kz）</option>' +
-            '<option value="buckling"' + (p.inPlaneMethod === "buckling" ? " selected" : "") + '>一阶弹性屈曲模态反算法</option>' +
-            '<option value="second_order_elastic"' + (p.inPlaneMethod === "second_order_elastic" ? " selected" : "") + '>GB 50017 §5.4 二阶弹性法（P-Δ + μ=1.0）</option>' +
-            '<option value="direct_elastic"' + (p.inPlaneMethod === "direct_elastic" ? " selected" : "") + '>GB 50017 §5.5 直接分析法 4A（DAM-E，免 μ/φ）</option>' +
+          '<label style="grid-column:1/-1"><span class="tpl-tip-inline">钢结构稳定设计方法' + tipHTML("各方法实测规律与局限：① A.0.8 在常规单层等高门刚上比屈曲基准偏保守 +4%~+8%（含摇摆柱时更安全），但不适用于带吊车阶形柱/高低跨/3D 空间多开间（自动回退）；② A.0.1~A.0.6 单跨误差 <0.3%、刚接吊车偏保守 +9%~+12%，但忽略摇摆柱荷载转移（边柱漏算约 -50%），高低跨低跨柱/极柔铰接吊车误差约 -20%~-22%；③ 屈曲模态法当前为 2D 面内、不含缺陷；④ 二阶弹性法未含 P-δ 与刚度折减，仍须 μ=1.0+φ；⑤ 直接分析法 4A (DAM-E) 默认 +X 单向假想力，2D 下面外仍须按侧撑间距校核，不追踪弹塑性拐点。") + '</span><select data-tp="inPlaneMethod">' +
+            '<option value="gb51022_a08"' + ((p.inPlaneMethod || "gb51022_a08") === "gb51022_a08" ? " selected" : "") + '>GB 51022 附录 A.0.8 整体侧向刚度法（默认 · 仅单层等高无阶形）</option>' +
+            '<option value="gb51022_a"' + (p.inPlaneMethod === "gb51022_a" ? " selected" : "") + '>GB 51022 附录 A.0.1~A.0.6 局部法（Kz · 无跨间耦合/阶形柱）</option>' +
+            '<option value="buckling"' + (p.inPlaneMethod === "buckling" ? " selected" : "") + '>一阶弹性屈曲模态反算法（仅 2D · 不含缺陷）</option>' +
+            '<option value="second_order_elastic"' + (p.inPlaneMethod === "second_order_elastic" ? " selected" : "") + '>GB 50017 §5.4 二阶弹性法（P-Δ+μ=1.0 · 未含 P-δ）</option>' +
+            '<option value="direct_elastic"' + (p.inPlaneMethod === "direct_elastic" ? " selected" : "") + '>GB 50017 §5.5 直接分析法 4A（DAM-E · 面内免 μ/φ，面外仍核）</option>' +
           '</select></label>' +
           '<label>上翼缘侧撑 l₁,top (m)<input type="number" data-tp="l1Top" step="0.5" min="0.5" value="' + (p.l1Top || 1.5) + '" /></label>' +
           '<label>下翼缘隅撑 l₁,bot (m)<input type="number" data-tp="l1Bot" step="0.5" min="0.5" value="' + (p.l1Bot || 3.0) + '" /></label>' +
