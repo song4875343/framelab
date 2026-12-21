@@ -18,6 +18,7 @@ const CORE_MODULES = [
   "load_cases.js",
   "column_pmm.js",
   "steel_toolbox.js",
+  "second_order.js",
   "effective_length.js",
   "design.js",
   "overall_report.js",
@@ -51,6 +52,8 @@ const FrameRebarPlan = globalThis.FrameRebarPlan;
 const FrameCalcBook = globalThis.FrameCalcBook;
 const FrameColumnPMM = globalThis.FrameColumnPMM;
 const FrameSteelToolbox = globalThis.FrameSteelToolbox;
+const FrameSecondOrder = globalThis.FrameSecondOrder;
+const FrameEffectiveLength = globalThis.FrameEffectiveLength;
 const FrameProjectIO = globalThis.FrameProjectIO;
 
 // 标准材料库（E 单位 kN/m² = kPa，与 index.html 完全一致）
@@ -714,6 +717,8 @@ const api = {
   FrameCalcBook,
   FrameColumnPMM,
   FrameSteelToolbox,
+  FrameSecondOrder,
+  FrameEffectiveLength,
   FrameProjectIO,
   MATERIALS,
   DEF_STIFF,

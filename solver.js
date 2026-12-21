@@ -730,6 +730,44 @@
     return { kl: klOut, pl: plOut, Ridx: Ridx, Kidx: Kidx, X: X, y: y };
   }
 
+  /* 基于弹性刚度阵构造静态凝聚变换矩阵 Tc，对几何刚度阵做一致凝聚 Tc^T * Kg * Tc */
+  function condenseKgWithElastic(klRaw, kgLoc, relDofs) {
+    if (!relDofs || !relDofs.length || !klRaw || !kgLoc) { return kgLoc; }
+    var cond = condenseLocalSystem(klRaw, null, relDofs);
+    if (!cond || !cond.Ridx || !cond.Ridx.length || !cond.X) { return kgLoc; }
+    var N = kgLoc.length, Ridx = cond.Ridx, Kidx = cond.Kidx, X = cond.X;
+    var nR = Ridx.length, nK = Kidx.length;
+    var Tc = zeros(N, N);
+    var i, j, k;
+    for (i = 0; i < nK; i++) { Tc[Kidx[i]][Kidx[i]] = 1; }
+    for (i = 0; i < nR; i++) {
+      for (j = 0; j < nK; j++) {
+        Tc[Ridx[i]][Kidx[j]] = -X[i][j];
+      }
+    }
+    var tmp = zeros(N, N);
+    for (i = 0; i < N; i++) {
+      for (j = 0; j < N; j++) {
+        var s1 = 0;
+        for (k = 0; k < N; k++) {
+          if (Tc[k][j]) { s1 += kgLoc[i][k] * Tc[k][j]; }
+        }
+        tmp[i][j] = s1;
+      }
+    }
+    var out = zeros(N, N);
+    for (i = 0; i < N; i++) {
+      for (j = 0; j < N; j++) {
+        var s2 = 0;
+        for (k = 0; k < N; k++) {
+          if (Tc[k][i]) { s2 += Tc[k][i] * tmp[k][j]; }
+        }
+        out[i][j] = s2;
+      }
+    }
+    return out;
+  }
+
   /* 恢复杆端铰接释放后的真实单元局部端位移（供解析挠度曲线计算） */
   function recoverReleasedLocalDisp(ulNode, klRaw, plRaw, relDofs) {
     if (!relDofs || !relDofs.length || !klRaw) { return ulNode; }
@@ -2106,7 +2144,10 @@
       memStiff: ctx.memStiff || {}, memMat: ctx.memMat || {}, memSec: ctx.memSec || {},
       memReleases: ctx.memReleases || {}, memEcc: ctx.memEcc || {},
       stiffMods: ctx.stiffMods || null, memMods: ctx.memMods || {},
-      pDelta: !!ctx.pDelta, soilM: Number(ctx.soilM) || 0,
+      pDelta: !!ctx.pDelta,
+      pDeltaMaxIter: Math.max(1, clampInt(ctx.pDeltaMaxIter != null ? ctx.pDeltaMaxIter : 15, 1, 50)),
+      pDeltaTol: (Number(ctx.pDeltaTol) > 0) ? Number(ctx.pDeltaTol) : 1e-4,
+      soilM: Number(ctx.soilM) || 0,
       memLoads: ctx.memLoads || {}, nodeLoads: ctx.nodeLoads || {},
       areaMat: ctx.areaMat || {}, areaSec: ctx.areaSec || {}, areaLoads: ctx.areaLoads || {},
       memDiv: ctx.memDiv || {}, areaDiv: ctx.areaDiv || {},
@@ -2483,12 +2524,16 @@
 
       var u = factor2.solve(F);
       var ok = u.every(function (v) { return isFinite(v); });
-      var pDeltaInfo = { enabled: false, iterations: 0, ampRatio: 1.0 };
+      var pDeltaInfo = { enabled: false, iterations: 0, converged: true, failed: false, relErr: 0, ampRatio: 1.0, latAmpRatio: 1.0 };
       if (C.pDelta && ok && free.length > 0) {
-        var maxU0 = 0;
-        for (var ii0 = 0; ii0 < all.length; ii0++) { maxU0 = Math.max(maxU0, Math.hypot(u[3 * ii0], u[3 * ii0 + 1])); }
-        var iters = 0;
-        for (var it = 0; it < 10; it++) {
+        var maxU0 = 0, maxLat0 = 0;
+        for (var ii0 = 0; ii0 < all.length; ii0++) {
+          maxU0 = Math.max(maxU0, Math.hypot(u[3 * ii0], u[3 * ii0 + 1]));
+          maxLat0 = Math.max(maxLat0, Math.abs(u[3 * ii0]));
+        }
+        var iters = 0, pMaxIt = C.pDeltaMaxIter || 15, pTol = C.pDeltaTol || 1e-4;
+        var pConv = false, pFail = false, pRelErr = Infinity;
+        for (var it = 0; it < pMaxIt; it++) {
           var Ktot = K.clone();
           caseElems.forEach(function (el) {
             var ue = [u[3 * el.a], u[3 * el.a + 1], u[3 * el.a + 2], u[3 * el.b], u[3 * el.b + 1], u[3 * el.b + 2]];
@@ -2496,20 +2541,35 @@
             var Ncurr = -(fl[0] - el.p[0]);
             if (Math.abs(Ncurr) < 1e-9) { return; }
             var kgLoc = beamKg2D(Ncurr, el.Lsub);
+            if (el.relDofs && el.relDofs.length) {
+              kgLoc = condenseKgWithElastic(el.klRaw, kgLoc, el.relDofs);
+            }
             var kgGlob = matMul(matMul(el.Tt, kgLoc), el.T);
             var map = [3 * el.a, 3 * el.a + 1, 3 * el.a + 2, 3 * el.b, 3 * el.b + 1, 3 * el.b + 2];
             Ktot.addBlock(map, kgGlob);
           });
           var uNext = factorizeSparseSym(Ktot, free, 3, ndof).solve(F);
-          if (!uNext.every(isFinite)) { break; }
+          if (!uNext || !uNext.every(isFinite)) { pFail = true; break; }
           var diff = 0, norm = 1e-12;
           for (var dd2 = 0; dd2 < ndof; dd2++) { diff = Math.max(diff, Math.abs(uNext[dd2] - u[dd2])); norm = Math.max(norm, Math.abs(uNext[dd2])); }
+          pRelErr = diff / norm;
           u = uNext; iters = it + 1;
-          if (diff / norm < 1e-4) { break; }
+          if (pRelErr < pTol) { pConv = true; break; }
         }
-        var maxU1 = 0;
-        for (var ii1 = 0; ii1 < all.length; ii1++) { maxU1 = Math.max(maxU1, Math.hypot(u[3 * ii1], u[3 * ii1 + 1])); }
-        pDeltaInfo = { enabled: true, iterations: iters, ampRatio: maxU0 > 1e-12 ? (maxU1 / maxU0) : 1.0 };
+        var maxU1 = 0, maxLat1 = 0;
+        for (var ii1 = 0; ii1 < all.length; ii1++) {
+          maxU1 = Math.max(maxU1, Math.hypot(u[3 * ii1], u[3 * ii1 + 1]));
+          maxLat1 = Math.max(maxLat1, Math.abs(u[3 * ii1]));
+        }
+        pDeltaInfo = {
+          enabled: true,
+          iterations: iters,
+          converged: pConv,
+          failed: pFail,
+          relErr: pRelErr,
+          ampRatio: maxU0 > 1e-12 ? (maxU1 / maxU0) : 1.0,
+          latAmpRatio: maxLat0 > 1e-12 ? (maxLat1 / maxLat0) : 1.0
+        };
       }
 
       var maxM = 0, maxV = 0, maxN = 0, byMember = {};
@@ -3284,12 +3344,16 @@
 
       var u = factor3.solve(F);
       var ok = u.every(function (v) { return isFinite(v); });
-      var pDeltaInfo3 = { enabled: false, iterations: 0, ampRatio: 1.0 };
+      var pDeltaInfo3 = { enabled: false, iterations: 0, converged: true, failed: false, relErr: 0, ampRatio: 1.0, latAmpRatio: 1.0 };
       if (C.pDelta && ok && free.length > 0) {
-        var maxU03 = 0;
-        for (var ii03 = 0; ii03 < all.length; ii03++) { maxU03 = Math.max(maxU03, Math.hypot(u[6 * ii03], u[6 * ii03 + 1], u[6 * ii03 + 2])); }
-        var iters3 = 0;
-        for (var it3 = 0; it3 < 10; it3++) {
+        var maxU03 = 0, maxLat03 = 0;
+        for (var ii03 = 0; ii03 < all.length; ii03++) {
+          maxU03 = Math.max(maxU03, Math.hypot(u[6 * ii03], u[6 * ii03 + 1], u[6 * ii03 + 2]));
+          maxLat03 = Math.max(maxLat03, Math.hypot(u[6 * ii03], u[6 * ii03 + 1]));
+        }
+        var iters3 = 0, pMaxIt3 = C.pDeltaMaxIter || 15, pTol3 = C.pDeltaTol || 1e-4;
+        var pConv3 = false, pFail3 = false, pRelErr3 = Infinity;
+        for (var it3 = 0; it3 < pMaxIt3; it3++) {
           var Ktot3 = K.clone();
           caseElems.forEach(function (el) {
             var ue = [u[6 * el.a], u[6 * el.a + 1], u[6 * el.a + 2], u[6 * el.a + 3], u[6 * el.a + 4], u[6 * el.a + 5],
@@ -3298,21 +3362,36 @@
             var Ncurr = -(fl[0] - el.pLocal[0]);
             if (Math.abs(Ncurr) < 1e-9) { return; }
             var kgLoc = beamKg3D(Ncurr, el.Lsub);
+            if (el.relDofs && el.relDofs.length) {
+              kgLoc = condenseKgWithElastic(el.klRaw, kgLoc, el.relDofs);
+            }
             var kgGlob = matMul(matMul(el.Rt, kgLoc), el.R);
             var map = [6 * el.a, 6 * el.a + 1, 6 * el.a + 2, 6 * el.a + 3, 6 * el.a + 4, 6 * el.a + 5,
                        6 * el.b, 6 * el.b + 1, 6 * el.b + 2, 6 * el.b + 3, 6 * el.b + 4, 6 * el.b + 5];
             Ktot3.addBlock(map, kgGlob);
           });
           var uNext3 = factorizeSparseSym(Ktot3, free, 6, ndof).solve(F);
-          if (!uNext3.every(isFinite)) { break; }
+          if (!uNext3 || !uNext3.every(isFinite)) { pFail3 = true; break; }
           var diff3 = 0, norm3 = 1e-12;
           for (var dd3 = 0; dd3 < ndof; dd3++) { diff3 = Math.max(diff3, Math.abs(uNext3[dd3] - u[dd3])); norm3 = Math.max(norm3, Math.abs(uNext3[dd3])); }
+          pRelErr3 = diff3 / norm3;
           u = uNext3; iters3 = it3 + 1;
-          if (diff3 / norm3 < 1e-4) { break; }
+          if (pRelErr3 < pTol3) { pConv3 = true; break; }
         }
-        var maxU13 = 0;
-        for (var ii13 = 0; ii13 < all.length; ii13++) { maxU13 = Math.max(maxU13, Math.hypot(u[6 * ii13], u[6 * ii13 + 1], u[6 * ii13 + 2])); }
-        pDeltaInfo3 = { enabled: true, iterations: iters3, ampRatio: maxU03 > 1e-12 ? (maxU13 / maxU03) : 1.0 };
+        var maxU13 = 0, maxLat13 = 0;
+        for (var ii13 = 0; ii13 < all.length; ii13++) {
+          maxU13 = Math.max(maxU13, Math.hypot(u[6 * ii13], u[6 * ii13 + 1], u[6 * ii13 + 2]));
+          maxLat13 = Math.max(maxLat13, Math.hypot(u[6 * ii13], u[6 * ii13 + 1]));
+        }
+        pDeltaInfo3 = {
+          enabled: true,
+          iterations: iters3,
+          converged: pConv3,
+          failed: pFail3,
+          relErr: pRelErr3,
+          ampRatio: maxU03 > 1e-12 ? (maxU13 / maxU03) : 1.0,
+          latAmpRatio: maxLat03 > 1e-12 ? (maxLat13 / maxLat03) : 1.0
+        };
       }
 
       var maxM = 0, maxV = 0, maxN = 0, maxT = 0, byMember = {};

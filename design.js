@@ -187,6 +187,13 @@
     }
     return null;
   }
+  function getSecondOrderEngine() {
+    if (global.FrameSecondOrder) { return global.FrameSecondOrder; }
+    if (typeof require === "function") {
+      try { return require("./second_order.js"); } catch (e) {}
+    }
+    return null;
+  }
 
   /* ---------------- 2. 构件自动识别（梁 / 柱 / 斜撑）+ 手动覆盖 ---------------- */
 
@@ -396,7 +403,7 @@
     var L = Math.max(0.1, (m && m.L) || 4.0);
     var effEng = getEffLenEngine();
     if (effEng && m && (effLenCtx || (model && nodesMap))) {
-      var ctxC = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec);
+      var ctxC = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec, opts && opts.memReleases);
       return effEng.computeConcreteEffectiveLength(m, ctxC, opts || {}, overrides);
     }
     var fac = (overrides.l0Factor != null && overrides.l0Factor > 0) ? overrides.l0Factor : 1.0;
@@ -417,7 +424,7 @@
   function computeSteelFrameEffectiveLength(m, model, nodesMap, memMat, memSec, swayModeOrOpts, overrides, effLenCtx) {
     var effEng = getEffLenEngine();
     if (effEng && m && (effLenCtx || (model && nodesMap))) {
-      var ctxS = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec);
+      var ctxS = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec, swayModeOrOpts && swayModeOrOpts.memReleases);
       return effEng.computeSteelEffectiveLength(m, ctxS, swayModeOrOpts, overrides);
     }
     var optsObj = (swayModeOrOpts && typeof swayModeOrOpts === "object") ? swayModeOrOpts : { swayMode: swayModeOrOpts };
@@ -426,7 +433,7 @@
     var L = Math.max(0.1, (m && m.L) || 4.0);
     var mode = overrides.swayMode || swayMode || "sway";
     var isSway = (mode !== "nonsway");
-    var hasMan = (overrides.l0Factor != null && overrides.l0Factor > 0 && Math.abs(overrides.l0Factor - 1.0) > 1e-6) ||
+    var hasMan = (overrides.l0Factor != null && overrides.l0Factor > 0) ||
                  (overrides.l0FactorX != null && overrides.l0FactorX > 0) ||
                  (overrides.l0FactorY != null && overrides.l0FactorY > 0);
     if (hasMan) {
@@ -3938,21 +3945,22 @@
       }
     }
     var effLenEngAll = getEffLenEngine();
-    var effLenCtxAll = (effLenEngAll && model) ? effLenEngAll.buildTopologyContext(model, nodesMap, args.memMat, args.memSec) : null;
+    var effLenCtxAll = (effLenEngAll && model) ? effLenEngAll.buildTopologyContext(model, nodesMap, args.memMat, args.memSec, args.memReleases) : null;
     var rawInPlaneMethod = args.inPlaneMethod || "gb51022_a08";
     var inPlaneMethodAll = (effLenEngAll && effLenEngAll.normalizeInPlaneMethod)
       ? effLenEngAll.normalizeInPlaneMethod(rawInPlaneMethod)
       : rawInPlaneMethod;
     var outPlaneMethodAll = args.outPlaneMethod || "brace_spacing";
 
-    // 若为二阶弹性法 (§5.4) 或直接分析法 4A (§5.5 DAM-E)，且提供了 loadCaseStore 与 combos，
-    // 按各组合独立执行非线性 P-Δ（DAM-E 含假想水平力 + EI/EA×0.80 刚度折减 + 子单元 P-δ），杜绝线性叠加
+    // 若为二阶弹性法 (§5.4) 或直接分析法 4A (§5.5 DAM-E)，交由独立模块 second_order.js 编排：
+    // 分层施加假想水平力 H_ni + 按组合用应力刚化/柔化矩阵 K+K_g(N) 迭代求解（含 ±X 双向包络），杜绝线性叠加
+    var secondOrderEngineAll = getSecondOrderEngine();
     var secondOrderMetaAll = args.secondOrderMeta || null;
     var secondOrderResAll = null;
     var effCaseAnas = args.caseAnas;
     var effCombos = args.combos;
     if ((inPlaneMethodAll === "second_order_elastic" || inPlaneMethodAll === "direct_elastic") &&
-        effLenEngAll && effLenEngAll.solveCombosSecondOrder &&
+        ((secondOrderEngineAll && secondOrderEngineAll.solveCombos) || (effLenEngAll && effLenEngAll.solveCombosSecondOrder)) &&
         args.loadCaseStore && args.combos && args.combos.length && !args.secondOrderMeta) {
       var solveFnSo = args.solveFn || (global.FrameSolver && global.FrameSolver.solve) ||
         (typeof require === "function" ? (function () { try { return require("./solver.js").solve; } catch (e) { return null; } })() : null);
@@ -3960,26 +3968,39 @@
         var baseCtxSo = {
           model: model, memMat: args.memMat, memSec: args.memSec,
           memReleases: args.memReleases || {},
+          memMods: args.memMods || {},
           areaMat: args.areaMat, areaSec: args.areaSec,
           NSUB: (args.NSUB != null ? args.NSUB : 1),
           soilM: args.soilM || 0
         };
-        secondOrderResAll = effLenEngAll.solveCombosSecondOrder(solveFnSo, baseCtxSo, args.loadCaseStore, args.combos, {
+        var soOpts = {
           mode: inPlaneMethodAll,
           eiFactor: args.damEiFactor,
           eaFactor: args.damEaFactor,
+          useTauB: !!args.damUseTauB,
           theta0: args.damTheta0,
-          notionalDir: args.damNotionalDir
-        });
+          notionalDir: args.damNotionalDir,
+          notionalDirs: args.damNotionalDirs,
+          singleDir: !!args.damSingleDir,
+          bidirectional3D: args.damBidirectional3D,
+          nsubMin: args.damNsubMin,
+          pDeltaMaxIter: args.pDeltaMaxIter,
+          pDeltaTol: args.pDeltaTol
+        };
+        secondOrderResAll = (secondOrderEngineAll && secondOrderEngineAll.solveCombos)
+          ? secondOrderEngineAll.solveCombos(solveFnSo, baseCtxSo, args.loadCaseStore, args.combos, soOpts)
+          : effLenEngAll.solveCombosSecondOrder(solveFnSo, baseCtxSo, args.loadCaseStore, args.combos, soOpts);
         if (secondOrderResAll && secondOrderResAll.ok) {
           secondOrderMetaAll = secondOrderResAll.summary;
           effCaseAnas = secondOrderResAll.comboAnas;
-          effCombos = args.combos.map(function (c, ci) {
-            var cid = c.id || c.name || ("C" + ci);
-            var fId = {};
-            fId[cid] = 1.0;
-            return Object.assign({}, c, { factors: fId });
-          });
+          effCombos = (Array.isArray(secondOrderResAll.effCombos) && secondOrderResAll.effCombos.length)
+            ? secondOrderResAll.effCombos
+            : args.combos.map(function (c, ci) {
+                var cid = c.id || c.name || ("C" + ci);
+                var fId = {};
+                fId[cid] = 1.0;
+                return Object.assign({}, c, { factors: fId });
+              });
           if (lcMod && lcMod.prepareComboContext) {
             comboCtx = lcMod.prepareComboContext(effCaseAnas, effCombos);
           }
