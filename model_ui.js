@@ -44,13 +44,20 @@
       beamB: 0.3, beamH: 0.6
     },
     frame3d: {
-      baysX: 2, spanX: 6.0,
-      baysY: 2, spanY: 6.0,
-      stories: 3, storyH: 3.6,
-      withSlabs: false,
+      xSpacings: "6, 6, 6",
+      ySpacings: "6, 4.5, 6",
+      stories: 4,
+      firstH: 4.2,
+      storyH: 3.6,
+      slabAssumption: "rigid",
+      colSecStr: "0.5x0.5",
+      beamSecStr: "0.3x0.6",
+      slabD: -2.0,
+      slabL: -2.0,
+      autoSlabSelfWeight: true,
+      slabLoadMode: "twoWay",
+      matKey: "C30",
       support: "fixed",
-      colB: 0.5, colH: 0.5,
-      beamB: 0.3, beamH: 0.6,
       slabT: 0.12
     },
     truss: {
@@ -1809,42 +1816,48 @@
       }
     } else if (type === "frame3d") {
       is3d = true;
-      var bx = Math.max(1, Math.min(8, parseInt(p.baysX, 10) || 2));
-      var by = Math.max(1, Math.min(8, parseInt(p.baysY, 10) || 2));
-      var st = Math.max(1, Math.min(12, parseInt(p.stories, 10) || 3));
-      var sx = Math.max(1.5, numVal(p.spanX, 6));
-      var sy = Math.max(1.5, numVal(p.spanY, 6));
-      var sh = Math.max(1.5, numVal(p.storyH, 3.6));
+      var xList = String(p.xSpacings || "6, 6, 6").split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && v >= 0.5; });
+      var yList = String(p.ySpacings || "6, 4.5, 6").split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && v >= 0.5; });
+      if (!xList.length) { xList = [6, 6]; }
+      if (!yList.length) { yList = [6, 6]; }
+      var xs3 = [0], ys3 = [0];
+      xList.forEach(function (v) { xs3.push(xs3[xs3.length - 1] + v); });
+      yList.forEach(function (v) { ys3.push(ys3[ys3.length - 1] + v); });
+      var st = Math.max(1, Math.min(30, parseInt(p.stories, 10) || 4));
+      var h13 = Math.max(0.5, numVal(p.firstH, 4.2));
+      var sh3 = Math.max(0.5, numVal(p.storyH, 3.6));
+      var zs3 = [0];
+      for (var zr = 1; zr <= st; zr++) { zs3.push(zs3[zr - 1] + (zr === 1 ? h13 : sh3)); }
       var bc3 = p.support === "pin"
         ? { ux: true, uy: true, uz: true }
         : { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true };
       var grid = [];
       for (var kz = 0; kz <= st; kz++) {
         grid[kz] = [];
-        for (var iy = 0; iy <= by; iy++) {
+        for (var iy = 0; iy < ys3.length; iy++) {
           grid[kz][iy] = [];
-          for (var ix = 0; ix <= bx; ix++) {
-            grid[kz][iy][ix] = addN(ix * sx, iy * sy, kz * sh, kz === 0 ? bc3 : null);
+          for (var ix = 0; ix < xs3.length; ix++) {
+            grid[kz][iy][ix] = addN(xs3[ix], ys3[iy], zs3[kz], kz === 0 ? bc3 : null);
           }
         }
       }
       for (var kz2 = 0; kz2 < st; kz2++) {
-        for (var iy2 = 0; iy2 <= by; iy2++) {
-          for (var ix2 = 0; ix2 <= bx; ix2++) {
+        for (var iy2 = 0; iy2 < ys3.length; iy2++) {
+          for (var ix2 = 0; ix2 < xs3.length; ix2++) {
             addM(grid[kz2][iy2][ix2], grid[kz2 + 1][iy2][ix2], "col");
           }
         }
       }
       for (var kz3 = 1; kz3 <= st; kz3++) {
-        for (var iy3 = 0; iy3 <= by; iy3++) {
-          for (var ix3 = 0; ix3 < bx; ix3++) { addM(grid[kz3][iy3][ix3], grid[kz3][iy3][ix3 + 1], "beam"); }
+        for (var iy3 = 0; iy3 < ys3.length; iy3++) {
+          for (var ix3 = 0; ix3 < xs3.length - 1; ix3++) { addM(grid[kz3][iy3][ix3], grid[kz3][iy3][ix3 + 1], "beam"); }
         }
-        for (var iy4 = 0; iy4 < by; iy4++) {
-          for (var ix4 = 0; ix4 <= bx; ix4++) { addM(grid[kz3][iy4][ix4], grid[kz3][iy4 + 1][ix4], "beam"); }
+        for (var iy4 = 0; iy4 < ys3.length - 1; iy4++) {
+          for (var ix4 = 0; ix4 < xs3.length; ix4++) { addM(grid[kz3][iy4][ix4], grid[kz3][iy4 + 1][ix4], "beam"); }
         }
-        if (p.withSlabs) {
-          for (var iy5 = 0; iy5 < by; iy5++) {
-            for (var ix5 = 0; ix5 < bx; ix5++) {
+        if (p.slabLoadMode !== "none") {
+          for (var iy5 = 0; iy5 < ys3.length - 1; iy5++) {
+            for (var ix5 = 0; ix5 < xs3.length - 1; ix5++) {
               areas.push({ ids: [grid[kz3][iy5][ix5], grid[kz3][iy5][ix5 + 1], grid[kz3][iy5 + 1][ix5 + 1], grid[kz3][iy5 + 1][ix5]], role: "slab" });
             }
           }
@@ -2048,16 +2061,37 @@
         '<label>梁高 h (m)<input type="number" data-tp="beamH" step="0.05" value="' + p.beamH + '" /></label>' +
       '</div>');
     } else if (ui.tplType === "frame3d") {
-      h.push('<div class="tpl-sec-ttl">3D 空间框架参数</div>');
+      var matOpts3 = ["C25", "C30", "C35", "C40", "C45", "C50", "Q235", "Q345", "Q355", "AL6061"].map(function (mk) {
+        return '<option value="' + mk + '"' + ((p.matKey || "C30") === mk ? " selected" : "") + '>' + mk + '</option>';
+      }).join("");
+      var sdLab3 = p.autoSlabSelfWeight ? "楼面附加恒载 D (kN/m²)" : "楼面总恒载 D (含自重)";
+      h.push('<div class="tpl-sec-ttl">YJK 轴网与 3D 框架参数</div>');
       h.push('<div class="pp-grid2">' +
-        '<label>X 向跨数<input type="number" data-tp="baysX" min="1" max="8" value="' + p.baysX + '" /></label>' +
-        '<label>X 向跨度 (m)<input type="number" data-tp="spanX" step="0.5" value="' + p.spanX + '" /></label>' +
-        '<label>Y 向跨数<input type="number" data-tp="baysY" min="1" max="8" value="' + p.baysY + '" /></label>' +
-        '<label>Y 向跨度 (m)<input type="number" data-tp="spanY" step="0.5" value="' + p.spanY + '" /></label>' +
-        '<label>层数<input type="number" data-tp="stories" min="1" max="12" value="' + p.stories + '" /></label>' +
-        '<label>层高 (m)<input type="number" data-tp="storyH" step="0.3" value="' + p.storyH + '" /></label>' +
+        '<label>X 向开间序列 (m，逗号分隔)<input type="text" data-tp="xSpacings" value="' + esc(p.xSpacings) + '" /></label>' +
+        '<label>Y 向进深序列 (m，逗号分隔)<input type="text" data-tp="ySpacings" value="' + esc(p.ySpacings) + '" /></label>' +
+        '<label>自然层数<input type="number" data-tp="stories" min="1" max="30" value="' + p.stories + '" /></label>' +
+        '<label>首层层高 (m)<input type="number" data-tp="firstH" step="0.1" value="' + p.firstH + '" /></label>' +
+        '<label>标准层层高 (m)<input type="number" data-tp="storyH" step="0.1" value="' + p.storyH + '" /></label>' +
+        '<label>楼板假定<select data-tp="slabAssumption">' +
+          '<option value="rigid"' + (p.slabAssumption === "rigid" ? " selected" : "") + '>刚性楼板 (Diaphragm)</option>' +
+          '<option value="elastic"' + (p.slabAssumption === "elastic" ? " selected" : "") + '>弹性楼板</option>' +
+          '<option value="none"' + (p.slabAssumption === "none" ? " selected" : "") + '>不设隔板</option>' +
+        '</select></label>' +
+        '<label>柱截面 b×h (m)<input type="text" data-tp="colSecStr" value="' + esc(p.colSecStr) + '" /></label>' +
+        '<label>主梁截面 b×h (m)<input type="text" data-tp="beamSecStr" value="' + esc(p.beamSecStr) + '" /></label>' +
+        '<label id="tpl-sd-lab">' + sdLab3 + '<input type="number" data-tp="slabD" step="0.5" value="' + p.slabD + '" /></label>' +
+        '<label>楼面活载 L (kN/m²)<input type="number" data-tp="slabL" step="0.5" value="' + p.slabL + '" /></label>' +
       '</div>');
-      h.push('<label class="chk" style="margin-top:8px"><input type="checkbox" data-tp="withSlabs"' + (p.withSlabs ? " checked" : "") + ' /> 同时生成各层楼板壳单元 (t=120mm)</label>');
+      h.push('<label class="chk" style="margin-top:6px"><input type="checkbox" data-tp="autoSlabSelfWeight" id="tpl-autosw"' + (p.autoSlabSelfWeight ? " checked" : "") + ' /> 自动考虑板自重（按 γ·t 计入 D，120mm C30 板自重 -3.0 kN/m²）</label>');
+      h.push('<div class="pp-grid2" style="margin-top:6px">' +
+        '<label>楼板导荷策略<select data-tp="slabLoadMode">' +
+          '<option value="twoWay"' + (p.slabLoadMode === "twoWay" ? " selected" : "") + '>双向板 45° 导荷 (推荐)</option>' +
+          '<option value="oneWayX"' + (p.slabLoadMode === "oneWayX" ? " selected" : "") + '>单向板 X</option>' +
+          '<option value="oneWayY"' + (p.slabLoadMode === "oneWayY" ? " selected" : "") + '>单向板 Y</option>' +
+          '<option value="femShell"' + (p.slabLoadMode === "femShell" ? " selected" : "") + '>有限元壳板 (shell)</option>' +
+        '</select></label>' +
+        '<label>主体材料<select data-tp="matKey">' + matOpts3 + '</select></label>' +
+      '</div>');
     } else if (ui.tplType === "truss") {
       h.push('<div class="tpl-sec-ttl">空间网架参数</div>');
       h.push('<div class="pp-grid2">' +
@@ -2111,7 +2145,18 @@
       var ev = (inp.tagName === "SELECT" || inp.type === "checkbox") ? "change" : "input";
       inp.addEventListener(ev, function () {
         var k = inp.getAttribute("data-tp");
-        if (inp.type === "checkbox") { p[k] = inp.checked; }
+        if (inp.type === "checkbox") {
+          p[k] = inp.checked;
+          if (k === "autoSlabSelfWeight" && ui.tplType === "frame3d") {
+            var sdInp = body.querySelector('[data-tp="slabD"]');
+            var sdLab = $("tpl-sd-lab");
+            if (inp.checked && Math.abs(numVal(p.slabD, -5) - (-5)) < 1e-6) { p.slabD = -2.0; if (sdInp) { sdInp.value = "-2"; } }
+            else if (!inp.checked && Math.abs(numVal(p.slabD, -2) - (-2)) < 1e-6) { p.slabD = -5.0; if (sdInp) { sdInp.value = "-5"; } }
+            if (sdLab && sdLab.firstChild && sdLab.firstChild.nodeType === 3) {
+              sdLab.firstChild.textContent = inp.checked ? "楼面附加恒载 D (kN/m²)" : "楼面总恒载 D (含自重)";
+            }
+          }
+        }
         else if (inp.type === "number") { p[k] = parseFloat(inp.value); }
         else { p[k] = inp.value; }
         renderTemplatePreview();
@@ -2122,10 +2167,58 @@
 
   function applyTemplateToModel() {
     if (!B) { return; }
+    var p = TPL_PARAMS[ui.tplType];
+    if (ui.tplType === "frame3d" && global.FrameYJK && typeof B.enterYJKWithProject === "function") {
+      var parseList3 = function (s, fb) {
+        var a = String(s || "").split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && v >= 0.5; });
+        return a.length ? a : fb;
+      };
+      var parseBxH3 = function (s, db, dh) {
+        var parts = String(s || "").toLowerCase().split(/[x×*,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && v > 0.05; });
+        if (parts.length >= 2) { return { b: parts[0], h: parts[1] }; }
+        if (parts.length === 1) { return { b: parts[0], h: parts[0] }; }
+        return { b: db, h: dh };
+      };
+      var matSpecOf3 = function (k) {
+        var key = String(k || "C30").toUpperCase();
+        if (key === "Q235" || key === "Q345" || key === "Q355") { return { label: key, E: 2.06e8, nu: 0.30 }; }
+        if (key === "AL6061") { return { label: "AL6061", E: 6.9e7, nu: 0.33 }; }
+        if (key === "C25") { return { label: "C25", E: 2.80e7, nu: 0.20 }; }
+        if (key === "C35") { return { label: "C35", E: 3.15e7, nu: 0.20 }; }
+        if (key === "C40") { return { label: "C40", E: 3.25e7, nu: 0.20 }; }
+        if (key === "C45") { return { label: "C45", E: 3.35e7, nu: 0.20 }; }
+        if (key === "C50") { return { label: "C50", E: 3.45e7, nu: 0.20 }; }
+        return { label: "C30", E: 3.0e7, nu: 0.20 };
+      };
+      var colS3 = parseBxH3(p.colSecStr, 0.5, 0.5);
+      var bmS3 = parseBxH3(p.beamSecStr, 0.3, 0.6);
+      var autoSw3 = !!p.autoSlabSelfWeight;
+      var np3 = global.FrameYJK.createDefaultProject({
+        xSpacings: parseList3(p.xSpacings, [6, 6]),
+        ySpacings: parseList3(p.ySpacings, [6, 6]),
+        stories: Math.max(1, parseInt(p.stories, 10) || 4),
+        firstHeight: Math.max(0.5, numVal(p.firstH, 4.2)),
+        typicalHeight: Math.max(0.5, numVal(p.storyH, 3.6)),
+        colSec: { type: "rect", b: colS3.b, h: colS3.h },
+        beamSec: { type: "rect", b: bmS3.b, h: bmS3.h },
+        mat: matSpecOf3(p.matKey),
+        slabD: numVal(p.slabD, autoSw3 ? -2.0 : -5.0),
+        slabL: numVal(p.slabL, -2.0),
+        autoSlabSelfWeight: autoSw3,
+        slabLoadMode: p.slabLoadMode || "twoWay",
+        slabAssumption: p.slabAssumption || "rigid"
+      });
+      if (ui.tplApplyPreset && typeof B.applyOverallPresetMode === "function") {
+        B.applyOverallPresetMode(ui.tplPresetMap[ui.tplType] || "rc_multi");
+      }
+      closeTemplateModal();
+      B.enterYJKWithProject(np3, "已按模板生成 " + np3.storyAssembly.length + " 层 YJK 模型。");
+      renderAll();
+      return;
+    }
     if (B.D.modelMode === "yjk" && typeof B.setModelMode === "function") {
       B.setModelMode("free");
     }
-    var p = TPL_PARAMS[ui.tplType];
     var geo = buildTemplateGeometry(ui.tplType, p);
     var targetDim = geo.is3d ? "3d" : "2d";
 
@@ -2205,6 +2298,7 @@
 
   function openTemplateModal(initialType) {
     if (initialType && TPL_PARAMS[initialType]) { ui.tplType = initialType; }
+    else if (B && B.D && B.D.modelMode === "yjk") { ui.tplType = "frame3d"; }
     var m = $("tplModal");
     if (!m) { return; }
     m.classList.remove("hidden");

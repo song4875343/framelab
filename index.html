@@ -1076,7 +1076,7 @@
 
   /* YJK 模式 UI 样式 */
   .rib-strip.yjk-hidden { display: none !important; }
-  body.yjk-mode #dimseg { display: none !important; }
+  body.yjk-mode #dimseg, body.yjk-mode #dimseg-sep { display: none !important; }
   #yjkRibStrip, #yjkLoadStrip { display: flex; align-items: center; gap: 4px; flex: 1 0 auto; }
   #yjkRibStrip.hidden, #yjkLoadStrip.hidden { display: none !important; }
   .yjk-has-flyout { gap: 3px; padding-right: 6px; }
@@ -1134,7 +1134,7 @@
   .yjk-ent-row.active { border-color: #f59e0b; background: rgba(245,158,11,0.12); }
   .yjk-ent-txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx-1); }
   .yjk-sub-seg { display: flex; gap: 3px; margin-bottom: 6px; }
-  .yjk-sub-seg button { flex: 1; height: 23px; font-size: 11px; border-radius: 4px; border: 1px solid var(--bd-ctrl); background: var(--bg-panel); color: var(--tx-2); cursor: pointer; }
+  .yjk-sub-seg button { flex: 1; min-height: 24px; padding: 2px 6px; line-height: 1.2; white-space: nowrap; font-size: 11px; border-radius: 4px; border: 1px solid var(--bd-ctrl); background: var(--bg-panel); color: var(--tx-2); cursor: pointer; }
   .yjk-sub-seg button.active { background: var(--accent-solid); color: #fff; border-color: var(--accent-solid); font-weight: 600; }
   .yjk-banner { margin-bottom: 6px; padding: 5px 7px; border-radius: 4px; font-size: 11px; line-height: 1.45; background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.3); color: var(--tx-1); }
   .yjk-choice-card { padding: 8px 10px; border-radius: 5px; border: 1px solid var(--bd-ctrl); background: var(--bg-input); margin-bottom: 7px; font-size: 12px; }
@@ -1262,36 +1262,6 @@
   .cm-pop-ttl { font-size: 11.5px; font-weight: 600; line-height: 1.25; }
   .cm-pop-chk { flex: 0 0 auto; width: 14px; text-align: center; font-weight: 700; color: var(--accent-tx); opacity: 0; }
   .cm-pop-item.active .cm-pop-chk { opacity: 1; }
-  .sel-flt-caret { display: none; }
-  body.yjk-mode .sel-flt-caret { display: inline; }
-  #ribbonBar button[data-rmode="select"].has-filter {
-    border-color: rgba(245, 158, 11, 0.75);
-    color: #f59e0b;
-  }
-  .yjk-sel-pop {
-    position: fixed; z-index: 265; padding: 5px 6px;
-    border-radius: 6px; border: 1px solid var(--bd-strong);
-    background: var(--bg-panel); color: var(--tx-1);
-    box-shadow: 0 10px 26px rgba(0, 0, 0, .32);
-    display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
-  }
-  body.light .yjk-sel-pop { box-shadow: 0 8px 22px rgba(15, 23, 42, .16); }
-  .yjk-sel-pop.hidden { display: none !important; }
-  .yjk-sel-pop-item {
-    display: inline-flex; align-items: center; gap: 4px;
-    height: 24px; padding: 0 7px; border-radius: 4px;
-    border: 1px solid transparent; background: transparent;
-    color: var(--tx-1); font-size: 11.5px; cursor: pointer;
-    white-space: nowrap; font-family: inherit; user-select: none;
-    transition: background .1s, border-color .1s, color .1s;
-  }
-  .yjk-sel-pop-item:hover { background: var(--bg-btn-hover); border-color: var(--bd-hair); }
-  .yjk-sel-pop-item.active {
-    background: var(--bg-btn-active); border-color: var(--accent-bd); color: var(--accent-tx); font-weight: 600;
-  }
-  .yjk-sel-pop-item input[type="checkbox"] {
-    margin: 0; width: 12px; height: 12px; accent-color: var(--accent-tx); cursor: pointer; pointer-events: none;
-  }
   .sb-design-status {
     display: none !important;
   }
@@ -1751,18 +1721,19 @@
       <div class="ribbon" id="ribbonBar">
         <!-- 固定通用命令 -->
         <div class="rib-group">
-          <button type="button" class="rbtn active yjk-has-flyout" data-rmode="select" data-i18n-title="rib.selectTip" title="选择模式（左键多选 / 右键取消；YJK 下悬停可临时按类型筛选，不选默认全选）"><span data-i18n="rib.select">▸ 选择</span><span class="yjk-fl-caret sel-flt-caret">▾</span></button>
+          <button type="button" class="rbtn active" data-rmode="select" data-i18n-title="rib.selectTip" title="选择模式（左键多选 / 右键取消）"><span data-i18n="rib.select">▸ 选择</span></button>
           <button type="button" class="rbtn" id="fitview" data-i18n="rib.fit" data-i18n-title="rib.fitTip" title="适应窗口">⊞ 适应</button>
-          <div class="rib-seg" id="dimseg" data-i18n-title="rib.dimTip" title="切换 2D 平面 / 3D 空间视图">
-            <button type="button" data-dim="2d" class="active">2D</button>
-            <button type="button" data-dim="3d">3D</button>
-          </div>
-          <div class="rib-seg" id="modelModeSeg" title="切换 SAP空间自由模式 / YJK层组装模式">
-            <button type="button" data-mmode="free" class="active">SAP空间自由</button>
+          <div class="rib-seg" id="modelModeSeg" title="切换 SAP2000空间模式 / YJK层组装模式">
+            <button type="button" data-mmode="free" class="active">SAP2000空间</button>
             <button type="button" data-mmode="yjk">YJK层组装</button>
           </div>
         </div>
         <span class="rib-sep"></span>
+        <div class="rib-seg" id="dimseg" data-i18n-title="rib.dimTip" title="切换 2D 平面 / 3D 空间视图">
+          <button type="button" data-dim="2d" class="active">2D</button>
+          <button type="button" data-dim="3d">3D</button>
+        </div>
+        <span class="rib-sep" id="dimseg-sep"></span>
 
         <!-- YJK 建模命令条（视角 | 平面构件 | 空间构件；移动·拷贝·镜像在左侧「编辑」页，换截面在「属性」页，显示选项在右下角） -->
         <div id="yjkRibStrip" class="hidden">
@@ -3129,7 +3100,7 @@
     </div>
     <div class="sb-right">
       <div class="sb-coord" id="status-coord">X —　Y —</div>
-      <button type="button" class="sb-colormode" id="sb-colormode-btn" aria-haspopup="true" aria-expanded="false" title="显示选项与构件显色（点击或悬停打开：节点 / 轴线 / 轴线尺寸 / 双线梁 / 参考层 / 显色模式）"><span class="sb-cm-dots"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#34d399"></i></span><span id="sb-colormode-lbl">显色: 默认</span><span class="sb-cm-caret">▴</span></button>
+      <button type="button" class="sb-colormode" id="sb-colormode-btn" aria-haspopup="true" aria-expanded="false" title="显示选项与构件显色（点击或悬停打开：节点 / 轴线 / 轴线尺寸 / 双线梁 / 参考层 / 显色模式）"><span class="sb-cm-dots"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#34d399"></i></span><span id="sb-colormode-lbl">显色: 默认(云图)</span><span class="sb-cm-caret">▴</span></button>
     </div>
   </div>
 
@@ -3195,7 +3166,7 @@
     </div>
     <button type="button" class="cm-pop-item active" data-colormode="default" role="menuitemradio" aria-checked="true" data-i18n-title="sb.colorDefaultDesc" title="按当前视图常规配色">
       <span class="cm-pop-sw"><i style="background:#60a5fa"></i><i style="background:#94a3b8"></i><i style="background:#94a3b8"></i><i style="background:#60a5fa"></i></span>
-      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorDefault">默认</span></span>
+      <span class="cm-pop-main"><span class="cm-pop-ttl" data-i18n="sb.colorDefault">默认(云图)</span></span>
       <span class="cm-pop-chk">✓</span>
     </button>
     <button type="button" class="cm-pop-item" data-colormode="role" role="menuitemradio" aria-checked="false" data-i18n-title="sb.colorRoleDesc" title="柱 / 梁 / 撑 / 墙 / 板分类着色">
@@ -3221,7 +3192,6 @@
   </div>
 
   <!-- 「选择」按钮悬停按类型选择下拉条（不选分项默认全选，不记录） -->
-  <div id="selFilterPopover" class="yjk-sel-pop hidden" role="menu" aria-label="按类型选择" title="仅当前选择临时生效，不记录；不勾选分项时默认选择全部"></div>
 
   <!-- 编号分对象显示下拉浮层（节点/梁/柱/墙，与截面多选一致） -->
   <div id="idFilterPopover" class="sec-pop hidden" role="menu" aria-label="编号显示对象">
@@ -5458,8 +5428,6 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch); ctx.fillStyle = TH().cvbg; ctx.fillRect(0, 0, cw, ch);
     if (!model || !model.nodes.length) {
-      ctx.fillStyle = TH().textDim; ctx.font = "12px Segoe UI, Microsoft YaHei"; ctx.textAlign = "center";
-      ctx.fillText("空白画布 · 可在左侧「建模」创建模型，或切换「YJK」/ 点击「打开」载入工程", cw / 2, ch / 2);
       return;
     }
     var basePts = model.nodes.map(function (n) { return proj3(kind, n.x, n.y, nz(n)); });
@@ -5763,29 +5731,20 @@
       var viz = D.checkViz || "issues";
       var ms = lastCheckReport.modelStats || _pStats3 || {};
       var colMap = (viz === "sec" || viz === "mat" || viz === "role") ? (ms.colors && ms.colors[viz]) : null;
-      var hl = checkHighlight;
-      var hasHl = !!(hl && ((hl.nodeIds && hl.nodeIds.length) || (hl.memberIds && hl.memberIds.length) || (hl.areaIds && hl.areaIds.length)));
+      var hl = (typeof resolveEffectiveCheckHighlight === "function") ? resolveEffectiveCheckHighlight() : checkHighlight;
+      var hasHl = !!(hl && (hl._emptyFocus || (hl.nodeIds && hl.nodeIds.length) || (hl.memberIds && hl.memberIds.length) || (hl.areaIds && hl.areaIds.length) || (hl.yjkTargets && hl.yjkTargets.length)));
       var hlN = {}, hlM = {}, hlA = {};
       if (hasHl) {
         (hl.nodeIds || []).forEach(function (id) { hlN[id] = true; });
         (hl.memberIds || []).forEach(function (id) { hlM[id] = true; });
         (hl.areaIds || []).forEach(function (id) { hlA[id] = true; });
+        if (hl.yjkTargets && hl.yjkTargets.length && typeof expandYjkTargetsToIds === "function") {
+          expandYjkTargetsToIds(hl.yjkTargets, hlN, hlM, hlA);
+        }
       }
       var hlCol = hl ? (hl.severity === "error" ? "#ef4444" : (hl.severity === "warning" ? "#f59e0b" : "#38bdf8")) : null;
       var issueMemCol = {}, issueAreaCol = {};
-      if (viz === "issues") {
-        (lastCheckReport.issues || []).forEach(function (it) {
-          if (!(it.severity === "error" || (it.severity === "warning" && !isNoticeAcknowledged(it)))) { return; }
-          var isErr = it.severity === "error";
-          var col = isErr ? "#ef4444" : "#f59e0b";
-          (it.memberIds || []).forEach(function (mid) {
-            if (isErr || !issueMemCol[mid]) { issueMemCol[mid] = col; }
-          });
-          (it.areaIds || []).forEach(function (aid) {
-            if (isErr || !issueAreaCol[aid]) { issueAreaCol[aid] = col; }
-          });
-        });
-      }
+      // 「问题」视图下不再一股脑标红所有问题，仅在用户点击「定位」后高亮当前单个问题
       var eccMem = {};
       if (viz === "conn") {
         (model.members || []).forEach(function (m) {
@@ -5803,6 +5762,7 @@
         isolate: !!D.checkIsolate,
         hasHl: hasHl,
         hlN: hlN, hlM: hlM, hlA: hlA,
+        hlYjkTargets: (hl && hl.yjkTargets && hl.yjkTargets.length) ? hl.yjkTargets : null,
         hlCol: hlCol,
         issueMemCol: issueMemCol,
         issueAreaCol: issueAreaCol,
@@ -5924,7 +5884,7 @@
           }
           var isSelS = !!(selYjkSlab && selYjkSlab.storyId === st.id && selYjkSlab.slabId === sl.id);
           yjkSlabs3.push({
-            storyId: st.id, storyName: st.name, slabId: sl.id,
+            storyId: st.id, storyName: st.name, stdFloorId: sf.id, slabId: sl.id,
             t: (slComp && slComp.t) ? slComp.t : (sl.t || 0.12),
             mat: (slComp && slComp.mat) ? slComp.mat : (sl.mat || null),
             loadMode: effMode,
@@ -7325,7 +7285,7 @@
           var d = 0, xi;
           for (xi = 0; xi < P.length; xi++) { d += closeOf(P[xi]); }
           d /= P.length;
-          var isHlA = !!(chk3 && chk3.active && chk3.hasHl && aid != null && chk3.hlA[aid]);
+          var isHlA = !!(extraOpts.isHl || (chk3 && chk3.active && chk3.hasHl && aid != null && chk3.hlA[aid]));
           var isIsoDimA = !!(chk3 && chk3.active && chk3.isolate && chk3.hasHl && !isHlA);
           var selA = !!(extraOpts.isSel || (aid != null && typeof selAreas !== "undefined" && selAreas[aid]));
           var isL3S = !!(extraOpts.isL3 && showLayerDiff3);
@@ -7334,7 +7294,7 @@
           var l3FillCol = l4Scope3 === "load"
             ? (D.light ? "rgba(16,185,129,0.36)" : "rgba(52,211,153,0.36)")
             : (D.light ? "rgba(245,158,11,0.36)" : "rgba(251,191,36,0.36)");
-          var useFill = isL3S ? l3FillCol : (l4GhostS ? L4_GHOST_COL : (fillOverride || TH().modelSlab));
+          var useFill = isL3S ? l3FillCol : ((l4GhostS || isIsoDimA) ? L4_GHOST_COL : (fillOverride || TH().modelSlab));
           var useAlpha = isL3S ? dimSp : (l4GhostS ? dimSp : (fillOverride ? (0.36 * dimSp) : dimSp));
           var useStroke = isHlA
             ? (D.light ? "#0f172a" : "#ffffff")
@@ -7448,8 +7408,11 @@
             var yjkSlabFillX = (_pColorMode3 === "role") ? "#2dd4bf" : null;
             yjkSlabs3.forEach(function (ys) {
               var slFillX = (slabLoadCol3 && slabLoadCol3["yjk:" + ys.storyId + ":" + ys.slabId]) || yjkSlabFillX;
+              var ysHlX = !!(chk3 && chk3.active && chk3.hasHl && chk3.hlYjkTargets && typeof matchYjkSlabTargets === "function" && matchYjkSlabTargets(ys, chk3.hlYjkTargets));
+              if (ysHlX && chk3.hlCol) { slFillX = chk3.hlCol; }
               pushFlatSlabFaceX(ys.pts3, null, false, slFillX, {
                 isSel: ys.isSel,
+                isHl: ysHlX,
                 isL3: isL4ModSlab3(ys)
               });
             });
@@ -9542,6 +9505,7 @@
             var ii = id2i[nid];
             return ii !== undefined ? [PX(ii), PY(ii)] : null;
           },
+          yjkSlabs: yjkSlabs3,
           scr3: scr3
         });
       } catch (eChkO) {}
@@ -13153,14 +13117,81 @@
     }
   }
 
+  function resolveEffectiveCheckHighlight() {
+    var hasExplicit = !!(checkHighlight && (
+      (checkHighlight.nodeIds && checkHighlight.nodeIds.length) ||
+      (checkHighlight.memberIds && checkHighlight.memberIds.length) ||
+      (checkHighlight.areaIds && checkHighlight.areaIds.length) ||
+      (checkHighlight.yjkTargets && checkHighlight.yjkTargets.length)
+    ));
+    if (hasExplicit) { return checkHighlight; }
+    if (!D.checkIsolate) { return null; }
+    // 1) 若 3D/自由画布已选中构件/节点/面，聚焦优先作用于当前选中集合
+    var sN = Object.keys(selNodes || {}).filter(function (k) { return selNodes[k]; }).map(Number);
+    var sM = Object.keys(selMembers || {}).filter(function (k) { return selMembers[k]; }).map(Number);
+    var sA = Object.keys(selAreas || {}).filter(function (k) { return selAreas[k]; }).map(Number);
+    if (sN.length || sM.length || sA.length) {
+      return { nodeIds: sN, memberIds: sM, areaIds: sA, label: "当前选中", severity: "info", yjkTargets: null, _auto: true };
+    }
+    // 1b) 若处于 YJK 标准层 2D 平面且选中了平面构件/节点，纳入聚焦
+    if (D.modelMode === "yjk" && window.FrameYJKUI && FrameYJKUI.getPlanSelectionHighlight) {
+      var ySelHl = FrameYJKUI.getPlanSelectionHighlight();
+      if (ySelHl) { return ySelHl; }
+    }
+    var viz = D.checkViz || "issues";
+    if (viz === "l4diff") { return null; }
+    var nSet = {}, mSet = {}, aSet = {}, yTgts = [];
+    if (lastCheckReport && viz === "issues") {
+      return { nodeIds: [], memberIds: [], areaIds: [], yjkTargets: null, label: "请点击左侧问题「定位」", severity: "info", _auto: true, _emptyFocus: true };
+    }
+    if (lastCheckReport && viz === "conn") {
+      var cn = (lastCheckReport.modelStats && lastCheckReport.modelStats.connections) || {};
+      (cn.supportGroups || []).forEach(function (sg) { (sg.nodeIds || []).forEach(function (id) { nSet[id] = true; }); });
+      (cn.cantileverNodeIds || []).forEach(function (id) { nSet[id] = true; });
+      (cn.hingedMemberIds || []).forEach(function (id) { mSet[id] = true; });
+      (cn.eccMemberIds || []).forEach(function (id) { mSet[id] = true; });
+      var cN = Object.keys(nSet).map(Number), cM = Object.keys(mSet).map(Number);
+      if (cN.length || cM.length) {
+        return { nodeIds: cN, memberIds: cM, areaIds: [], label: "连接透视对象", severity: "info", yjkTargets: null, _auto: true };
+      }
+      return { nodeIds: [], memberIds: [], areaIds: [], yjkTargets: null, label: "当前无连接特征构件", severity: "info", _auto: true, _emptyFocus: true };
+    }
+    if (lastCheckReport && viz === "load") {
+      (lastCheckReport.issues || []).forEach(function (it) {
+        if (it.code !== "LOAD-03" && it.code !== "ABN-12") { return; }
+        (it.areaIds || []).forEach(function (id) { aSet[id] = true; });
+        if (Array.isArray(it.yjkTargets)) { yTgts = yTgts.concat(it.yjkTargets); }
+      });
+      var lA = Object.keys(aSet).map(Number);
+      if (lA.length || yTgts.length) {
+        return { nodeIds: [], memberIds: [], areaIds: lA, label: "漏输/缺荷载楼板", severity: "warning", yjkTargets: yTgts.length ? yTgts : null, _auto: true };
+      }
+    }
+    // 截面 / 材料 / 角色 / 无缺载导荷：尚无目标时依然灰化全局并提示用户点选分类行或画布构件
+    return { nodeIds: [], memberIds: [], areaIds: [], yjkTargets: null, label: "请点选左侧分类行或画布构件", severity: "info", _auto: true, _emptyFocus: true };
+  }
+
   function focusCheckTargets(opts) {
     opts = opts || {};
+    var nextLabel = opts.label || "";
+    var nextIssueId = opts.issueId || null;
+    var nextIssueCode = opts.issueCode || null;
+    // 重复点击同一条目的「定位」时取消定位状态
+    if (checkHighlight && (
+      (nextIssueId && checkHighlight.issueId === nextIssueId) ||
+      (!nextIssueId && nextLabel && !checkHighlight.issueId && checkHighlight.label === nextLabel)
+    )) {
+      clearCheckHighlight();
+      return false;
+    }
     var nids = opts.nodeIds || [], mids = opts.memberIds || [], aids = opts.areaIds || [];
     checkHighlight = {
+      issueId: nextIssueId,
+      issueCode: nextIssueCode,
       nodeIds: nids.slice(),
       memberIds: mids.slice(),
       areaIds: aids.slice(),
-      label: opts.label || "",
+      label: nextLabel,
       severity: opts.severity || "warning",
       yjkTargets: opts.yjkTargets || null
     };
@@ -13169,19 +13200,38 @@
     mids.forEach(function (id) { selMembers[id] = true; });
     aids.forEach(function (id) { selAreas[id] = true; });
     if (D.modelMode === "yjk" && window.FrameYJKUI && opts.yjkTargets && opts.yjkTargets.length && opts.yjkTargets[0].stdFloorId) {
-      if (FrameYJKUI.setViewTarget) {
-        FrameYJKUI.setViewTarget("std", opts.yjkTargets[0].stdFloorId);
+      var tgtSfId = opts.yjkTargets[0].stdFloorId;
+      var inPlan2dNow = !!(FrameYJKUI.isPlan2DActive && FrameYJKUI.isPlan2DActive());
+      if (inPlan2dNow && FrameYJKUI.setViewTarget) {
+        FrameYJKUI.setViewTarget("std", tgtSfId, { keepCam: true });
+      } else if (typeof yjkProject !== "undefined" && yjkProject && Array.isArray(yjkProject.storyAssembly)) {
+        var tgtStId = opts.yjkTargets[0].storyId || null;
+        var stMatch = tgtStId
+          ? yjkProject.storyAssembly.filter(function (s) { return s && s.id === tgtStId; })[0]
+          : yjkProject.storyAssembly.filter(function (s) { return s && s.stdFloorId === tgtSfId; })[0];
+        if (stMatch) {
+          var zTgt = isFinite(stMatch.topElev) ? stMatch.topElev : (Number(stMatch.baseElev || 0) + Number(stMatch.height || 3.6));
+          D.planeZ = Number(zTgt.toFixed(3));
+          if ($("in-planeZ")) { $("in-planeZ").value = String(D.planeZ); }
+        }
       }
+    }
+    if (D.menu === "check" && D.checkSub === "auto" && typeof renderCheckAutoTab === "function") {
+      renderCheckAutoTab();
     }
     updatePopup();
     draw();
+    return true;
   }
 
   function clearCheckHighlight() {
     checkHighlight = null;
     checkModelGroupKey = null;
     selNodes = {}; selMembers = {}; selAreas = {};
-    if (D.menu === "check") { renderCheckModelTab(); }
+    if (D.menu === "check") {
+      if (typeof renderCheckAutoTab === "function") { renderCheckAutoTab(); }
+      renderCheckModelTab();
+    }
     draw();
   }
 
@@ -13394,14 +13444,22 @@
       acts.className = "chk-acts";
       var hasTgt = (it.nodeIds && it.nodeIds.length) || (it.memberIds && it.memberIds.length) || (it.areaIds && it.areaIds.length) || (it.yjkTargets && it.yjkTargets.length);
       if (hasTgt) {
+        var itLbl = it.code + " " + it.title;
+        var isLocated = !!(checkHighlight && (
+          (checkHighlight.issueId && it.id && checkHighlight.issueId === it.id) ||
+          (!checkHighlight.issueId && checkHighlight.label === itLbl)
+        ));
         var btnLoc = document.createElement("button");
         btnLoc.type = "button";
-        btnLoc.className = "ibtn pri";
-        btnLoc.textContent = "🎯 定位";
+        btnLoc.className = "ibtn " + (isLocated ? "solid" : "pri");
+        btnLoc.textContent = isLocated ? "✓ 已定位" : "🎯 定位";
+        btnLoc.title = isLocated ? "再次点击取消当前定位标识" : "仅在画布上高亮定位此问题（点击其他问题自动切换）";
         btnLoc.addEventListener("click", function () {
           focusCheckTargets({
+            issueId: it.id || null,
+            issueCode: it.code || null,
             nodeIds: it.nodeIds, memberIds: it.memberIds, areaIds: it.areaIds,
-            yjkTargets: it.yjkTargets, label: it.code + " " + it.title, severity: it.severity
+            yjkTargets: it.yjkTargets, label: itLbl, severity: it.severity
           });
         });
         acts.appendChild(btnLoc);
@@ -13796,14 +13854,14 @@
     var btn = $("sb-colormode-btn");
     var lbl = $("sb-colormode-lbl");
     var modeMap = {
-      default: _t("sb.colorDefault") !== "sb.colorDefault" ? _t("sb.colorDefault") : "默认",
+      default: _t("sb.colorDefault") !== "sb.colorDefault" ? _t("sb.colorDefault") : "默认(云图)",
       role: _t("sb.colorRole") !== "sb.colorRole" ? _t("sb.colorRole") : "按类型",
       sec: _t("sb.colorSec") !== "sb.colorSec" ? _t("sb.colorSec") : "按截面",
       mat: _t("sb.colorMat") !== "sb.colorMat" ? _t("sb.colorMat") : "按材料",
       special: "特殊构件"
     };
     var pref = _t("sb.color") !== "sb.color" ? _t("sb.color") : "显色";
-    if (lbl) { lbl.textContent = pref + ": " + (modeMap[cm] || "默认"); }
+    if (lbl) { lbl.textContent = pref + ": " + (modeMap[cm] || "默认(云图)"); }
     if (btn) { btn.classList.toggle("active", cm !== "default"); }
     var pop = $("colorModePopover");
     if (pop) {
@@ -13977,6 +14035,90 @@
     return htmlStr;
   }
 
+  function normYjkTargetKind(k) {
+    var s = String(k || "").toLowerCase();
+    if (s === "slab" || s === "slabs" || s === "stdslab") { return "slab"; }
+    if (s === "beam" || s === "beams" || s === "stdbeam") { return "beam"; }
+    if (s === "col" || s === "cols" || s === "column" || s === "columns" || s === "stdcol") { return "col"; }
+    if (s === "wall" || s === "walls" || s === "stdwall") { return "wall"; }
+    if (s === "brace" || s === "braces" || s === "stdbrace") { return "brace"; }
+    if (s === "node" || s === "nodes" || s === "stdnode") { return "node"; }
+    return s;
+  }
+
+  function matchYjkSlabTargets(ys, yTgts) {
+    if (!ys || !Array.isArray(yTgts) || !yTgts.length) { return false; }
+    for (var i = 0; i < yTgts.length; i++) {
+      var yt = yTgts[i];
+      if (!yt || normYjkTargetKind(yt.kind) !== "slab") { continue; }
+      var idOk = !yt.itemId || yt.itemId === ys.slabId;
+      if (!idOk) { continue; }
+      if (yt.storyId && ys.storyId !== yt.storyId) { continue; }
+      if (yt.stdFloorId && ys.stdFloorId && ys.stdFloorId !== yt.stdFloorId) { continue; }
+      return true;
+    }
+    return false;
+  }
+
+  function expandYjkTargetsToIds(yTgts, nMapOut, mMapOut, aMapOut) {
+    if (!Array.isArray(yTgts) || !yTgts.length || typeof yjkCompileMap === "undefined" || !yjkCompileMap) { return; }
+    var tgtList = yTgts.map(function (yt) {
+      return yt ? { k: normYjkTargetKind(yt.kind), sid: yt.storyId || null, sfid: yt.stdFloorId || null, id: yt.itemId || null } : null;
+    }).filter(Boolean);
+    if (!tgtList.length) { return; }
+    var matchCi = function (ci, wantSrcs, wantKind) {
+      if (!ci || wantSrcs.indexOf(ci.source) < 0) { return false; }
+      for (var i = 0; i < tgtList.length; i++) {
+        var t = tgtList[i];
+        if (t.k !== wantKind) { continue; }
+        if (t.id && ci.itemId !== t.id) { continue; }
+        if (t.sid && ci.storyId !== t.sid) { continue; }
+        if (t.sfid && ci.stdFloorId !== t.sfid) { continue; }
+        return true;
+      }
+      return false;
+    };
+    if (yjkCompileMap.members) {
+      Object.keys(yjkCompileMap.members).forEach(function (mid) {
+        var ci = yjkCompileMap.members[mid];
+        if (matchCi(ci, ["stdCol"], "col") || matchCi(ci, ["stdBeam"], "beam") || matchCi(ci, ["stdBrace"], "brace")) {
+          mMapOut[mid] = true;
+        }
+      });
+    }
+    if (yjkCompileMap.areas) {
+      Object.keys(yjkCompileMap.areas).forEach(function (aid) {
+        var ci = yjkCompileMap.areas[aid];
+        if (matchCi(ci, ["stdWall", "stdWallEmbed", "stdWallCoupling"], "wall") || matchCi(ci, ["stdSlab"], "slab")) {
+          aMapOut[aid] = true;
+        }
+      });
+    }
+    if (yjkCompileMap.storyNodes) {
+      var projRef = (typeof yjkProject !== "undefined" && yjkProject) ? yjkProject : null;
+      var stToSf = {};
+      if (projRef && Array.isArray(projRef.storyAssembly)) {
+        projRef.storyAssembly.forEach(function (st) { if (st && st.id) { stToSf[st.id] = st.stdFloorId; } });
+      }
+      var nodeTgts = tgtList.filter(function (t) { return t.k === "node"; });
+      if (nodeTgts.length) {
+        Object.keys(yjkCompileMap.storyNodes).forEach(function (sid) {
+          var sfIdOf = stToSf[sid] || null;
+          var sn = yjkCompileMap.storyNodes[sid];
+          if (!sn) { return; }
+          nodeTgts.forEach(function (t) {
+            if (t.sid && t.sid !== sid) { return; }
+            if (t.sfid && sfIdOf && sfIdOf !== t.sfid) { return; }
+            ["top", "bot"].forEach(function (tb) {
+              if (!sn[tb]) { return; }
+              if (t.id && sn[tb][t.id] != null) { nMapOut[sn[tb][t.id]] = true; }
+            });
+          });
+        });
+      }
+    }
+  }
+
   /* ---- 2D / 3D 画布检查覆盖层渲染（着色 / 连接透视 / 问题气泡 / 隔离灰化） ---- */
   function drawCheckOverlay3D(ctx, env) {
     if (!lastCheckReport || !model || !env || !env.nodeScreen) { return; }
@@ -13999,14 +14141,32 @@
       if (!nd) { return false; }
       try { return !!env.nodeVis(nd.x, nd.y, nz(nd)); } catch (eV) { return true; }
     }
-    var hl = checkHighlight;
-    var hasHl = !!(hl && ((hl.nodeIds && hl.nodeIds.length) || (hl.memberIds && hl.memberIds.length) || (hl.areaIds && hl.areaIds.length)));
+    var hl = (typeof resolveEffectiveCheckHighlight === "function") ? resolveEffectiveCheckHighlight() : checkHighlight;
+    var hasHl = !!(hl && (hl._emptyFocus || (hl.nodeIds && hl.nodeIds.length) || (hl.memberIds && hl.memberIds.length) || (hl.areaIds && hl.areaIds.length) || (hl.yjkTargets && hl.yjkTargets.length)));
     var hlN = {}, hlM = {}, hlA = {};
+    var hlYTgts = (hl && Array.isArray(hl.yjkTargets) && hl.yjkTargets.length) ? hl.yjkTargets : null;
     if (hasHl) {
       (hl.nodeIds || []).forEach(function (id) { hlN[id] = true; });
       (hl.memberIds || []).forEach(function (id) { hlM[id] = true; });
       (hl.areaIds || []).forEach(function (id) { hlA[id] = true; });
+      if (hlYTgts) { expandYjkTargetsToIds(hlYTgts, hlN, hlM, hlA); }
     }
+    var yjkSlabsEnv = Array.isArray(env.yjkSlabs) ? env.yjkSlabs : [];
+    var drawSlabPoly3 = function (ys, col, fillHexA, lw) {
+      if (!ys || !ys.pts3 || ys.pts3.length < 3 || typeof env.scr3 !== "function") { return null; }
+      var spts = ys.pts3.map(env.scr3).filter(Boolean);
+      if (spts.length < 3) { return null; }
+      ctx.beginPath();
+      spts.forEach(function (p, i) { if (i === 0) { ctx.moveTo(p[0], p[1]); } else { ctx.lineTo(p[0], p[1]); } });
+      ctx.closePath();
+      ctx.fillStyle = col + fillHexA;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      ctx.fill(); ctx.stroke();
+      var ax = 0, ay = 0;
+      spts.forEach(function (p) { ax += p[0]; ay += p[1]; });
+      return [ax / spts.length, ay / spts.length];
+    };
     var light = !!D.light;
     var chkScale = D.displayScale || 1;
     var chkSymK = clamp(chkScale, 0.55, 2.4);
@@ -14016,7 +14176,7 @@
     // 1. 隔离暗化底罩（线框模式下压暗无关背景；3D 拉伸模式下已由拉伸实体自身灰化半透明实现，不再盖全屏雾层）
     if (isolate && hasHl && !extrudeOn) {
       ctx.save();
-      ctx.fillStyle = light ? "rgba(248,250,252,0.68)" : "rgba(18,20,26,0.68)";
+      ctx.fillStyle = light ? "rgba(248,250,252,0.72)" : "rgba(18,20,26,0.72)";
       ctx.fillRect(0, 0, env.cw, env.ch);
       ctx.restore();
     }
@@ -14066,6 +14226,7 @@
       var cantR = clamp(6 * chkSymK, 3.5, 16);
       (cn.supportGroups || []).forEach(function (sg) {
         sg.nodeIds.forEach(function (nid) {
+          if (isolate && hasHl && !hlN[nid]) { return; }
           if (!nodeVisible(nid)) { return; }
           var p = nodeScreen(nid);
           if (!p) { return; }
@@ -14082,6 +14243,7 @@
         });
       });
       (model.members || []).forEach(function (m) {
+        if (isolate && hasHl && !hlM[m.id]) { return; }
         if (!memVisible(m)) { return; }
         // 杆端铰接释放圆圈已由 drawOneView 统一在柱边位置绘制（线框与 3D 拉伸同步显示），此处仅绘制偏心虚线
         var ecc = memEcc[m.id];
@@ -14094,6 +14256,7 @@
         }
       });
       (cn.cantileverNodeIds || []).forEach(function (nid) {
+        if (isolate && hasHl && !hlN[nid]) { return; }
         if (!nodeVisible(nid)) { return; }
         var p = nodeScreen(nid);
         if (!p) { return; }
@@ -14109,14 +14272,55 @@
     // 4. 问题标示 & 选中高亮聚焦圈
     if (viz === "issues" || hasHl) {
       ctx.save();
-      var drawIssues = viz === "issues"
-        ? (lastCheckReport.issues || []).filter(function (it) { return it.severity === "error" || (it.severity === "warning" && !isNoticeAcknowledged(it)); })
-        : [];
+      // 「问题」视图仅渲染当前被「定位」的单个问题，不再一股脑显示全部问题
+      var drawIssues = [];
+      if (viz === "issues" && hl && !hl._auto && !hl._emptyFocus) {
+        drawIssues = (lastCheckReport.issues || []).filter(function (it) {
+          if (hl.issueId && it.id) { return it.id === hl.issueId; }
+          if (hl.issueCode) { return it.code === hl.issueCode; }
+          if (hl.label) { return it.code === String(hl.label).split(/\s+/)[0]; }
+          return false;
+        });
+      }
       var pinCount = 0;
       drawIssues.forEach(function (it) {
-        var col = it.severity === "error" ? "#ef4444" : "#f59e0b";
+        var col = it.severity === "error" ? "#ef4444" : (it.severity === "warning" ? "#f59e0b" : "#38bdf8");
+        var itNMap = {}, itMMap = {}, itAMap = {};
+        (it.nodeIds || []).forEach(function (nid) { itNMap[nid] = true; });
+        (it.memberIds || []).forEach(function (mid) { itMMap[mid] = true; });
+        (it.areaIds || []).forEach(function (aid) { itAMap[aid] = true; });
+        if (Array.isArray(it.yjkTargets) && it.yjkTargets.length) {
+          expandYjkTargetsToIds(it.yjkTargets, itNMap, itMMap, itAMap);
+        }
+        var itNodes = Object.keys(itNMap).map(Number).filter(function (nid) { return !(isolate && hasHl) || !!hlN[nid]; });
+        var itMems = Object.keys(itMMap).map(Number).filter(function (mid) { return !(isolate && hasHl) || !!hlM[mid]; });
+        var itAreas = Object.keys(itAMap).map(Number).filter(function (aid) { return !(isolate && hasHl) || !!hlA[aid]; });
+        var itYjkSlabs = (Array.isArray(it.yjkTargets) && it.yjkTargets.length && yjkSlabsEnv.length)
+          ? yjkSlabsEnv.filter(function (ys) {
+              return matchYjkSlabTargets(ys, it.yjkTargets) && (!(isolate && hasHl) || !hlYTgts || matchYjkSlabTargets(ys, hlYTgts));
+            })
+          : [];
+        if (isolate && hasHl && !itNodes.length && !itMems.length && !itAreas.length && !itYjkSlabs.length) { return; }
+        var firstYjkSlabAnchor = null;
         if (!extrudeOn) {
-          (it.memberIds || []).forEach(function (mid) {
+          itYjkSlabs.forEach(function (ys) {
+            var ac = drawSlabPoly3(ys, col, "30", 2.0);
+            if (!firstYjkSlabAnchor && ac) { firstYjkSlabAnchor = ac; }
+          });
+          itAreas.forEach(function (aid) {
+            var aaI = (model.areas || []).filter(function (x) { return x.id === aid; })[0];
+            if (!aaI || !areaVisible(aaI)) { return; }
+            var aptsI = (aaI.nodes || []).map(nodeScreen).filter(Boolean);
+            if (aptsI.length < 3) { return; }
+            ctx.beginPath();
+            aptsI.forEach(function (p, i) { if (i === 0) { ctx.moveTo(p[0], p[1]); } else { ctx.lineTo(p[0], p[1]); } });
+            ctx.closePath();
+            ctx.fillStyle = col + "30";
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2.4;
+            ctx.fill(); ctx.stroke();
+          });
+          itMems.forEach(function (mid) {
             var m = memberById(mid);
             if (!m || !memVisible(m)) { return; }
             var pA = nodeScreen(m.a), pB = nodeScreen(m.b);
@@ -14126,7 +14330,7 @@
             ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.lineTo(pB[0], pB[1]); ctx.stroke();
           });
         }
-        (it.nodeIds || []).forEach(function (nid) {
+        itNodes.forEach(function (nid) {
           if (!nodeVisible(nid)) { return; }
           var p = nodeScreen(nid);
           if (!p) { return; }
@@ -14138,21 +14342,21 @@
         // 在主窗绘制最多 6 个简明规则气泡
         if (env.isMain && pinCount < 6) {
           var anchor = null;
-          if (it.nodeIds && it.nodeIds.length) {
-            for (var ni = 0; ni < it.nodeIds.length && !anchor; ni++) {
-              if (nodeVisible(it.nodeIds[ni])) { anchor = nodeScreen(it.nodeIds[ni]); }
+          if (itNodes.length) {
+            for (var ni = 0; ni < itNodes.length && !anchor; ni++) {
+              if (nodeVisible(itNodes[ni])) { anchor = nodeScreen(itNodes[ni]); }
             }
-          } else if (it.memberIds && it.memberIds.length) {
-            for (var mi = 0; mi < it.memberIds.length && !anchor; mi++) {
-              var mm = memberById(it.memberIds[mi]);
+          } else if (itMems.length) {
+            for (var mi = 0; mi < itMems.length && !anchor; mi++) {
+              var mm = memberById(itMems[mi]);
               if (mm && memVisible(mm)) {
                 var qA = nodeScreen(mm.a), qB = nodeScreen(mm.b);
                 if (qA && qB) { anchor = [(qA[0] + qB[0]) / 2, (qA[1] + qB[1]) / 2]; }
               }
             }
-          } else if (it.areaIds && it.areaIds.length) {
-            for (var ai = 0; ai < it.areaIds.length && !anchor; ai++) {
-              var aa = (model.areas || []).filter(function (x) { return x.id === it.areaIds[ai]; })[0];
+          } else if (itAreas.length) {
+            for (var ai = 0; ai < itAreas.length && !anchor; ai++) {
+              var aa = (model.areas || []).filter(function (x) { return x.id === itAreas[ai]; })[0];
               if (aa && areaVisible(aa)) {
                 var apts = (aa.nodes || []).map(nodeScreen).filter(Boolean);
                 if (apts.length >= 3) {
@@ -14162,10 +14366,21 @@
                 }
               }
             }
+          } else if (itYjkSlabs.length) {
+            if (firstYjkSlabAnchor) {
+              anchor = firstYjkSlabAnchor;
+            } else if (typeof env.scr3 === "function") {
+              var sptsA = (itYjkSlabs[0].pts3 || []).map(env.scr3).filter(Boolean);
+              if (sptsA.length >= 3) {
+                var sxA = 0, syA = 0;
+                sptsA.forEach(function (q) { sxA += q[0]; syA += q[1]; });
+                anchor = [sxA / sptsA.length, syA / sptsA.length];
+              }
+            }
           }
           if (anchor) {
             pinCount++;
-            var txt = (it.severity === "error" ? "✕ " : "⚠ ") + it.code;
+            var txt = (it.severity === "error" ? "✕ " : (it.severity === "warning" ? "⚠ " : "ℹ ")) + it.code;
             ctx.font = "700 " + chkPinFont + "px Consolas, Segoe UI";
             var tw = ctx.measureText(txt).width + Math.round(chkPinFont), th = Math.round(chkPinFont * 1.7);
             var bx = anchor[0] - tw / 2, by = anchor[1] - th - Math.round(9 * chkSymK);
@@ -14173,7 +14388,7 @@
             ctx.beginPath();
             if (ctx.roundRect) { ctx.roundRect(bx, by, tw, th, 4); } else { ctx.rect(bx, by, tw, th); }
             ctx.fill();
-            ctx.fillStyle = it.severity === "error" ? "#ffffff" : "#111827";
+            ctx.fillStyle = it.severity === "error" ? "#ffffff" : (it.severity === "info" ? "#0f172a" : "#111827");
             ctx.textAlign = "center"; ctx.textBaseline = "middle";
             ctx.fillText(txt, anchor[0], by + th / 2);
           }
@@ -14184,7 +14399,27 @@
       if (hasHl) {
         var hlCol = hl.severity === "error" ? "#ef4444" : (hl.severity === "warning" ? "#f59e0b" : "#38bdf8");
         if (!extrudeOn) {
-          (hl.memberIds || []).forEach(function (mid) {
+          if (hlYTgts && yjkSlabsEnv.length) {
+            ctx.globalAlpha = 0.90;
+            yjkSlabsEnv.forEach(function (ys) {
+              if (matchYjkSlabTargets(ys, hlYTgts)) { drawSlabPoly3(ys, hlCol, "3a", 2.2); }
+            });
+          }
+          Object.keys(hlA).map(Number).forEach(function (aid) {
+            var aaH = (model.areas || []).filter(function (x) { return x.id === aid; })[0];
+            if (!aaH || !areaVisible(aaH)) { return; }
+            var aptsH = (aaH.nodes || []).map(nodeScreen).filter(Boolean);
+            if (aptsH.length < 3) { return; }
+            ctx.beginPath();
+            aptsH.forEach(function (p, i) { if (i === 0) { ctx.moveTo(p[0], p[1]); } else { ctx.lineTo(p[0], p[1]); } });
+            ctx.closePath();
+            ctx.fillStyle = hlCol + "38";
+            ctx.strokeStyle = hlCol;
+            ctx.lineWidth = 2.6;
+            ctx.globalAlpha = 0.85;
+            ctx.fill(); ctx.stroke();
+          });
+          Object.keys(hlM).map(Number).forEach(function (mid) {
             var m = memberById(mid);
             if (!m || !memVisible(m)) { return; }
             var pA = nodeScreen(m.a), pB = nodeScreen(m.b);
@@ -14193,7 +14428,7 @@
             ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.lineTo(pB[0], pB[1]); ctx.stroke();
           });
         }
-        (hl.nodeIds || []).forEach(function (nid) {
+        Object.keys(hlN).map(Number).forEach(function (nid) {
           if (!nodeVisible(nid)) { return; }
           var p = nodeScreen(nid);
           if (!p) { return; }
@@ -14201,6 +14436,23 @@
           ctx.beginPath(); ctx.arc(p[0], p[1], clamp(13 * chkSymK, 7, 30), 0, Math.PI * 2); ctx.stroke();
         });
       }
+      ctx.restore();
+    }
+    if (isolate && hasHl && env.isMain && hl && hl.label) {
+      ctx.save();
+      var isoCol = hl._emptyFocus ? "#f59e0b" : (hl.severity === "error" ? "#ef4444" : (hl.severity === "warning" ? "#f59e0b" : "#38bdf8"));
+      var isoTxt = "已聚焦 · " + hl.label;
+      ctx.font = "600 12px Segoe UI, Microsoft YaHei";
+      var isoW = ctx.measureText(isoTxt).width + 24;
+      var isoX = (env.cw - isoW) / 2, isoY = 14;
+      ctx.fillStyle = light ? "rgba(255,255,255,0.92)" : "rgba(15,23,42,0.90)";
+      ctx.strokeStyle = isoCol; ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      if (ctx.roundRect) { ctx.roundRect(isoX, isoY, isoW, 26, 13); } else { ctx.rect(isoX, isoY, isoW, 26); }
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = hl._emptyFocus ? (light ? "#b45309" : "#fbbf24") : (light ? "#0f172a" : "#f8fafc");
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(isoTxt, env.cw / 2, isoY + 13);
       ctx.restore();
     }
   }
@@ -21518,6 +21770,14 @@
       $("rib-chk-isolate").addEventListener("click", function () {
         D.checkIsolate = !D.checkIsolate;
         $("rib-chk-isolate").classList.toggle("on", !!D.checkIsolate);
+        if (D.checkIsolate && typeof resolveEffectiveCheckHighlight === "function") {
+          var effHl = resolveEffectiveCheckHighlight();
+          if (!effHl && D.checkViz !== "l4diff" && $("status-help")) {
+            $("status-help").textContent = (D.checkViz === "issues")
+              ? "聚焦已开启：当前无待定位问题，可先在左侧点选条目或在画布选中构件。"
+              : "聚焦已开启：请先在左侧点选分类/条目或在画布选中构件以灰化其余部分。";
+          }
+        }
         draw();
       });
     }
@@ -23296,12 +23556,29 @@
     D.dispVar = "mag";
     D.cloudLo = null; D.cloudHi = null; D.dispLo = null; D.dispHi = null;
     D.station = 0.5; D.zoom = 1; D.px = 0; D.py = 0; resetCam3();
-    D.modelMode = "free"; yjkProject = null; yjkCompileMap = null; yjkCompileStats = null;
+    if (window.FrameYJK && window.FrameYJK.createDefaultProject) {
+      yjkProject = FrameYJK.createDefaultProject({ autoSlabSelfWeight: true });
+      D.modelMode = "yjk";
+      D.dim = "3d";
+      D.winAssign = ["plan", "persp", "secX", "secY"];
+      D.showSec = true;
+      D.secFilter = defaultSecFilter();
+    } else {
+      D.modelMode = "free"; yjkProject = null; yjkCompileMap = null; yjkCompileStats = null;
+      initEmptyModel();
+    }
     resetAllLoadCases();
+    if (D.modelMode === "yjk" && yjkProject) {
+      compileYJKProject({ resetPlaneZ: true, rebuild: false });
+    }
     designRes = null; overallRes = null; rsCrossCheck = null; rsOsRes = null; anaSource = "builtin"; anaXaraMeta = null;
-    initEmptyModel();
+    memDesignKind = {}; memDesignOverrides = {};
     applyDToUI();
     syncDimUI();
+    if (D.modelMode === "yjk" && window.FrameYJKUI) {
+      if (FrameYJKUI.fitPlanView) { FrameYJKUI.fitPlanView(); }
+      if (FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
+    }
     selNodes = {}; selMembers = {}; selAreas = {}; pendingMember = null; pendingArea = []; stationM = null;
     rebuild();
     if (typeof updateRsSummary === "function") { updateRsSummary(); }
@@ -23635,7 +23912,7 @@
         memReleases: memReleases, memEcc: memEcc, stiffMods: sCtx.stiffMods, memMods: sCtx.memMods,
         pDelta: !!D.pDelta, soilM: Number(D.soilM) || 0, constructionSim: !!D.constructionSim,
         memLoads: memLoads, nodeLoads: nodeLoads, loadCaseStore: loadCaseStore, overallCfg: ensureOverallCfg(),
-        areaMat: areaMat, areaSec: areaSec, areaLoads: areaLoads, memDiv: memDiv, areaDiv: areaDiv, design: designRes
+        areaMat: areaMat, areaSec: areaSec, areaLoads: areaLoads, memDiv: memDiv, areaDiv: areaDiv, design: designRes, memDesignKind: memDesignKind
       };
     },
     solverContext: collectSolverContext,
@@ -23872,6 +24149,7 @@
           var btn = document.querySelector('#modelModeSeg button[data-mmode="' + (mode === "yjk" ? "yjk" : "free") + '"]');
           if (btn) { btn.click(); }
         },
+        enterYJKWithProject: enterYJKWithProject,
         applyOverallPresetMode: applyOverallPresetMode,
         setDim: function (dim) {
           D.dim = dim === "3d" ? "3d" : "2d";
@@ -24308,6 +24586,9 @@
             if (typeof syncRibbonToggles === "function") { syncRibbonToggles(); }
           }
         }
+      },
+      getCheckHighlight: function () {
+        return (typeof resolveEffectiveCheckHighlight === "function") ? resolveEffectiveCheckHighlight() : checkHighlight;
       },
       draw: draw
     });

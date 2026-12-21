@@ -31,7 +31,9 @@
     cam: { zoom: 1, px: 0, py: 0 },
     pan: null,                // 拖拽平移状态
     viewTf: null,             // 最近一帧 2D 平面视图坐标变换
-    axisMode: "twoPt",        // "twoPt" | "offset"
+    axisMode: "grid",         // "grid" | "subgrid" | "twoPt" | "offset"
+    axisMoveMembers: false,   // 修改基本轴网时是否带动轴网上构件（默认不勾选）
+    axisSubGrid: { xs: "6, 6", ys: "6", ox: 0, oy: 0, angleDeg: 0, pickingOrigin: false },
     axisOffsetDists: "3.0",
     axisOffsetCount: 1,
     axisOffsetBoth: false,
@@ -327,6 +329,7 @@
 
   function $(id) { return document.getElementById(id); }
   function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
+  function round3(v) { return Math.round(num(v, 0) * 1000) / 1000; }
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function esc(s) {
     return String(s == null ? "" : s)
@@ -956,12 +959,8 @@
       var D2 = host.getD();
       var yjkToolSel2 = (D2.menu === "model" && (tgt.kind !== "assembly3d" || ui.tool === "spaceNode" || ui.tool === "spaceMember")) || (D2.menu === "load" && tgt.kind === "std");
       selBtn.classList.toggle("active", yjkToolSel2 ? (ui.tool === "select") : (D2.mode === "select"));
-      var hasFlt = !!(ui.selFilter && ui.selFilter !== "all" && !is3dScope);
-      selBtn.classList.toggle("has-filter", hasFlt);
-      var fltNames = { col: "柱", beam: "梁", wall: "墙", slab: "板", brace: "撑", node: "点" };
-      selBtn.setAttribute("title", hasFlt
-        ? ("选择模式 · 当前临时仅选「" + (fltNames[ui.selFilter] || ui.selFilter) + "」（点击「选择」恢复全选，不记录）")
-        : "选择模式（左键多选 / 右键取消；YJK 下悬停可临时按类型筛选，不选默认全选）");
+      selBtn.classList.remove("has-filter");
+      selBtn.setAttribute("title", "选择模式（左键多选 / 右键取消）");
     } else if (selBtn) {
       selBtn.classList.remove("has-filter");
     }
@@ -1673,9 +1672,6 @@
     syncUndoButtons();
 
     var h = [];
-    if (ui.lastSummaryMsg) {
-      h.push('<div class="yjk-banner" style="margin:6px 8px 0">' + esc(ui.lastSummaryMsg) + '</div>');
-    }
     if (ui.panelTab === "define") {
       h.push('<div id="yjkDefineHost"></div>');
       box.innerHTML = h.join("");
@@ -1893,30 +1889,61 @@
     var sf = getActiveStdFloor();
     var h = [];
 
-    // ===== 分支 A：新建 / 布置工具激活 -> 仅显示当前工具的默认属性 =====
+    // ===== 分支 A：新建 / 布置工具激活 -> 直接显示当前工具参数面板 =====
     var createTools = ["axis", "node", "col", "beam", "wall", "brace", "slab", "spaceNode", "spaceMember"];
     if (createTools.indexOf(ui.tool) >= 0) {
-      var toolNames = {
-        axis: "绘制辅助轴线", node: "标准层节点", col: "布柱", beam: "布梁",
-        wall: "布剪力墙", brace: "布层内斜撑", slab: "楼板生成",
-        spaceNode: "空间层节点", spaceMember: "空间层连杆"
-      };
-      h.push('<div class="mui-ctx-banner create"><span>✦ ' + esc(toolNames[ui.tool] || ui.tool) + ' · 默认属性</span>' +
-        '<button type="button" class="ibtn ghost" id="yjk-exit-create" title="返回选择模式">完成</button></div>');
-
       if (ui.tool === "axis") {
         h.push('<div class="sec-body"><div class="yjk-ctx-box">');
-        h.push('<div class="yjk-sub-seg">');
+        h.push('<div class="yjk-sub-seg" style="display:grid;grid-template-columns:1fr 1fr;gap:4px">');
+        h.push('<button type="button" class="yax-mode' + (ui.axisMode === "grid" ? " active" : "") + '" data-axm="grid">基本轴网</button>');
+        h.push('<button type="button" class="yax-mode' + (ui.axisMode === "subgrid" ? " active" : "") + '" data-axm="subgrid">附加轴网</button>');
         h.push('<button type="button" class="yax-mode' + (ui.axisMode === "twoPt" ? " active" : "") + '" data-axm="twoPt">两点绘轴</button>');
         h.push('<button type="button" class="yax-mode' + (ui.axisMode === "offset" ? " active" : "") + '" data-axm="offset">平行偏移</button>');
         h.push('</div>');
-        if (ui.axisMode === "offset") {
+        var g0P = (proj.grids && proj.grids[0]) || { xSpacings: [6, 6], ySpacings: [6, 6] };
+        if (ui.axisMode === "grid") {
+          var curXsStr = (g0P.xSpacings || []).map(function (v) { return round3(v); }).join(", ");
+          var curYsStr = (g0P.ySpacings || []).map(function (v) { return round3(v); }).join(", ");
+          h.push('<div class="grid2" style="margin-top:4px">');
+          h.push('<label style="grid-column:1 / -1">开间 X (m，逗号分隔)<input type="text" id="yax-grid-xs" value="' + esc(curXsStr) + '"></label>');
+          h.push('<label style="grid-column:1 / -1">进深 Y (m，逗号分隔)<input type="text" id="yax-grid-ys" value="' + esc(curYsStr) + '"></label>');
+          h.push('</div>');
+          h.push('<label class="chk" style="margin-top:5px"><input type="checkbox" id="yax-grid-move"' + (ui.axisMoveMembers ? " checked" : "") + '> 轴网上构件随轴网改动而改动</label>');
+          h.push('<button type="button" class="ibtn pri" id="yax-grid-apply" style="width:100%;margin-top:5px">✓ 修改基本轴网</button>');
+          h.push('<div class="yjk-ctx-sub" style="margin-top:4px">修改后更新当前工程基本轴网；默认仅改轴线，勾选上方选项则同步带动轴网上节点与构件。</div>');
+        } else if (ui.axisMode === "subgrid") {
+          var sgSt = ui.axisSubGrid || (ui.axisSubGrid = { xs: "6, 6", ys: "6", ox: 0, oy: 0, angleDeg: 0, pickingOrigin: false });
+          h.push('<div class="grid2" style="margin-top:4px">');
+          h.push('<label style="grid-column:1 / -1">开间 X (m，逗号分隔)<input type="text" id="yax-sg-xs" value="' + esc(sgSt.xs) + '"></label>');
+          h.push('<label style="grid-column:1 / -1">进深 Y (m，逗号分隔)<input type="text" id="yax-sg-ys" value="' + esc(sgSt.ys) + '"></label>');
+          h.push('<label>插入点 X (m)<input type="number" step="0.5" id="yax-sg-ox" value="' + round3(num(sgSt.ox, 0)) + '"></label>');
+          h.push('<label>插入点 Y (m)<input type="number" step="0.5" id="yax-sg-oy" value="' + round3(num(sgSt.oy, 0)) + '"></label>');
+          h.push('<label style="grid-column:1 / -1">旋转角 (°)<input type="number" step="5" id="yax-sg-ang" value="' + round3(num(sgSt.angleDeg, 0)) + '"></label>');
+          h.push('</div>');
+          h.push('<div style="display:flex;gap:5px;margin-top:5px">');
+          h.push('<button type="button" class="ibtn' + (sgSt.pickingOrigin ? " solid" : "") + '" id="yax-sg-pick" style="flex:1;min-width:0;white-space:nowrap">' + (sgSt.pickingOrigin ? "点选画布…" : "插入点") + '</button>');
+          h.push('<button type="button" class="ibtn pri" id="yax-sg-add" style="flex:1;min-width:0;white-space:nowrap">插入</button>');
+          h.push('</div>');
+          var subGrids = (proj.grids || []).slice(1);
+          h.push('<div style="margin-top:7px;font-size:10.5px;color:var(--tx-2)">已建附加轴网 (' + subGrids.length + ')</div>');
+          h.push('<div class="yjk-ent-list" style="margin-top:3px">');
+          if (!subGrids.length) {
+            h.push('<div style="padding:6px;font-size:11px;color:var(--tx-3);text-align:center">暂无附加轴网</div>');
+          } else {
+            subGrids.forEach(function (sg) {
+              h.push('<div class="yjk-ent-row"><span><b>' + esc(sg.name || sg.id) + '</b> @(' + num(sg.origin && sg.origin.x, 0).toFixed(1) + ',' + num(sg.origin && sg.origin.y, 0).toFixed(1) + ')' +
+                (Math.abs(num(sg.angleDeg, 0)) > 0.1 ? (' ' + num(sg.angleDeg, 0).toFixed(0) + '°') : '') + '</span>' +
+                '<button type="button" class="yjk-icbtn del yax-sg-del" data-gid="' + esc(sg.id) + '" title="删除此附加轴网">×</button></div>');
+            });
+          }
+          h.push('</div>');
+        } else if (ui.axisMode === "offset") {
           h.push('<div class="grid2">');
           h.push('<label>偏移距 d(m,逗号分隔)<input type="text" id="yax-dists" value="' + esc(ui.axisOffsetDists) + '"></label>');
           h.push('<label>重复份数 N<input type="number" min="1" max="20" id="yax-cnt" value="' + ui.axisOffsetCount + '"></label>');
           h.push('</div>');
           h.push('<label class="chk" style="margin-top:4px"><input type="checkbox" id="yax-both"' + (ui.axisOffsetBoth ? " checked" : "") + '> 两侧同时偏移 (±d)</label>');
-          h.push('<div class="yjk-ctx-sub" style="margin-top:4px">点击任意主轴线或辅助轴线，按点击一侧方向生成平行辅助轴线。</div>');
+          h.push('<div class="yjk-ctx-sub" style="margin-top:4px">点击任意主轴线或辅助轴线：正值按点击侧偏移；负值（如 -3）固定向左(-X)/向下(-Y)偏移。</div>');
         } else {
           h.push('<div class="grid2">');
           h.push('<label>X1 (m)<input type="number" step="0.5" id="yax-x1" value="0"></label>');
@@ -1926,21 +1953,24 @@
           h.push('</div>');
           h.push('<button type="button" class="ibtn pri" id="yax-add-num" style="width:100%;margin-top:5px">+ 按坐标添加辅助轴线</button>');
         }
-        var auxList = proj.axisLines || [];
-        h.push('<div style="margin-top:7px;font-size:10.5px;color:var(--tx-2);display:flex;justify-content:space-between"><span>已建辅助轴线 (' + auxList.length + ')</span>' +
-          (auxList.length ? '<button type="button" class="yjk-icbtn del" id="yax-clr-all" title="清空全部辅助轴线">清空</button>' : '') + '</div>');
-        h.push('<div class="yjk-ent-list" style="margin-top:3px">');
-        if (!auxList.length) {
-          h.push('<div style="padding:6px;font-size:11px;color:var(--tx-3);text-align:center">暂无辅助轴线</div>');
-        } else {
-          auxList.forEach(function (a) {
-            var sel = isSelected("axes", a.id);
-            h.push('<div class="yjk-ent-row' + (sel ? ' active' : '') + '" data-axid="' + esc(a.id) + '">' +
-              '<span><b>' + esc(a.label || a.id) + '</b> (' + a.x1.toFixed(1) + ',' + a.y1.toFixed(1) + ')→(' + a.x2.toFixed(1) + ',' + a.y2.toFixed(1) + ')</span>' +
-              '<button type="button" class="yjk-icbtn del yax-del-one" data-axid="' + esc(a.id) + '" title="删除此辅助轴线">×</button></div>');
-          });
+        if (ui.axisMode === "twoPt" || ui.axisMode === "offset") {
+          var auxList = proj.axisLines || [];
+          h.push('<div style="margin-top:7px;font-size:10.5px;color:var(--tx-2);display:flex;justify-content:space-between"><span>已建辅助轴线 (' + auxList.length + ')</span>' +
+            (auxList.length ? '<button type="button" class="yjk-icbtn del" id="yax-clr-all" title="清空全部辅助轴线">清空</button>' : '') + '</div>');
+          h.push('<div class="yjk-ent-list" style="margin-top:3px">');
+          if (!auxList.length) {
+            h.push('<div style="padding:6px;font-size:11px;color:var(--tx-3);text-align:center">暂无辅助轴线</div>');
+          } else {
+            auxList.forEach(function (a) {
+              var sel = isSelected("axes", a.id);
+              h.push('<div class="yjk-ent-row' + (sel ? ' active' : '') + '" data-axid="' + esc(a.id) + '">' +
+                '<span><b>' + esc(a.label || a.id) + '</b> (' + a.x1.toFixed(1) + ',' + a.y1.toFixed(1) + ')→(' + a.x2.toFixed(1) + ',' + a.y2.toFixed(1) + ')</span>' +
+                '<button type="button" class="yjk-icbtn del yax-del-one" data-axid="' + esc(a.id) + '" title="删除此辅助轴线">×</button></div>');
+            });
+          }
+          h.push('</div>');
         }
-        h.push('</div></div></div>');
+        h.push('</div></div>');
       } else if (ui.tool === "node") {
         h.push('<div class="sec-body"><div class="yjk-ctx-box"><div class="yjk-ctx-ttl">节点生成与清理</div>');
         h.push('<div class="grid2">');
@@ -3235,8 +3265,13 @@
         recompileAndSync();
       });
     }
+    function openAxisGridEditor() {
+      ui.axisMode = "grid";
+      ui.panelTab = "prop";
+      setTool("axis");
+    }
     var bWiz = $("yjk-grid-wiz");
-    if (bWiz) { bWiz.addEventListener("click", openGridWizardModal); }
+    if (bWiz) { bWiz.addEventListener("click", openAxisGridEditor); }
     var bFill = $("yjk-fill-grid");
     if (bFill) {
       bFill.addEventListener("click", function () {
@@ -3274,6 +3309,85 @@
     if (axDists) { axDists.addEventListener("change", function () { ui.axisOffsetDists = this.value; }); }
     if (axCnt) { axCnt.addEventListener("change", function () { ui.axisOffsetCount = Math.max(1, parseInt(this.value, 10) || 1); }); }
     if (axBoth) { axBoth.addEventListener("change", function () { ui.axisOffsetBoth = !!this.checked; }); }
+    var parseSpStr = function (s) {
+      return String(s || "").split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && v >= 0.2; });
+    };
+    var chkGridMv = $("yax-grid-move");
+    if (chkGridMv) { chkGridMv.addEventListener("change", function () { ui.axisMoveMembers = !!this.checked; }); }
+    var bGridApply = $("yax-grid-apply");
+    if (bGridApply) {
+      bGridApply.addEventListener("click", function () {
+        var xsA = parseSpStr($("yax-grid-xs") ? $("yax-grid-xs").value : "");
+        var ysA = parseSpStr($("yax-grid-ys") ? $("yax-grid-ys").value : "");
+        if (!xsA.length || !ysA.length) {
+          ui.lastSummaryMsg = "请输入有效的开间和进深序列（单位 m，逗号分隔，单跨 ≥ 0.2）。";
+          renderManagerPanel();
+          return;
+        }
+        pushUndo();
+        var rG = FrameYJK.updateBaseGrid ? FrameYJK.updateBaseGrid(proj, xsA, ysA, { moveMembers: !!ui.axisMoveMembers }) : null;
+        if (rG) {
+          ui.lastSummaryMsg = "已更新基本轴网：开间[" + xsA.join(",") + "] · 进深[" + ysA.join(",") + "]" +
+            (ui.axisMoveMembers ? ("（同步移动 " + rG.movedNodes + " 个节点）") : "（未移动构件）") + "。";
+          renderManagerPanel();
+          if (ui.axisMoveMembers) { recompileAndSync(); } else if (host) { host.draw(); }
+        }
+      });
+    }
+    var sgState = ui.axisSubGrid || (ui.axisSubGrid = { xs: "6, 6", ys: "6", ox: 0, oy: 0, angleDeg: 0, pickingOrigin: false });
+    var sgXs = $("yax-sg-xs"), sgYs = $("yax-sg-ys"), sgOx = $("yax-sg-ox"), sgOy = $("yax-sg-oy"), sgAng = $("yax-sg-ang");
+    if (sgXs) { sgXs.addEventListener("change", function () { sgState.xs = this.value; }); }
+    if (sgYs) { sgYs.addEventListener("change", function () { sgState.ys = this.value; }); }
+    if (sgOx) { sgOx.addEventListener("change", function () { sgState.ox = num(this.value, 0); }); }
+    if (sgOy) { sgOy.addEventListener("change", function () { sgState.oy = num(this.value, 0); }); }
+    if (sgAng) { sgAng.addEventListener("change", function () { sgState.angleDeg = num(this.value, 0); }); }
+    var bSgPick = $("yax-sg-pick");
+    if (bSgPick) {
+      bSgPick.addEventListener("click", function () {
+        if (sgXs) { sgState.xs = sgXs.value; }
+        if (sgYs) { sgState.ys = sgYs.value; }
+        if (sgOx) { sgState.ox = num(sgOx.value, 0); }
+        if (sgOy) { sgState.oy = num(sgOy.value, 0); }
+        if (sgAng) { sgState.angleDeg = num(sgAng.value, 0); }
+        sgState.pickingOrigin = !sgState.pickingOrigin;
+        ui.lastSummaryMsg = sgState.pickingOrigin ? "请在画布上点击附加轴网的插入点（自动捕捉轴网交点/节点）。" : "已取消点选插入点。";
+        renderManagerPanel();
+        if (host) { host.draw(); }
+      });
+    }
+    var bSgAdd = $("yax-sg-add");
+    if (bSgAdd) {
+      bSgAdd.addEventListener("click", function () {
+        var xsS = parseSpStr(sgXs ? sgXs.value : sgState.xs);
+        var ysS = parseSpStr(sgYs ? sgYs.value : sgState.ys);
+        if (!xsS.length && !ysS.length) {
+          ui.lastSummaryMsg = "请至少输入一个有效的开间或进深值（≥ 0.2m）。";
+          renderManagerPanel();
+          return;
+        }
+        var oxV = sgOx ? num(sgOx.value, 0) : num(sgState.ox, 0);
+        var oyV = sgOy ? num(sgOy.value, 0) : num(sgState.oy, 0);
+        var angV = sgAng ? num(sgAng.value, 0) : num(sgState.angleDeg, 0);
+        sgState.xs = xsS.join(", "); sgState.ys = ysS.join(", "); sgState.ox = oxV; sgState.oy = oyV; sgState.angleDeg = angV; sgState.pickingOrigin = false;
+        pushUndo();
+        var sgNew = FrameYJK.addSubGrid ? FrameYJK.addSubGrid(proj, { xSpacings: xsS, ySpacings: ysS, ox: oxV, oy: oyV, angleDeg: angV }) : null;
+        if (sgNew) {
+          ui.lastSummaryMsg = "已添加 " + sgNew.name + " @(" + oxV.toFixed(1) + ", " + oyV.toFixed(1) + ")。";
+          renderManagerPanel();
+          if (host) { host.draw(); }
+        }
+      });
+    }
+    document.querySelectorAll("#yjkManagerCard .yax-sg-del").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var gid = this.getAttribute("data-gid");
+        pushUndo();
+        if (FrameYJK.deleteSubGrid) { FrameYJK.deleteSubGrid(proj, gid); }
+        renderManagerPanel();
+        if (host) { host.draw(); }
+      });
+    });
     var bAxNum = $("yax-add-num");
     if (bAxNum) {
       bAxNum.addEventListener("click", function () {
@@ -4373,7 +4487,7 @@
     var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
     var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
     var spanX = Math.max(2, maxX - minX), spanY = Math.max(2, maxY - minY);
-    var padX = spanX * 0.22 + 1.2, padY = spanY * 0.22 + 1.2;
+    var padX = spanX * 0.26 + 1.6, padY = spanY * 0.26 + 1.6;
     var X0 = minX - padX, X1 = maxX + padX, Y0 = minY - padY, Y1 = maxY + padY;
     var bs0 = Math.min((cw * 0.86) / (X1 - X0), (ch * 0.84) / (Y1 - Y0));
     if (!isFinite(bs0) || bs0 <= 0) { bs0 = 30; }
@@ -4661,6 +4775,20 @@
       toX = tf.toX; toY = tf.toY; bs = tf.bs;
     }
 
+    // 空模型且无轴网/辅助轴线时保持干净空白画布（不绘制虚假轴网、占位提示与角标）
+    var hasGridOrAxis = !!((proj.grids && proj.grids.length) || (proj.axisLines && proj.axisLines.length));
+    var hasFloorEnt = !!(sf && (
+      (sf.nodes && sf.nodes.length) ||
+      (sf.columns && sf.columns.length) ||
+      (sf.beams && sf.beams.length) ||
+      (sf.walls && sf.walls.length) ||
+      (sf.braces && sf.braces.length) ||
+      (sf.slabs && sf.slabs.length)
+    ));
+    if (!hasGridOrAxis && !hasFloorEnt && (isStoryView || !isDesignPlanActive())) {
+      return;
+    }
+
     // 若处于设计视图（D.view === "design" 或 D.menu === "design"），切换为共享 YJK 平面配筋简图引擎
     if (!isStoryView && isDesignPlanActive() && global.FrameRebarPlan) {
       var freeSt = host.getFreeState ? host.getFreeState() : {};
@@ -4715,87 +4843,74 @@
     var slLoadFont = +(clamp(10 * ldScale, 6, 30)).toFixed(1);
     var bmFont = +(clamp(10 * gScale, 5.5, 30)).toFixed(1);
     var bmLdFont = +(clamp(10 * ldScale, 5.5, 30)).toFixed(1);
+    var g0Dim = (ui.showDims !== false && proj.grids && proj.grids.length && Math.abs(num(proj.grids[0].angleDeg, 0)) < 1e-2) ? proj.grids[0] : null;
+    var dimFont = +(clamp(9.5 * gScale, 7, 16)).toFixed(1);
+    var dimOff1 = Math.max(18, Math.round(22 * gScale));
+    var dimGap2 = Math.max(19, Math.round(dimFont + 9));
+    var dimOff2 = dimOff1 + dimGap2;
+    var dimTick = clamp(3.5 * gScale, 2.5, 6);
+    var baseGridExt = g0Dim ? (dimOff2 + Math.ceil(dimFont) + 8) : 22;
     var lines = FrameYJK.gridLinesOf(proj);
     if (D.showAxes !== false) {
     ctx.save();
-    lines.forEach(function (ln) {
-      var isAux = ln.gridId === "AXIS";
-      var isSelAx = isAux && isSelFn("axes", ln.id);
-      var x1 = toX(ln.x1), y1 = toY(ln.y1), x2 = toX(ln.x2), y2 = toY(ln.y2);
-      var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
-      var ux = dx / len, uy = dy / len;
-      var ext = isAux ? 14 : 22;
-      if (isSelAx) {
-        ctx.strokeStyle = "#ef4444";
-        ctx.lineWidth = 2.4;
-        ctx.setLineDash([8, 4]);
-      } else if (isAux) {
-        ctx.strokeStyle = light ? "rgba(217,119,6,0.72)" : "rgba(251,191,36,0.68)";
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([6, 3, 2, 3]);
-      } else {
-        ctx.strokeStyle = light ? "rgba(100,116,139,0.42)" : "rgba(148,163,184,0.28)";
-        ctx.lineWidth = 1;
-        ctx.setLineDash([8, 4, 2, 4]);
-      }
-      ctx.beginPath();
-      ctx.moveTo(x1 - ux * ext, y1 - uy * ext);
-      ctx.lineTo(x2 + ux * ext, y2 + uy * ext);
-      ctx.stroke();
-
-      // 轴号圆气泡
-      ctx.setLineDash([]);
-      var bx = x1 - ux * (ext + axR + 2), by = y1 - uy * (ext + axR + 2);
-      ctx.fillStyle = isSelAx ? "#ef4444" : (light ? "#ffffff" : "#1e2430");
-      ctx.strokeStyle = isSelAx ? "#fca5a5" : (isAux ? "#f59e0b" : (light ? "#64748b" : "#94a3b8"));
-      ctx.lineWidth = isAux ? 1.4 : 1.2;
-      ctx.beginPath(); ctx.arc(bx, by, axR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = isSelAx ? "#ffffff" : (isAux ? (light ? "#b45309" : "#fcd34d") : (light ? "#334155" : "#e2e8f0"));
-      ctx.font = "600 " + axFont + "px Segoe UI, Microsoft YaHei";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(ln.label, bx, by);
-    });
-    // 1b. 主轴网两道外包尺寸线（第一道开间/进深分跨尺寸，第二道总尺寸；旋转轴网时自动避让）
-    if (ui.showDims !== false && proj.grids && proj.grids.length && Math.abs(num(proj.grids[0].angleDeg, 0)) < 1e-2) {
-      var g0 = proj.grids[0];
-      var ox0 = num(g0.origin && g0.origin.x, 0), oy0 = num(g0.origin && g0.origin.y, 0);
+    // 1a. 主轴网两道外包尺寸线（国标建筑制图顺序：构件外轮廓 → 第一道分跨尺寸 → 第二道总尺寸 → 最外侧轴号气泡）
+    if (g0Dim) {
+      var ox0 = num(g0Dim.origin && g0Dim.origin.x, 0), oy0 = num(g0Dim.origin && g0Dim.origin.y, 0);
       var xsD = [ox0], ysD = [oy0];
-      (g0.xSpacings || []).forEach(function (sp) { xsD.push(xsD[xsD.length - 1] + num(sp, 0)); });
-      (g0.ySpacings || []).forEach(function (sp) { ysD.push(ysD[ysD.length - 1] + num(sp, 0)); });
-      var dimCol = light ? "rgba(71,85,105,0.75)" : "rgba(148,163,184,0.65)";
-      var dimFont = +(clamp(9.5 * gScale, 7, 16)).toFixed(1);
-      var gap1 = Math.max(16, Math.round(dimFont + 7)), gap2 = Math.max(18, Math.round(dimFont + 8));
-      ctx.strokeStyle = dimCol;
-      ctx.fillStyle = dimCol;
-      ctx.lineWidth = 0.9;
+      (g0Dim.xSpacings || []).forEach(function (sp) { xsD.push(xsD[xsD.length - 1] + num(sp, 0)); });
+      (g0Dim.ySpacings || []).forEach(function (sp) { ysD.push(ysD[ysD.length - 1] + num(sp, 0)); });
+      var dimCol = light ? "rgba(71,85,105,0.78)" : "rgba(148,163,184,0.68)";
+      var extCol = light ? "rgba(100,116,139,0.40)" : "rgba(148,163,184,0.32)";
       ctx.setLineDash([]);
       ctx.font = "500 " + dimFont + "px Consolas, Segoe UI";
       ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-      // X 向（底部，严格避让轴号圆圈底缘）
+      // X 向（底部：第一道分跨 dimOff1，第二道总尺寸 dimOff2，含尺寸界线与起止 45° 短斜线）
       if (xsD.length >= 2) {
-        var yBotScr = toY(ysD[0]) + 24 + axR * 2 + gap1;
-        var yTotScr = yBotScr + gap2;
+        var yEdgeB = toY(ysD[0]);
+        var yBotScr = yEdgeB + dimOff1;
+        var yTotScr = yEdgeB + dimOff2;
+        ctx.strokeStyle = extCol; ctx.lineWidth = 0.75;
+        for (var xeI = 0; xeI < xsD.length; xeI++) {
+          var sxe = toX(xsD[xeI]);
+          var endExtY = (xeI === 0 || xeI === xsD.length - 1) ? (yTotScr + 4) : (yBotScr + 4);
+          ctx.beginPath(); ctx.moveTo(sxe, yEdgeB + 6); ctx.lineTo(sxe, endExtY); ctx.stroke();
+        }
+        ctx.strokeStyle = dimCol; ctx.fillStyle = dimCol; ctx.lineWidth = 0.9;
         ctx.beginPath(); ctx.moveTo(toX(xsD[0]), yBotScr); ctx.lineTo(toX(xsD[xsD.length - 1]), yBotScr); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(toX(xsD[0]), yTotScr); ctx.lineTo(toX(xsD[xsD.length - 1]), yTotScr); ctx.stroke();
         for (var xiD = 0; xiD < xsD.length; xiD++) {
           var sxD = toX(xsD[xiD]);
-          ctx.beginPath(); ctx.moveTo(sxD - 2.5, yBotScr + 2.5); ctx.lineTo(sxD + 2.5, yBotScr - 2.5); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(sxD - dimTick, yBotScr + dimTick); ctx.lineTo(sxD + dimTick, yBotScr - dimTick); ctx.stroke();
+          if (xiD === 0 || xiD === xsD.length - 1) {
+            ctx.beginPath(); ctx.moveTo(sxD - dimTick, yTotScr + dimTick); ctx.lineTo(sxD + dimTick, yTotScr - dimTick); ctx.stroke();
+          }
           if (xiD < xsD.length - 1) {
             var spanX = xsD[xiD + 1] - xsD[xiD];
-            ctx.fillText(Math.round(spanX * 1000) + "", 0.5 * (sxD + toX(xsD[xiD + 1])), yBotScr - 2);
+            ctx.fillText(Math.round(spanX * 1000) + "", 0.5 * (sxD + toX(xsD[xiD + 1])), yBotScr - 2.5);
           }
         }
-        ctx.fillText(Math.round((xsD[xsD.length - 1] - xsD[0]) * 1000) + "", 0.5 * (toX(xsD[0]) + toX(xsD[xsD.length - 1])), yTotScr - 2);
+        ctx.fillText(Math.round((xsD[xsD.length - 1] - xsD[0]) * 1000) + "", 0.5 * (toX(xsD[0]) + toX(xsD[xsD.length - 1])), yTotScr - 2.5);
       }
-      // Y 向（左侧，严格避让轴号圆圈左缘）
+      // Y 向（左侧：第一道分跨 dimOff1，第二道总尺寸 dimOff2，含尺寸界线与起止 45° 短斜线）
       if (ysD.length >= 2) {
-        var xLftScr = toX(xsD[0]) - 24 - axR * 2 - gap1;
-        var xTotScr = xLftScr - gap2;
+        var xEdgeL = toX(xsD[0]);
+        var xLftScr = xEdgeL - dimOff1;
+        var xTotScr = xEdgeL - dimOff2;
+        ctx.strokeStyle = extCol; ctx.lineWidth = 0.75;
+        for (var yeI = 0; yeI < ysD.length; yeI++) {
+          var sye = toY(ysD[yeI]);
+          var endExtX = (yeI === 0 || yeI === ysD.length - 1) ? (xTotScr - 4) : (xLftScr - 4);
+          ctx.beginPath(); ctx.moveTo(xEdgeL - 6, sye); ctx.lineTo(endExtX, sye); ctx.stroke();
+        }
+        ctx.strokeStyle = dimCol; ctx.fillStyle = dimCol; ctx.lineWidth = 0.9;
         ctx.beginPath(); ctx.moveTo(xLftScr, toY(ysD[0])); ctx.lineTo(xLftScr, toY(ysD[ysD.length - 1])); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(xTotScr, toY(ysD[0])); ctx.lineTo(xTotScr, toY(ysD[ysD.length - 1])); ctx.stroke();
         for (var yiD = 0; yiD < ysD.length; yiD++) {
           var syD = toY(ysD[yiD]);
-          ctx.beginPath(); ctx.moveTo(xLftScr - 2.5, syD + 2.5); ctx.lineTo(xLftScr + 2.5, syD - 2.5); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(xLftScr - dimTick, syD + dimTick); ctx.lineTo(xLftScr + dimTick, syD - dimTick); ctx.stroke();
+          if (yiD === 0 || yiD === ysD.length - 1) {
+            ctx.beginPath(); ctx.moveTo(xTotScr - dimTick, syD + dimTick); ctx.lineTo(xTotScr + dimTick, syD - dimTick); ctx.stroke();
+          }
           if (yiD < ysD.length - 1) {
             var spanY = ysD[yiD + 1] - ysD[yiD];
             ctx.save();
@@ -4812,6 +4927,46 @@
         ctx.restore();
       }
     }
+    // 1b. 轴线与最外侧轴号圆气泡（位于两道尺寸线外侧，避免遮挡尺寸）
+    lines.forEach(function (ln) {
+      var isAux = ln.gridId === "AXIS";
+      var isBaseG = !isAux && g0Dim && ln.gridId === g0Dim.id;
+      var isSelAx = isAux && isSelFn("axes", ln.id);
+      var x1 = toX(ln.x1), y1 = toY(ln.y1), x2 = toX(ln.x2), y2 = toY(ln.y2);
+      var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+      var ux = dx / len, uy = dy / len;
+      var extStart = isBaseG ? baseGridExt : (isAux ? 14 : 22);
+      var extEnd = isAux ? 14 : 22;
+      if (isSelAx) {
+        ctx.strokeStyle = "#ef4444";
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([8, 4]);
+      } else if (isAux) {
+        ctx.strokeStyle = light ? "rgba(217,119,6,0.72)" : "rgba(251,191,36,0.68)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([6, 3, 2, 3]);
+      } else {
+        ctx.strokeStyle = light ? "rgba(100,116,139,0.42)" : "rgba(148,163,184,0.28)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([8, 4, 2, 4]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(x1 - ux * extStart, y1 - uy * extStart);
+      ctx.lineTo(x2 + ux * extEnd, y2 + uy * extEnd);
+      ctx.stroke();
+
+      // 轴号圆气泡
+      ctx.setLineDash([]);
+      var bx = x1 - ux * (extStart + axR + 2), by = y1 - uy * (extStart + axR + 2);
+      ctx.fillStyle = isSelAx ? "#ef4444" : (light ? "#ffffff" : "#1e2430");
+      ctx.strokeStyle = isSelAx ? "#fca5a5" : (isAux ? "#f59e0b" : (light ? "#64748b" : "#94a3b8"));
+      ctx.lineWidth = isAux ? 1.4 : 1.2;
+      ctx.beginPath(); ctx.arc(bx, by, axR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = isSelAx ? "#ffffff" : (isAux ? (light ? "#b45309" : "#fcd34d") : (light ? "#334155" : "#e2e8f0"));
+      ctx.font = "600 " + axFont + "px Segoe UI, Microsoft YaHei";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(ln.label, bx, by);
+    });
     ctx.restore();
     }
 
@@ -5636,8 +5791,8 @@
       var chkViz = D.checkViz || "issues";
       var pal = (global.FrameModelCheck && global.FrameModelCheck.PALETTE) || ["#38bdf8", "#f59e0b", "#34d399", "#a78bfa", "#fb7185", "#2dd4bf"];
       ctx.save();
-      // 楼板漏载标红（导荷线已由步骤 2 统一受「符号-板导荷线」控制）
-      if (chkViz === "load" || chkViz === "issues") {
+      // 楼板漏载标红（仅在「导荷」视图统一展示，避免在「问题」视图一股脑叠画）
+      if (chkViz === "load") {
         (sf.slabs || []).forEach(function (slab) {
           if (slab && slab.isOpening) { return; }
           var ptsS = (slab.nodeIds || []).map(function (id) { return nMap[id]; }).filter(Boolean);
@@ -5665,6 +5820,132 @@
         });
       }
       // 截面 / 材料 / 角色着色已直接融合于步骤 2~6（楼板/梁/墙/撑/柱）中，避免盖住铰接圆、墙洞口与节点标注
+      // 检查高亮与聚焦隔离：点击「定位」始终高亮标识目标构件；开启「聚焦」时额外叠加半透明灰罩并显示顶部浮标
+      if (host && host.getCheckHighlight) {
+        var effChkHl = host.getCheckHighlight();
+        var hasChkHl = !!(effChkHl && (
+          (D.checkIsolate && effChkHl._emptyFocus) ||
+          (effChkHl.nodeIds && effChkHl.nodeIds.length) ||
+          (effChkHl.memberIds && effChkHl.memberIds.length) ||
+          (effChkHl.areaIds && effChkHl.areaIds.length) ||
+          (effChkHl.yjkTargets && effChkHl.yjkTargets.length)
+        ));
+        if (hasChkHl) {
+          var cmapH = host.getCompileMap ? host.getCompileMap() : null;
+          var hlNIds = {}, hlCIds = {}, hlBIds = {}, hlWIds = {}, hlBrIds = {}, hlSIds = {};
+          if (effChkHl.yjkTargets && effChkHl.yjkTargets.length) {
+            effChkHl.yjkTargets.forEach(function (yt) {
+              if (!yt || (yt.stdFloorId && yt.stdFloorId !== sf.id)) { return; }
+              if (isStoryView && storyOpts.story && yt.storyId && yt.storyId !== storyOpts.story.id) { return; }
+              var nk = String(yt.kind || "").toLowerCase();
+              if ((nk === "node" || nk === "nodes" || nk === "stdnode") && yt.itemId) { hlNIds[yt.itemId] = true; }
+              else if ((nk === "col" || nk === "cols" || nk === "column" || nk === "columns" || nk === "stdcol") && yt.itemId) { hlCIds[yt.itemId] = true; }
+              else if ((nk === "beam" || nk === "beams" || nk === "stdbeam") && yt.itemId) { hlBIds[yt.itemId] = true; }
+              else if ((nk === "wall" || nk === "walls" || nk === "stdwall") && yt.itemId) { hlWIds[yt.itemId] = true; }
+              else if ((nk === "brace" || nk === "braces" || nk === "stdbrace") && yt.itemId) { hlBrIds[yt.itemId] = true; }
+              else if ((nk === "slab" || nk === "slabs" || nk === "stdslab") && yt.itemId) { hlSIds[yt.itemId] = true; }
+            });
+          }
+          if (cmapH) {
+            var stIdMatch = isStoryView && storyOpts.story ? storyOpts.story.id : null;
+            var matchStoryOf = function (ci) {
+              if (!ci) { return false; }
+              if (stIdMatch) { return ci.storyId === stIdMatch; }
+              return ci.stdFloorId === sf.id;
+            };
+            (effChkHl.memberIds || []).forEach(function (mid) {
+              var ci = cmapH.members && cmapH.members[mid];
+              if (!matchStoryOf(ci) || !ci.itemId) { return; }
+              if (ci.source === "stdCol") { hlCIds[ci.itemId] = true; }
+              else if (ci.source === "stdBeam") { hlBIds[ci.itemId] = true; }
+              else if (ci.source === "stdBrace") { hlBrIds[ci.itemId] = true; }
+            });
+            (effChkHl.areaIds || []).forEach(function (aid) {
+              var ci = cmapH.areas && cmapH.areas[aid];
+              if (!matchStoryOf(ci) || !ci.itemId) { return; }
+              if (ci.source === "stdWall") { hlWIds[ci.itemId] = true; }
+              else if (ci.source === "stdSlab") { hlSIds[ci.itemId] = true; }
+            });
+            if (cmapH.storyNodes) {
+              var hlNSet = {};
+              (effChkHl.nodeIds || []).forEach(function (nid) { hlNSet[nid] = true; });
+              Object.keys(cmapH.storyNodes).forEach(function (sid) {
+                if (stIdMatch && sid !== stIdMatch) { return; }
+                var stObj = (proj.storyAssembly || []).filter(function (s) { return s.id === sid; })[0];
+                if (!stIdMatch && (!stObj || stObj.stdFloorId !== sf.id)) { return; }
+                var sn = cmapH.storyNodes[sid];
+                ["top", "bot"].forEach(function (tb) {
+                  if (!sn || !sn[tb]) { return; }
+                  Object.keys(sn[tb]).forEach(function (sfNid) {
+                    if (hlNSet[sn[tb][sfNid]]) { hlNIds[sfNid] = true; }
+                  });
+                });
+              });
+            }
+          }
+          var hlColP = effChkHl.severity === "error" ? "#ef4444" : (effChkHl.severity === "warning" ? "#f59e0b" : "#38bdf8");
+          if (D.checkIsolate) {
+            ctx.fillStyle = light ? "rgba(248,250,252,0.74)" : "rgba(18,20,26,0.74)";
+            ctx.fillRect(0, 0, cw, ch);
+          }
+          // 重绘匹配到的楼板 / 墙 / 梁 / 撑 / 柱 / 节点
+          (sf.slabs || []).forEach(function (sl) {
+            if (!hlSIds[sl.id]) { return; }
+            var pts = (sl.nodeIds || []).map(function (id) { return nMap[id]; }).filter(Boolean);
+            if (pts.length < 3) { return; }
+            ctx.beginPath();
+            pts.forEach(function (p, i) { if (i === 0) { ctx.moveTo(toX(p.x), toY(p.y)); } else { ctx.lineTo(toX(p.x), toY(p.y)); } });
+            ctx.closePath();
+            ctx.fillStyle = hlColP + "38"; ctx.strokeStyle = hlColP; ctx.lineWidth = 2.4;
+            ctx.fill(); ctx.stroke();
+          });
+          (sf.walls || []).forEach(function (wl) {
+            if (!hlWIds[wl.id]) { return; }
+            var A = nMap[wl.a], B = nMap[wl.b]; if (!A || !B) { return; }
+            ctx.strokeStyle = hlColP; ctx.lineWidth = Math.max(4, num(wl.t, 0.25) * bs);
+            ctx.beginPath(); ctx.moveTo(toX(A.x), toY(A.y)); ctx.lineTo(toX(B.x), toY(B.y)); ctx.stroke();
+          });
+          (sf.beams || []).forEach(function (bm) {
+            if (!hlBIds[bm.id]) { return; }
+            var A = nMap[bm.a], B = nMap[bm.b]; if (!A || !B) { return; }
+            ctx.strokeStyle = hlColP; ctx.lineWidth = 5; ctx.lineCap = "round";
+            ctx.beginPath(); ctx.moveTo(toX(A.x), toY(A.y)); ctx.lineTo(toX(B.x), toY(B.y)); ctx.stroke();
+          });
+          (sf.braces || []).forEach(function (br) {
+            if (!hlBrIds[br.id]) { return; }
+            var A = nMap[br.a], B = nMap[br.b]; if (!A || !B) { return; }
+            ctx.strokeStyle = hlColP; ctx.lineWidth = 4; ctx.setLineDash([6, 3]);
+            ctx.beginPath(); ctx.moveTo(toX(A.x), toY(A.y)); ctx.lineTo(toX(B.x), toY(B.y)); ctx.stroke();
+            ctx.setLineDash([]);
+          });
+          (sf.columns || []).forEach(function (col) {
+            if (!hlCIds[col.id]) { return; }
+            var N = nMap[col.nodeId]; if (!N) { return; }
+            drawPlanColShape(ctx, toX(N.x), toY(N.y), col.sec, bs, hlColP, light ? "#0f172a" : "#ffffff", 2, planBgCol);
+          });
+          (sf.nodes || []).forEach(function (n) {
+            if (!hlNIds[n.id]) { return; }
+            var nxH = toX(n.x), nyH = toY(n.y);
+            ctx.fillStyle = hlColP + "44"; ctx.strokeStyle = hlColP; ctx.lineWidth = 2.4;
+            ctx.beginPath(); ctx.arc(nxH, nyH, clamp(10 * symK, 6, 22), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          });
+          if (D.checkIsolate && isMainPlan && effChkHl.label) {
+            var isoTxtP = "已聚焦 · " + effChkHl.label;
+            ctx.font = "600 12px Segoe UI, Microsoft YaHei";
+            var isoWP = ctx.measureText(isoTxtP).width + 24;
+            var isoXP = (cw - isoWP) / 2, isoYP = 14;
+            ctx.fillStyle = light ? "rgba(255,255,255,0.92)" : "rgba(15,23,42,0.90)";
+            ctx.strokeStyle = effChkHl._emptyFocus ? "#f59e0b" : hlColP;
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            if (ctx.roundRect) { ctx.roundRect(isoXP, isoYP, isoWP, 26, 13); } else { ctx.rect(isoXP, isoYP, isoWP, 26); }
+            ctx.fill(); ctx.stroke();
+            ctx.fillStyle = effChkHl._emptyFocus ? (light ? "#b45309" : "#fbbf24") : (light ? "#0f172a" : "#f8fafc");
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.fillText(isoTxtP, cw / 2, isoYP + 13);
+          }
+        }
+      }
       ctx.restore();
     }
 
@@ -6405,8 +6686,21 @@
       return true;
     }
 
-    // 4. 辅助轴线工具（两点绘轴 / 平行偏移）
+    // 4. 轴网与辅助轴线工具（基本轴网 / 附加轴网 / 两点绘轴 / 平行偏移）
     if (ui.tool === "axis") {
+      if (ui.axisMode === "subgrid" && ui.axisSubGrid && ui.axisSubGrid.pickingOrigin) {
+        var spOrig = snapPlanPoint(proj, sf, wx, wy, null);
+        ui.axisSubGrid.ox = round3(spOrig.x);
+        ui.axisSubGrid.oy = round3(spOrig.y);
+        ui.axisSubGrid.pickingOrigin = false;
+        ui.lastSummaryMsg = "已选取附加轴网插入点 (" + ui.axisSubGrid.ox.toFixed(2) + ", " + ui.axisSubGrid.oy.toFixed(2) + ")，请点击「+ 添加附加轴网」。";
+        renderManagerPanel();
+        host.draw();
+        return true;
+      }
+      if (ui.axisMode === "grid" || ui.axisMode === "subgrid") {
+        return true;
+      }
       if (ui.axisMode === "offset") {
         var ln = pickAnyGridOrAxisLine(proj, px, py);
         if (!ln) {
@@ -6415,9 +6709,21 @@
           return true;
         }
         var dxL = ln.x2 - ln.x1, dyL = ln.y2 - ln.y1;
-        var side = (wx - ln.x1) * (-dyL) + (wy - ln.y1) * dxL;
-        var sgn = side >= 0 ? 1 : -1;
-        var rawParts = String(ui.axisOffsetDists || "3.0").split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && Math.abs(v) > 1e-4; });
+        var lenL = Math.hypot(dxL, dyL) || 1;
+        var nxL = -dyL / lenL, nyL = dxL / lenL;
+        // 与 offsetAxisLine 统一正向法向：竖向轴线向右(+X)为正，水平轴线向上(+Y)为正
+        if (Math.abs(dxL) <= Math.abs(dyL)) {
+          if (nxL < 0) { nxL = -nxL; nyL = -nyL; }
+        } else {
+          if (nyL < 0) { nxL = -nxL; nyL = -nyL; }
+        }
+        var rawText = String(ui.axisOffsetDists || "3.0").trim();
+        var rawParts = rawText.split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && Math.abs(v) > 1e-4; });
+        var hasExplicitSign = /(^|[,，\s])[+-]/.test(rawText);
+        var side = (wx - ln.x1) * nxL + (wy - ln.y1) * nyL;
+        // 若用户显式输入了正/负号（如 -3 或 +3），严格按 +X/+Y 坐标方向执行，不被点击侧翻转；
+        // 若输入无符号正值（如 3.0），则按点击侧偏移（压在轴线上时默认向 +X/+Y）。
+        var sgn = hasExplicitSign ? 1 : (side >= -0.05 ? 1 : -1);
         var createdAx;
         pushUndo();
         if (rawParts.length > 1) {
@@ -7259,6 +7565,7 @@
           '<td><b>' + (i + 1) + '</b></td>' +
           '<td><input type="text" class="ya-name" data-i="' + i + '" value="' + esc(st.name) + '" style="width:54px"></td>' +
           '<td><select class="ya-sf" data-i="' + i + '">' + selHtml + '</select></td>' +
+          '<td><select class="ya-mat" data-i="' + i + '" style="min-width:68px">' + matOptionsHTML(st.mat || "C30") + '</select></td>' +
           '<td><input type="number" step="0.1" min="0.5" class="ya-h" data-i="' + i + '" value="' + st.height + '" style="width:62px"></td>' +
           '<td>' + st.baseElev.toFixed(2) + '</td>' +
           '<td>' + st.topElev.toFixed(2) + '</td>' +
@@ -7274,11 +7581,17 @@
       var wrap = mask.querySelector("#yaTableWrap");
       wrap.innerHTML =
         '<table class="yjk-tbl"><thead><tr>' +
-        '<th>层号</th><th>层名</th><th>引用标准层</th><th>层高(m)</th><th>底标高</th><th>顶标高</th><th>楼板假定</th><th>地下室</th><th>操作</th>' +
+        '<th>层号</th><th>层名</th><th>引用标准层</th><th>材料</th><th>层高(m)</th><th>底标高</th><th>顶标高</th><th>楼板假定</th><th>地下室</th><th>操作</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table>';
 
       wrap.querySelectorAll(".ya-name").forEach(function (el) { el.addEventListener("change", function () { draft[+this.dataset.i].name = this.value; }); });
       wrap.querySelectorAll(".ya-sf").forEach(function (el) { el.addEventListener("change", function () { draft[+this.dataset.i].stdFloorId = this.value; }); });
+      wrap.querySelectorAll(".ya-mat").forEach(function (el) {
+        el.addEventListener("change", function () {
+          var row = draft[+this.dataset.i];
+          if (row) { row.mat = this.value || "C30"; row.matOverride = true; }
+        });
+      });
       wrap.querySelectorAll(".ya-h").forEach(function (el) { el.addEventListener("change", function () { draft[+this.dataset.i].height = Math.max(0.5, num(this.value, 3.6)); renderTable(mask); }); });
       wrap.querySelectorAll(".ya-slab").forEach(function (el) { el.addEventListener("change", function () { draft[+this.dataset.i].slabAssumption = this.value; }); });
       wrap.querySelectorAll(".ya-bsmt").forEach(function (el) { el.addEventListener("change", function () { draft[+this.dataset.i].isBasement = this.checked; }); });
@@ -7298,16 +7611,17 @@
       '<button type="button" class="ibtn" id="ya-add-three">+ 顶部加3层</button></div></div>' +
       '<div id="yaTableWrap" style="max-height:52vh;overflow:auto"></div>';
     var foot = '<button type="button" class="ibtn" data-mclose="1">取消</button><button type="button" class="ibtn solid" id="ya-ok">✓ 应用并重编译全楼</button>';
-    var mask = ensureModal("yjkAssemblyModal", "楼层组装表（YJK 标准层 → 自然层）", body, foot, 780);
+    var mask = ensureModal("yjkAssemblyModal", "楼层组装表（YJK 标准层 → 自然层）", body, foot, 860);
     renderTable(mask);
 
     function addTopStories(cnt) {
       for (var k = 0; k < cnt; k++) {
-        var last = draft[draft.length - 1] || { stdFloorId: sfOpts[0].id, height: 3.6, slabAssumption: "rigid" };
+        var last = draft[draft.length - 1] || { stdFloorId: sfOpts[0].id, mat: "C30", height: 3.6, slabAssumption: "rigid" };
         var n = draft.length + 1;
         draft.push({
           id: "ST" + (Date.now() % 100000 + n + k),
           storyNo: n, name: n + "F", stdFloorId: last.stdFloorId,
+          mat: last.mat || "C30", matOverride: !!last.matOverride,
           height: last.height, baseElev: 0, topElev: 0,
           manualBaseElev: false, isBasement: false, slabAssumption: last.slabAssumption || "rigid",
           seismicGrade: "inherit", exclusions: { columns: [], beams: [], walls: [], braces: [], slabs: [] }
@@ -7331,72 +7645,11 @@
     });
   }
 
-  // (b) 轴网与新建工程向导
+  // (b) 轴网向导按钮统一跳转至「属性 → 轴线（基本轴网）」面板（新建完整工程参数已合入「模板 → 3D 框架」）
   function openGridWizardModal() {
-    var body =
-      '<div class="grid2" style="gap:10px">' +
-      '<label>X 向开间序列 (m，逗号分隔)<input type="text" id="yw-xs" value="6, 6, 6"></label>' +
-      '<label>Y 向进深序列 (m，逗号分隔)<input type="text" id="yw-ys" value="6, 4.5, 6"></label>' +
-      '<label>自然层数<input type="number" id="yw-st" min="1" max="30" value="4"></label>' +
-      '<label>首层层高 (m)<input type="number" id="yw-h1" step="0.1" value="4.2"></label>' +
-      '<label>标准层层高 (m)<input type="number" id="yw-ht" step="0.1" value="3.6"></label>' +
-      '<label>楼板假定<select id="yw-diaph"><option value="rigid" selected>刚性楼板 (Diaphragm)</option><option value="elastic">弹性楼板</option><option value="none">不设隔板</option></select></label>' +
-      '<label>柱截面 b×h (m)<input type="text" id="yw-col" value="0.5x0.5"></label>' +
-      '<label>主梁截面 b×h (m)<input type="text" id="yw-bm" value="0.3x0.6"></label>' +
-      '<label id="yw-sd-lab">楼面附加恒载 D (kN/m²)<input type="number" step="0.5" id="yw-sd" value="-2.0"></label>' +
-      '<label>楼面活载 L (kN/m²)<input type="number" step="0.5" id="yw-sl" value="-2.0"></label>' +
-      '<label style="grid-column:1 / -1;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="yw-autosw" checked style="width:auto"> 自动考虑板自重（按 γ·t 计入 D，120mm C30 板自重 -3.0 kN/m²）</label>' +
-      '<label>楼板导荷策略<select id="yw-smode"><option value="twoWay" selected>双向板 45° 导荷 (推荐)</option><option value="oneWayX">单向板 X</option><option value="oneWayY">单向板 Y</option><option value="femShell">有限元壳板 (shell)</option></select></label>' +
-      '<label>主体材料<select id="yw-mat">' + matOptionsHTML("C30") + '</select></label>' +
-      '</div>';
-    var foot = '<button type="button" class="ibtn" data-mclose="1">取消</button><button type="button" class="ibtn solid" id="yw-ok">⚡ 生成 YJK 工程</button>';
-    var mask = ensureModal("yjkGridModal", "YJK 轴网与标准层快速生成向导", body, foot, 560);
-    var ywAutoSw = mask.querySelector("#yw-autosw");
-    var ywSd = mask.querySelector("#yw-sd");
-    var ywSdLab = mask.querySelector("#yw-sd-lab");
-    if (ywAutoSw && ywSd && ywSdLab) {
-      ywAutoSw.addEventListener("change", function () {
-        var on = !!this.checked;
-        if (on && Math.abs(num(ywSd.value, -5) - (-5)) < 1e-6) { ywSd.value = "-2.0"; }
-        else if (!on && Math.abs(num(ywSd.value, -2) - (-2)) < 1e-6) { ywSd.value = "-5.0"; }
-        if (ywSdLab.firstChild && ywSdLab.firstChild.nodeType === 3) {
-          ywSdLab.firstChild.textContent = on ? "楼面附加恒载 D (kN/m²)" : "楼面总恒载 D (含自重)";
-        }
-      });
-    }
-    mask.querySelector("#yw-ok").addEventListener("click", function () {
-      function parseList(s, fb) {
-        var a = String(s || "").split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && v >= 0.5; });
-        return a.length ? a : fb;
-      }
-      var colS = parseBxH(mask.querySelector("#yw-col").value, 0.5, 0.5);
-      var bmS = parseBxH(mask.querySelector("#yw-bm").value, 0.3, 0.6);
-      var autoSwW = !!(ywAutoSw && ywAutoSw.checked);
-      var np = FrameYJK.createDefaultProject({
-        xSpacings: parseList(mask.querySelector("#yw-xs").value, [6, 6]),
-        ySpacings: parseList(mask.querySelector("#yw-ys").value, [6, 6]),
-        stories: Math.max(1, parseInt(mask.querySelector("#yw-st").value, 10) || 4),
-        firstHeight: Math.max(0.5, num(mask.querySelector("#yw-h1").value, 4.2)),
-        typicalHeight: Math.max(0.5, num(mask.querySelector("#yw-ht").value, 3.6)),
-        colSec: { type: "rect", b: colS.b, h: colS.h },
-        beamSec: { type: "rect", b: bmS.b, h: bmS.h },
-        mat: matFromKey(mask.querySelector("#yw-mat").value),
-        slabD: num(mask.querySelector("#yw-sd").value, autoSwW ? -2.0 : -5.0),
-        slabL: num(mask.querySelector("#yw-sl").value, -2.0),
-        autoSlabSelfWeight: autoSwW,
-        slabLoadMode: mask.querySelector("#yw-smode").value,
-        slabAssumption: mask.querySelector("#yw-diaph").value
-      });
-      if (autoSwW) { ui.defaults.slabD = num(mask.querySelector("#yw-sd").value, -2.0); }
-      pushUndo();
-      host.setProject(np);
-      clearSelSet();
-      ui.selSpace = null;
-      ui.lastSummaryMsg = "已生成 " + np.storyAssembly.length + " 层 YJK 模型（" + np.stdFloors.length + " 个标准层）。";
-      fitPlanView();
-      mask.remove();
-      recompileAndSync();
-    });
+    ui.axisMode = "grid";
+    ui.panelTab = "prop";
+    setTool("axis");
   }
 
   // (c) YJK 模式 → 模型模式（SAP2000 自由 3D）
@@ -7483,6 +7736,25 @@
 
   /* ==================== 8. Ribbon 与全局键盘事件绑定 ==================== */
 
+  function isFreeModelEmpty() {
+    var fs = host && host.getFreeState ? host.getFreeState() : null;
+    var m = fs && fs.model;
+    return !m || (!((m.nodes || []).length) && !((m.members || []).length) && !((m.areas || []).length));
+  }
+  function isYjkModelEmpty(proj) {
+    if (!proj) { return true; }
+    var sp = proj.spaceLayer;
+    if (sp && ((sp.members || []).length || (sp.areas || []).length || (sp.nodes || []).length)) { return false; }
+    var sfs = proj.stdFloors || [];
+    for (var i = 0; i < sfs.length; i++) {
+      var sf = sfs[i];
+      if ((sf.columns || []).length || (sf.beams || []).length || (sf.walls || []).length || (sf.braces || []).length || (sf.slabs || []).length) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function wireStaticUI() {
     var seg = $("modelModeSeg");
     if (seg && !seg._wired) {
@@ -7494,11 +7766,23 @@
             var existing = getProj();
             if (existing) {
               host.resumeYJKMode();
+            } else if (isFreeModelEmpty() && global.FrameYJK && host.enterYJKWithProject) {
+              var ep = FrameYJK.normalizeProject({
+                grids: [],
+                stdFloors: [{ id: "SF1", name: "标准层1", defaultHeight: 3.6, nodes: [], columns: [], beams: [], walls: [], braces: [], slabs: [] }],
+                storyAssembly: [{ id: "ST1", storyNo: 1, name: "1F", stdFloorId: "SF1", mat: "C30", height: 3.6, baseElev: 0, topElev: 3.6, isBasement: false, slabAssumption: "rigid", seismicGrade: "inherit" }],
+                autoSlabSelfWeight: true
+              });
+              host.enterYJKWithProject(ep);
             } else {
               openReverseModal();
             }
           } else if (targetMode === "free" && isYJK()) {
-            openBakeModal();
+            if (isYjkModelEmpty(getProj())) {
+              host.bakeToFreeMode({ newTab: false });
+            } else {
+              openBakeModal();
+            }
           }
         });
       });
@@ -7691,91 +7975,10 @@
     }
 
     // 复用顶栏全局「选择」「适应」「删除」「清空选择」按钮
-    var SEL_FLT_ITEMS = [
-      { key: "col", label: "柱" },
-      { key: "beam", label: "梁" },
-      { key: "wall", label: "墙" },
-      { key: "slab", label: "板" },
-      { key: "brace", label: "撑" },
-      { key: "node", label: "点" }
-    ];
-    var _selPopTimer = null;
-    function closeSelFilterPop() {
-      if (_selPopTimer) { clearTimeout(_selPopTimer); _selPopTimer = null; }
-      var sp = $("selFilterPopover");
-      if (sp) { sp.classList.add("hidden"); }
-    }
-    function scheduleCloseSelFilterPop() {
-      if (_selPopTimer) { clearTimeout(_selPopTimer); }
-      _selPopTimer = setTimeout(closeSelFilterPop, 150);
-    }
-    function renderSelFilterPop(sp) {
-      var curF = ui.selFilter || "all";
-      sp.innerHTML = SEL_FLT_ITEMS.map(function (it) {
-        var on = (curF === it.key);
-        return '<button type="button" class="yjk-sel-pop-item' + (on ? " active" : "") + '" data-selflt="' + it.key + '" role="menuitemcheckbox" aria-checked="' + (on ? "true" : "false") + '" title="' + (on ? ("取消后恢复选择全部") : ("临时仅选" + it.label + "（不记录）")) + '">' +
-          '<input type="checkbox"' + (on ? " checked" : "") + ' tabindex="-1" /><span>' + it.label + '</span></button>';
-      }).join("");
-    }
-    function openSelFilterPop(anchorBtn) {
-      if (!isYJK() || getActiveTarget().kind !== "std") { return; }
-      var sp = $("selFilterPopover");
-      if (!sp || !anchorBtn) { return; }
-      if (_selPopTimer) { clearTimeout(_selPopTimer); _selPopTimer = null; }
-      renderSelFilterPop(sp);
-      sp.classList.remove("hidden");
-      var rect = anchorBtn.getBoundingClientRect();
-      var vw = window.innerWidth || 1280;
-      var pw = sp.offsetWidth || 260;
-      var left = Math.max(6, Math.min(rect.left, vw - pw - 8));
-      sp.style.left = Math.round(left) + "px";
-      sp.style.top = Math.round(rect.bottom + 3) + "px";
-    }
-    var spEl = $("selFilterPopover");
-    if (spEl && !spEl._wired) {
-      spEl._wired = true;
-      spEl.addEventListener("mouseenter", function () {
-        if (_selPopTimer) { clearTimeout(_selPopTimer); _selPopTimer = null; }
-      });
-      spEl.addEventListener("mouseleave", scheduleCloseSelFilterPop);
-      spEl.addEventListener("click", function (ev) {
-        var t = ev && ev.target;
-        while (t && t !== spEl) {
-          var fk = t.getAttribute && t.getAttribute("data-selflt");
-          if (fk) {
-            ev.stopPropagation();
-            var nextF = (ui.selFilter === fk) ? "all" : fk;
-            ui.selFilter = nextF;
-            ui._keepSelFilterOnce = true;
-            setTool("select");
-            renderSelFilterPop(spEl);
-            refreshYjkRibbonState();
-            if (host) { host.draw(); }
-            return;
-          }
-          t = t.parentNode;
-        }
-      });
-      document.addEventListener("keydown", function (ev) {
-        if (ev && ev.key === "Escape") { closeSelFilterPop(); }
-      });
-      document.addEventListener("click", function (ev) {
-        if (!spEl || spEl.classList.contains("hidden")) { return; }
-        var n = ev && ev.target;
-        while (n) {
-          if (n === spEl || (n.getAttribute && n.getAttribute("data-rmode") === "select")) { return; }
-          n = n.parentNode;
-        }
-        closeSelFilterPop();
-      });
-    }
     var globSel = document.querySelector('#ribbonBar button[data-rmode="select"]');
     if (globSel && !globSel._yjkWired) {
       globSel._yjkWired = true;
-      globSel.addEventListener("mouseenter", function () { openSelFilterPop(globSel); });
-      globSel.addEventListener("mouseleave", scheduleCloseSelFilterPop);
       globSel.addEventListener("click", function () {
-        closeSelFilterPop();
         if (isYJK()) {
           ui.selFilter = "all";
           setTool("select");
@@ -8227,8 +8430,77 @@
     renderManagerPanel();
   }
 
+  function getPlanSelectionHighlight() {
+    var sf = getActiveStdFloor();
+    var cmap = host && host.getCompileMap ? host.getCompileMap() : null;
+    if (!sf || !hasAnySel()) { return null; }
+    var s = ui.selSet || emptySelSet();
+    var yjkTargets = [];
+    var nSet = {}, mSet = {}, aSet = {};
+    var addY = function (kind, arr) {
+      (arr || []).forEach(function (id) { yjkTargets.push({ stdFloorId: sf.id, kind: kind, itemId: id }); });
+    };
+    addY("node", s.nodes); addY("col", s.cols); addY("beam", s.beams);
+    addY("wall", s.walls); addY("brace", s.braces); addY("slab", s.slabs);
+    if (!yjkTargets.length) { return null; }
+    if (cmap) {
+      var colSet = {}, bmSet = {}, brSet = {}, wlSet = {}, slSet = {}, ndSet = {};
+      (s.cols || []).forEach(function (id) { colSet[id] = true; });
+      (s.beams || []).forEach(function (id) { bmSet[id] = true; });
+      (s.braces || []).forEach(function (id) { brSet[id] = true; });
+      (s.walls || []).forEach(function (id) { wlSet[id] = true; });
+      (s.slabs || []).forEach(function (id) { slSet[id] = true; });
+      (s.nodes || []).forEach(function (id) { ndSet[id] = true; });
+      if (cmap.members) {
+        Object.keys(cmap.members).forEach(function (mid) {
+          var ci = cmap.members[mid];
+          if (!ci || ci.stdFloorId !== sf.id) { return; }
+          if ((ci.source === "stdCol" && colSet[ci.itemId]) ||
+              (ci.source === "stdBeam" && bmSet[ci.itemId]) ||
+              (ci.source === "stdBrace" && brSet[ci.itemId])) {
+            mSet[mid] = true;
+          }
+        });
+      }
+      if (cmap.areas) {
+        Object.keys(cmap.areas).forEach(function (aid) {
+          var ci = cmap.areas[aid];
+          if (!ci || ci.stdFloorId !== sf.id) { return; }
+          if ((ci.source === "stdWall" && wlSet[ci.itemId]) ||
+              (ci.source === "stdSlab" && slSet[ci.itemId])) {
+            aSet[aid] = true;
+          }
+        });
+      }
+      if (cmap.storyNodes && Object.keys(ndSet).length) {
+        var proj = getProj();
+        (proj && proj.storyAssembly || []).forEach(function (st) {
+          if (st.stdFloorId !== sf.id) { return; }
+          var sn = cmap.storyNodes[st.id];
+          if (!sn) { return; }
+          ["top", "bot"].forEach(function (tb) {
+            if (!sn[tb]) { return; }
+            Object.keys(ndSet).forEach(function (sfNid) {
+              if (sn[tb][sfNid] != null) { nSet[sn[tb][sfNid]] = true; }
+            });
+          });
+        });
+      }
+    }
+    return {
+      nodeIds: Object.keys(nSet).map(Number),
+      memberIds: Object.keys(mSet).map(Number),
+      areaIds: Object.keys(aSet).map(Number),
+      yjkTargets: yjkTargets,
+      label: "当前选中 (" + yjkTargets.length + " 项)",
+      severity: "info",
+      _auto: true
+    };
+  }
+
   global.FrameYJKUI = {
     init: init,
+    getPlanSelectionHighlight: getPlanSelectionHighlight,
     isPlan2DActive: isPlan2DActive,
     isDesignPlanActive: isDesignPlanActive,
     isSpaceEditActive: isSpaceEditActive,

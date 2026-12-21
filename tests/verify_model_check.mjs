@@ -410,8 +410,11 @@ console.log("\n## 3. YJK 模式漏输板载、45°导荷守恒、手工核查统
 console.log("\n## 4. 界面联动、静力平衡校核、宽松守门与「⚡ 全过程」前置自动体检");
 {
   FL.newDoc();
+  if (FL.yjk && FL.yjk.isActive && FL.yjk.isActive()) { FL.yjk.bakeToFree({ newTab: false }); }
   const st = FL.state();
+  st.D.modelMode = "free"; st.D.dim = "2d";
   st.model.nodes.length = 0; st.model.members.length = 0; st.model.areas.length = 0;
+  if (st.memDesignKind) { Object.keys(st.memDesignKind).forEach((k) => delete st.memDesignKind[k]); }
   st.model.nodes.push(
     { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },
     { id: 2, x: 6, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },
@@ -589,8 +592,16 @@ console.log("\n## 5. 超常规预警（ABN-01~ABN-21）、三阶段分类、规�
   const resLlm = await FL.parseNaturalLanguageRule("当梁跨高比大于11时提醒核查挠度");
   // 重建一个干净的 6m 跨 250x500 梁 (L/h = 12 > 11)
   FL.newDoc();
+  if (FL.yjk && FL.yjk.isActive && FL.yjk.isActive()) { FL.yjk.bakeToFree({ newTab: false }); }
   const st2 = FL.state();
-  st2.model.nodes.length = 0; st2.model.members.length = 0;
+  st2.D.modelMode = "free"; st2.D.dim = "2d";
+  st2.model.nodes.length = 0; st2.model.members.length = 0; st2.model.areas.length = 0;
+  Object.keys(st2.memDesignKind || {}).forEach((k) => delete st2.memDesignKind[k]);
+  Object.keys(st2.memLoads || {}).forEach((k) => delete st2.memLoads[k]);
+  if (st2.loadCaseStore && st2.loadCaseStore.D) {
+    Object.keys(st2.loadCaseStore.D.memLoads || {}).forEach((k) => delete st2.loadCaseStore.D.memLoads[k]);
+    Object.keys(st2.loadCaseStore.D.areaLoads || {}).forEach((k) => delete st2.loadCaseStore.D.areaLoads[k]);
+  }
   st2.model.nodes.push(
     { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },
     { id: 2, x: 6, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },

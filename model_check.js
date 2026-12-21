@@ -98,6 +98,7 @@
     { code: "PROP-03", category: "prop", stage: "model", severity: "warning", name: "杆件刚性偏心量过大",       desc: "偏心 > 0.5m 或超过截面最大尺寸 60%", defaultEnabled: true },
     { code: "PROP-04", category: "prop", stage: "model", severity: "warning", name: "上下层柱截面/标号倒置",    desc: "上层柱截面面积或混凝土标号大于下层柱", defaultEnabled: true },
     { code: "PROP-05", category: "prop", stage: "model", severity: "warning", name: "YJK Layer 3 局部属性突变/柱铰接", desc: "单层覆写使柱截面面积骤减 > 25%、标号降低或对柱施加铰接释放", defaultEnabled: true },
+    { code: "PROP-06", category: "prop", stage: "model", severity: "warning", name: "材料与截面类型不匹配", desc: "一般情况实心截面(矩形/圆形)应为混凝土材料，H型/工字型/钢管等应为钢结构材料", defaultEnabled: true },
     // 4. 荷载与导荷
     { code: "LOAD-01", category: "load", stage: "data",  severity: "error",   name: "全模型零荷载 / 恒载缺失",   desc: "未开启自重且恒载/全工况无输入", defaultEnabled: true },
     { code: "LOAD-02", category: "load", stage: "data",  severity: "warning", name: "活载工况 (L) 为空",         desc: "有楼层/楼板但活载工况无任何输入", defaultEnabled: true },
@@ -2412,6 +2413,37 @@
           memberIds: p5Mems
         });
       }
+    }
+
+    // PROP-06: 材料与截面类型匹配检查（一般情况实心截面配混凝土，H型/工字型/钢管配钢结构）
+    var p6Mems = [], p6Lines = [];
+    members.forEach(function (m) {
+      if (m && m.isWallEmbed) { return; }
+      var sec = memSec[m.id], mat = memMat[m.id];
+      if (!sec || !mat || !sec.type) { return; }
+      var lbl = String(mat.label || "").toUpperCase();
+      if (!lbl) { return; }
+      var isConc = /^C\d/.test(lbl) || lbl.indexOf("混凝土") >= 0 || lbl.indexOf("CONC") >= 0;
+      var isSteel = /^(Q\d|S\d{3}|A\d{2,3}|STEEL|SS\d)/.test(lbl) || lbl.indexOf("钢") >= 0;
+      var sType = String(sec.type);
+      var isSolidSec = (sType === "rect" || sType === "circle");
+      var isSteelSec = (sType === "I" || sType === "H" || sType === "box" || sType === "pipe" || sType === "channel" || sType === "C" || sType === "Z");
+      if (isSolidSec && isSteel) {
+        p6Mems.push(m.id);
+        p6Lines.push("M" + m.id + "：实心截面(" + sectionLabel(sec) + ")使用了钢材(" + mat.label + ")");
+      } else if (isSteelSec && isConc) {
+        p6Mems.push(m.id);
+        p6Lines.push("M" + m.id + "：型钢/钢管截面(" + sectionLabel(sec) + ")使用了混凝土(" + mat.label + ")");
+      }
+    });
+    if (p6Mems.length) {
+      pushIssue({
+        code: "PROP-06", category: "prop", severity: "warning",
+        title: "材料与截面类型不匹配（" + p6Mems.length + " 处）",
+        summary: "一般情况实心构件（矩形/圆形）应选用混凝土材料，H 型/工字型/矩形钢管/圆钢管等截面应选用钢结构材料；如确为特殊构件（如型钢混凝土/实心钢棒）可核实后忽略。",
+        lines: p6Lines.slice(0, 8),
+        memberIds: p6Mems
+      });
     }
 
     /* ---------- 4. 荷载与导荷 (LOAD-01 ~ LOAD-07) ---------- */

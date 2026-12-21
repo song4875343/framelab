@@ -22,6 +22,34 @@
 
   var DEFAULT_MAT_CONC = { label: "C30", E: 3.0e7, nu: 0.20 };
   var DEFAULT_MAT_STEEL = { label: "Q345", E: 2.06e8, nu: 0.30 };
+  function normMatLabel(raw) {
+    if (typeof raw === "string" && raw.trim()) { return raw.trim(); }
+    if (raw && typeof raw === "object" && raw.label) { return String(raw.label).trim() || "C30"; }
+    return "C30";
+  }
+  function matSpecFromLabel(label) {
+    var k = normMatLabel(label).toUpperCase();
+    if (k === "Q235" || k === "Q345" || k === "Q355") { return { label: k, E: 2.06e8, nu: 0.30 }; }
+    if (k === "AL6061") { return { label: "AL6061", E: 6.9e7, nu: 0.33 }; }
+    if (k === "C25") { return { label: "C25", E: 2.80e7, nu: 0.20 }; }
+    if (k === "C35") { return { label: "C35", E: 3.15e7, nu: 0.20 }; }
+    if (k === "C40") { return { label: "C40", E: 3.25e7, nu: 0.20 }; }
+    if (k === "C45") { return { label: "C45", E: 3.35e7, nu: 0.20 }; }
+    if (k === "C50") { return { label: "C50", E: 3.45e7, nu: 0.20 }; }
+    if (k === "C55") { return { label: "C55", E: 3.55e7, nu: 0.20 }; }
+    if (k === "C60") { return { label: "C60", E: 3.60e7, nu: 0.20 }; }
+    return { label: "C30", E: 3.0e7, nu: 0.20 };
+  }
+  function isConcMatObj(mat) {
+    var lbl = String((mat && mat.label) || "C30").toUpperCase();
+    return /^C\d/.test(lbl) || lbl.indexOf("混凝土") >= 0 || lbl.indexOf("CONC") >= 0;
+  }
+  function resolveStoryMat(st, itemMat) {
+    if (!st || !st.matOverride || !st.mat) { return itemMat; }
+    var stMat = matSpecFromLabel(st.mat);
+    if (isConcMatObj(stMat) && itemMat && !isConcMatObj(itemMat)) { return itemMat; }
+    return stMat;
+  }
   var DEFAULT_COL_SEC = { type: "rect", b: 0.5, h: 0.5 };
   var DEFAULT_BEAM_SEC = { type: "rect", b: 0.3, h: 0.6 };
   var DEFAULT_SUBBEAM_SEC = { type: "rect", b: 0.25, h: 0.45 };
@@ -330,7 +358,7 @@
         ? { kind: raw.activeViewTarget.kind || "std", id: raw.activeViewTarget.id || null }
         : { kind: "std", id: null },
       activeStoryId: raw.activeStoryId || null,
-      grids: Array.isArray(raw.grids) && raw.grids.length
+      grids: Array.isArray(raw.grids)
         ? raw.grids.map(function (g, i) { return createGrid(Object.assign({ id: "G" + (i + 1) }, g)); })
         : [createGrid({ id: "G1" })],
       axisLines: Array.isArray(raw.axisLines) ? clone(raw.axisLines) : [],
@@ -360,6 +388,8 @@
           storyNo: i + 1,
           name: st.name || ((i + 1) + "F"),
           stdFloorId: st.stdFloorId || "SF1",
+          mat: normMatLabel(st.mat),
+          matOverride: !!st.matOverride,
           height: Math.max(0.5, num(st.height, 3.6)),
           baseElev: num(st.baseElev, 0),
           topElev: num(st.topElev, 3.6),
@@ -412,6 +442,7 @@
     if (!proj.storyAssembly.length) {
       proj.storyAssembly.push({
         id: "ST1", storyNo: 1, name: "1F", stdFloorId: proj.stdFloors[0].id,
+        mat: "C30", matOverride: false,
         height: proj.stdFloors[0].defaultHeight, baseElev: 0, topElev: proj.stdFloors[0].defaultHeight,
         manualBaseElev: false, isBasement: false, slabAssumption: "rigid", seismicGrade: "inherit",
         exclusions: { columns: [], beams: [], walls: [], braces: [], slabs: [] }
@@ -2244,6 +2275,12 @@
     var L = Math.hypot(dx, dy);
     if (L < 1e-6) { return []; }
     var nx = -dy / L, ny = dx / L;
+    // 统一正向法向：竖向/偏竖向轴线以向右 (+X) 为正，水平/偏水平轴线以向上 (+Y) 为正，避免负偏移跑反方向
+    if (Math.abs(dx) <= Math.abs(dy)) {
+      if (nx < 0) { nx = -nx; ny = -ny; }
+    } else {
+      if (ny < 0) { nx = -nx; ny = -ny; }
+    }
     var dists = [];
     if (Array.isArray(distances)) {
       distances.forEach(function (d) { if (isFiniteNum(d) && Math.abs(d) > 1e-6) { dists.push(d); } });
@@ -2277,6 +2314,110 @@
     var before = proj.axisLines.length;
     proj.axisLines = proj.axisLines.filter(function (a) { return !set[a.id]; });
     return before - proj.axisLines.length;
+  }
+
+  function mapCoord1D(v, oldArr, newArr, tol) {
+    if (!oldArr.length || !newArr.length) { return v; }
+    for (var i = 0; i < oldArr.length; i++) {
+      if (Math.abs(v - oldArr[i]) <= tol) {
+        return (i < newArr.length) ? newArr[i] : (newArr[newArr.length - 1] + (v - oldArr[newArr.length - 1]));
+      }
+    }
+    for (var j = 0; j < oldArr.length - 1; j++) {
+      if (v > oldArr[j] && v < oldArr[j + 1] && j + 1 < newArr.length) {
+        var spanO = oldArr[j + 1] - oldArr[j];
+        if (Math.abs(spanO) > 1e-6) {
+          var t = (v - oldArr[j]) / spanO;
+          return newArr[j] + (newArr[j + 1] - newArr[j]) * t;
+        }
+      }
+    }
+    if (v > oldArr[oldArr.length - 1]) {
+      return newArr[newArr.length - 1] + (v - oldArr[oldArr.length - 1]);
+    }
+    return v;
+  }
+
+  function updateBaseGrid(proj, xSpacings, ySpacings, opts) {
+    if (!proj) { return null; }
+    opts = opts || {};
+    var xs = (Array.isArray(xSpacings) ? xSpacings : []).map(function (v) { return round6(num(v, 0)); }).filter(function (v) { return isFinite(v) && v >= 0.2; });
+    var ys = (Array.isArray(ySpacings) ? ySpacings : []).map(function (v) { return round6(num(v, 0)); }).filter(function (v) { return isFinite(v) && v >= 0.2; });
+    if (!xs.length || !ys.length) { return null; }
+    if (!Array.isArray(proj.grids)) { proj.grids = []; }
+    if (!proj.grids.length) {
+      var ng = createGrid({ id: "G1", name: "主轴网", xSpacings: xs, ySpacings: ys });
+      proj.grids.push(ng);
+      return { grid: ng, movedNodes: 0 };
+    }
+    var g0 = proj.grids[0];
+    var oldCA = gridCoordArrays(g0);
+    var oldXs = oldCA.xs.slice(), oldYs = oldCA.ys.slice();
+    var ox = num(g0.origin && g0.origin.x, 0), oy = num(g0.origin && g0.origin.y, 0);
+    var rad = num(g0.angleDeg, 0) * Math.PI / 180;
+    var c = Math.cos(rad), s = Math.sin(rad);
+
+    g0.xSpacings = xs;
+    g0.ySpacings = ys;
+    g0.xLabels = Array.from({ length: xs.length + 1 }, function (_, i) { return String(i + 1); });
+    g0.yLabels = Array.from({ length: ys.length + 1 }, function (_, i) { return alphaLabel(i); });
+
+    var newCA = gridCoordArrays(g0);
+    var newXs = newCA.xs, newYs = newCA.ys;
+    var movedNodes = 0;
+    if (opts.moveMembers) {
+      var tol = num(opts.tol, 0.02);
+      var targets = (opts.stdFloor && opts.allFloors === false) ? [opts.stdFloor] : (proj.stdFloors || []);
+      targets.forEach(function (sf) {
+        (sf.nodes || []).forEach(function (nd) {
+          var dx = nd.x - ox, dy = nd.y - oy;
+          var lx = dx * c + dy * s;
+          var ly = -dx * s + dy * c;
+          var nlx = mapCoord1D(lx, oldXs, newXs, tol);
+          var nly = mapCoord1D(ly, oldYs, newYs, tol);
+          if (Math.abs(nlx - lx) > 1e-6 || Math.abs(nly - ly) > 1e-6) {
+            var nw = newCA.toWorld(nlx, nly);
+            nd.x = nw.x;
+            nd.y = nw.y;
+            movedNodes++;
+          }
+        });
+      });
+    }
+    return { grid: g0, movedNodes: movedNodes };
+  }
+
+  function addSubGrid(proj, opts) {
+    if (!proj) { return null; }
+    opts = opts || {};
+    if (!Array.isArray(proj.grids)) { proj.grids = []; }
+    var xs = (Array.isArray(opts.xSpacings) ? opts.xSpacings : []).map(function (v) { return round6(num(v, 0)); }).filter(function (v) { return isFinite(v) && v >= 0.2; });
+    var ys = (Array.isArray(opts.ySpacings) ? opts.ySpacings : []).map(function (v) { return round6(num(v, 0)); }).filter(function (v) { return isFinite(v) && v >= 0.2; });
+    if (!xs.length && !ys.length) { return null; }
+    var subIdx = proj.grids.length ? proj.grids.length : 1;
+    var id = opts.id || nextId("G", proj.grids);
+    var pfx = opts.labelPrefix || (subIdx + "-");
+    var sg = {
+      id: id,
+      name: opts.name || ("附加轴网" + subIdx),
+      isSubGrid: true,
+      origin: { x: round6(num(opts.ox, 0)), y: round6(num(opts.oy, 0)) },
+      angleDeg: round6(num(opts.angleDeg, 0)),
+      xSpacings: xs,
+      ySpacings: ys,
+      xLabels: Array.from({ length: xs.length + 1 }, function (_, i) { return pfx + (i + 1); }),
+      yLabels: Array.from({ length: ys.length + 1 }, function (_, i) { return pfx + alphaLabel(i); })
+    };
+    proj.grids.push(sg);
+    return sg;
+  }
+
+  function deleteSubGrid(proj, gridId) {
+    if (!proj || !Array.isArray(proj.grids) || proj.grids.length <= 1 || !gridId) { return false; }
+    if (proj.grids[0].id === gridId) { return false; }
+    var before = proj.grids.length;
+    proj.grids = proj.grids.filter(function (g) { return g.id !== gridId; });
+    return proj.grids.length < before;
   }
 
   function generateNodesFromGridIntersections(proj, sf, opts) {
@@ -3856,6 +3997,8 @@
         storyNo: s,
         name: s + "F",
         stdFloorId: useSf.id,
+        mat: normMatLabel(opts.mat || DEFAULT_MAT_CONC),
+        matOverride: false,
         height: s === 1 ? h1 : hTyp,
         baseElev: 0,
         topElev: 0,
@@ -4938,7 +5081,7 @@
       (sf.columns || []).forEach(function (col) {
         ctxS.cols.push({
           raw: col, excluded: false,
-          mat: col.mat, sec: col.sec, rebar: col.rebar, stiffFactor: col.stiffFactor,
+          mat: resolveStoryMat(st, col.mat), sec: col.sec, rebar: col.rebar, stiffFactor: col.stiffFactor,
           releaseA: !!col.releaseBot, releaseB: !!col.releaseTop,
           ecc: (Math.abs(num(col.eccX, 0)) > 1e-6 || Math.abs(num(col.eccY, 0)) > 1e-6)
             ? { dxA: num(col.eccX, 0), dyA: num(col.eccY, 0), dzA: 0, dxB: num(col.eccX, 0), dyB: num(col.eccY, 0), dzB: 0 }
@@ -4950,7 +5093,7 @@
       (sf.beams || []).forEach(function (bm) {
         ctxS.beams.push({
           raw: bm, excluded: false,
-          mat: bm.mat, sec: bm.sec, rebar: bm.rebar, stiffFactor: null,
+          mat: resolveStoryMat(st, bm.mat), sec: bm.sec, rebar: bm.rebar, stiffFactor: null,
           role: bm.role || "main",
           releaseA: !!bm.releaseA, releaseB: !!bm.releaseB,
           ecc: bm.ecc ? clone(bm.ecc) : null,
@@ -4962,14 +5105,14 @@
       (sf.walls || []).forEach(function (wl) {
         ctxS.walls.push({
           raw: wl, excluded: false,
-          mat: wl.mat, t: num(wl.t, 0.25), loads: wl.loads ? clone(wl.loads) : null,
+          mat: resolveStoryMat(st, wl.mat), t: num(wl.t, 0.25), loads: wl.loads ? clone(wl.loads) : null,
           l3Override: null
         });
       });
       (sf.braces || []).forEach(function (br) {
         ctxS.braces.push({
           raw: br, excluded: false,
-          mat: br.mat, sec: br.sec, rebar: br.rebar, stiffFactor: null,
+          mat: resolveStoryMat(st, br.mat), sec: br.sec, rebar: br.rebar, stiffFactor: null,
           releaseA: false, releaseB: false,
           loads: clone(br.loads || emptyCaseLoads()),
           l3Override: null
@@ -4978,7 +5121,7 @@
       (sf.slabs || []).forEach(function (slab) {
         ctxS.slabs.push({
           raw: slab, excluded: false,
-          t: num(slab.t, 0.12), mat: slab.mat || DEFAULT_MAT_CONC,
+          t: num(slab.t, 0.12), mat: resolveStoryMat(st, slab.mat || DEFAULT_MAT_CONC),
           loadMode: slab.loadMode || "twoWay",
           loads: clone(slab.loads || {}),
           l3Override: null
@@ -6590,6 +6733,8 @@
         storyNo: s + 1,
         name: (s + 1) + "F",
         stdFloorId: sf.id,
+        mat: "C30",
+        matOverride: false,
         height: round6(levelZs[s + 1] - levelZs[s]),
         baseElev: round6(levelZs[s]),
         topElev: round6(levelZs[s + 1]),
@@ -6867,6 +7012,7 @@
       finalStdFloors.push(emptySf);
       rawStories.push({
         id: "ST1", storyNo: 1, name: "1F", stdFloorId: "SF1",
+        mat: "C30", matOverride: false,
         height: 3.6, baseElev: 0, topElev: 3.6, manualBaseElev: false,
         isBasement: false, slabAssumption: "rigid", seismicGrade: "inherit",
         exclusions: { columns: [], beams: [], walls: [], braces: [], slabs: [] }
@@ -7100,6 +7246,9 @@
     addAxisLine: addAxisLine,
     offsetAxisLine: offsetAxisLine,
     deleteAxisLines: deleteAxisLines,
+    updateBaseGrid: updateBaseGrid,
+    addSubGrid: addSubGrid,
+    deleteSubGrid: deleteSubGrid,
     generateNodesFromGridIntersections: generateNodesFromGridIntersections,
     addStdColumn: addStdColumn,
     addStdBeam: addStdBeam,
