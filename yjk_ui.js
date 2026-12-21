@@ -4525,10 +4525,12 @@
         ss.loads = Object.assign({}, sl.loads || {}, o.loads);
       }
       ss._isL3Ov = true;
+      ss._isL3LoadOv = !!(o.loads && typeof o.loads === "object") || (isFinite(o.t) && o.t !== sl.t && !!(proj && proj.autoSlabSelfWeight)) || !!o.loadMode;
       slabs.push(ss);
     });
 
     var nlMerged = {};
+    var nlOvIds = {};
     if (baseSf.nodeLoads && typeof baseSf.nodeLoads === "object") {
       Object.keys(baseSf.nodeLoads).forEach(function (cid) {
         nlMerged[cid] = Object.assign({}, baseSf.nodeLoads[cid]);
@@ -4541,10 +4543,13 @@
       var ndId = parts[1];
       if (!ndId || (parts[2] && parts[2] !== "top")) { return; }
       var byCase = ovNL[k] || {};
+      var hasAnyOv = false;
       Object.keys(byCase).forEach(function (cid) {
         if (!nlMerged[cid]) { nlMerged[cid] = {}; }
         nlMerged[cid][ndId] = byCase[cid];
+        hasAnyOv = true;
       });
+      if (hasAnyOv) { nlOvIds[ndId] = true; }
     });
 
     return {
@@ -4558,6 +4563,7 @@
       braces: braces,
       slabs: slabs,
       nodeLoads: nlMerged,
+      _l3NodeLoadOvIds: nlOvIds,
       _storyMeta: st
     };
   }
@@ -4883,6 +4889,11 @@
     var isModelScene = (D.menu === "model");
     var isIdScene = (D.menu === "model" || D.menu === "check");
     var isLoadScene = (D.menu === "load") || (D.menu === "check" && D.checkViz === "load");
+    var isStoryLoadDiff = !!(isStoryView && D.menu === "load" && isLayerDiffHighlightActive());
+    var l4GhostCol = light ? "#cbd5e1" : "#475569";
+    var l4GhostTxt = light ? "#94a3b8" : "#64748b";
+    var l4DimAlpha = 0.22;
+    var l4LoadHiCol = light ? "#059669" : "#34d399";
     function isSecOn(kind) {
       if (!isModelScene || !D.showSec) { return false; }
       if (!kind) { return true; }
@@ -4906,8 +4917,8 @@
       return kind === "slabTransfer" ? !!(lf && lf[kind]) : (!lf || lf[kind] !== false);
     }
     var slabPal = light ? SLAB_PAL_LIGHT : SLAB_PAL_DARK;
-    var slabLoadGroups = (isLoadScene && isLoadOn("slab")) ? buildSlabLoadGroups(sf) : null;
-    var beamLoadGroups = (isLoadScene && (isLoadOn("nodeBeam") || isLoadValOn("nodeBeam"))) ? buildBeamLoadGroups(sf) : null;
+    var slabLoadGroups = (isLoadScene && !isStoryLoadDiff && isLoadOn("slab")) ? buildSlabLoadGroups(sf) : null;
+    var beamLoadGroups = (isLoadScene && !isStoryLoadDiff && (isLoadOn("nodeBeam") || isLoadValOn("nodeBeam"))) ? buildBeamLoadGroups(sf) : null;
     var beamLoadPal = light ? BEAM_LOAD_PAL_LIGHT : BEAM_LOAD_PAL_DARK;
     var showPlanSlabTransfer = isLoadScene && (isLoadOn("slabTransfer") || isLoadValOn("slabTransfer"));
     var planSlabXferMap = (showPlanSlabTransfer && global.FrameYJK && FrameYJK.computeStdFloorSlabTransfer)
@@ -5005,7 +5016,9 @@
       var pts = slab.nodeIds.map(function (id) { return nMap[id]; }).filter(Boolean);
       if (pts.length < 3) { return; }
       var isSel = isSelFn("slabs", slab.id);
+      var ghostSl = isStoryLoadDiff && !slab._isL3LoadOv && !isSel;
       ctx.save();
+      if (ghostSl) { ctx.globalAlpha = l4DimAlpha; }
       ctx.beginPath();
       pts.forEach(function (p, idx) {
         if (idx === 0) { ctx.moveTo(toX(p.x), toY(p.y)); } else { ctx.lineTo(toX(p.x), toY(p.y)); }
@@ -5013,7 +5026,9 @@
       ctx.closePath();
       var fillSlab;
       var cmSlabCol = colorForPlanElem("slab", slab);
-      if (slab.isOpening) {
+      if (isStoryLoadDiff && !slab.isOpening) {
+        fillSlab = slab._isL3LoadOv ? (light ? "rgba(16,185,129,0.28)" : "rgba(52,211,153,0.30)") : (light ? "rgba(203,213,225,0.25)" : "rgba(71,85,105,0.22)");
+      } else if (slab.isOpening) {
         fillSlab = light ? "rgba(148,163,184,0.16)" : "rgba(100,116,139,0.18)";
       } else if (cmSlabCol && !slabLoadGroups) {
         fillSlab = cmSlabCol + "33";
@@ -5030,7 +5045,9 @@
       }
       ctx.fillStyle = fillSlab;
       ctx.fill();
-      if (slab.isOpening) {
+      if (isStoryLoadDiff && slab._isL3LoadOv && !slab.isOpening && !isSel) {
+        ctx.strokeStyle = "#10b981"; ctx.lineWidth = 1.8; ctx.stroke();
+      } else if (slab.isOpening) {
         ctx.strokeStyle = light ? "#64748b" : "#94a3b8";
         ctx.lineWidth = 1.2;
         ctx.stroke();
@@ -5066,10 +5083,16 @@
 
       // 导荷线仅在荷载面板 / 检查-导荷视图 且开启「板导荷线」时绘制
       if (isLoadOn("trib")) {
-        var tribCol = (D.menu === "check" && D.checkViz === "load")
-          ? (light ? "rgba(2,132,199,0.72)" : "rgba(56,189,248,0.72)")
-          : (light ? "rgba(37,99,235,0.42)" : "rgba(147,197,253,0.38)");
+        var tribCol = ghostSl
+          ? l4GhostCol
+          : (isStoryLoadDiff && slab._isL3LoadOv
+            ? (light ? "rgba(5,150,105,0.68)" : "rgba(52,211,153,0.72)")
+            : ((D.menu === "check" && D.checkViz === "load")
+              ? (light ? "rgba(2,132,199,0.72)" : "rgba(56,189,248,0.72)")
+              : (light ? "rgba(37,99,235,0.42)" : "rgba(147,197,253,0.38)")));
+        if (ghostSl) { ctx.save(); ctx.globalAlpha = l4DimAlpha; }
         drawSlabYieldLines(ctx, pts, slab.loadMode, toX, toY, tribCol);
+        if (ghostSl) { ctx.restore(); }
       }
 
       var showSlabSec = isSecOn("slab") || (!isLoadScene && isSel);
@@ -5126,9 +5149,10 @@
         var lineH = Math.max(9, Math.round(Math.max(slTitleFont, slLoadFont) * 1.25));
         var startY = sy0 - (linesTxt.length - 1) * lineH * 0.5;
         ctx.save();
+        if (ghostSl) { ctx.globalAlpha = l4DimAlpha; }
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         linesTxt.forEach(function (ln, li) {
-          ctx.fillStyle = ln.color;
+          ctx.fillStyle = ghostSl ? l4GhostTxt : ((isStoryLoadDiff && slab._isL3LoadOv) ? l4LoadHiCol : ln.color);
           ctx.font = ln.font;
           ctx.fillText(ln.text, sx0, startY + li * lineH);
         });
@@ -5141,15 +5165,19 @@
       var A = nMap[bm.a], B = nMap[bm.b];
       if (!A || !B) { return; }
       var isSel = isSelFn("beams", bm.id);
+      var ghostBm = isStoryLoadDiff && !bm._isL3LoadOv && !isSel;
       var x1 = toX(A.x), y1 = toY(A.y), x2 = toX(B.x), y2 = toY(B.y);
       ctx.save();
+      if (ghostBm) { ctx.globalAlpha = l4DimAlpha; }
       var cmBmCol = colorForPlanElem("beam", bm);
       var bmLdInfo = beamDirectLoadInfo(bm);
       var bmLdGrp = (beamLoadGroups && bmLdInfo.hasAny) ? beamLoadGroups.map[bmLdInfo.key] : null;
       var bmLdCol = bmLdGrp ? beamLoadPal[bmLdGrp.colorIdx % beamLoadPal.length] : null;
-      var useBeamLoadStyle = !!(isLoadScene && isLoadOn("nodeBeam") && !cmBmCol);
+      var useBeamLoadStyle = !!(isLoadScene && !isStoryLoadDiff && isLoadOn("nodeBeam") && !cmBmCol);
       if (isSel) {
         ctx.strokeStyle = "#ef4444";
+      } else if (isStoryLoadDiff) {
+        ctx.strokeStyle = bm._isL3LoadOv ? "#10b981" : l4GhostCol;
       } else if (useBeamLoadStyle) {
         ctx.strokeStyle = bmLdCol || (light ? "rgba(100,116,139,0.55)" : "rgba(148,163,184,0.45)");
       } else {
@@ -5207,9 +5235,10 @@
       // 梁上直接荷载（填充墙线荷载等，不含板导荷；位于梁上侧 -dnx/-dny，避免与下方板导荷三角/梯形包络重叠）
       if ((isLoadOn("nodeBeam") || isLoadValOn("nodeBeam")) && bmLdInfo.hasAny) {
         var offL = clamp(7 * ldScale, 4, 20);
-        var drawCol = bmLdCol || (light ? "#d97706" : "#fbbf24");
+        var drawCol = ghostBm ? l4GhostCol : ((isStoryLoadDiff && bm._isL3LoadOv) ? l4LoadHiCol : (bmLdCol || (light ? "#d97706" : "#fbbf24")));
         if (isLoadOn("nodeBeam")) {
           ctx.save();
+          if (ghostBm) { ctx.globalAlpha = l4DimAlpha; }
           ctx.strokeStyle = drawCol;
           ctx.lineWidth = 1.6;
           ctx.setLineDash([5, 3]);
@@ -5236,9 +5265,10 @@
           if (bmLdInfo.hasPt && !qParts.length) { qParts.push("集中载"); }
           if (bmLdInfo.hasTrap && !qParts.length) { qParts.push("梯形载"); }
           ctx.save();
+          if (ghostBm) { ctx.globalAlpha = l4DimAlpha; }
           ctx.translate(mxB, myB);
           ctx.rotate(angB);
-          ctx.fillStyle = drawCol;
+          ctx.fillStyle = ghostBm ? l4GhostTxt : drawCol;
           ctx.font = "700 " + bmLdFont + "px Consolas, Segoe UI";
           ctx.textAlign = "center"; ctx.textBaseline = "bottom";
           ctx.fillText(qParts.join(" "), 0, -Math.round(offL + 2));
@@ -5250,8 +5280,8 @@
       if (showPlanSlabTransfer && planSlabXferMap && planSlabXferMap[bm.id]) {
         var trBm = planSlabXferMap[bm.id];
         if (trBm && (Math.abs(trBm.peakD || 0) > 1e-4 || Math.abs(trBm.peakL || 0) > 1e-4)) {
-          var trCol = light ? "#0284c7" : "#38bdf8";
-          var trFill = light ? "rgba(2,132,199,0.14)" : "rgba(56,189,248,0.18)";
+          var trCol = isStoryLoadDiff ? l4GhostCol : (light ? "#0284c7" : "#38bdf8");
+          var trFill = isStoryLoadDiff ? (light ? "rgba(148,163,184,0.10)" : "rgba(100,116,139,0.12)") : (light ? "rgba(2,132,199,0.14)" : "rgba(56,189,248,0.18)");
           var bmLReal = Math.max(1e-6, num(trBm.L, Math.hypot(B.x - A.x, B.y - A.y)));
           var maxOffTr = clamp(24 * ldScale, 12, 44);
           var minOffTr = clamp(6 * ldScale, 4, 14);
@@ -5304,6 +5334,7 @@
           var peakOffPx = Math.max(minOffTr, (localMaxQ / peakRef) * maxOffTr);
           if (isLoadOn("slabTransfer")) {
             ctx.save();
+            if (isStoryLoadDiff) { ctx.globalAlpha = l4DimAlpha; }
             ctx.fillStyle = trFill;
             ctx.strokeStyle = trCol;
             ctx.lineWidth = 1.35;
@@ -5345,9 +5376,10 @@
             var totSum = Math.abs(trBm.totalD || 0) + Math.abs(trBm.totalL || 0);
             var trLbl = "导 " + trTxts.join("/") + (totSum > 0.1 ? (" (" + Math.abs(trBm.totalD || 0).toFixed(0) + "kN)") : "");
             ctx.save();
+            if (isStoryLoadDiff) { ctx.globalAlpha = l4DimAlpha; }
             ctx.translate(mxB, myB);
             ctx.rotate(angB);
-            ctx.fillStyle = trCol;
+            ctx.fillStyle = isStoryLoadDiff ? l4GhostTxt : trCol;
             ctx.font = "600 " + Math.max(8, bmLdFont - 0.5) + "px Consolas, Segoe UI";
             ctx.textAlign = "center"; ctx.textBaseline = "top";
             ctx.fillText(trLbl, 0, Math.round(Math.max(peakOffPx, minOffTr) + 2));
@@ -5365,8 +5397,9 @@
       var isSel = isSelFn("walls", wl.id);
       var x1 = toX(A.x), y1 = toY(A.y), x2 = toX(B.x), y2 = toY(B.y);
       ctx.save();
+      if (isStoryLoadDiff && !isSel) { ctx.globalAlpha = l4DimAlpha; }
       var cmWlCol = colorForPlanElem("wall", wl);
-      ctx.strokeStyle = isSel ? "#ef4444" : (cmWlCol || (light ? "#e11d48" : "#fb7185"));
+      ctx.strokeStyle = isSel ? "#ef4444" : (isStoryLoadDiff ? l4GhostCol : (cmWlCol || (light ? "#e11d48" : "#fb7185")));
       ctx.lineWidth = Math.max(5, Math.min(14, (wl.t || 0.25) * bs * 0.8));
       ctx.lineCap = "butt";
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
@@ -5406,8 +5439,9 @@
       var isSel = isSelFn("braces", br.id);
       var bx1 = toX(A.x), by1 = toY(A.y), bx2 = toX(B.x), by2 = toY(B.y);
       ctx.save();
+      if (isStoryLoadDiff && !isSel) { ctx.globalAlpha = l4DimAlpha; }
       var cmBrCol = colorForPlanElem("brace", br);
-      ctx.strokeStyle = isSel ? "#ef4444" : (cmBrCol || "#10b981");
+      ctx.strokeStyle = isSel ? "#ef4444" : (isStoryLoadDiff ? l4GhostCol : (cmBrCol || "#10b981"));
       ctx.lineWidth = isSel ? 3.5 : (cmBrCol ? 2.8 : 2);
       ctx.setLineDash([5, 3]);
       ctx.beginPath(); ctx.moveTo(bx1, by1); ctx.lineTo(bx2, by2); ctx.stroke();
@@ -5440,9 +5474,10 @@
       var isSel = isSelFn("cols", col.id);
       var cx = toX(N.x), cy = toY(N.y);
       ctx.save();
+      if (isStoryLoadDiff && !isSel) { ctx.globalAlpha = l4DimAlpha; }
       var cmColC = colorForPlanElem("col", col);
-      var fillC = isSel ? "#ef4444" : (cmColC || (light ? "#0f172a" : "#f8fafc"));
-      var strokeC = isSel ? "#fca5a5" : (cmColC || (light ? "#3b82f6" : "#38bdf8"));
+      var fillC = isSel ? "#ef4444" : (isStoryLoadDiff ? l4GhostCol : (cmColC || (light ? "#0f172a" : "#f8fafc")));
+      var strokeC = isSel ? "#fca5a5" : (isStoryLoadDiff ? l4GhostCol : (cmColC || (light ? "#3b82f6" : "#38bdf8")));
       var dimBox = drawPlanColShape(ctx, cx, cy, col.sec, bs, fillC, strokeC, isSel ? 2.2 : 1.2, planBgCol);
       var colSt = (col.sec && col.sec.type) || "rect";
       var isRoundCol = (colSt === "circle" || colSt === "pipe");
@@ -5545,15 +5580,18 @@
     var ndLdR = clamp(7.5 * ldScale, 4.5, 22);
     sf.nodes.forEach(function (n) {
       var isSelN = isSelFn("nodes", n.id);
+      var isL3NodeLd = !!(sf._l3NodeLoadOvIds && sf._l3NodeLoadOvIds[n.id]);
+      var ghostNPlan = isStoryLoadDiff && !isL3NodeLd && !isSelN;
       var nx = toX(n.x), ny = toY(n.y);
       ctx.save();
+      if (ghostNPlan) { ctx.globalAlpha = l4DimAlpha; }
       if (isSelN) {
         ctx.fillStyle = "#ef4444";
         ctx.strokeStyle = "#fef08a";
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(nx, ny, ndSelR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       } else if (D.showNodes !== false) {
-        ctx.fillStyle = ui.tool === "node" ? "#f59e0b" : (light ? "#64748b" : "#94a3b8");
+        ctx.fillStyle = (isStoryLoadDiff && isL3NodeLd) ? l4LoadHiCol : (ui.tool === "node" ? "#f59e0b" : (ghostNPlan ? l4GhostCol : (light ? "#64748b" : "#94a3b8")));
         ctx.beginPath(); ctx.arc(nx, ny, ndR, 0, Math.PI * 2); ctx.fill();
       }
       if (isIdOn("node") || (!isLoadScene && isSelN)) {
@@ -5575,7 +5613,7 @@
         }
         if (Math.abs(nFx) > 1e-6 || Math.abs(nFy) > 1e-6 || Math.abs(nFz) > 1e-6) {
           if (isLoadOn("nodeBeam")) {
-            ctx.strokeStyle = light ? "#ea580c" : "#fb923c";
+            ctx.strokeStyle = ghostNPlan ? l4GhostCol : ((isStoryLoadDiff && isL3NodeLd) ? l4LoadHiCol : (light ? "#ea580c" : "#fb923c"));
             ctx.lineWidth = 1.8;
             ctx.beginPath(); ctx.arc(nx, ny, ndLdR, 0, Math.PI * 2); ctx.stroke();
           }
@@ -5584,7 +5622,7 @@
             if (Math.abs(nFz) > 1e-6) { np.push("Fz=" + fmtLoadNum(nFz)); }
             if (Math.abs(nFx) > 1e-6) { np.push("Fx=" + fmtLoadNum(nFx)); }
             if (Math.abs(nFy) > 1e-6) { np.push("Fy=" + fmtLoadNum(nFy)); }
-            ctx.fillStyle = light ? "#c2410c" : "#fdba74";
+            ctx.fillStyle = ghostNPlan ? l4GhostTxt : ((isStoryLoadDiff && isL3NodeLd) ? l4LoadHiCol : (light ? "#c2410c" : "#fdba74"));
             ctx.font = "600 " + bmLdFont + "px Consolas";
             ctx.fillText(np.join(" "), nx + Math.round(ndLdR + 2), ny - Math.max(5, Math.round(bmLdFont * 0.55)));
           }

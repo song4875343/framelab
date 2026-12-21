@@ -5823,9 +5823,11 @@
     var l4Dim3 = !!(showLayerDiff3 && !spaceLock3);
     var specialMode3 = !!(_pColorMode3 === "special" && !l4Dim3 && !spaceLock3 && !(chk3 && chk3.active));
     var L4_GHOST_COL = D.light ? "#cbd5e1" : "#475569";
+    var L4_GHOST_LOAD_TXT = D.light ? "#94a3b8" : "#64748b";
     var L4_DIM_MEM = 0.22;
     var L4_DIM_AREA = 0.14;
     var L4_DIM_NODE = 0.28;
+    var L4_DIM_LOAD = 0.22;
     var l4ActiveLoads3 = (l4Scope3 === "load" && typeof getDisplayLoadBuckets === "function") ? getDisplayLoadBuckets() : null;
     function isL4ModMem3(mid) {
       if (!showLayerDiff3 || !yjkCompileMap || !yjkCompileMap.members) { return false; }
@@ -7855,7 +7857,8 @@
         ctx.lineTo(x2 - s * Math.cos(a + 0.42), y2 - s * Math.sin(a + 0.42));
         ctx.closePath(); ctx.fill();
       }
-      function drawMemDistProfiles3(profMap, qMaxG, showSym, showVal, colorFn, fillFn, txtColFn, valPrefix) {
+      var isL4LoadDiff3 = !!(l4Dim3 && l4Scope3 === "load");
+      function drawMemDistProfiles3(profMap, qMaxG, showSym, showVal, colorFn, fillFn, txtColFn, valPrefix, ghostFn) {
         (model.members || []).forEach(function (m) {
           if (spaceLock3 && !isSpaceMem3(m.id)) { return; }
           var prof = profMap[m.id];
@@ -7887,7 +7890,11 @@
           }
           var qDen = Math.max(qMaxG, prof.maxAbsQ, 1e-9);
           var al2 = Math.max(14, Math.min(cw, ch) * 0.055) * ldScale;
-          var cLine = colorFn(m), cFill = fillFn(m, cLine), cTxt = txtColFn(m, cLine);
+          var ghostM = !!(ghostFn && ghostFn(m));
+          var cLine = ghostM ? L4_GHOST_COL : colorFn(m);
+          var cFill = ghostM ? (D.light ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.14)") : fillFn(m, cLine);
+          var cTxt = ghostM ? L4_GHOST_LOAD_TXT : txtColFn(m, cLine);
+          if (ghostM) { ctx.save(); ctx.globalAlpha = L4_DIM_LOAD; }
           if (showSym) {
             prof.segs.forEach(function (sg) {
               var bA = baseAt(sg.c), bB = baseAt(sg.d);
@@ -7931,9 +7938,11 @@
             var offM = hTip + ldPad;
             tag(ctx, qTxt, bm[0] + dx * offM * sgM, bm[1] + dy * offM * sgM + Math.max(0, dy * sgM) * ldFont * 0.45, ldFont, cTxt);
           }
+          if (ghostM) { ctx.restore(); }
         });
       }
       // 1) 节点荷载与梁/杆直接荷载（严格剔除 _fromSlab 板导荷，与板导荷彻底解耦；梁直接荷载按 YJK 同荷载同色）
+      //    在「👁 荷载修改」差分态下：Layer 1 未改荷载统一半透明灰显，仅高亮 Layer 2 空间构件荷载与 Layer 3 单层覆写荷载
       if (showNodeBeamSym3 || showNodeBeamVal3) {
         (model.nodes || []).forEach(function (n) {
           if (spaceLock3 && !isSpaceNode3(n.id)) { return; }
@@ -7945,8 +7954,10 @@
           var ai3 = (hasAna3 && ana.idx) ? ana.idx[n.id] : undefined;
           var p0 = (ai3 !== undefined) ? (anaP3(ai3, defAmpB) || [n.x, n.y, nz(n)]) : [n.x, n.y, nz(n)];
           var bs = scr3(p0), sx = bs[0], sy = bs[1];
+          var ghostN = isL4LoadDiff3 && !isL4ModNode3(n.id);
+          if (ghostN) { ctx.save(); ctx.globalAlpha = L4_DIM_LOAD; }
           if (showNodeBeamSym3) {
-            [["fx", [1, 0, 0], colNodeF3], ["fy", [0, 1, 0], colNodeF3], ["fz", [0, 0, 1], colNodeZ3]].forEach(function (cfg) {
+            [["fx", [1, 0, 0], ghostN ? L4_GHOST_COL : colNodeF3], ["fy", [0, 1, 0], ghostN ? L4_GHOST_COL : colNodeF3], ["fz", [0, 0, 1], ghostN ? L4_GHOST_COL : colNodeZ3]].forEach(function (cfg) {
               var v = nl[cfg[0]] || 0;
               if (!v) { return; }
               var q = scr3([p0[0] + cfg[1][0], p0[1] + cfg[1][1], p0[2] + cfg[1][2]]);
@@ -7956,7 +7967,7 @@
               arrow3(sx, sy, ex, ey, cfg[2]);
             });
             if (nl.mx || nl.my || nl.mz) {
-              ctx.strokeStyle = colNodeF3; ctx.lineWidth = clamp(1.4 * Math.sqrt(ldScale), 1.0, 2.8);
+              ctx.strokeStyle = ghostN ? L4_GHOST_COL : colNodeF3; ctx.lineWidth = clamp(1.4 * Math.sqrt(ldScale), 1.0, 2.8);
               ctx.beginPath(); ctx.arc(sx, sy, clamp(8 * ldScale, 4.5, 22), -0.6, Math.PI * 1.2); ctx.stroke();
             }
           }
@@ -7968,8 +7979,9 @@
             if (nl.mx) { parts.push("Mx" + momO(nl.mx).toFixed(1)); }
             if (nl.my) { parts.push("My" + momO(nl.my).toFixed(1)); }
             if (nl.mz) { parts.push("Mz" + momO(nl.mz).toFixed(1)); }
-            if (parts.length) { tag(ctx, parts.join(" "), sx + 8, sy + Math.round(ldFont + 3), ldFont, colNodeTxt3); }
+            if (parts.length) { tag(ctx, parts.join(" "), sx + 8, sy + Math.round(ldFont + 3), ldFont, ghostN ? L4_GHOST_LOAD_TXT : colNodeTxt3); }
           }
+          if (ghostN) { ctx.restore(); }
         });
         var qMaxGlobal3 = 0;
         var distProfiles3 = {};
@@ -8017,15 +8029,18 @@
             var t = clamp(s / L3, 0, 1);
             return [PX(ia) + (PX(ib) - PX(ia)) * t, PY(ia) + (PY(ib) - PY(ia)) * t];
           }
+          var ghostPtM = isL4LoadDiff3 && !isL4ModMem3(m.id);
+          if (ghostPtM) { ctx.save(); ctx.globalAlpha = L4_DIM_LOAD; }
           ptLoads.forEach(function (ld) {
             var bp = baseAtP(ld.a || 0), al = Math.max(16, Math.min(cw, ch) * 0.07) * ldScale;
             var sgP = (ld.P || 0) >= 0 ? 1 : -1;
-            if (showNodeBeamSym3) { arrow3(bp[0], bp[1], bp[0] + dx * al * sgP, bp[1] + dy * al * sgP, colPoint3); }
+            if (showNodeBeamSym3) { arrow3(bp[0], bp[1], bp[0] + dx * al * sgP, bp[1] + dy * al * sgP, ghostPtM ? L4_GHOST_COL : colPoint3); }
             if (showNodeBeamVal3) {
               var offP = (showNodeBeamSym3 ? al : 0) + ldPad;
-              tag(ctx, "P=" + fO(ld.P).toFixed(1), bp[0] + dx * offP * sgP, bp[1] + dy * offP * sgP + Math.max(0, dy * sgP) * ldFont * 0.45, ldFont, colPoint3);
+              tag(ctx, "P=" + fO(ld.P).toFixed(1), bp[0] + dx * offP * sgP, bp[1] + dy * offP * sgP + Math.max(0, dy * sgP) * ldFont * 0.45, ldFont, ghostPtM ? L4_GHOST_LOAD_TXT : colPoint3);
             }
           });
+          if (ghostPtM) { ctx.restore(); }
         });
         // (1b) 杆件直接分布荷载（墙线荷载等，使用同荷载同色）
         drawMemDistProfiles3(
@@ -8033,7 +8048,8 @@
           function (m) { return (beamLoadCol3 && beamLoadCol3[m.id]) ? beamLoadCol3[m.id] : colDist3; },
           function (m, c) { return (c && c.charAt(0) === "#" && c.length === 7) ? (c + "24") : colDistFill3; },
           function (m, c) { return (beamLoadCol3 && beamLoadCol3[m.id]) ? c : colDistTxt3; },
-          "q="
+          "q=",
+          function (m) { return isL4LoadDiff3 && !isL4ModMem3(m.id); }
         );
       }
       // 1c) 板导荷到梁（独立开关 slabTransfer，专显 _fromSlab 梯形/三角形导算线荷载，蓝青色区分）
@@ -8057,7 +8073,8 @@
           function () { return colXfer3; },
           function () { return colXferFill3; },
           function () { return colXferTxt3; },
-          "导q="
+          "导q=",
+          function () { return isL4LoadDiff3; }
         );
       }
       // 2) 面荷载（壳板/面单元 & 自由导荷板）：自由导荷板按实际支承边格局绘制导荷线与自重/附D/L 标注，其余面单元画形心三向箭头
@@ -8079,14 +8096,16 @@
             var sx = 0, sy = 0;
             sScr.forEach(function (q) { sx += q[0]; sy += q[1]; });
             sx /= sScr.length; sy /= sScr.length;
+            var ghostA3 = isL4LoadDiff3 && !isL4ModArea3(a.id);
+            if (ghostA3) { ctx.save(); ctx.globalAlpha = L4_DIM_LOAD; }
             // 导荷分区线（适配闭合四边、三边支承、对边支承、单边悬挑、点支承与无支承）
             if (showTrib3) {
               var sInf3 = freeSlabSup3 ? freeSlabSup3[a.id] : null;
               var pat3 = sInf3 ? sInf3.pattern : "closed";
               ctx.save();
-              ctx.strokeStyle = pat3 === "unsupported"
+              ctx.strokeStyle = ghostA3 ? L4_GHOST_COL : (pat3 === "unsupported"
                 ? (D.light ? "rgba(220,38,38,0.75)" : "rgba(248,113,113,0.8)")
-                : (D.light ? "rgba(37,99,235,0.48)" : "rgba(96,165,250,0.52)");
+                : (D.light ? "rgba(37,99,235,0.48)" : "rgba(96,165,250,0.52)"));
               ctx.lineWidth = pat3 === "unsupported" ? 1.4 : 1.0;
               ctx.setLineDash([4, 3]);
               if (pat3 === "cantilever" && sInf3.cantilever) {
@@ -8166,12 +8185,13 @@
                 lns.push((autoSlOn ? "附D=" : "总D=") + roundN(aO(qDS), 1) + " L=" + roundN(aO(qLS), 1));
               }
               if (lns.length) {
-                var slCol = D.light ? "#1e40af" : "#93c5fd";
+                var slCol = ghostA3 ? L4_GHOST_LOAD_TXT : (D.light ? "#1e40af" : "#93c5fd");
                 lns.forEach(function (ln, li) {
                   tag(ctx, ln, sx, sy + (li - (lns.length - 1) * 0.5) * (ldFont + 3), ldFont, slCol);
                 });
               }
             }
+            if (ghostA3) { ctx.restore(); }
             return;
           }
           if (!showSlabSym3 && !showSlabVal3) { return; }
@@ -8190,23 +8210,26 @@
           var lqx = ld.qx || 0, lqy = ld.qy || 0, lqz = ld.qz || 0;
           var c3 = [cx / n, cy / n, cz / n];
           var gs = scr3(c3);
+          var ghostSh3 = isL4LoadDiff3 && !isL4ModArea3(a.id);
+          if (ghostSh3) { ctx.save(); ctx.globalAlpha = L4_DIM_LOAD; }
           if (showSlabSym3) {
             var q = scr3([c3[0] + lqx, c3[1] + lqy, c3[2] + lqz]);
             var dx = q[0] - gs[0], dy = q[1] - gs[1], dl = Math.hypot(dx, dy);
             if (dl >= 1e-6) {
               var al = Math.max(14, Math.min(cw, ch) * 0.06) * ldScale;
-              arrow3(gs[0], gs[1], gs[0] + dx / dl * al, gs[1] + dy / dl * al, colDist3);
+              arrow3(gs[0], gs[1], gs[0] + dx / dl * al, gs[1] + dy / dl * al, ghostSh3 ? L4_GHOST_COL : colDist3);
             }
           }
           if (showSlabVal3) {
             var qlab = ((D.dim || "2d") === "3d" && Math.abs(lqy) > 1e-9)
               ? ("q=(" + aO(lqx).toFixed(1) + "," + aO(lqy).toFixed(1) + "," + aO(lqz).toFixed(1) + ")")
               : ("q=(" + aO(lqx).toFixed(1) + "," + aO(lqz).toFixed(1) + ")");
-            tag(ctx, qlab, gs[0] + 8, gs[1] + Math.round(ldFont + 3), ldFont, D.light ? "#7a5100" : "#f2f3f7");
+            tag(ctx, qlab, gs[0] + 8, gs[1] + Math.round(ldFont + 3), ldFont, ghostSh3 ? L4_GHOST_LOAD_TXT : (D.light ? "#7a5100" : "#f2f3f7"));
           }
+          if (ghostSh3) { ctx.restore(); }
         });
-        // 2b) YJK 全楼 3D 导荷楼板（yjkSlabs3）：绘制最终合并（L1⊕L3）后的导荷线与自重/附D/L 荷载数值
-        if (D.modelMode === "yjk" && yjkSlabs3 && yjkSlabs3.length && (!isSlice3 || kind === "plan") && !(l4Dim3 && l4Scope3 === "load")) {
+        // 2b) YJK 全楼 3D 导荷楼板（yjkSlabs3）：在「荷载修改」态下未改板灰显透明，Layer 3 覆写板高亮翠绿
+        if (D.modelMode === "yjk" && yjkSlabs3 && yjkSlabs3.length && (!isSlice3 || kind === "plan")) {
           var autoSlOnY = effectiveAutoSlabSW();
           var slColY = D.light ? "#1e40af" : "#93c5fd";
           yjkSlabs3.forEach(function (ys) {
@@ -8216,9 +8239,11 @@
             var yx = 0, yy = 0;
             yScr.forEach(function (q) { yx += q[0]; yy += q[1]; });
             yx /= yScr.length; yy /= yScr.length;
+            var ghostYS = isL4LoadDiff3 && !isL4ModSlab3(ys);
+            if (ghostYS) { ctx.save(); ctx.globalAlpha = L4_DIM_LOAD; }
             if (showTrib3 && yScr.length === 4) {
               ctx.save();
-              ctx.strokeStyle = D.light ? "rgba(37,99,235,0.45)" : "rgba(96,165,250,0.48)";
+              ctx.strokeStyle = ghostYS ? L4_GHOST_COL : (isL4LoadDiff3 ? (D.light ? "rgba(5,150,105,0.68)" : "rgba(52,211,153,0.72)") : (D.light ? "rgba(37,99,235,0.45)" : "rgba(96,165,250,0.48)"));
               ctx.lineWidth = 1.0;
               ctx.setLineDash([4, 3]);
               var lModeY = ys.loadMode || "twoWay";
@@ -8249,11 +8274,13 @@
                 lnsY.push((autoSlOnY ? "附D=" : "总D=") + roundN(aO(qDY), 1) + " L=" + roundN(aO(qLY), 1));
               }
               if (lnsY.length) {
+                var txtColY = ghostYS ? L4_GHOST_LOAD_TXT : (isL4LoadDiff3 ? (D.light ? "#059669" : "#34d399") : slColY);
                 lnsY.forEach(function (ln, li) {
-                  tag(ctx, ln, yx, yy + (li - (lnsY.length - 1) * 0.5) * (ldFont + 3), ldFont, slColY);
+                  tag(ctx, ln, yx, yy + (li - (lnsY.length - 1) * 0.5) * (ldFont + 3), ldFont, txtColY);
                 });
               }
             }
+            if (ghostYS) { ctx.restore(); }
           });
         }
       }
