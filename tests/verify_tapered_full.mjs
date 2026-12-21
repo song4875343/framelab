@@ -347,6 +347,49 @@ console.log("\n## 4. 变截面门刚模板解析、对称翻转、UI tip 及全�
     Math.abs(dsgRA08.members[1].effLen.muX - dsgRB.members[1].effLen.muX) / dsgRB.members[1].effLen.muX < 0.25,
     `rocker=${dsgRA08.a08Summary?.rockerCount}, μ_A08=${dsgRA08.members[1]?.effLen?.muX?.toFixed(3)} vs μ_buck=${dsgRB.members[1]?.effLen?.muX?.toFixed(3)}`);
 
+  // A.0.5 带吊车二阶阶形柱验证（对比全框架 2D 屈曲基准 < 2%）
+  {
+    const secLow = { type: "I", h: 0.70, b: 0.30, tw: 0.010, tf: 0.016 };
+    const secUp  = { type: "I", h: 0.40, b: 0.22, tw: 0.008, tf: 0.012 };
+    const secBmL = { type: "I", h: 0.65, hEnd: 0.40, b: 0.22, tw: 0.008, tf: 0.012 };
+    const secBmR = { type: "I", h: 0.40, hEnd: 0.65, b: 0.22, tw: 0.008, tf: 0.012 };
+    const mdlStep = {
+      nodes: [
+        { id: 1, x: 0, z: 0, bc: { ux: true, uz: true, ry: true } }, { id: 2, x: 0, z: 7, bc: {} }, { id: 3, x: 0, z: 10, bc: {} },
+        { id: 4, x: 12, z: 11.2, bc: {} }, { id: 5, x: 24, z: 10, bc: {} }, { id: 6, x: 24, z: 7, bc: {} },
+        { id: 7, x: 24, z: 0, bc: { ux: true, uz: true, ry: true } }
+      ],
+      members: [
+        { id: 1, a: 1, b: 2, type: "col", L: 7 }, { id: 2, a: 2, b: 3, type: "col", L: 3 },
+        { id: 3, a: 3, b: 4, type: "beam", L: 12.06 }, { id: 4, a: 4, b: 5, type: "beam", L: 12.06 },
+        { id: 5, a: 6, b: 5, type: "col", L: 3 }, { id: 6, a: 7, b: 6, type: "col", L: 7 }
+      ],
+      areas: []
+    };
+    const mMatS = { 1: mat, 2: mat, 3: mat, 4: mat, 5: mat, 6: mat };
+    const mSecS = { 1: secLow, 2: secUp, 3: secBmL, 4: secBmR, 5: secUp, 6: secLow };
+    const axS = { 1: 420, 2: 120, 3: 60, 4: 60, 5: 120, 6: 420 };
+    const bStep = EffLen.solve2DBucklingEffectiveLengths(mdlStep, mMatS, mSecS, {}, axS);
+    const ctxS = EffLen.buildTopologyContext(mdlStep, null, mMatS, mSecS);
+    const aLow = EffLen.computeSteelEffectiveLength(mdlStep.members[0], ctxS, { swayMode: "sway", inPlaneMethod: "gb51022_a", axialMap: axS });
+    const aUp  = EffLen.computeSteelEffectiveLength(mdlStep.members[1], ctxS, { swayMode: "sway", inPlaneMethod: "gb51022_a", axialMap: axS });
+    const errLow = Math.abs(aLow.l0x - bStep.muByMember[1].l0x) / bStep.muByMember[1].l0x;
+    const errUp  = Math.abs(aUp.l0x - bStep.muByMember[2].l0x) / bStep.muByMember[2].l0x;
+    check("A.0.5 带吊车阶形柱（刚接）上下柱 l0 vs 屈曲基准 (<2%)",
+      aLow.isSteppedA05 && aUp.isSteppedA05 && errLow < 0.02 && errUp < 0.02,
+      `下柱=${aLow.l0x.toFixed(2)} vs ${bStep.muByMember[1].l0x.toFixed(2)}m, 上柱=${aUp.l0x.toFixed(2)} vs ${bStep.muByMember[2].l0x.toFixed(2)}m`);
+  }
+
+  // A.0.6 摇摆柱放大系数 η = sqrt(1 + Σ(Nj/hj)/Σ(Nf/hf)) 验证
+  {
+    const dsgRA = Design.runDesign({ model: mdlR, ana: solvR.caseAnas.D, caseAnas: solvR.caseAnas, combos: cbsR, memMat: mMatR, memSec: mSecR, memReleases: mRelR, codeSteel: "GB51022-2015", inPlaneMethod: "gb51022_a" });
+    const outerColA = dsgRA.members[1];
+    const rockerColA = Object.values(dsgRA.members).find((mm) => mm.effLen && mm.effLen.muX === 1.0 && mm.kind === "col");
+    check("A.0.6 双跨带摇摆柱：边柱自动乘放大系数 η>1 且摇摆柱本身 μx=1.0",
+      outerColA && outerColA.effLen && outerColA.effLen.rockerEtaA06 > 1.1 && !!rockerColA,
+      `η=${outerColA?.effLen?.rockerEtaA06?.toFixed(3)}, 边柱 μx=${outerColA?.effLen?.muX?.toFixed(3)}`);
+  }
+
   // 高低跨/多层不适用性自动检测验证
   const mMulti = {
     nodes: [

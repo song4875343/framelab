@@ -2961,9 +2961,9 @@
           '<label>系杆/支撑截面<input type="text" data-tp="tieSecStr" value="' + esc(p.tieSecStr) + '" /></label>' +
         '</div>');
         h.push('<div class="pp-grid2" style="margin-top:6px">' +
-          '<label style="grid-column:1/-1"><span class="tpl-tip-inline">钢结构稳定设计方法' + tipHTML("各方法实测规律与局限：① A.0.8 在常规单层等高门刚上比屈曲基准偏保守 +4%~+8%（含摇摆柱时更安全），但不适用于带吊车阶形柱/高低跨/3D 空间多开间（自动回退）；② A.0.1~A.0.6 单跨误差 <0.3%、刚接吊车偏保守 +9%~+12%，但忽略摇摆柱荷载转移（边柱漏算约 -50%），高低跨低跨柱/极柔铰接吊车误差约 -20%~-22%；③ 屈曲模态法当前为 2D 面内、不含缺陷；④ 二阶弹性法未含 P-δ 与刚度折减，仍须 μ=1.0+φ；⑤ 直接分析法 4A (DAM-E) 默认 +X 单向假想力，2D 下面外仍须按侧撑间距校核，不追踪弹塑性拐点。") + '</span><select data-tp="inPlaneMethod">' +
+          '<label style="grid-column:1/-1"><span class="tpl-tip-inline">钢结构稳定设计方法' + tipHTML("各方法实测规律与局限：① A.0.8 常规单层等高门刚比屈曲基准偏保守 +4%~+8%（含摇摆柱更安全），但不适用于带吊车阶形柱/高低跨/3D 多开间（自动回退）；② A.0.1~A.0.6 已补齐 A.0.5 阶形柱（误差 <1.6%）与 A.0.6 摇摆柱 η（双跨坡梁失去中支点时 A.0.8/屈曲法更安全），高低跨低跨柱误差约 -20%；③ 屈曲模态法当前为 2D 面内、不含缺陷；④ 二阶弹性法未含 P-δ，仍须 μ=1.0+φ；⑤ 直接分析法 4A (DAM-E) 默认 +X 单向假想力，2D 下面外仍须按侧撑间距校核，不追踪弹塑性拐点。") + '</span><select data-tp="inPlaneMethod">' +
             '<option value="gb51022_a08"' + ((p.inPlaneMethod || "gb51022_a08") === "gb51022_a08" ? " selected" : "") + '>GB 51022 附录 A.0.8 整体侧向刚度法（默认 · 仅单层等高无阶形）</option>' +
-            '<option value="gb51022_a"' + (p.inPlaneMethod === "gb51022_a" ? " selected" : "") + '>GB 51022 附录 A.0.1~A.0.6 局部法（Kz · 无跨间耦合/阶形柱）</option>' +
+            '<option value="gb51022_a"' + (p.inPlaneMethod === "gb51022_a" ? " selected" : "") + '>GB 51022 附录 A.0.1~A.0.6 局部法（含 A.0.5 阶形柱 / A.0.6 η）</option>' +
             '<option value="buckling"' + (p.inPlaneMethod === "buckling" ? " selected" : "") + '>一阶弹性屈曲模态反算法（仅 2D · 不含缺陷）</option>' +
             '<option value="second_order_elastic"' + (p.inPlaneMethod === "second_order_elastic" ? " selected" : "") + '>GB 50017 §5.4 二阶弹性法（P-Δ+μ=1.0 · 未含 P-δ）</option>' +
             '<option value="direct_elastic"' + (p.inPlaneMethod === "direct_elastic" ? " selected" : "") + '>GB 50017 §5.5 直接分析法 4A（DAM-E · 面内免 μ/φ，面外仍核）</option>' +

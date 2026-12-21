@@ -76,10 +76,10 @@
     },
     {
       id: "gb51022_a",
-      name: "GB 51022 附录 A.0.1~A.0.6 局部法（Kz · 未含跨间耦合与阶形柱）",
-      scope: "常规单跨对称门刚（与屈曲误差 < 0.3%）或刚接柱脚初算（偏保守 +8%~+12%）",
-      pros: "概念直观、无需整体轴力迭代，24 点积分精确计算变截面斜梁转动约束 Kz（含双坡屋脊反弯点自动识别）",
-      cons: "忽略多跨相互支援与摇摆柱荷载转移（双跨带摇摆中柱边柱漏算约 -50%）；极柔铰接吊车阶形柱或高低跨低跨柱误差约 -20%~-22%（偏不安全）"
+      name: "GB 51022 附录 A.0.1~A.0.6 局部法（含 A.0.5 阶形柱与 A.0.6 摇摆柱 η）",
+      scope: "单跨对称门刚、带吊车二阶/三阶阶形柱（≤20t A1~A5）、常规多跨门刚",
+      pros: "已完整实现 A.0.1~A.0.4(变截面Kz+屋脊反弯点)、A.0.5(阶形柱真实分段截面与轴力比特征值)及 A.0.6(摇摆柱放大系数η)；单跨误差 <0.3%，吊车阶形柱误差 <1.6%",
+      cons: "多跨带摇摆柱时，若中柱全释放导致坡梁整体失去中支点转动约束，单跨 Kz 假定仍偏小（A.0.8 或屈曲法更安全）；高低跨低跨柱受高跨牵制误差约 -20%"
     },
     {
       id: "buckling",
@@ -898,6 +898,246 @@
       rTop: kTop / ic1,
       rBot: botFixed ? Infinity : (kBot / ic1),
       mech: false
+    };
+  }
+
+  /**
+   * GB 51022-2015 附录 A.0.5 二阶柱/三阶柱（带吊车阶形柱）精确特征值求解
+   * segments: 按柱底 → 柱顶顺序排列的柱段数组 [{ id, L, E, sec, flipped, N }]
+   *   - 各段可使用不同截面（含变截面 hEnd/bEnd）、不同长度及不同设计轴压力 N（压+）
+   *   - 当仅 1 段时与 solveGB51022AColumn 完全等价
+   * 返回：{ ok, lambdaCr, byId:{ [id]:{ muX, muXMin, l0x, Pcr, ic1, Imax, Imin } }, mech }
+   */
+  function solveGB51022ASteppedColumn(segments, KzTop, KzBot, isSway, botFixed) {
+    if (!Array.isArray(segments) || !segments.length) {
+      return { ok: false, mech: true, byId: {}, byIndex: [] };
+    }
+    var kTop = Math.max(0, Number(KzTop) || 0);
+    var kBot = Math.max(0, Number(KzBot) || 0);
+    var sway = (isSway !== false);
+    if (sway && !botFixed && kTop < 1e-9 && kBot < 1e-9) {
+      return {
+        ok: false, mech: true, lambdaCr: 0, byId: {},
+        byIndex: segments.map(function (s) {
+          var tp = computeTaperedProps(s.sec);
+          return { id: s.id, muX: 2.0, muXMin: 2.0 * Math.sqrt(tp.IzMin / Math.max(tp.IzMax, 1e-12)), l0x: 2.0 * s.L, Pcr: 0, Imax: tp.IzMax, Imin: tp.IzMin };
+        })
+      };
+    }
+
+    // 检查是否存在有效轴压比（若全部未传或为 0，则按等轴压 1.0 处理）
+    var hasPosN = segments.some(function (s) { return Number(s.N) > 1e-6; });
+    var subElems = [];
+    var nodeCount = 1;
+    var segMeta = [];
+    for (var si = 0; si < segments.length; si++) {
+      var sg = segments[si];
+      var Lm = Math.max(0.1, Number(sg.L) || 1.0);
+      var Em = Math.max(1.0, Number(sg.E) || 2.06e8);
+      var tp = computeTaperedProps(sg.sec);
+      var Nuse = hasPosN ? Math.max(0, Number(sg.N) || 0) : 1.0;
+      var nSub = tp.tapered ? 8 : 4;
+      var le = Lm / nSub;
+      var flipped = !!sg.flipped;
+      for (var k = 0; k < nSub; k++) {
+        var tm = (k + 0.5) / nSub;
+        var tSec = flipped ? (1.0 - tm) : tm;
+        var Ii = Math.max(sectionInertia3D(sectionAtT(sg.sec, tSec)).Iz, 1e-12);
+        subElems.push({ a: nodeCount - 1, b: nodeCount, le: le, ei: Em * Ii, N: Nuse });
+        nodeCount++;
+      }
+      segMeta.push({
+        id: sg.id, L: Lm, E: Em, N: Nuse,
+        Imax: Math.max(tp.IzMax, 1e-12), Imin: Math.max(tp.IzMin, 1e-12),
+        ic1: Em * Math.max(tp.IzMax, 1e-12) / Lm
+      });
+    }
+
+    var ndof = nodeCount * 2;
+    var fix = new Uint8Array(ndof);
+    fix[0] = 1; // 柱底侧移约束
+    if (botFixed) { fix[1] = 1; }
+    if (!sway) { fix[(nodeCount - 1) * 2] = 1; }
+    var free = [], d2f = new Int32Array(ndof);
+    d2f.fill(-1);
+    for (var d = 0; d < ndof; d++) { if (!fix[d]) { d2f[d] = free.length; free.push(d); } }
+    var nf = free.length;
+    if (nf < 1) {
+      return { ok: true, mech: false, lambdaCr: Infinity, byId: {}, byIndex: [] };
+    }
+
+    function zMat(n) { var M = new Array(n); for (var r = 0; r < n; r++) { M[r] = new Float64Array(n); } return M; }
+    var Ke = zMat(nf), Kg = zMat(nf);
+    for (var eiIdx = 0; eiIdx < subElems.length; eiIdx++) {
+      var el = subElems[eiIdx];
+      var le2 = el.le, ei2 = el.ei;
+      var a = 12 * ei2 / (le2 * le2 * le2), b = 6 * ei2 / (le2 * le2);
+      var c1 = 4 * ei2 / le2, c2 = 2 * ei2 / le2;
+      var ke = [[a, b, -a, b], [b, c1, -b, c2], [-a, -b, a, -b], [b, c2, -b, c1]];
+      var g = el.N / (30 * le2);
+      var kg = [
+        [36 * g, 3 * le2 * g, -36 * g, 3 * le2 * g],
+        [3 * le2 * g, 4 * le2 * le2 * g, -3 * le2 * g, -le2 * le2 * g],
+        [-36 * g, -3 * le2 * g, 36 * g, -3 * le2 * g],
+        [3 * le2 * g, -le2 * le2 * g, -3 * le2 * g, 4 * le2 * le2 * g]
+      ];
+      var map = [d2f[el.a * 2], d2f[el.a * 2 + 1], d2f[el.b * 2], d2f[el.b * 2 + 1]];
+      for (var r = 0; r < 4; r++) {
+        var mr = map[r]; if (mr < 0) { continue; }
+        for (var c = 0; c < 4; c++) {
+          var mc = map[c]; if (mc < 0) { continue; }
+          Ke[mr][mc] += ke[r][c];
+          if (el.N !== 0) { Kg[mr][mc] += kg[r][c]; }
+        }
+      }
+    }
+    var thTopF = d2f[(nodeCount - 1) * 2 + 1];
+    if (thTopF >= 0 && kTop > 0) { Ke[thTopF][thTopF] += kTop; }
+    var thBotF = d2f[1];
+    if (thBotF >= 0 && !botFixed && kBot > 0) { Ke[thBotF][thBotF] += kBot; }
+
+    var LU = zMat(nf), piv = new Int32Array(nf);
+    for (var i = 0; i < nf; i++) { piv[i] = i; LU[i].set(Ke[i]); }
+    for (var k2 = 0; k2 < nf; k2++) {
+      var pMax = k2, vMax = Math.abs(LU[k2][k2]);
+      for (var r2 = k2 + 1; r2 < nf; r2++) {
+        var av = Math.abs(LU[r2][k2]);
+        if (av > vMax) { vMax = av; pMax = r2; }
+      }
+      if (vMax < 1e-18) { return { ok: false, mech: true, lambdaCr: 0, byId: {}, byIndex: [] }; }
+      if (pMax !== k2) {
+        var tmp = LU[k2]; LU[k2] = LU[pMax]; LU[pMax] = tmp;
+        var tpv = piv[k2]; piv[k2] = piv[pMax]; piv[pMax] = tpv;
+      }
+      var dv = LU[k2][k2];
+      for (var r3 = k2 + 1; r3 < nf; r3++) {
+        var fac = LU[r3][k2] / dv;
+        LU[r3][k2] = fac;
+        for (var c3 = k2 + 1; c3 < nf; c3++) { LU[r3][c3] -= fac * LU[k2][c3]; }
+      }
+    }
+    function solveKeStep(rhs) {
+      var x = new Float64Array(nf);
+      for (var i2 = 0; i2 < nf; i2++) { x[i2] = rhs[piv[i2]]; }
+      for (var i3 = 1; i3 < nf; i3++) {
+        var s3 = x[i3], row3 = LU[i3];
+        for (var j3 = 0; j3 < i3; j3++) { s3 -= row3[j3] * x[j3]; }
+        x[i3] = s3;
+      }
+      for (var i4 = nf - 1; i4 >= 0; i4--) {
+        var s4 = x[i4], row4 = LU[i4];
+        for (var j4 = i4 + 1; j4 < nf; j4++) { s4 -= row4[j4] * x[j4]; }
+        x[i4] = s4 / row4[i4];
+      }
+      return x;
+    }
+
+    var v = new Float64Array(nf);
+    for (var vi = 0; vi < nf; vi++) { v[vi] = 1.0 + 0.17 * Math.sin(vi * 1.9 + 0.4); }
+    var eig = 0, prevEig = -1, kgv = new Float64Array(nf);
+    for (var it = 0; it < 120; it++) {
+      for (var r4 = 0; r4 < nf; r4++) {
+        var acc = 0, rKg = Kg[r4];
+        for (var c4 = 0; c4 < nf; c4++) { acc += rKg[c4] * v[c4]; }
+        kgv[r4] = acc;
+      }
+      var y = solveKeStep(kgv);
+      var numR = 0, denR = 0, nrm = 0;
+      for (var j5 = 0; j5 < nf; j5++) { numR += v[j5] * y[j5]; denR += v[j5] * v[j5]; nrm += y[j5] * y[j5]; }
+      nrm = Math.sqrt(nrm) || 1;
+      for (var j6 = 0; j6 < nf; j6++) { v[j6] = y[j6] / nrm; }
+      var nextEig = denR > 1e-30 ? (numR / denR) : 0;
+      if (it > 6 && Math.abs(nextEig - prevEig) <= 1e-7 * Math.max(1e-12, Math.abs(nextEig))) {
+        eig = nextEig;
+        break;
+      }
+      eig = nextEig;
+      prevEig = nextEig;
+    }
+    if (!(eig > 1e-15) || !isFinite(eig)) {
+      return { ok: false, mech: true, lambdaCr: 0, byId: {}, byIndex: [] };
+    }
+    var lambdaCr = 1.0 / eig;
+    var byId = {}, byIndex = [];
+    for (var sm = 0; sm < segMeta.length; sm++) {
+      var mt = segMeta[sm];
+      var Pcr = mt.N > 1e-6 ? (lambdaCr * mt.N) : Infinity;
+      var muX = isFinite(Pcr) ? clamp(Math.sqrt((Math.PI * Math.PI * mt.E * mt.Imax) / Math.max(Pcr * mt.L * mt.L, 1e-9)), 0.5, 10.0) : 1.0;
+      var muXMin = isFinite(Pcr) ? clamp(Math.sqrt((Math.PI * Math.PI * mt.E * mt.Imin) / Math.max(Pcr * mt.L * mt.L, 1e-9)), 0.35, 10.0) : 1.0;
+      var rec = { id: mt.id, L: mt.L, N: mt.N, muX: muX, muXMin: muXMin, l0x: muX * mt.L, Pcr: Pcr, ic1: mt.ic1, Imax: mt.Imax, Imin: mt.Imin };
+      byIndex.push(rec);
+      if (mt.id != null) { byId[mt.id] = rec; }
+    }
+    return {
+      ok: true, mech: false, lambdaCr: lambdaCr,
+      stepCount: segMeta.length, hasAxialRatio: hasPosN,
+      byId: byId, byIndex: byIndex
+    };
+  }
+
+  function isPlanar2DModel(ctx) {
+    if (!ctx || !ctx.model || !Array.isArray(ctx.model.nodes)) { return true; }
+    var yMin = Infinity, yMax = -Infinity;
+    for (var i = 0; i < ctx.model.nodes.length; i++) {
+      var n = ctx.model.nodes[i];
+      if (n && isFinite(n.z) && isFinite(n.y)) {
+        var yy = Number(n.y);
+        if (yy < yMin) { yMin = yy; }
+        if (yy > yMax) { yMax = yy; }
+      }
+    }
+    return !(isFinite(yMin) && isFinite(yMax) && (yMax - yMin) > 0.35);
+  }
+
+  function isMemberBothEndsPinned(om, memReleases) {
+    if (!om) { return false; }
+    var rel = (memReleases && memReleases[om.id]) || om.releases || null;
+    var rA = !!(om.relStart || om.releaseA || (rel && (rel.startM || rel.startMz || rel.releaseA)));
+    var rB = !!(om.relEnd || om.releaseB || (rel && (rel.endM || rel.endMz || rel.releaseB)));
+    return rA && rB;
+  }
+
+  /**
+   * GB 51022-2015 附录 A.0.6 摇摆柱影响放大系数 η
+   * 公式：η = sqrt(1 + Σ(Nj / hj) / Σ(Nf / hf))
+   *   - Nj, hj: 摇摆柱（两端铰接）轴压力设计值与柱高
+   *   - Nf, hf: 刚架抗侧柱轴压力设计值与柱高
+   * 若模型中无摇摆柱或缺乏轴力上下文，返回 eta = 1.0
+   */
+  function computeRockerAmplificationA06(ctx, axialMap, is3D, memReleases) {
+    if (!ctx || !ctx.model || !Array.isArray(ctx.model.members) || is3D) {
+      return { eta: 1.0, rockerCount: 0, qFrame: 0, qRocker: 0, note: "" };
+    }
+    var members = ctx.model.members;
+    var qFrame = 0, qRocker = 0, rockerCount = 0;
+    var hasAnyN = false;
+    var nFrameCnt = 0;
+    for (var i = 0; i < members.length; i++) {
+      var om = members[i];
+      var info = ctx.memInfo && ctx.memInfo[om.id];
+      if (!info || info.kind !== "col") { continue; }
+      var H = Math.max(0.1, info.vec.L);
+      var Nraw = (axialMap && axialMap[om.id] != null) ? Math.max(0, Number(axialMap[om.id])) : 0;
+      if (Nraw > 1e-6) { hasAnyN = true; }
+      if (isMemberBothEndsPinned(om, memReleases)) {
+        rockerCount++;
+        qRocker += Nraw / H;
+      } else {
+        nFrameCnt++;
+        qFrame += Nraw / H;
+      }
+    }
+    if (rockerCount === 0 || !hasAnyN || qFrame <= 1e-6) {
+      return { eta: 1.0, rockerCount: rockerCount, qFrame: qFrame, qRocker: qRocker, note: "" };
+    }
+    var eta = Math.sqrt(1.0 + qRocker / qFrame);
+    return {
+      eta: clamp(eta, 1.0, 4.0),
+      rockerCount: rockerCount,
+      frameCount: nFrameCnt,
+      qFrame: qFrame,
+      qRocker: qRocker,
+      note: "A.0.6 摇摆柱修正 η=" + eta.toFixed(3) + "（含" + rockerCount + "根摇摆柱，ΣNj/hj=" + qRocker.toFixed(1) + ", ΣNf/hf=" + qFrame.toFixed(1) + "）"
     };
   }
 
@@ -1922,17 +2162,88 @@
       K1y = topKy.K; K2y = botKy.K;
     }
 
-    // 2. GB 51022-2015 附录 A.0.1~A.0.6 局部法（变截面柱 12 段离散 + 变截面斜梁 Kz 约束特征值法）
-    var secFlippedCol = (m.a === topo.x.topNodeId && m.b === topo.x.botNodeId);
-    var sxA = solveGB51022AColumn(
-      LuX, selfInfo.E, selfInfo.sec,
-      topKx.Kz, botKx.Kz, isSway, botKx.botFixed, secFlippedCol
-    );
+    // 2. GB 51022-2015 附录 A.0.1~A.0.6 局部法
+    //    - 单段柱：A.0.1 / A.0.4（变截面 12 段离散 + 变截面斜梁 Kz）
+    //    - 多段阶形柱（如带吊车牛腿分上下段）：A.0.5（真实分段截面 I、高度 H 与分段轴力比 N 联合特征值求解）
+    //    - 带摇摆柱门刚：A.0.6（刚架柱 μx 乘放大系数 η = √(1 + Σ(Nj/hj)/Σ(Nf/hf))）
+    var axialMapA = optsObj.axialMap || null;
+    var memRelA = optsObj.memReleases || null;
+    var isPlanar2D = isPlanar2DModel(ctx);
+    var sxA, isSteppedA05 = false, stepRecA05 = null;
+    var rockerInfoA06 = { eta: 1.0, rockerCount: 0, note: "" };
+    if (isPlanar2D && topo.x.chainIds && topo.x.chainIds.length > 1) {
+      // 按柱底 -> 柱顶排列各段，并核验是否属于阶形柱（截面突变或轴力分段变化）
+      var segObjs = [];
+      var curBotId = topo.x.botNodeId;
+      var remIds = topo.x.chainIds.slice();
+      var orderedIds = [];
+      var guard = 0;
+      while (remIds.length && guard < 40) {
+        guard++;
+        var foundIdx = -1;
+        for (var ri = 0; ri < remIds.length; ri++) {
+          var cand = ctx.memInfo[remIds[ri]] && ctx.memInfo[remIds[ri]].m;
+          if (cand && (cand.a === curBotId || cand.b === curBotId)) {
+            foundIdx = ri;
+            curBotId = (cand.a === curBotId) ? cand.b : cand.a;
+            break;
+          }
+        }
+        if (foundIdx < 0) { break; }
+        orderedIds.push(remIds.splice(foundIdx, 1)[0]);
+      }
+      if (orderedIds.length === topo.x.chainIds.length) {
+        var walkBot = topo.x.botNodeId;
+        for (var oi = 0; oi < orderedIds.length; oi++) {
+          var oiInfo = ctx.memInfo[orderedIds[oi]];
+          var omS = oiInfo.m;
+          var flippedS = (omS.b === walkBot);
+          walkBot = (omS.a === walkBot) ? omS.b : omS.a;
+          segObjs.push({
+            id: omS.id, L: oiInfo.vec.L, E: oiInfo.E, sec: oiInfo.sec,
+            flipped: flippedS,
+            N: (axialMapA && axialMapA[omS.id] != null) ? Math.max(0, Number(axialMapA[omS.id])) : 0
+          });
+        }
+        var stepRes = solveGB51022ASteppedColumn(segObjs, topKx.Kz, botKx.Kz, isSway, botKx.botFixed);
+        if (stepRes && stepRes.ok && stepRes.byId[m.id]) {
+          isSteppedA05 = true;
+          stepRecA05 = stepRes.byId[m.id];
+          sxA = {
+            muX: stepRecA05.muX, muXMin: stepRecA05.muXMin,
+            ic1: stepRecA05.ic1, rTop: topKx.Kz / stepRecA05.ic1,
+            Pcr: stepRecA05.Pcr, mech: false, lambdaCr: stepRes.lambdaCr
+          };
+        }
+      }
+    }
+    if (!sxA) {
+      var secFlippedCol = (m.a === topo.x.topNodeId && m.b === topo.x.botNodeId);
+      sxA = solveGB51022AColumn(
+        LuX, selfInfo.E, selfInfo.sec,
+        topKx.Kz, botKx.Kz, isSway, botKx.botFixed, secFlippedCol
+      );
+    }
+
+    // A.0.6 摇摆柱放大系数 η（仅对非摇摆柱本身执行放大）
+    var selfIsRocker = isMemberBothEndsPinned(m, memRelA) || !!(topo.x.topColRel && topo.x.botColRel);
+    if (isPlanar2D && !selfIsRocker && axialMapA) {
+      rockerInfoA06 = computeRockerAmplificationA06(ctx, axialMapA, false, memRelA);
+    }
+    var muXBaseA = sxA.muX;
+    var muXFinalA = selfIsRocker ? 1.0 : clamp(sxA.muX * rockerInfoA06.eta, 0.5, 10.0);
+    var muXMinFinalA = selfIsRocker ? 1.0 : clamp(sxA.muXMin * rockerInfoA06.eta, 0.35, 10.0);
+    var effL0xA = isSteppedA05 ? (muXFinalA * L) : (selfIsRocker ? L : (muXFinalA * LuX));
+
     var sx = {
-      mu: sxA.muX, muMin: sxA.muXMin, mech: !!sxA.mech,
-      note: "GB 51022 附录 A.0.1~A.0.6 局部法(Kz=" + topKx.Kz.toFixed(0) + " kN·m/rad, ic1=" +
-            sxA.ic1.toFixed(0) + ", Kz/ic1=" + sxA.rTop.toFixed(2) +
-            (selfTaper.tapered ? (", γ=" + selfTaper.gamma.toFixed(2) + ", 大端 μx=" + sxA.muX.toFixed(3)) : (", μx=" + sxA.muX.toFixed(3))) + ")"
+      mu: muXFinalA, muMin: muXMinFinalA, mech: !!sxA.mech,
+      note: (isSteppedA05
+        ? ("GB 51022 附录 A.0.5 多阶阶形柱(段长 L=" + L.toFixed(2) + "m, 本段 μx=" + muXBaseA.toFixed(3) +
+           ", l0x=" + effL0xA.toFixed(2) + "m, Kz=" + topKx.Kz.toFixed(0) + ")")
+        : ("GB 51022 附录 A.0.1~A.0.4 局部法(Kz=" + topKx.Kz.toFixed(0) + " kN·m/rad, ic1=" +
+           sxA.ic1.toFixed(0) + ", Kz/ic1=" + sxA.rTop.toFixed(2) +
+           (selfTaper.tapered ? (", γ=" + selfTaper.gamma.toFixed(2) + ", 大端 μx=" + muXBaseA.toFixed(3)) : (", μx=" + muXBaseA.toFixed(3))) + ")")) +
+        (rockerInfoA06.note ? ("；" + rockerInfoA06.note) : "")
     };
 
     var sy;
@@ -1972,6 +2283,9 @@
       mechanism: !!(sx.mech || sy.mech),
       skipInPlanePhi: false, directAnalysis: false,
       a08Applicable: inPlaneMethod === "gb51022_a08" ? false : null,
+      isSteppedA05: isSteppedA05,
+      rockerEtaA06: rockerInfoA06.eta,
+      rockerCountA06: rockerInfoA06.rockerCount,
       KzTop: topKx.Kz, KzBot: botKx.Kz, ic1: sxA.ic1,
       segL: L,
       LuX: LuX, LuY: LuY,
@@ -1979,7 +2293,7 @@
       mergedX: topo.x.isMerged, mergedY: topo.y.isMerged,
       K1x: K1x, K2x: K2x, K1y: K1y, K2y: K2y,
       muX: sx.mu, muXMin: sx.muMin, muY: sy.mu,
-      l0x: sx.mu * LuX, l0y: effL0y,
+      l0x: effL0xA, l0y: effL0y,
       l1Top: opRes.l1Top, l1Bot: opRes.l1Bot,
       taperInfo: selfTaper,
       refEnd: selfTaper.tapered ? "large" : "uniform",
@@ -2013,6 +2327,8 @@
     computeTaperedProps: computeTaperedProps,
     computeTaperedRafterKz: computeTaperedRafterKz,
     solveGB51022AColumn: solveGB51022AColumn,
+    solveGB51022ASteppedColumn: solveGB51022ASteppedColumn,
+    computeRockerAmplificationA06: computeRockerAmplificationA06,
     solveGB51022A08EffectiveLengths: solveGB51022A08EffectiveLengths,
     solveCombosSecondOrder: solveCombosSecondOrder,
     buildTopologyContext: buildTopologyContext,

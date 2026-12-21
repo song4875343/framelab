@@ -1831,6 +1831,8 @@
               outPlaneMethod: opts.outPlaneMethod || "brace_spacing",
               a08Res: opts.a08Res || null,
               bucklingRes: opts.bucklingRes || null,
+              axialMap: opts.axialMap || null,
+              memReleases: opts.memReleases || null,
               secondOrderMeta: opts.secondOrderMeta || null
             }, ov, opts.effLenCtx)
           : {
@@ -4022,12 +4024,13 @@
 
     var a08ResAll = null;
     var bucklingResAll = null;
-    if ((inPlaneMethodAll === "gb51022_a08" || inPlaneMethodAll === "buckling") && effLenEngAll && model) {
-      var axialMapB = collectGoverningCompression();
+    var axialMapAll = null;
+    if ((inPlaneMethodAll === "gb51022_a08" || inPlaneMethodAll === "gb51022_a" || inPlaneMethodAll === "buckling") && effLenEngAll && model) {
+      axialMapAll = collectGoverningCompression();
       if (inPlaneMethodAll === "gb51022_a08" && effLenEngAll.solveGB51022A08EffectiveLengths) {
-        a08ResAll = effLenEngAll.solveGB51022A08EffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapB, {});
+        a08ResAll = effLenEngAll.solveGB51022A08EffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapAll, {});
       } else if (inPlaneMethodAll === "buckling" && effLenEngAll.solve2DBucklingEffectiveLengths) {
-        bucklingResAll = effLenEngAll.solve2DBucklingEffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapB, {});
+        bucklingResAll = effLenEngAll.solve2DBucklingEffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapAll, {});
       }
     }
     var onProgress = (typeof args.onProgress === "function") ? args.onProgress : null;
@@ -4111,6 +4114,8 @@
         outPlaneMethod: outPlaneMethodAll,
         a08Res: a08ResAll,
         bucklingRes: bucklingResAll,
+        axialMap: axialMapAll,
+        memReleases: args.memReleases || null,
         secondOrderMeta: secondOrderMetaAll,
         l0Factor: overrides.l0Factor || 1.0,
         overrides: overrides
