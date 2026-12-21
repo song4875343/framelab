@@ -1770,7 +1770,7 @@
             <button type="button" data-yscope="std" class="active">标准层</button>
             <button type="button" data-yscope="assembly3d">全楼</button>
           </div>
-          <button type="button" class="rbtn toggle hidden" id="yjk-rib-layer-diff" title="显示开关：在全楼 3D 与切片视图中灰显未改主体，高亮 Layer 3 构件覆写/排除、Layer 2 空间层与 Layer 4 自动打断点">👁 构件修改</button>
+          <button type="button" class="rbtn toggle hidden" id="yjk-rib-layer-diff" title="显示开关：在全楼 3D 与切片视图中灰显未改主体，高亮 Layer 3 构件覆写/排除、Layer 2 空间层与 Layer 4 自动打断点（注：第四层实为处理流程）">👁 构件修改</button>
           <span class="rib-sep"></span>
           <span id="yjk3dTools" style="display:none;align-items:center;gap:3px">
             <button type="button" class="rbtn" data-ytool="spaceNode" title="在全楼 3D 中创建空间节点（绘制时自动淡显主体便于捕捉）">● 空间节点</button>
@@ -2095,7 +2095,7 @@
                   <button type="button" class="chk-pill" data-cmode="mat">按材料</button>
                   <button type="button" class="chk-pill" data-cmode="role">按角色</button>
                   <button type="button" class="chk-pill" data-cmode="conn">连接透视</button>
-                  <button type="button" class="chk-pill" data-cmode="l4diff" title="未改动主体半透明灰显，分色透视 Layer 2 空间层 / Layer 3 局部覆写与排除 / Layer 4 自动打断">四层差异</button>
+                  <button type="button" class="chk-pill" data-cmode="l4diff" title="未改动主体半透明灰显，分色透视 Layer 2 空间层 / Layer 3 局部覆写与排除 / Layer 4 自动打断（注：第四层实为处理流程）">四层差异</button>
                 </div>
                 <div id="chk-model-table-wrap"></div>
               </div>
@@ -5812,7 +5812,7 @@
     // 建模/荷载/检查视图开启 3D 拉伸时，跳过底层 2D 扁平面与非切片穿刺杆线，防止聚焦半透明或边缘露底线
     var hideWireForExtrude3 = !!(D.showExtrude && D.view === "model");
 
-    // YJK 四层差异可视化高亮开关（全楼 3D 建模/荷载分场 + 检查「四层差异透视」：未改动主体半透明灰显，仅高亮当前场景局部修改）
+    // YJK 四层差异可视化高亮开关（注：第四层其实叫法不妥，实为处理流程；全楼 3D 建模/荷载分场 + 检查「四层差异透视」：未改动主体半透明灰显，仅高亮当前场景局部修改）
     var l4CheckViz3 = !!(D.menu === "check" && D.checkViz === "l4diff");
     var showLayerDiff3 = !!(D.modelMode === "yjk" && yjkCompileMap && (
       l4CheckViz3 ||
@@ -7603,7 +7603,7 @@
         if (dimSup) { ctx.restore(); }
       });
     })();
-    // YJK 四层差异高亮叠层（建模/荷载严格分场）：建模下凸显 L3 属性覆写/红虚线排除幽灵/L2 空间层/L4 打断点；荷载下仅凸显 L3/L2 局部荷载
+    // YJK 四层差异高亮叠层（注：L4 实为处理流程；建模/荷载严格分场）：建模下凸显 L3 属性覆写/红虚线排除幽灵/L2 空间层/L4 打断点；荷载下仅凸显 L3/L2 局部荷载
     if (showLayerDiff3 && !spaceLock3) (function () {
       var l3FieldShort = {
         sec: "截面", mat: "材质", releaseA: "A铰", releaseB: "B铰",
@@ -7741,7 +7741,7 @@
         }
       });
 
-      // 4) 建模场景专属：Layer 3 单层排除（删柱/删梁/删墙/开洞板）红色虚线幽灵轮廓 + Layer 4 自动打断紫菱
+      // 4) 建模场景专属：Layer 3 单层排除（删柱/删梁/删墙/开洞板）红色虚线幽灵轮廓 + Layer 4（其实叫第四层不妥，实为处理流程）自动打断紫菱
       if (l4Scope3 === "model") {
         var exclList = yjkCompileMap.excludedItems || [];
         if (exclList.length) {
@@ -8786,7 +8786,7 @@
         ctx.restore();
         ctx.textBaseline = "alphabetic";
       }
-      // 材料 / 截面标注（与 2D drawMatSec 同内容，按柱/梁/墙/板/撑分项过滤；展示最终 L1⊕L2⊕L3⊕L4 合并结果）
+      // 材料 / 截面标注（与 2D drawMatSec 同内容，按柱/梁/墙/板/撑分项过滤；展示最终 L1⊕L2⊕L3⊕L4 合并结果，注：L4 实为处理流程）
       // 当开启「👁 构件修改」差分视图时跳过常规静态标注，避免与橙色「原值→新值」修改徽章重叠；关掉后即清晰显示最终模型
       if (isModelAnnotScene() && (D.showMat || D.showSec) && isMain && !(l4Dim3 && l4Scope3 === "model")) {
         ctx.save();
@@ -13451,7 +13451,7 @@
         note4.className = "pp-sel";
         note4.style.marginTop = "0";
         if (!aud || D.modelMode !== "yjk") {
-          note4.textContent = "四层差异透视仅适用于 YJK 四层建模模式。";
+          note4.textContent = "四层差异透视仅适用于 YJK 四层建模模式（注：第四层实为处理流程）。";
           wrap.appendChild(note4);
         } else {
           note4.innerHTML = "未改动标准层主体已半透明灰显：<b>青蓝</b>=L2 空间(" + (aud.spaceMemberCount + aud.spaceAreaCount) + ") · <b>琥珀</b>=L3 建模覆写(" + aud.modelCount + ") · <b>红虚线</b>=本层排除(" + aud.excludedCount + ") · <b>紫菱</b>=L4 打断(" + aud.splitNodeCount + ")";

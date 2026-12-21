@@ -85,7 +85,7 @@
     { code: "GEO-09",  category: "geo", stage: "data",  severity: "error",   name: "YJK 层排除与空间层锚定冲突", desc: "Layer 3 单层排除柱/梁/墙后，Layer 2 空间构件仍锚定该位且失去支承", defaultEnabled: true },
     { code: "GEO-10",  category: "geo", stage: "data",  severity: "warning", name: "YJK 孤儿/失效 Layer 3 覆写", desc: "存在指向已删楼层或已删标准层构件的残留 Layer 3 覆写记录", defaultEnabled: true },
     { code: "GEO-11",  category: "geo", stage: "model", severity: "warning", name: "YJK 单层删板导致隔板分裂/大开洞", desc: "Layer 3 排除楼板使同层剩余板分裂为多个不连通岛屿或全层开洞", defaultEnabled: true },
-    { code: "GEO-12",  category: "geo", stage: "model", severity: "info",    name: "空间节点落入 2D 壳面内部协调", desc: "检测到节点落在墙/壳板面内部，Layer 4 已通过 us×vs 网格自动共节点", defaultEnabled: true },
+    { code: "GEO-12",  category: "geo", stage: "model", severity: "info",    name: "空间节点落入 2D 壳面内部协调", desc: "检测到节点落在墙/壳板面内部，Layer 4（实为处理流程）已通过 us×vs 网格自动共节点", defaultEnabled: true },
     // 2. 边界与稳定
     { code: "BC-01",   category: "bc",  stage: "data",  severity: "error",   name: "缺失支座 / 整体约束不足",   desc: "无支座、自由度不足或 3D 铰支座共线失稳", defaultEnabled: true },
     { code: "BC-02",   category: "bc",  stage: "model", severity: "warning", name: "基础/支座不在同一标高",     desc: "支座分布于多个标高，核实是否为分台阶基础", defaultEnabled: true },
@@ -119,7 +119,7 @@
     // 5. 规范参数
     { code: "CODE-02", category: "code", stage: "param", severity: "info",    name: "倾斜杆件自动归类提醒",     desc: "25°~65° 斜杆自动归为斜撑，提请确认", defaultEnabled: true },
     { code: "CODE-02B",category: "code", stage: "param", severity: "warning", name: "地下室层数与总信息一致",   desc: "YJK 地下室层数与总信息嵌固设置不一致", defaultEnabled: true },
-    { code: "L4-AUDIT",category: "code", stage: "model", severity: "info",    name: "YJK 四层架构局部修改审图台账", desc: "汇总全楼 Layer 2 空间层、Layer 3 单层覆写/排除与 Layer 4 自动打断清单供审图核对", defaultEnabled: true },
+    { code: "L4-AUDIT",category: "code", stage: "model", severity: "info",    name: "YJK 四层架构局部修改审图台账", desc: "汇总全楼 Layer 2 空间层、Layer 3 单层覆写/排除与 Layer 4（其实叫第四层不妥，实为处理流程）自动打断清单供审图核对", defaultEnabled: true },
     // 6. 超常规预警（不一定是错的，提请设计人员重点核实）
     { code: "ABN-01",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过大（过柔梁）",     desc: "RC 梁 L/h > 18 或钢梁 L/h > 25，关注挠度裂缝与舒适度", defaultEnabled: true },
     { code: "ABN-02",  category: "abnormal", stage: "model", severity: "warning", name: "梁跨高比过小（深梁/短梁）",   desc: "L/h < 4.0 (L ≥ 1m)，平截面假定偏差大，需按深梁构造", defaultEnabled: true },
@@ -1956,9 +1956,9 @@
           var sName = stObj ? stObj.name : stId;
           if (!info || info.excludedSlabs <= 0) { return; }
           if (info.count > 1) {
-            splitDiaphLines.push(sName + "：排除 " + info.excludedSlabs + " 块板后楼面分裂为 " + info.count + " 个不连通板岛（Layer 4 已自动拆分刚性隔板，节点数 " + info.islandSizes.join("+") + "）");
+            splitDiaphLines.push(sName + "：排除 " + info.excludedSlabs + " 块板后楼面分裂为 " + info.count + " 个不连通板岛（Layer 4 实为处理流程，已自动拆分刚性隔板，节点数 " + info.islandSizes.join("+") + "）");
           } else if (info.totalSlabs > 0 && info.activeSlabs === 0) {
-            splitDiaphLines.push(sName + "：全层 " + info.totalSlabs + " 块楼板均被排除（全开洞中庭层，Layer 4 已取消该层刚性隔板）");
+            splitDiaphLines.push(sName + "：全层 " + info.totalSlabs + " 块楼板均被排除（全开洞中庭层，Layer 4 实为处理流程，已取消该层刚性隔板）");
           } else if (info.totalSlabs > 0 && info.excludedSlabs / info.totalSlabs >= 0.3) {
             splitDiaphLines.push(sName + "：Layer 3 排除 " + info.excludedSlabs + "/" + info.totalSlabs + " 块楼板（大开洞 ≥30%），请核查弹性楼板假定");
           }
@@ -1967,7 +1967,7 @@
           pushIssue({
             code: "GEO-11", category: "geo", severity: "warning",
             title: "Layer 3 单层删板引发楼板隔板分裂或大开洞（" + splitDiaphLines.length + " 层）",
-            summary: "Layer 4 已按楼板连通分量拆分刚性隔板以避免跨空气虚假连桥；大开洞楼层建议同步评估弹性楼板假定。",
+            summary: "Layer 4（其实叫第四层不妥，实为处理流程）已按楼板连通分量拆分刚性隔板以避免跨空气虚假连桥；大开洞楼层建议同步评估弹性楼板假定。",
             lines: splitDiaphLines.slice(0, 8)
           });
         }
@@ -1993,7 +1993,7 @@
           pushIssue({
             code: "GEO-12", category: "geo", severity: "info",
             title: "检测到 " + planC.interiorNodeConforms.length + " 处节点落入 2D 壳面内部（已自动共节点）",
-            summary: "Layer 4 求解器网格协调器已对四边形壳面按双线性逆映射插入内部 (u, v) 网格线并向外传播，消除悬空节点。",
+            summary: "Layer 4（实为处理流程）求解器网格协调器已对四边形壳面按双线性逆映射插入内部 (u, v) 网格线并向外传播，消除悬空节点。",
             nodeIds: planC.interiorNodeConforms.map(function (c) { return c.nodeId; }),
             areaIds: planC.interiorNodeConforms.map(function (c) { return c.areaId; }),
             lines: icLines
@@ -2814,7 +2814,7 @@
       }
     }
 
-    // L4-AUDIT: 四层架构局部修改审图台账（供工程师与审图集中确认）
+    // L4-AUDIT: 四层架构局部修改审图台账（其实叫第四层不妥，实为处理流程；供工程师与审图集中确认）
     var l4Audit = null;
     if (isYJK && ctx.yjkProject && global.FrameYJK && typeof global.FrameYJK.getStoryOverridesSummary === "function") {
       var l3SumA = global.FrameYJK.getStoryOverridesSummary(ctx.yjkProject);
@@ -2837,15 +2837,15 @@
         var audLines = [
           "Layer 2 空间层补充：" + spMCount + " 根空间杆件 / " + spACount + " 块空间面",
           "Layer 3 单层局部修改：建模类 " + l3SumA.modelCount + " 处（含单层排除 " + exclCnt + " 处）、荷载类 " + l3SumA.loadCount + " 处",
-          "Layer 4 自动接触打断交点：" + splitCnt + " 处"
+          "Layer 4（实为处理流程）自动接触打断交点：" + splitCnt + " 处"
         ];
         l3SumA.items.slice(0, 8).forEach(function (it) {
           audLines.push("[" + (it.scope === "load" ? "荷载" : "建模") + "] " + it.storyName + " · " + it.itemId + " · " + it.label + (it.diffText ? (" (" + it.diffText + ")") : ""));
         });
         pushIssue({
           code: "L4-AUDIT", category: "code", severity: "info",
-          title: "四层架构局部修改审图台账（L2:" + (spMCount + spACount) + " · L3:" + l3SumA.total + " · L4打断:" + splitCnt + "）",
-          summary: "本模型使用了空间层补充或单层局部覆写/排除，请在全楼 3D「✎ 显式修改」与模型核查「四层差异」中逐项确认。",
+          title: "四层架构局部修改审图台账（L2:" + (spMCount + spACount) + " · L3:" + l3SumA.total + " · L4打断:" + splitCnt + "，注：L4实为处理流程）",
+          summary: "本模型使用了空间层补充或单层局部覆写/排除，请在全楼 3D「👁 构件修改 / 👁 荷载修改」与模型核查「四层差异」中逐项确认。",
           lines: audLines
         });
       }

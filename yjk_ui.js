@@ -17,7 +17,7 @@
     spaceSubTab: "nodes",     // "nodes" | "members" | "areas"
     selSpace: null,           // { kind: "node"|"member"|"area", id }
     spaceHoverNid: null,      // 空间层 3D 捕捉悬停的编译节点 ID
-    showLayerDiffIn3D: "auto",   // 全楼 3D 四层差分模式："auto"（有修改时自动灰底凸显）| true | false
+    showLayerDiffIn3D: "auto",   // 全楼 3D 四层差分模式（注：第四层实为处理流程）："auto"（有修改时自动灰底凸显）| true | false
     spaceNodeMode: "abs",     // "abs" | "rel"
     spaceNodeAnchor: true,    // 相对模式下是否绑定参考楼层标高 (AnchorRef)
     spaceNodeRef: null,       // { nid, x, y, z, label, storyRef }
@@ -2310,10 +2310,10 @@
 
     if (tgt.kind !== "std" || !sf) {
       if (!sel3M && !sel3Ns.length && !activeSlabSel && !(sel3A && sel3A.compileInfo && sel3A.compileInfo.source === "stdWall")) {
-        h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">全楼 3D 视图 · 四层架构</div>' +
+        h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">全楼 3D 视图 · 四层架构（第四层实为处理流程）</div>' +
           '<div>• 点选 <b>梁 / 柱 / 撑 / 楼板 / 剪力墙</b> 可在 Layer 3 单独覆写本自然层的截面、材质、释放、板厚、导荷模式或本层排除</div>' +
           '<div>• 点选节点可编辑 6DOF 支座约束，或删除空间节点；单层局部荷载请切至顶栏「荷载」页点选构件施加</div>' +
-          '<div>• 顶栏「👁 构件修改」高亮全楼四层差异（琥珀=L3 覆写 · 青蓝=L2 空间 · 紫菱=L4 打断）</div></div>');
+          '<div>• 顶栏「👁 构件修改」高亮全楼四层差异（琥珀=L3 覆写 · 青蓝=L2 空间 · 紫菱=L4 自动打断，L4 实为处理流程）</div></div>');
       }
       var Dmenu3 = host && host.getD ? host.getD() : null;
       var curScope3 = (Dmenu3 && Dmenu3.menu === "load") ? "load" : "model";
@@ -7525,7 +7525,7 @@
           refreshYjkRibbonState();
           if (host && host.showToast) {
             host.showToast(nextOn
-              ? (isLoadBtn ? "已开启「荷载修改」差分视图（高亮 Layer 3/2 局部荷载变更）" : "已开启「构件修改」差分视图（高亮 Layer 3 覆写、Layer 2 空间与 Layer 4 打断）")
+              ? (isLoadBtn ? "已开启「荷载修改」差分视图（高亮 Layer 3/2 局部荷载变更）" : "已开启「构件修改」差分视图（高亮 Layer 3 覆写、Layer 2 空间与 Layer 4 自动打断，L4 实为处理流程）")
               : (isLoadBtn ? "已切至四层合并最终荷载视图（展示全楼最终生效荷载与板导荷）" : "已切至四层合并最终模型视图（展示全楼最终截面、板厚、墙厚与铰接）"));
           }
           if (host && host.draw) { host.draw(); }
