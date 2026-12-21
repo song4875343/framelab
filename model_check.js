@@ -110,6 +110,12 @@
     { code: "LOAD-06B",category: "load", stage: "param", severity: "info",    name: "反应谱地震状态提示",       desc: "已启用反应谱地震但尚未计算或结果已过期", defaultEnabled: true },
     { code: "LOAD-07", category: "load", stage: "param", severity: "warning", name: "荷载组合覆盖完整性",       desc: "存在活跃工况未被规范荷载组合覆盖", defaultEnabled: true },
     { code: "LOAD-08", category: "load", stage: "data",  severity: "warning", name: "YJK Layer 3 荷载替换归零/落空导荷", desc: "单层 replace 荷载覆写将杆载清空，或单层删梁导致相邻导荷板失去支承边", defaultEnabled: true },
+    { code: "LOAD-09", category: "load", stage: "model", severity: "warning", name: "闭自动自重时板恒载小于理论自重", desc: "未开启自动板自重时，楼板输入总恒载 D < 25×t (kN/m²)", defaultEnabled: true },
+    { code: "LOAD-10", category: "load", stage: "model", severity: "warning", name: "长宽比≥2.0 仍设为双向导荷板", desc: "狭长楼板长宽比 ≥ 2.0，按规范宜改为单向导荷", defaultEnabled: true },
+    { code: "LOAD-11", category: "load", stage: "model", severity: "info",    name: "外圈周边梁漏输外墙/幕墙线荷载", desc: "楼层包络边界上的梁无直接恒载，请确认是否有外墙或幕墙", defaultEnabled: true },
+    { code: "LOAD-12", category: "load", stage: "model", severity: "warning", name: "同层楼板荷载离群突变", desc: "单块楼板恒/活载相对同标准层中位数偏差超过 2.5 倍", defaultEnabled: true },
+    { code: "LOAD-13", category: "load", stage: "model", severity: "warning", name: "算前相邻层单位面积荷载比突变", desc: "相邻自然层单位面积恒+活荷载比值 > 1.45 或 < 0.65", defaultEnabled: true },
+    { code: "LOAD-14", category: "load", stage: "data",  severity: "info",    name: "板洞/楼梯洞周边梁荷载核查", desc: "标记为板洞的楼板不计自重与面载，请核实楼梯/井道传导线荷载", defaultEnabled: true },
     // 5. 规范参数
     { code: "CODE-02", category: "code", stage: "param", severity: "info",    name: "倾斜杆件自动归类提醒",     desc: "25°~65° 斜杆自动归为斜撑，提请确认", defaultEnabled: true },
     { code: "CODE-02B",category: "code", stage: "param", severity: "warning", name: "地下室层数与总信息一致",   desc: "YJK 地下室层数与总信息嵌固设置不一致", defaultEnabled: true },
@@ -1358,6 +1364,7 @@
           });
         }
         sf.slabs.forEach(function (sl) {
+          if (sl && sl.isOpening) { return; }
           var pts = (sl.nodeIds || []).map(function (id) { var p = snMap[id]; return p ? [p.x, p.y, 0] : null; }).filter(Boolean);
           var ar = polygonArea3D(pts);
           var qDRaw = (sl.loads && sl.loads.D != null) ? num(sl.loads.D, 0) : num(sl.qDead, 0);
@@ -2673,6 +2680,140 @@
       }
     }
 
+    // LOAD-09 ~ LOAD-14: YJK 工程经验级荷载校核规则
+    if (isYJK && ctx.yjkProject && Array.isArray(ctx.yjkProject.stdFloors)) {
+      var projE = ctx.yjkProject;
+      var autoSwE = !!projE.autoSlabSelfWeight;
+      var swTooLow = [], aspectBad = [], perimZero = [], outlierSlabs = [], openSlabs = [];
+      projE.stdFloors.forEach(function (sfE) {
+        var snMapE = {};
+        (sfE.nodes || []).forEach(function (n) { snMapE[n.id] = n; });
+        var xsAll = (sfE.nodes || []).map(function (n) { return n.x; });
+        var ysAll = (sfE.nodes || []).map(function (n) { return n.y; });
+        var minXE = xsAll.length ? Math.min.apply(null, xsAll) : 0;
+        var maxXE = xsAll.length ? Math.max.apply(null, xsAll) : 0;
+        var minYE = ysAll.length ? Math.min.apply(null, ysAll) : 0;
+        var maxYE = ysAll.length ? Math.max.apply(null, ysAll) : 0;
+        var slTotals = [];
+
+        (sfE.slabs || []).forEach(function (sl) {
+          var tgtS = { stdFloorId: sfE.id, kind: "slabs", itemId: sl.id };
+          if (sl.isOpening) {
+            openSlabs.push({ tgt: tgtS, desc: sfE.name + "/" + sl.id + "（板洞）" });
+            return;
+          }
+          var ptsS = (sl.nodeIds || []).map(function (id) { return snMapE[id]; }).filter(Boolean);
+          if (ptsS.length < 3) { return; }
+          var tM = Math.max(0.04, num(sl.t, 0.12));
+          var qD = Math.abs(num(sl.loads && sl.loads.D, 0));
+          var qL = Math.abs(num(sl.loads && sl.loads.L, 0));
+          var theoSW = 25 * tM;
+          if (!autoSwE && qD > 1e-6 && qD < theoSW - 0.15) {
+            swTooLow.push({ tgt: tgtS, desc: sfE.name + "/" + sl.id + " 总D=" + round2(qD) + " < 理论板自重" + round2(theoSW) });
+          }
+          if (global.FrameYJK && typeof global.FrameYJK.inspectSlabAspect === "function") {
+            var asp = global.FrameYJK.inspectSlabAspect(ptsS);
+            if ((sl.loadMode || "twoWay") === "twoWay" && asp.ratio >= 2.0) {
+              aspectBad.push({ tgt: tgtS, desc: sfE.name + "/" + sl.id + " 长宽比=" + asp.ratio + "（建议改为 " + asp.suggestedMode + "）" });
+            }
+          }
+          slTotals.push({ sl: sl, tgt: tgtS, tot: qD + qL, d: qD, l: qL });
+        });
+
+        // 同层板荷载离群检测（相对中位数 > 2.5×）
+        if (slTotals.length >= 4) {
+          var sortedT = slTotals.map(function (x) { return x.tot; }).sort(function (a, b) { return a - b; });
+          var med = sortedT[Math.floor(sortedT.length / 2)];
+          if (med > 1.0) {
+            slTotals.forEach(function (x) {
+              if (x.tot > med * 2.5 && x.tot - med > 3.0) {
+                outlierSlabs.push({ tgt: x.tgt, desc: sfE.name + "/" + x.sl.id + " (D+L=" + round2(x.tot) + ", 中位=" + round2(med) + ")" });
+              }
+            });
+          }
+        }
+
+        // 外圈周边梁无直接恒载（疑似漏输外墙/幕墙线荷载）
+        if (maxXE - minXE > 2 && maxYE - minYE > 2) {
+          (sfE.beams || []).forEach(function (bm) {
+            var A = snMapE[bm.a], B = snMapE[bm.b];
+            if (!A || !B) { return; }
+            var onPerim = (Math.abs(A.x - minXE) < 0.08 && Math.abs(B.x - minXE) < 0.08) ||
+                          (Math.abs(A.x - maxXE) < 0.08 && Math.abs(B.x - maxXE) < 0.08) ||
+                          (Math.abs(A.y - minYE) < 0.08 && Math.abs(B.y - minYE) < 0.08) ||
+                          (Math.abs(A.y - maxYE) < 0.08 && Math.abs(B.y - maxYE) < 0.08);
+            if (!onPerim) { return; }
+            var hasDirectD = (bm.loads && Array.isArray(bm.loads.D) ? bm.loads.D : []).some(function (ld) {
+              return ld && !ld._fromSlab && !ld._selfWeight && (Math.abs(num(ld.q, 0)) > 1e-6 || Math.abs(num(ld.P, 0)) > 1e-6 || Math.abs(num(ld.q1, 0)) > 1e-6 || Math.abs(num(ld.q2, 0)) > 1e-6);
+            });
+            if (!hasDirectD) {
+              perimZero.push({ tgt: { stdFloorId: sfE.id, kind: "beams", itemId: bm.id }, desc: sfE.name + "/" + bm.id });
+            }
+          });
+        }
+      });
+
+      if (swTooLow.length) {
+        pushIssue({
+          code: "LOAD-09", category: "load", severity: "warning",
+          title: "未开自动板自重，且板恒载低于理论自重（" + swTooLow.length + " 块）",
+          summary: "当前未开启「自动考虑板自重」，但以下楼板输入恒载 D 小于 25×t，疑似只输了面层附加恒载，建议开启自动板自重或核对。",
+          lines: swTooLow.slice(0, 8).map(function (x) { return x.desc; }),
+          yjkTargets: swTooLow.map(function (x) { return x.tgt; })
+        });
+      }
+      if (aspectBad.length) {
+        pushIssue({
+          code: "LOAD-10", category: "load", severity: "warning",
+          title: "楼板长宽比 ≥ 2.0 仍设为双向导荷（" + aspectBad.length + " 块）",
+          summary: "依据 GB 50010 经验判别，长宽比 ≥ 2.0 的狭长板宜按单向板导荷（oneWayX/oneWayY），否则可能低估长边支承梁荷载。",
+          lines: aspectBad.slice(0, 8).map(function (x) { return x.desc; }),
+          yjkTargets: aspectBad.map(function (x) { return x.tgt; })
+        });
+      }
+      if (perimZero.length) {
+        pushIssue({
+          code: "LOAD-11", category: "load", severity: "info",
+          title: "外圈周边梁未输入外墙/幕墙线荷载（" + perimZero.length + " 根）",
+          summary: "建筑外围梁通常承担外填充墙、幕墙或女儿墙线荷载，请确认以下梁是否漏输（可在左侧使用「填充墙计算器」快捷布置）。",
+          lines: perimZero.slice(0, 8).map(function (x) { return x.desc; }),
+          yjkTargets: perimZero.map(function (x) { return x.tgt; })
+        });
+      }
+      if (outlierSlabs.length) {
+        pushIssue({
+          code: "LOAD-12", category: "load", severity: "warning",
+          title: "同标准层楼板荷载离群突变（" + outlierSlabs.length + " 块）",
+          summary: "以下楼板面载相对同层中位数显著偏高（>2.5×），请核实是否误输单位或漏标机房/覆土。",
+          lines: outlierSlabs.slice(0, 8).map(function (x) { return x.desc; }),
+          yjkTargets: outlierSlabs.map(function (x) { return x.tgt; })
+        });
+      }
+      if (global.FrameYJK && typeof global.FrameYJK.computeStoryLoadTable === "function") {
+        var sltE = global.FrameYJK.computeStoryLoadTable(projE);
+        var jumpRows = (sltE.rows || []).filter(function (r) { return r.isJump; });
+        if (jumpRows.length) {
+          pushIssue({
+            code: "LOAD-13", category: "load", severity: "warning",
+            title: "算前相邻层单位面积荷载比突变（" + jumpRows.length + " 层）",
+            summary: "相邻自然层单位面积恒+活荷载比值超出 0.65~1.45 常规范围，请打开「荷载→逐层统计表」复核突变层。",
+            lines: jumpRows.slice(0, 8).map(function (r) {
+              return r.name + "：" + r.unitTotal + " kN/m²（较下层比值 " + r.ratioToPrev + "）";
+            })
+          });
+        }
+      }
+      if (openSlabs.length) {
+        pushIssue({
+          code: "LOAD-14", category: "load", severity: "info",
+          title: "存在板洞/楼梯洞区域（" + openSlabs.length + " 处）",
+          summary: "已标记为板洞的区域已跳过板自重与面载导荷；如为楼梯间或设备井道，请确认洞边梁上是否已补输楼梯梯段/井道传导线荷载。",
+          lines: openSlabs.slice(0, 8).map(function (x) { return x.desc; }),
+          yjkTargets: openSlabs.map(function (x) { return x.tgt; })
+        });
+      }
+    }
+
     // L4-AUDIT: 四层架构局部修改审图台账（供工程师与审图集中确认）
     var l4Audit = null;
     if (isYJK && ctx.yjkProject && global.FrameYJK && typeof global.FrameYJK.getStoryOverridesSummary === "function") {
@@ -2908,6 +3049,7 @@
         var snMap = {};
         (sf.nodes || []).forEach(function (sn) { snMap[sn.id] = sn; });
         (sf.slabs || []).forEach(function (sl) {
+          if (sl && sl.isOpening) { return; }
           var pts = (sl.nodeIds || []).map(function (id) { return snMap[id]; }).filter(Boolean);
           if (pts.length < 3) { return; }
           var xs = pts.map(function (p) { return p.x; }), ys = pts.map(function (p) { return p.y; });

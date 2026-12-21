@@ -823,11 +823,169 @@
     setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
   }
 
+  /**
+   * 导出 YJK 标准层荷载平面图 DXF（含轴网、两道尺寸线、柱/墙/梁轮廓、板荷载与导荷方式、梁直接线荷载、可选板导荷与柱轴力）
+   */
+  function exportLoadPlanDXF(proj, sf, opts) {
+    opts = opts || {};
+    var scale = Number(opts.scale || 1000); // 默认 1m = 1000mm
+    var out = [];
+    var layers = [
+      { name: "FL_GRID", color: 8 },
+      { name: "FL_DIM", color: 7 },
+      { name: "FL_COLUMN", color: 1 },
+      { name: "FL_WALL", color: 6 },
+      { name: "FL_BEAM", color: 5 },
+      { name: "FL_SLAB_LOAD", color: 4 },
+      { name: "FL_BEAM_LOAD", color: 2 },
+      { name: "FL_COL_AXIAL", color: 3 },
+      { name: "FL_TITLE", color: 7 }
+    ];
+    dxfHeader(layers).forEach(function (s) { out.push(s); });
+    if (!sf) {
+      dxfFooter(out);
+      return out.join("\r\n");
+    }
+    var nMap = {};
+    (sf.nodes || []).forEach(function (n) { nMap[n.id] = n; });
+    function sx(x) { return Number(x || 0) * scale; }
+    function sy(y) { return Number(y || 0) * scale; }
+    var txtH = 0.28 * scale;
+    var xs = (sf.nodes || []).map(function (n) { return n.x; });
+    var ys = (sf.nodes || []).map(function (n) { return n.y; });
+    var minX = xs.length ? Math.min.apply(null, xs) : 0;
+    var maxX = xs.length ? Math.max.apply(null, xs) : 12;
+    var minY = ys.length ? Math.min.apply(null, ys) : 0;
+    var maxY = ys.length ? Math.max.apply(null, ys) : 12;
+
+    // 1. 轴网与两道外包尺寸线
+    var grid = (proj && proj.grids && proj.grids[0]) || null;
+    if (grid) {
+      var oxG = Number((grid.origin && grid.origin.x) || 0);
+      var oyG = Number((grid.origin && grid.origin.y) || 0);
+      var xCoords = [oxG], yCoords = [oyG];
+      (grid.xSpacings || []).forEach(function (sp) { xCoords.push(xCoords[xCoords.length - 1] + Number(sp || 0)); });
+      (grid.ySpacings || []).forEach(function (sp) { yCoords.push(yCoords[yCoords.length - 1] + Number(sp || 0)); });
+      var yBot = Math.min(minY, oyG) - 2.0, yTop = Math.max(maxY, yCoords[yCoords.length - 1]) + 1.2;
+      var xLft = Math.min(minX, oxG) - 2.0, xRgt = Math.max(maxX, xCoords[xCoords.length - 1]) + 1.2;
+      xCoords.forEach(function (xc, i) {
+        addLine(out, "FL_GRID", sx(xc), sy(yBot), sx(xc), sy(yTop), 8);
+        var lb = (grid.xLabels && grid.xLabels[i]) || String(i + 1);
+        addText(out, "FL_GRID", sx(xc), sy(yBot - 0.55), lb, txtH * 1.05, 0, 7);
+      });
+      yCoords.forEach(function (yc, i) {
+        addLine(out, "FL_GRID", sx(xLft), sy(yc), sx(xRgt), sy(yc), 8);
+        var lb = (grid.yLabels && grid.yLabels[i]) || String(i + 1);
+        addText(out, "FL_GRID", sx(xLft - 0.65), sy(yc), lb, txtH * 1.05, 0, 7);
+      });
+      // X 向两道尺寸（分跨 + 总尺寸）
+      var dY1 = yBot - 1.15, dY2 = yBot - 1.85;
+      addLine(out, "FL_DIM", sx(xCoords[0]), sy(dY1), sx(xCoords[xCoords.length - 1]), sy(dY1), 7);
+      addLine(out, "FL_DIM", sx(xCoords[0]), sy(dY2), sx(xCoords[xCoords.length - 1]), sy(dY2), 7);
+      for (var xi = 0; xi < xCoords.length - 1; xi++) {
+        addText(out, "FL_DIM", sx(0.5 * (xCoords[xi] + xCoords[xi + 1])), sy(dY1 + 0.14), String(Math.round((xCoords[xi + 1] - xCoords[xi]) * 1000)), txtH * 0.85, 0, 7);
+      }
+      addText(out, "FL_DIM", sx(0.5 * (xCoords[0] + xCoords[xCoords.length - 1])), sy(dY2 + 0.14), String(Math.round((xCoords[xCoords.length - 1] - xCoords[0]) * 1000)), txtH * 0.9, 0, 7);
+      // Y 向两道尺寸
+      var dX1 = xLft - 1.25, dX2 = xLft - 1.95;
+      addLine(out, "FL_DIM", sx(dX1), sy(yCoords[0]), sx(dX1), sy(yCoords[yCoords.length - 1]), 7);
+      addLine(out, "FL_DIM", sx(dX2), sy(yCoords[0]), sx(dX2), sy(yCoords[yCoords.length - 1]), 7);
+      for (var yi = 0; yi < yCoords.length - 1; yi++) {
+        addText(out, "FL_DIM", sx(dX1 - 0.18), sy(0.5 * (yCoords[yi] + yCoords[yi + 1])), String(Math.round((yCoords[yi + 1] - yCoords[yi]) * 1000)), txtH * 0.85, 90, 7);
+      }
+      addText(out, "FL_DIM", sx(dX2 - 0.18), sy(0.5 * (yCoords[0] + yCoords[yCoords.length - 1])), String(Math.round((yCoords[yCoords.length - 1] - yCoords[0]) * 1000)), txtH * 0.9, 90, 7);
+    }
+
+    // 2. 楼板边界与荷载文字
+    var autoSw = !!(proj && proj.autoSlabSelfWeight);
+    var modeMap = { twoWay: "双向", oneWayX: "单向X", oneWayY: "单向Y", femShell: "壳" };
+    (sf.slabs || []).forEach(function (sl) {
+      var pts = (sl.nodeIds || []).map(function (id) { return nMap[id]; }).filter(Boolean);
+      if (pts.length < 3) { return; }
+      addPolyline(out, "FL_SLAB_LOAD", pts.map(function (p) { return [sx(p.x), sy(p.y)]; }), true, 4);
+      var cx = pts.reduce(function (s, p) { return s + p.x; }, 0) / pts.length;
+      var cy = pts.reduce(function (s, p) { return s + p.y; }, 0) / pts.length;
+      if (sl.isOpening) {
+        addLine(out, "FL_SLAB_LOAD", sx(pts[0].x), sy(pts[0].y), sx(pts[Math.floor(pts.length / 2)].x), sy(pts[Math.floor(pts.length / 2)].y), 1);
+        addText(out, "FL_SLAB_LOAD", sx(cx), sy(cy), "板洞", txtH, 0, 1);
+        return;
+      }
+      var qD = Number((sl.loads && sl.loads.D) || 0);
+      var qL = Number((sl.loads && sl.loads.L) || 0);
+      var tMm = Math.round(Number(sl.t || 0.12) * 1000);
+      addText(out, "FL_SLAB_LOAD", sx(cx), sy(cy + 0.25), "h=" + tMm + " " + (modeMap[sl.loadMode] || "双向"), txtH * 0.85, 0, 4);
+      addText(out, "FL_SLAB_LOAD", sx(cx), sy(cy - 0.15), (autoSw ? "附D=" : "总D=") + Math.abs(qD).toFixed(2) + " L=" + Math.abs(qL).toFixed(2), txtH * 0.9, 0, 4);
+    });
+
+    // 3. 梁双线轮廓 + 直接荷载文字
+    (sf.beams || []).forEach(function (bm) {
+      var A = nMap[bm.a], B = nMap[bm.b];
+      if (!A || !B) { return; }
+      var L = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+      var ux = (B.x - A.x) / L, uy = (B.y - A.y) / L;
+      var nx = -uy, ny = ux;
+      var off = Number(bm.offset || 0);
+      var bW = Number((bm.sec && bm.sec.b) || 0.3) * 0.5;
+      addLine(out, "FL_BEAM", sx(A.x + nx * (off + bW)), sy(A.y + ny * (off + bW)), sx(B.x + nx * (off + bW)), sy(B.y + ny * (off + bW)), 5);
+      addLine(out, "FL_BEAM", sx(A.x + nx * (off - bW)), sy(A.y + ny * (off - bW)), sx(B.x + nx * (off - bW)), sy(B.y + ny * (off - bW)), 5);
+      var qD = 0, qL = 0;
+      ((bm.loads && bm.loads.D) || []).forEach(function (ld) { if (ld && !ld._fromSlab && ld.type === "udl") { qD += Math.abs(Number(ld.q || 0)); } });
+      ((bm.loads && bm.loads.L) || []).forEach(function (ld) { if (ld && !ld._fromSlab && ld.type === "udl") { qL += Math.abs(Number(ld.q || 0)); } });
+      if (qD > 1e-4 || qL > 1e-4) {
+        var ang = Math.atan2(B.y - A.y, B.x - A.x) * 180 / Math.PI;
+        if (ang > 90) { ang -= 180; } else if (ang < -90) { ang += 180; }
+        var mx = 0.5 * (A.x + B.x) + nx * (off + bW + 0.18);
+        var my = 0.5 * (A.y + B.y) + ny * (off + bW + 0.18);
+        var parts = [];
+        if (qD > 1e-4) { parts.push("恒" + qD.toFixed(1)); }
+        if (qL > 1e-4) { parts.push("活" + qL.toFixed(1)); }
+        addText(out, "FL_BEAM_LOAD", sx(mx), sy(my), parts.join(" ") + " kN/m", txtH * 0.8, ang, 2);
+      }
+    });
+
+    // 4. 剪力墙
+    (sf.walls || []).forEach(function (wl) {
+      var A = nMap[wl.a], B = nMap[wl.b];
+      if (!A || !B) { return; }
+      var L = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+      var nx = -(B.y - A.y) / L, ny = (B.x - A.x) / L;
+      var hw = Number(wl.t || 0.25) * 0.5;
+      addPolyline(out, "FL_WALL", [
+        [sx(A.x + nx * hw), sy(A.y + ny * hw)],
+        [sx(B.x + nx * hw), sy(B.y + ny * hw)],
+        [sx(B.x - nx * hw), sy(B.y - ny * hw)],
+        [sx(A.x - nx * hw), sy(A.y - ny * hw)]
+      ], true, 6);
+    });
+
+    // 5. 柱轮廓与可选竖向导荷轴力
+    var vtMap = opts.takedownByNode || null;
+    (sf.columns || []).forEach(function (col) {
+      var nd = nMap[col.nodeId];
+      if (!nd) { return; }
+      var dim = _secDimDxf(col.sec, 0.5, 0.5);
+      addRect(out, "FL_COLUMN", sx(nd.x + Number(col.eccX || 0)), sy(nd.y + Number(col.eccY || 0)), dim.b * scale, dim.h * scale, 1);
+      if (vtMap && vtMap[col.nodeId]) {
+        var r = vtMap[col.nodeId];
+        addText(out, "FL_COL_AXIAL", sx(nd.x + dim.b * 0.5 + 0.15), sy(nd.y - dim.h * 0.5),
+          "ND=" + r.nDCum.toFixed(0) + " NL=" + r.nLReduced.toFixed(0) + " u=" + r.muN.toFixed(2), txtH * 0.72, 0, 3);
+      }
+    });
+
+    // 6. 标题
+    addText(out, "FL_TITLE", sx(minX), sy(maxY + 2.1),
+      (opts.title || (sf.name + " 荷载平面图 (kN/m², kN/m)")), txtH * 1.45, 0, 7);
+
+    dxfFooter(out);
+    return out.join("\r\n");
+  }
+
   global.FrameDXF = {
     exportRebarPlanDXF: exportRebarPlanDXF,
     exportSceneDXF: exportSceneDXF,
     exportAllFloorsDXF: exportAllFloorsDXF,
     exportMatrixRebarDXF: exportMatrixRebarDXF,
+    exportLoadPlanDXF: exportLoadPlanDXF,
     parseDXF: parseDXF,
     downloadTextFile: downloadTextFile
   };

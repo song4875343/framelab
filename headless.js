@@ -175,7 +175,7 @@ function addBeamByAxis(proj, sf, a1, b1, a2, b2, opts) {
   opts = opts || {};
   const n1 = nodeAtAxis(proj, sf, a1, b1, opts);
   const n2 = nodeAtAxis(proj, sf, a2, b2, opts);
-  const bmOpts = Object.assign({}, opts, {
+  const bmOpts = Object.assign({ proj: proj }, opts, {
     sec: parseSection(opts.sec, { type: "rect", b: 0.3, h: 0.6 }),
     mat: parseMaterial(opts.mat, MATERIALS.C30)
   });
@@ -186,7 +186,7 @@ function addWallByAxis(proj, sf, a1, b1, a2, b2, opts) {
   opts = opts || {};
   const n1 = nodeAtAxis(proj, sf, a1, b1, opts);
   const n2 = nodeAtAxis(proj, sf, a2, b2, opts);
-  const wlOpts = Object.assign({}, opts, {
+  const wlOpts = Object.assign({ proj: proj }, opts, {
     t: opts.t != null ? toMeter(opts.t) : 0.25,
     mat: parseMaterial(opts.mat, MATERIALS.C35)
   });

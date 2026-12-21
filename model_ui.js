@@ -1025,8 +1025,8 @@
     var h = [];
 
     // ===== 分支 A：新建模式（点选顶栏 节点 / 杆件 / 平面 / 壳 / 导荷板 时） =====
-    if (mode === "node" || mode === "member" || mode === "plane" || mode === "shell" || mode === "slab") {
-      var modeNames = { node: "新建节点", member: "新建杆件", plane: "新建平面", shell: "新建壳单元", slab: "新建导荷板" };
+    if (mode === "node" || mode === "member" || mode === "plane" || mode === "shell" || mode === "slab" || mode === "slabSelect") {
+      var modeNames = { node: "新建节点", member: "新建杆件", plane: "新建平面", shell: "新建壳单元", slab: "手动布板", slabSelect: "选择生板" };
       h.push('<div class="mui-ctx-banner create"><span>✦ ' + modeNames[mode] + ' · 默认属性</span>' +
         '<button type="button" class="ibtn ghost" id="mui-exit-create" title="返回选择模式">完成</button></div>');
 
@@ -1069,7 +1069,7 @@
           '</div></div>');
         h.push('<details class="mui-adv"><summary>细分设置（可选）</summary>' +
           '<div class="mui-adv-body"><label class="mui-row-lab">默认分段数 n (0=沿用全局)<input type="number" id="mui-cm-divn" min="0" max="50" value="' + (cd.memDivN || 0) + '" /></label></div></details>');
-      } else if (mode === "slab") {
+      } else if (mode === "slab" || mode === "slabSelect") {
         var autoSwF = !!(B.D && B.D.autoSlabSelfWeight !== false);
         h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">导荷板默认属性（45° 导荷至梁）</span></div>' +
           '<div class="sec-body">' +
@@ -1086,7 +1086,9 @@
               '<label>' + (autoSwF ? '附加恒 D(kN/m²)' : '总恒载 D(kN/m²)') + '<input type="number" id="mui-cs-d" step="0.5" value="' + (cd.slabD != null ? cd.slabD : -2.0) + '" /></label>' +
               '<label>活载 L(kN/m²)<input type="number" id="mui-cs-l" step="0.5" value="' + (cd.slabL != null ? cd.slabL : -2.0) + '" /></label>' +
             '</div>' +
-            '<div class="mui-hint">在画布依次点击 3~4 个节点，右键完成；或点顶栏「⚡ 自动生板」按闭合梁格一键生成。</div>' +
+            '<div class="mui-hint">' + (mode === "slabSelect"
+              ? '在画布点击闭合水平梁格内部生成单块板，或拉框自动查找封闭区域生板（已有板不覆盖）；悬停顶栏「▣ 板」可切换「手动布板」或「全楼重新生板」。'
+              : '在画布依次点击 3~4 个节点，右键完成；悬停顶栏「▣ 板」可切换「选择生板」或「全楼重新生板」。') + '</div>' +
           '</div></div>');
       } else {
         h.push('<div class="prop-sec"><div class="sec-head"><span class="sec-ttl">面 / 壳默认属性</span></div>' +
