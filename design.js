@@ -1898,7 +1898,8 @@
                   L: L, l0x: effLen.l0x, l0y: effLen.l0y,
                   N: NdC, Mx: MxC, My: MyC, Vy: VyC, Vx: VxC, T: TC,
                   betaMx: bMx, betaMy: bMy, lamLim: lamLimSC,
-                  directAnalysis: !!effLen.skipInPlanePhi
+                  directAnalysis: !!effLen.skipInPlanePhi,
+                  hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
                 }, tbSecSC));
                 if (tbC && isFinite(tbC.etaMax)) { etaC = tbC.etaMax; }
               } catch (e) {}
@@ -1987,7 +1988,7 @@
           defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
           ok: okSC, margin: 1 - worstSC.ratio,
           note: (effLen.skipInPlanePhi
-            ? ("钢柱直接分析法 4A (DAM-E) 三区段包络 η=" + yjkEta(ratios3SC) + "（面内免μ/φ，面外 l0y=" + effLen.l0y.toFixed(2) + "m）")
+            ? ("钢柱直接分析法（PKPM 不细分）三区段包络 η=" + yjkEta(ratios3SC) + "（表5.2.2缺陷+P-δ，§5.5.7 免μ/φx/φy，l0y=" + effLen.l0y.toFixed(2) + "m）")
             : ("钢柱双向压弯三区段包络 η=" + yjkEta(ratios3SC) + "（μx=" + effLen.muX.toFixed(2) + ", μy=" + effLen.muY.toFixed(2) + "）")) + matAutoSteelNote
         };
       }
@@ -2028,7 +2029,8 @@
               code: codeSteel, grade: gradeS,
               L: L, l0x: L, l0y: l0yBeam, lamLim: lamLimSB,
               N: NdBeam, Mx: Mabs, My: 0, Vy: Vabs, Vx: 0,
-              directAnalysis: (opts.inPlaneMethod === "direct_elastic")
+              directAnalysis: (opts.inPlaneMethod === "direct_elastic"),
+              hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
             }, tbSecSB));
             if (tbRes && isFinite(tbRes.etaMax)) {
               eta = tbRes.etaMax;

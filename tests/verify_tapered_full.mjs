@@ -302,7 +302,7 @@ console.log("\n## 4. 变截面门刚模板解析、对称翻转、UI tip 及全�
     Math.abs(colSO.effLen.muX - 1.0) < 1e-9 && dsgSO.secondOrder && dsgSO.secondOrder.count > 0,
     `μx=${colSO?.effLen?.muX?.toFixed(2)}, amp=${dsgSO?.secondOrder?.maxAmpRatio?.toFixed(4)}, η=${colSO?.ratio?.toFixed(3)}`);
 
-  // 方法 5：direct_elastic（GB 50017 §5.5 直接分析法 4A：DAM-E 假想力+刚度折减0.80+免面内 μ/φ）
+  // 方法 5：direct_elastic（GB 50017 §5.5 直接分析法：PKPM 不细分构件路线，假想力+K+K_g+表5.2.2缺陷弯矩与P-δ后处理，免 μ/φx/φy）
   const dsgDAM = Design.runDesign({
     model, ana: solved.caseAnas.D, caseAnas: solved.caseAnas, combos,
     loadCaseStore: store, solveFn: (ctx) => Solver.solve(ctx),
@@ -312,12 +312,15 @@ console.log("\n## 4. 变截面门刚模板解析、对称翻转、UI tip 及全�
   const colDAM = dsgDAM.members[1];
   const tbStabDAM = colDAM?.zones?.[0]?.tbRes?.stability;
   const tbStrDAM = colDAM?.zones?.[0]?.tbRes?.strength;
-  check("方法5 GB50017 §5.5 直接分析法4A(DAM-E)设计成功且面内免φ",
+  check("方法5 GB50017 §5.5 直接分析法(PKPM不细分)设计成功且含表5.2.2缺陷+免μ/φx/φy",
     colDAM && colDAM.effLen && colDAM.effLen.inPlaneMethod === "direct_elastic" &&
     colDAM.effLen.skipInPlanePhi === true && dsgDAM.secondOrder &&
-    dsgDAM.secondOrder.eiFactor === 0.8 && dsgDAM.secondOrder.eaFactor === 0.8 &&
-    tbStabDAM?.skipInPlanePhi === true && Math.abs(tbStabDAM.etaIn - tbStrDAM.etaNormal) < 1e-9,
-    `Hn=${dsgDAM?.secondOrder?.maxNotional?.toFixed(2)}kN, amp=${dsgDAM?.secondOrder?.maxAmpRatio?.toFixed(4)}, ηIn=${tbStabDAM?.etaIn?.toFixed(3)}==ηN, η=${colDAM?.ratio?.toFixed(3)}`);
+    dsgDAM.secondOrder.eiFactor === 1.0 && dsgDAM.secondOrder.eaFactor === 1.0 &&
+    dsgDAM.secondOrder.nsubUse === 1 &&
+    tbStabDAM?.skipInPlanePhi === true && tbStabDAM?.skipOutPlanePhi === true &&
+    tbStabDAM?.directAnalysisInfo?.noSubdivision === true &&
+    Math.abs(tbStabDAM.etaIn - tbStrDAM.etaNormal) < 1e-9,
+    `Hn=${dsgDAM?.secondOrder?.maxNotional?.toFixed(2)}kN, amp=${dsgDAM?.secondOrder?.maxAmpRatio?.toFixed(4)}, clause=${tbStabDAM?.directAnalysisInfo?.codeClause}, ηIn=${tbStabDAM?.etaIn?.toFixed(3)}==ηN, η=${colDAM?.ratio?.toFixed(3)}`);
 
   // 摇摆柱 A.0.8 vs 屈曲特征值法 交叉校核（含内中柱铰接摇摆柱）
   const pRocker = Object.assign({}, p, { innerRocker: true, midColSecStr: "Ø219×8" });

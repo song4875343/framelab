@@ -1,13 +1,14 @@
 /**
  * FrameLab 二阶弹性分析与直接分析法统一引擎 (second_order.js)
  * -----------------------------------------------------------------------------
- * 参考 PKPM (STS / SATWE / PKPM-Steel) 二阶分析全流程实现，独立于计算长度模块：
+ * 参考 PKPM (SATWE / PKPM-Steel) 不细分构件全流程实现，独立于计算长度模块：
  *   1. 阶段一 · 楼层/屋面标高聚类（识别 2D 门式刚架双坡屋脊节点，保证单层门刚 n_s = 1）
- *   2. 阶段二 · 整体初始几何缺陷 -> 按层施加等效假想水平力 H_ni = ±θ0 · G_i（GB 50017-2017 §5.2.1）
- *   3. 阶段三 · 刚度矩阵修正（§5.4 保持原刚度 1.0；§5.5 直接法 DAM-E 施加 EI×0.80 / EA×0.80 及可选 τ_b 折减）
- *   4. 阶段四 · 按每个 ULS 组合与假想力方向 (±X，3D 含 ±Y) 独立用应力刚化/柔化矩阵 K_tot = K + K_g(N) 迭代求解
+ *   2. 阶段二 · 整体初始几何缺陷 -> 按层施加等效假想水平力 H_ni = ±θ0 · G_i（DF1/DF2，GB 50017-2017 §5.2.1）
+ *   3. 阶段三 · 刚度矩阵配置（GB 50017 §5.4 / §5.5 不细分默认 EI/EA = 1.0；可选 AISC 刚度折减 eiFactor/eaFactor/τ_b）
+ *   4. 阶段四 · 按每个 ULS 组合与假想力方向 (±X，3D 含 ±Y) 独立用应力刚化/柔化矩阵 K_tot = K + K_g(N) 求解 P-Δ
  *   5. 阶段五 · GB 50017-2017 §5.1.6 二阶效应系数 θ_II 与放大系数 B_2 判定 + 收敛性校验
- *   6. 阶段六 · 输出成员设计控制规则（μx = 1.0；§5.4 保留 φ 稳定验算，§5.5 面内免 μx/φx）与多方向包络组合
+ *   6. 阶段六 · 后处理构件综合缺陷（表 5.2.2: a=1/400, b=1/350, c=1/300, d=1/250）等效弯矩 M_imp = N·e0
+ *               与单杆 P-δ 放大系数 B_1 = 1/(1-N/Ncr)，按 §5.5.7-1 / §5.5.7-2 免算 μ/φx/φy
  *
  * 零 DOM 依赖，可同时在浏览器、Web Worker 与 Node.js 无头环境运行。
  */
@@ -16,12 +17,21 @@
 
   var STORY_TOL = 0.35; // 楼层标高聚类容差 (m)
 
+  // GB 50017-2017 表 5.2.2 构件综合缺陷代表值 e0 / l（同时等效初弯曲与残余应力）
+  var TABLE_522_E0_RATIO = {
+    a: 1 / 400,
+    b: 1 / 350,
+    c: 1 / 300,
+    d: 1 / 250
+  };
+
   var METHODS = [
     {
       id: "second_order_elastic",
       codeRef: "GB 50017-2017 §5.4",
-      name: "二阶弹性分析法（P-Δ + 假想力 + μx=1.0）",
+      name: "二阶弹性分析法（P-Δ + 假想力 + μx=1.0 保留 φ）",
       stiffnessReduction: false,
+      memberImperfection: false,
       notionalForce: true,
       skipInPlanePhi: false,
       directAnalysis: false,
@@ -30,12 +40,13 @@
     {
       id: "direct_elastic",
       codeRef: "GB 50017-2017 §5.5",
-      name: "二阶直接分析法 4A（DAM-E · P-Δ+P-δ + 假想力 + 0.80 EI/EA + 免面内 μ/φ）",
-      stiffnessReduction: true,
+      name: "二阶直接分析法（PKPM 不细分 · 假想力 + K+K_g + 表5.2.2后处理 + §5.5.7免μ/φx/φy）",
+      stiffnessReduction: false,
+      memberImperfection: true,
       notionalForce: true,
       skipInPlanePhi: true,
       directAnalysis: true,
-      nsubMin: 4
+      nsubMin: 1
     }
   ];
 
@@ -57,11 +68,12 @@
         muX: 1.0,
         skipInPlanePhi: true,
         directAnalysis: true,
+        memberImperfection: true,
         requireSecondOrder: true,
-        eiFactor: 0.80,
-        eaFactor: 0.80,
-        nsubMin: 4,
-        swayLabel: "GB 50017 §5.5 直接分析法 4A（DAM-E · 免 μx/φx）"
+        eiFactor: 1.0,
+        eaFactor: 1.0,
+        nsubMin: 1,
+        swayLabel: "GB 50017 §5.5 直接分析法（PKPM 不细分 · 表5.2.2缺陷+P-δ · 免μ/φx/φy）"
       };
     }
     return {
@@ -70,11 +82,49 @@
       muX: 1.0,
       skipInPlanePhi: false,
       directAnalysis: false,
+      memberImperfection: false,
       requireSecondOrder: true,
       eiFactor: 1.0,
       eaFactor: 1.0,
       nsubMin: 1,
       swayLabel: "GB 50017 §5.4 二阶弹性法（假想力 + K+K_g + μx=1.0）"
+    };
+  }
+
+  /**
+   * PKPM SATWE 不细分方式：后处理阶段按 GB 50017-2017 表 5.2.2 计算单杆综合缺陷弯矩与 P-δ 放大
+   * 任意自洽单位制通用（例如 N/mm/N·mm/MPa/mm⁴ 或 kN/m/kN·m/kPa/m⁴）
+   *   - Ncr = π² · E · I / L²
+   *   - e0  = (e0/l) · L  （a=1/400, b=1/350, c=1/300, d=1/250）
+   *   - Mimp = N · e0     （等效均布荷载 q_eq = 8 N e0 / L² 的跨中弯矩）
+   *   - B1   = 1 / (1 - N / Ncr)
+   *   - M2   = |M| · B1 + Mimp · B1
+   */
+  function computeMemberImperfectionPDelta(params) {
+    params = params || {};
+    var N = Math.max(0, Number(params.N) || 0);
+    var M1 = Math.abs(Number(params.M) || 0);
+    var L = Math.max(1e-6, Number(params.L) || 1);
+    var E = Math.max(1e-6, Number(params.E) || 1);
+    var I = Math.max(1e-12, Number(params.I) || 1);
+    var cls = String(params.secClass || "b").toLowerCase();
+    var e0Ratio = (params.e0Ratio != null && Number(params.e0Ratio) > 0)
+      ? Number(params.e0Ratio)
+      : (TABLE_522_E0_RATIO[cls] || TABLE_522_E0_RATIO.b);
+    var Ncr = (Math.PI * Math.PI * E * I) / (L * L);
+    var e0 = e0Ratio * L;
+    if (N <= 1e-9) {
+      return { N: 0, M1: M1, Mimp: 0, M2: M1, e0: e0, e0Ratio: e0Ratio, Ncr: Ncr, ratio: 0, B1: 1.0, buckled: false };
+    }
+    var ratio = N / Math.max(Ncr, 1e-12);
+    var buckled = ratio >= 0.98;
+    var B1 = buckled ? 50.0 : (1.0 / Math.max(1.0 - ratio, 0.02));
+    var Mimp = N * e0;
+    var M2 = M1 * B1 + Mimp * B1;
+    return {
+      N: N, M1: M1, Mimp: Mimp, M2: M2,
+      e0: e0, e0Ratio: e0Ratio, Ncr: Ncr,
+      ratio: ratio, B1: B1, buckled: buckled
     };
   }
 
@@ -679,7 +729,8 @@
     var rules = getMemberDesignRules(mode);
     var eiFactor = isDAM ? (opts.eiFactor != null ? Number(opts.eiFactor) : rules.eiFactor) : 1.0;
     var eaFactor = isDAM ? (opts.eaFactor != null ? Number(opts.eaFactor) : rules.eaFactor) : 1.0;
-    var nsubUse = Math.max(Number(baseCtx.NSUB) || 1, isDAM ? (opts.nsubMin || rules.nsubMin) : (opts.nsubMin || 1));
+    var useStiffRed = isDAM && (Math.abs(eiFactor - 1.0) > 1e-6 || Math.abs(eaFactor - 1.0) > 1e-6 || !!opts.useTauB);
+    var nsubUse = Math.max(Number(baseCtx.NSUB) || 1, opts.nsubMin || rules.nsubMin || 1);
     var pDeltaMaxIter = opts.pDeltaMaxIter != null ? opts.pDeltaMaxIter : 15;
     var pDeltaTol = opts.pDeltaTol != null ? opts.pDeltaTol : 1e-4;
 
@@ -691,9 +742,9 @@
       : computeDefaultTheta0(ctxStory.nStories);
     // 3. 假想力方向包络（默认 2D: ±X；3D: ±X, ±Y；支持 notionalDir 强制单向）
     var dirList = resolveNotionalDirs(ctxStory.is3D, opts);
-    // 4. 基础刚度矩阵折减副本（§5.4 不折减；§5.5 默认 EI×0.80 / EA×0.80）
+    // 4. 刚度矩阵配置（GB 50017 不细分默认 EI/EA = 1.0；若显式传入折减或开启 useTauB 则应用折减）
     var baseMods = baseCtx.memMods || {};
-    var modMapBase = buildStiffnessMods(model, baseMods, isDAM, eiFactor, eaFactor, null);
+    var modMapBase = buildStiffnessMods(model, baseMods, useStiffRed, eiFactor, eaFactor, null);
 
     var comboAnas = {};
     var effCombos = [];
@@ -864,10 +915,12 @@
 
   var api = {
     METHODS: METHODS,
+    TABLE_522_E0_RATIO: TABLE_522_E0_RATIO,
     STORY_TOL: STORY_TOL,
     normalizeMode: normalizeMode,
     isSecondOrderMode: isSecondOrderMode,
     getMemberDesignRules: getMemberDesignRules,
+    computeMemberImperfectionPDelta: computeMemberImperfectionPDelta,
     clusterStoryLevels: clusterStoryLevels,
     computeDefaultTheta0: computeDefaultTheta0,
     resolveNotionalDirs: resolveNotionalDirs,

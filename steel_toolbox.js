@@ -705,27 +705,97 @@
     }
     var okStabIn = etaStabIn <= 1.0 + 1e-6;
     var okStabOut = etaStabOut <= 1.0 + 1e-6;
-    // GB 50017-2017 §5.5 直接分析法 4A（二阶弹性 DAM-E）：
-    // 已在求解阶段显式计入 P-Δ + P-δ、初始缺陷与刚度折减，面内免算 μx / φx，直接以截面强度控制
+    // GB 50017-2017 §5.5 直接分析法（PKPM SATWE 不细分构件路线）：
+    //   1) 整体分析已完成 DF1/DF2 假想水平力与 K+K_g 的 P-Δ 效应；
+    //   2) 后处理阶段对受压构件按 GB 50017 表 5.2.2（a=1/400, b=1/350, c=1/300, d=1/250）
+    //      叠加综合初始缺陷等效弯矩 M_imp = N·e0 并乘单杆 P-δ 放大系数 B_1 = 1/(1-N/Ncr)；
+    //   3) 验算阶段不再使用 μ、φx、φy：
+    //      - 有足够侧撑 / 闭口截面 -> 式 (5.5.7-1): N/(Af) + Mx_eff/(γx Wxf) + My_eff/(γy Wyf) ≤ 1.0
+    //      - 开口截面且无足够侧撑 -> 式 (5.5.7-2): N/(Af) + Mx_eff/(φb Wxf) + My_eff/(γy Wyf) ≤ 1.0
     var isDirectAnalysis = !!p.directAnalysis;
     var skipOutPlanePhi = !!(p.directAnalysis3D);
+    var directAnalysisInfo = null;
     if (isDirectAnalysis) {
-      inTerms = [sigN / mat.f, sigMx / mat.f, sigMy / mat.f];
-      etaStabIn = etaNormal;
-      okStabIn = okNormal;
-    }
-    if (skipOutPlanePhi) {
-      outTerms = [sigN / mat.f, sigMx / mat.f, sigMy / mat.f];
-      etaStabOut = etaNormal;
-      okStabOut = okNormal;
+      var TABLE_522 = { a: 1 / 400, b: 1 / 350, c: 1 / 300, d: 1 / 250 };
+      var applyImp = (p.skipMemberImp !== true);
+      var impX = { N: Math.max(0, N_N), M1: Mx_Nmm, Mimp: 0, M2: Mx_Nmm, e0: 0, e0Ratio: TABLE_522[sec.clsX] || (1 / 350), Ncr: Infinity, ratio: 0, B1: 1.0, buckled: false };
+      var impY = { N: Math.max(0, N_N), M1: My_Nmm, Mimp: 0, M2: My_Nmm, e0: 0, e0Ratio: TABLE_522[sec.clsY] || (1 / 300), Ncr: Infinity, ratio: 0, B1: 1.0, buckled: false };
+      if (applyImp && N_N > 1e-3) {
+        var soRef = (typeof FrameSecondOrder !== "undefined" && FrameSecondOrder && FrameSecondOrder.computeMemberImperfectionPDelta)
+          ? FrameSecondOrder
+          : (typeof global !== "undefined" && global.FrameSecondOrder) || null;
+        if (soRef && soRef.computeMemberImperfectionPDelta) {
+          impX = soRef.computeMemberImperfectionPDelta({ N: N_N, M: Mx_Nmm, L: l0xMm, E: mat.E, I: sec.Ix, secClass: sec.clsX, e0Ratio: p.e0RatioX });
+          impY = soRef.computeMemberImperfectionPDelta({ N: N_N, M: My_Nmm, L: l0yMm, E: mat.E, I: sec.Iy, secClass: sec.clsY, e0Ratio: p.e0RatioY });
+        } else {
+          var rxE = (p.e0RatioX > 0 ? p.e0RatioX : (TABLE_522[sec.clsX] || (1 / 350)));
+          var ryE = (p.e0RatioY > 0 ? p.e0RatioY : (TABLE_522[sec.clsY] || (1 / 300)));
+          var ncrX = (Math.PI * Math.PI * mat.E * sec.Ix) / Math.max(l0xMm * l0xMm, 1);
+          var ncrY = (Math.PI * Math.PI * mat.E * sec.Iy) / Math.max(l0yMm * l0yMm, 1);
+          var rX = N_N / Math.max(ncrX, 1), rY = N_N / Math.max(ncrY, 1);
+          var b1X = rX >= 0.98 ? 50.0 : (1.0 / Math.max(1.0 - rX, 0.02));
+          var b1Y = rY >= 0.98 ? 50.0 : (1.0 / Math.max(1.0 - rY, 0.02));
+          var e0x = rxE * l0xMm, e0y = ryE * l0yMm;
+          var mImpX = N_N * e0x, mImpY = N_N * e0y;
+          impX = { N: N_N, M1: Mx_Nmm, Mimp: mImpX, M2: Mx_Nmm * b1X + mImpX * b1X, e0: e0x, e0Ratio: rxE, Ncr: ncrX, ratio: rX, B1: b1X, buckled: rX >= 0.98 };
+          impY = { N: N_N, M1: My_Nmm, Mimp: mImpY, M2: My_Nmm * b1Y + mImpY * b1Y, e0: e0y, e0Ratio: ryE, Ncr: ncrY, ratio: rY, B1: b1Y, buckled: rY >= 0.98 };
+        }
+      }
+      var sigMxEff = impX.M2 / Math.max(gammaX * useWx, 1);
+      var sigMyEff = impY.M2 / Math.max(gammaY * useWy, 1);
+      var sigEffTotal = sigN + sigMxEff + sigMyEff + sigW;
+      var eta557_1 = sigEffTotal / mat.f;
+      if (impX.buckled || impY.buckled) { eta557_1 = Math.max(eta557_1, 2.5); }
+
+      // §5.5.7-1（无侧向失稳）：面内纯强度（含表5.2.2缺陷弯矩与P-δ放大）
+      inTerms = [sigN / mat.f, sigMxEff / mat.f, sigMyEff / mat.f];
+      etaStabIn = eta557_1;
+      okStabIn = etaStabIn <= 1.0 + 1e-6;
+
+      // §5.5.7-2（开口截面且缺乏侧向支撑可能弯扭失稳时，轴压仍取 N/Af，仅保留受弯侧扭 φb）
+      var needPhiB = !skipOutPlanePhi && !skipPhiB && sec.open && (p.hasLateralSupport !== true);
+      if (needPhiB) {
+        var termMxLtb = impX.M2 / Math.max(phiB * useWx * mat.f, 1);
+        outTerms = [sigN / mat.f, termMxLtb, sigMyEff / mat.f];
+        etaStabOut = outTerms[0] + outTerms[1] + outTerms[2];
+        if (impX.buckled || impY.buckled) { etaStabOut = Math.max(etaStabOut, 2.5); }
+      } else {
+        outTerms = inTerms.slice();
+        etaStabOut = eta557_1;
+      }
+      okStabOut = etaStabOut <= 1.0 + 1e-6;
+
+      // 同步更新截面正应力强度结果为含缺陷与 P-δ 修正后的内力验算结果
+      sigMx = sigMxEff;
+      sigMy = sigMyEff;
+      sigTotal = sigEffTotal;
+      etaNormal = eta557_1;
+      okNormal = etaNormal <= 1.0 + 1e-6;
+      etaStrength = Math.max(etaNormal, etaShear, etaEq);
+      strengthOk = okNormal && okShear && okEq;
+
+      directAnalysisInfo = {
+        codeClause: needPhiB ? "GB 50017-2017 §5.5.7-2" : "GB 50017-2017 §5.5.7-1",
+        noSubdivision: true,
+        skipPhiX: true,
+        skipPhiY: true,
+        usedPhiB: needPhiB,
+        clsX: sec.clsX, clsY: sec.clsY,
+        e0RatioX: impX.e0Ratio, e0RatioY: impY.e0Ratio,
+        e0xMm: impX.e0, e0yMm: impY.e0,
+        B1x: impX.B1, B1y: impY.B1,
+        MimpX_kNm: impX.Mimp / 1e6, MimpY_kNm: impY.Mimp / 1e6,
+        MxEff_kNm: impX.M2 / 1e6, MyEff_kNm: impY.M2 / 1e6,
+        buckledX: impX.buckled, buckledY: impY.buckled
+      };
     }
     var etaStability = Math.max(etaStabIn, etaStabOut);
     var stabilityOk = okStabIn && okStabOut;
 
     var etaMax = Math.max(etaStrength, etaStability);
     var checks = [
-      { id: "sec-strength", name: "截面强度（正/剪/扭/折算）", ok: strengthOk },
-      { id: "sec-stab",     name: isDirectAnalysis ? (skipOutPlanePhi ? "直接分析法(免φ)" : "整体稳定（面内DAM-E免φ/面外仍核）") : "整体稳定（面内/面外/侧扭）", ok: stabilityOk },
+      { id: "sec-strength", name: isDirectAnalysis ? "截面承载力（§5.5.7 含表5.2.2缺陷与P-δ）" : "截面强度（正/剪/扭/折算）", ok: strengthOk },
+      { id: "sec-stab",     name: isDirectAnalysis ? ((directAnalysisInfo && directAnalysisInfo.usedPhiB) ? "直接分析法 §5.5.7-2（免μ/φx/φy，仅核φb）" : "直接分析法 §5.5.7-1（免μ/φ，纯强度）") : "整体稳定（面内/面外/侧扭）", ok: stabilityOk },
       { id: "sec-local",    name: "局部稳定（板件宽厚比）", ok: loc.localOk },
       { id: "sec-slender",  name: "长细比验算", ok: lamOk }
     ];
@@ -777,7 +847,8 @@
         betaMx: betaMx, betaMy: betaMy, betaB: betaB, etaSec: etaSec,
         inTerms: inTerms, outTerms: outTerms,
         etaIn: etaStabIn, etaOut: etaStabOut, okIn: okStabIn, okOut: okStabOut,
-        directAnalysis: isDirectAnalysis, skipInPlanePhi: isDirectAnalysis, skipOutPlanePhi: skipOutPlanePhi,
+        directAnalysis: isDirectAnalysis, skipInPlanePhi: isDirectAnalysis, skipOutPlanePhi: isDirectAnalysis,
+        directAnalysisInfo: directAnalysisInfo,
         etaMax: etaStability, ok: stabilityOk
       },
       etaMax: etaMax, checks: checks, failCount: failCount, ok: failCount === 0, advices: advices

@@ -97,10 +97,10 @@
     },
     {
       id: "direct_elastic",
-      name: "GB 50017 §5.5 直接分析法 4A（独立模块 second_order.js · DAM-E 免面内 μ/φ）",
-      scope: "复杂门刚、多高层钢框架、大跨空间场馆终审验算（替代传统 μ 法）",
-      pros: "计入 P-Δ+P-δ(NSUB≥4)、±X 假想水平力(θ0≤1/250)与刚度折减(EI×0.80/EA×0.80)，面内彻底免算 μx/φx，直接验算强度",
-      cons: "2D 下面外仍须按侧撑间距校核；不追踪弹塑性极限承载力拐点；对未显式加 l/1000 缺陷的次杆仍宜保留 φ 兜底"
+      name: "GB 50017 §5.5 直接分析法（PKPM 不细分 · 表5.2.2缺陷+P-δ · §5.5.7免μ/φx/φy）",
+      scope: "复杂门刚、多高层钢框架、大跨空间结构终审验算（替代传统 μ 法）",
+      pros: "无需细分杆件：±X 假想力(DF1/DF2)+K+K_g 算整体 P-Δ，后处理按表 5.2.2 叠加构件初弯曲弯矩 M_imp=N·e0 与 P-δ 放大系数 B_1，免算 μ/φx/φy",
+      cons: "开口截面无足够侧撑时按 §5.5.7-2 仍须核受弯侧扭 φb；不追踪弹塑性极限承载力拐点"
     },
     {
       id: "manual",
@@ -2022,16 +2022,16 @@
       };
     }
 
-    // 5. 钢标直接分析法 4A（GB 50017-2017 §5.5：由独立模块 second_order.js 完成假想力 + 刚度折减 + P-Δ/P-δ 求解）
+    // 5. 钢标直接分析法（GB 50017-2017 §5.5：PKPM SATWE 不细分构件路线，表 5.2.2 缺陷+P-δ 后处理，§5.5.7 免 μ/φx/φy）
     if (inPlaneMethod === "direct_elastic") {
       var soEngD = getSecondOrderEngine();
       var soRuleD = (soEngD && soEngD.getMemberDesignRules) ? soEngD.getMemberDesignRules("direct_elastic") : {
         muX: 1.0, skipInPlanePhi: true, directAnalysis: true,
-        swayLabel: "GB 50017 §5.5 直接分析法 4A（DAM-E · 免 μx/φx）"
+        swayLabel: "GB 50017 §5.5 直接分析法（PKPM 不细分 · 表5.2.2缺陷+P-δ · 免μ/φx/φy）"
       };
       var muYD = opRes.muY != null ? opRes.muY : 1.0;
       var l0yD = opRes.l0y != null ? opRes.l0y : (muYD * LuY);
-      var damMeta = optsObj.secondOrderMeta || { eiFactor: 0.80, eaFactor: 0.80, theta0: 0.004 };
+      var damMeta = optsObj.secondOrderMeta || { eiFactor: 1.0, eaFactor: 1.0, theta0: 0.004, nsubUse: 1 };
       return {
         material: "steel",
         method: "direct_elastic", inPlaneMethod: "direct_elastic", outPlaneMethod: opRes.method,
@@ -2050,11 +2050,10 @@
         taperInfo: selfTaper, refEnd: selfTaper.tapered ? "large" : "uniform",
         availableMethods: IN_PLANE_METHODS,
         topo: topo,
-        note: "GB 50017 §5.5 直接分析法 4A (DAM-E)：计入 P-Δ+P-δ、假想水平力(θ0=" +
+        note: "GB 50017 §5.5 直接分析法（PKPM 不细分）：假想水平力(θ0=" +
               (damMeta.theta0 != null ? ("1/" + Math.round(1 / Math.max(damMeta.theta0, 1e-6))) : "1/250") +
-              ")及刚度折减(EI×" + (damMeta.eiFactor != null ? damMeta.eiFactor.toFixed(2) : "0.80") +
-              "/EA×" + (damMeta.eaFactor != null ? damMeta.eaFactor.toFixed(2) : "0.80") +
-              ")，面内免算 μx/φx 直接验算截面强度；面外仍按侧撑间距校核" +
+              ") + K+K_g 整体 P-Δ + 后处理表 5.2.2 构件缺陷弯矩与 P-δ 放大，按 §5.5.7 免算 μ/φx/φy" +
+              (damMeta.eiFactor != null && Math.abs(damMeta.eiFactor - 1.0) > 1e-6 ? ("（附加刚度折减 EI×" + damMeta.eiFactor.toFixed(2) + "/EA×" + (damMeta.eaFactor != null ? damMeta.eaFactor.toFixed(2) : "1.00") + "）") : "") +
               (damMeta && damMeta.thetaIICheck ? ("；θ_II=" + damMeta.thetaIICheck.value.toFixed(4)) : "") +
               (opRes.note ? ("；" + opRes.note) : "")
       };

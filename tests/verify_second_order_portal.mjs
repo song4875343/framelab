@@ -156,7 +156,7 @@ console.log("## 1. 独立模块与单跨双坡变截面 2D 门式刚架（PKPM �
     colSO?.etaStab >= colSO?.etaStrength,
     `μx=${colSO?.effLen?.muX}, combo=${colSO?.zones?.[2]?.comboM}, ηStab=${colSO?.etaStab?.toFixed(3)}>=ηStr=${colSO?.etaStrength?.toFixed(3)}`);
 
-  // 方法 2：§5.5 直接分析法 DAM-E（EI/EA=0.80, NSUB>=4, ±X 假想力，免面内 φx）
+  // 方法 2：§5.5 直接分析法（PKPM 不细分构件：EI/EA=1.0, NSUB=1, ±X 假想力, 后处理表 5.2.2 缺陷+P-δ, §5.5.7 免 μ/φx/φy）
   const dsgDAM = Design.runDesign({
     model, ana: solved.caseAnas.D, caseAnas: solved.caseAnas, combos,
     loadCaseStore: store, solveFn: (ctx) => Solver.solve(ctx),
@@ -166,14 +166,47 @@ console.log("## 1. 独立模块与单跨双坡变截面 2D 门式刚架（PKPM �
   const colDAM = dsgDAM.members[1];
   const stDAM = colDAM?.zones?.[0]?.tbRes?.stability;
   const strDAM = colDAM?.zones?.[0]?.tbRes?.strength;
-  check("§5.5 DAM-E Design 集成：0.80 折减 + NSUB≥4 + 免面内 φx 且侧移放大大于 §5.4",
+  const dai = stDAM?.directAnalysisInfo;
+  check("§5.5 PKPM不细分直接法：EI/EA=1.0 + NSUB=1 + 表5.2.2后处理缺陷弯矩 + §5.5.7免μ/φx/φy",
     dsgDAM.secondOrder?.mode === "direct_elastic" &&
-    dsgDAM.secondOrder?.eiFactor === 0.8 && dsgDAM.secondOrder?.eaFactor === 0.8 &&
-    dsgDAM.secondOrder?.nsubUse >= 4 &&
-    dsgDAM.secondOrder?.maxAmpRatio >= dsgSO.secondOrder?.maxAmpRatio &&
-    stDAM?.skipInPlanePhi === true && Math.abs(stDAM.etaIn - strDAM.etaNormal) < 1e-9 &&
+    dsgDAM.secondOrder?.eiFactor === 1.0 && dsgDAM.secondOrder?.eaFactor === 1.0 &&
+    dsgDAM.secondOrder?.nsubUse === 1 &&
+    stDAM?.skipInPlanePhi === true && stDAM?.skipOutPlanePhi === true &&
+    dai?.noSubdivision === true && dai?.skipPhiX === true && dai?.skipPhiY === true &&
+    dai?.MimpX_kNm > 0 && dai?.B1x > 1.0 &&
+    Math.abs(stDAM.etaIn - strDAM.etaNormal) < 1e-9 &&
     colDAM?.ratio > 0.2,
-    `ampDAM=${dsgDAM.secondOrder?.maxAmpRatio?.toFixed(4)} vs ampSO=${dsgSO.secondOrder?.maxAmpRatio?.toFixed(4)}, ηIn=${stDAM?.etaIn?.toFixed(3)}==ηN, η=${colDAM?.ratio?.toFixed(3)}`);
+    `clause=${dai?.codeClause}, MimpX=${dai?.MimpX_kNm?.toFixed(2)}kN·m, B1x=${dai?.B1x?.toFixed(4)}, ηIn=${stDAM?.etaIn?.toFixed(3)}==ηN, η=${colDAM?.ratio?.toFixed(3)}`);
+
+  // 纯轴压柱验证：M=0 时仍必须通过表 5.2.2 缺陷弯矩 M_imp = N·e0/(1-N/Ncr) 与 GB 50017 柱曲线 φ 量级吻合（绝不退化为纯 N/Af）
+  const pureDirect = SteelToolbox.calcSteel({
+    code: "GB50017-2017", grade: "Q355",
+    type: "H", H: 250, B: 250, tw: 9, tf: 14,
+    L: 6.0, l0x: 6.0, l0y: 6.0, N: 1200, Mx: 0, My: 0, Vy: 0, Vx: 0,
+    directAnalysis: true, hasLateralSupport: true
+  });
+  const pureTrad = SteelToolbox.calcSteel({
+    code: "GB50017-2017", grade: "Q355",
+    type: "H", H: 250, B: 250, tw: 9, tf: 14,
+    L: 6.0, l0x: 6.0, l0y: 6.0, N: 1200, Mx: 0, My: 0, Vy: 0, Vx: 0,
+    directAnalysis: false
+  });
+  const naiveNAf = (1200 * 1000) / (pureDirect.sec.A * pureDirect.mat.f);
+  check("纯轴压柱 §5.5.7-1 (不细分+表5.2.2) 与传统 φ 曲线吻合且显著高于纯 N/Af",
+    pureDirect.stability.directAnalysisInfo.codeClause === "GB 50017-2017 §5.5.7-1" &&
+    pureDirect.etaMax > naiveNAf * 1.15 &&
+    Math.abs(pureDirect.etaMax - pureTrad.etaMax) / pureTrad.etaMax < 0.25,
+    `direct=${pureDirect.etaMax.toFixed(3)} vs trad(φ)=${pureTrad.etaMax.toFixed(3)} vs naive(N/Af)=${naiveNAf.toFixed(3)}`);
+
+  // 可选刚度折减覆盖（如显式传入 AISC eiFactor=0.80, eaFactor=0.80）仍保留支持
+  const soAisc = SecondOrder.solveCombos(
+    (ctx) => Solver.solve(ctx),
+    { model, memMat, memSec, memReleases, NSUB: 1 },
+    store, combos.slice(0, 2),
+    { mode: "direct_elastic", eiFactor: 0.80, eaFactor: 0.80 }
+  );
+  check("可选显式刚度折减 (eiFactor=0.80, eaFactor=0.80) 仍正常工作",
+    soAisc.ok && soAisc.summary.eiFactor === 0.8 && soAisc.summary.eaFactor === 0.8);
 }
 
 console.log("\n## 2. 双跨带摇摆中柱 2D 门式刚架（验证释放端 Kg 一致凝聚）");
