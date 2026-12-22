@@ -276,6 +276,13 @@
     }
     delete out.hEnd;
     delete out.bEnd;
+    delete out.I;
+    delete out.Iz;
+    delete out.Iy;
+    delete out.A;
+    delete out.As;
+    delete out.J;
+    delete out.W;
     return out;
   }
   function sectionA(sec) {
@@ -1854,6 +1861,12 @@
         var isSwayCol = (effLen.swayMode === "sway");
         var isTapSC = isTaperedSec(sec);
         var tanAlphaSC = isTapSC ? (Math.abs((Number(sec.hEnd) || sec.h) - sec.h) / Math.max(0.1, L)) : 0;
+        // PKPM / GB 51022-2015 §7.1.5：楔形变截面柱长细比与整体稳定按大端截面整柱唯一验算；强度按三区段各自截面取最大
+        var secMaxSC = isTapSC ? ((Number(sec.hEnd) > Number(sec.h)) ? sectionAtT(sec, 1) : sectionAtT(sec, 0)) : sec;
+        var tbSecMaxSC = isTapSC ? (steelSecToToolbox(secMaxSC) || tbSec) : tbSec;
+        var tMaxSC = isTapSC ? ((Number(sec.hEnd) > Number(sec.h)) ? 1 : 0) : 0.5;
+        var useDirectSC = !!effLen.skipInPlanePhi;
+        var allCandsSC = [];
 
         function calcBetaM(M1, M2, isSwayFlag) {
           if (isSwayFlag) { return 1.0; }
@@ -1865,6 +1878,22 @@
           return Math.max(0.4, Math.min(1.0, 0.65 + 0.35 * ratioM));
         }
 
+        // 先计算整柱唯一长细比（大端截面 secMaxSC + effLen.l0x / l0y）
+        var memberSlendResSC = null;
+        if (steelEng && tbSecMaxSC) {
+          try {
+            memberSlendResSC = steelEng.calcSteel(Object.assign({
+              code: codeSteel, grade: gradeS,
+              L: L, l0x: effLen.l0x, l0y: effLen.l0y,
+              N: 0, Mx: 0, My: 0, Vy: 0, Vx: 0, T: 0,
+              lamLim: lamLimSC,
+              directAnalysis: useDirectSC,
+              hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
+            }, tbSecMaxSC));
+          } catch (e) {}
+        }
+        var memberSlendSC = (memberSlendResSC && memberSlendResSC.slender) || null;
+
         var zonesSC = colZonesSC.map(function (zi) {
           var cands = (zi.steelCandidates && zi.steelCandidates.length) ? zi.steelCandidates : [
             Object.assign({ Vx: 0, Vy: 0, V: 0, T: 0, tags: ["压弯最不利"] }, zi.ctrl || { Nd: 0, Mx: 0, My: 0, x: 0, comboId: "U1", comboName: "当前内力", formula: "—" }),
@@ -1872,10 +1901,12 @@
           ];
           var bestRes = null, bestCand = null, bestEta = -1;
           var bestBetaMx = 1.0, bestBetaMy = 1.0;
+          var bestSecSC = sec;
           var candSummary = [];
 
           for (var ci = 0; ci < cands.length; ci++) {
             var cd = cands[ci];
+            allCandsSC.push({ zi: zi, cd: cd });
             var NdC = cd.Nd || 0; // 压+ 拉-
             var MxC = Math.abs(cd.Mx || 0), MyC = Math.abs(cd.My || 0);
             var tCand = (isTapSC && L > 1e-6) ? clamp((cd.x != null ? cd.x : 0.5 * (zi.xRange[0] + zi.xRange[1])) / L, 0, 1) : 0.5;
@@ -1892,16 +1923,18 @@
 
             if (steelEng && tbSecSC) {
               try {
-                // 面内稳定参考大端截面折算（l0x 对应 I_max）；局部/强度按当前站位截面 h(x)
+                // 区段按当前站位截面 h(x) 验算强度与局稳；整体稳定与长细比在循环外按大端截面整柱唯一验算（directAnalysis 保留 §5.5.7 逐截面承载力）
                 tbC = steelEng.calcSteel(Object.assign({
                   code: codeSteel, grade: gradeS,
                   L: L, l0x: effLen.l0x, l0y: effLen.l0y,
                   N: NdC, Mx: MxC, My: MyC, Vy: VyC, Vx: VxC, T: TC,
                   betaMx: bMx, betaMy: bMy, lamLim: lamLimSC,
-                  directAnalysis: !!effLen.skipInPlanePhi,
+                  directAnalysis: useDirectSC,
                   hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
                 }, tbSecSC));
-                if (tbC && isFinite(tbC.etaMax)) { etaC = tbC.etaMax; }
+                if (tbC && tbC.strength && isFinite(tbC.strength.etaMax)) {
+                  etaC = useDirectSC ? tbC.etaMax : tbC.strength.etaMax;
+                }
               } catch (e) {}
             } else {
               var sN = Math.abs(NdC) * 1000 / Math.max(A, 1e-9) / 1e6;
@@ -1915,7 +1948,7 @@
               N: NdC, Mx: MxC, My: MyC, Vx: VxC, Vy: VyC, T: TC, betaMx: bMx, betaMy: bMy, eta: etaC
             });
             if (etaC > bestEta || !bestCand) {
-              bestEta = etaC; bestCand = cd; bestRes = tbC; bestBetaMx = bMx; bestBetaMy = bMy;
+              bestEta = etaC; bestCand = cd; bestRes = tbC; bestBetaMx = bMx; bestBetaMy = bMy; bestSecSC = secUseSC;
             }
           }
 
@@ -1932,64 +1965,145 @@
           var fvUse  = bestRes ? bestRes.strength.fvEff : (fdes * 0.58);
           var etaNrm = bestRes ? bestRes.strength.etaNormal : (sigma / fdes);
           var etaShr = bestRes ? bestRes.strength.etaShear : (tau / fvUse);
-          var zoneOk = bestRes ? (!!bestRes.ok && !effLen.mechanism) : (bestEta <= 1.0 + 1e-6 && !effLen.mechanism);
+          var etaStrZ = (bestRes && bestRes.strength && isFinite(bestRes.strength.etaMax)) ? bestRes.strength.etaMax : Math.max(etaNrm, etaShr);
+          var locOkZ = !(bestRes && bestRes.local && bestRes.local.localOk === false);
+          var zoneStrOk = (etaStrZ <= 1.0 + 1e-6) && locOkZ;
+          var zoneOk = useDirectSC ? (bestRes ? (!!bestRes.ok && !(memberSlendSC && !memberSlendSC.ok) && !effLen.mechanism) : zoneStrOk) : zoneStrOk;
 
           return {
             key: zi.key, name: zi.name, rangeText: zi.rangeText,
             xRange: zi.xRange, sampleCount: zi.sampleCount,
+            secH: bestSecSC ? Number(bestSecSC.h) : Number(sec.h),
+            secB: bestSecSC ? Number(bestSecSC.b) : Number(sec.b),
+            isTap: isTapSC, tanAlpha: tanAlphaSC,
+            VyRaw: Math.abs(bestCand.Vy != null ? bestCand.Vy : (zi.shear ? (zi.shear.Vweb != null ? zi.shear.Vweb : zi.shear.Vx || 0) : 0)),
+            M1x: bestCand.M1x, M2x: bestCand.M2x, M1y: bestCand.M1y, M2y: bestCand.M2y,
             N: Nctrl, M: Math.max(MxCtrl, MyCtrl), Mx: MxCtrl, My: MyCtrl,
             V: Vctrl, Vx: VxCtrl, Vy: VyCtrl, T: Tctrl,
             betaMx: bestBetaMx, betaMy: bestBetaMy,
             xM: bestCand.x, comboId: bestCand.comboId || "U", comboM: bestCand.comboName || "基本组合", formulaM: bestCand.formula || "",
             xV: zi.shear ? zi.shear.x : bestCand.x, comboV: zi.shear ? zi.shear.comboName : (bestCand.comboName || "基本组合"),
             sigmaN: sigmaN, sigmaM: sigmaM, sigma: sigma, tau: tau, fv: fvUse,
-            etaNormal: etaNrm, etaShear: etaShr, ratio: bestEta,
+            etaNormal: etaNrm, etaShear: etaShr, etaStrength: etaStrZ, ratio: bestEta,
+            localOk: locOkZ,
             candidates: candSummary,
             tbRes: bestRes, ok: zoneOk
           };
         });
 
-        var ratios3SC = zonesSC.map(function (z) { return z.ratio; });
-        var stabRatios3SC = zonesSC.map(function (z) {
-          return (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaMax)) ? z.tbRes.stability.etaMax : z.ratio;
-        });
-        var etaStabInSC = zonesSC.reduce(function (mx, z) {
-          var v = (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaIn)) ? z.tbRes.stability.etaIn : z.ratio;
-          return Math.max(mx, v);
-        }, 0);
-        var etaStabOutSC = zonesSC.reduce(function (mx, z) {
-          var v = (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaOut)) ? z.tbRes.stability.etaOut : z.ratio;
-          return Math.max(mx, v);
-        }, 0);
+        // 整柱唯一整体稳定验算（PKPM / GB 51022-2015 §7.1.5：按大端截面 secMaxSC 统一计算 φx/φy/φb，对全柱候选组合包络取控制）
+        var memberStabSC = null, memberStabMetaSC = null, memberStabCandSummary = [];
+        if (steelEng && tbSecMaxSC && !useDirectSC) {
+          var bestStabVal = -1;
+          for (var aiS = 0; aiS < allCandsSC.length; aiS++) {
+            var acS = allCandsSC[aiS], cdS = acS.cd, ziS = acS.zi;
+            var NdS = cdS.Nd || 0, MxS = Math.abs(cdS.Mx || 0), MyS = Math.abs(cdS.My || 0);
+            var VyRawS = Math.abs(cdS.Vy != null ? cdS.Vy : (ziS.shear ? (ziS.shear.Vweb != null ? ziS.shear.Vweb : ziS.shear.Vx || 0) : 0));
+            var VyS = isTapSC ? Math.abs(VyRawS + (MxS / Math.max(secMaxSC.h || 0.4, 0.05)) * tanAlphaSC * 0.5) : VyRawS;
+            var VxS = Math.abs(cdS.Vx != null ? cdS.Vx : (ziS.shear ? (ziS.shear.Vflg != null ? ziS.shear.Vflg : ziS.shear.Vy || 0) : 0));
+            var TS = Math.abs(cdS.T || 0);
+            var bMxS = calcBetaM(cdS.M1x, cdS.M2x, isSwayCol);
+            var bMyS = calcBetaM(cdS.M1y, cdS.M2y, isSwayCol);
+            try {
+              var tbS = steelEng.calcSteel(Object.assign({
+                code: codeSteel, grade: gradeS,
+                L: L, l0x: effLen.l0x, l0y: effLen.l0y,
+                N: NdS, Mx: MxS, My: MyS, Vy: VyS, Vx: VxS, T: TS,
+                betaMx: bMxS, betaMy: bMyS, lamLim: lamLimSC,
+                directAnalysis: false,
+                hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
+              }, tbSecMaxSC));
+              if (tbS && tbS.stability) {
+                var eSt = tbS.stability.etaMax;
+                memberStabCandSummary.push({
+                  zoneName: ziS.name, tags: (cdS.tags || []).join("/"),
+                  comboId: cdS.comboId || "U", comboName: cdS.comboName || "基本组合",
+                  N: NdS, Mx: MxS, My: MyS, betaMx: bMxS, betaMy: bMyS,
+                  etaIn: tbS.stability.etaIn, etaOut: tbS.stability.etaOut, eta: eSt
+                });
+                if (eSt > bestStabVal || !memberStabSC) {
+                  bestStabVal = eSt;
+                  memberStabSC = tbS;
+                  memberStabMetaSC = {
+                    zoneName: ziS.name, x: cdS.x,
+                    comboId: cdS.comboId || "U", comboName: cdS.comboName || "基本组合",
+                    N: NdS, Mx: MxS, My: MyS, betaMx: bMxS, betaMy: bMyS,
+                    M1x: cdS.M1x, M2x: cdS.M2x, M1y: cdS.M1y, M2y: cdS.M2y, isSway: isSwayCol,
+                    secH: Number(secMaxSC.h), secB: Number(secMaxSC.b), isLargeEnd: isTapSC, tRef: tMaxSC
+                  };
+                }
+              }
+            } catch (e) {}
+          }
+          // 同步更新各区段 tbRes.slender 与非直接分析法的稳定引用，避免外部旧代码读到小端误判
+          if (memberStabSC) {
+            zonesSC.forEach(function (z) {
+              if (z.tbRes) {
+                z.tbRes.slender = memberStabSC.slender;
+                z.tbRes.stability = memberStabSC.stability;
+                z.tbRes.lengths = memberStabSC.lengths;
+              }
+            });
+          }
+        } else if (useDirectSC) {
+          var worstDirectSC = zonesSC.reduce(function (a, b2) { return b2.ratio > a.ratio ? b2 : a; }, zonesSC[0]);
+          memberStabSC = worstDirectSC ? worstDirectSC.tbRes : null;
+          if (worstDirectSC) {
+            memberStabMetaSC = {
+              zoneName: worstDirectSC.name, x: worstDirectSC.xM,
+              comboId: worstDirectSC.comboId || "U", comboName: worstDirectSC.comboM || "基本组合",
+              N: worstDirectSC.N, Mx: worstDirectSC.Mx, My: worstDirectSC.My,
+              betaMx: worstDirectSC.betaMx, betaMy: worstDirectSC.betaMy,
+              secH: worstDirectSC.secH, secB: worstDirectSC.secB, isLargeEnd: false
+            };
+          }
+          if (memberSlendSC) {
+            zonesSC.forEach(function (z) {
+              if (z.tbRes) { z.tbRes.slender = memberSlendSC; }
+            });
+          }
+        }
+
+        var ratios3SC = zonesSC.map(function (z) { return z.etaStrength != null ? z.etaStrength : z.ratio; });
+        var etaStrSC = ratios3SC.reduce(function (mx, v) { return Math.max(mx, v || 0); }, 0);
+        var etaStabInSC = (memberStabSC && memberStabSC.stability && isFinite(memberStabSC.stability.etaIn))
+          ? memberStabSC.stability.etaIn
+          : zonesSC.reduce(function (mx, z) { return Math.max(mx, (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaIn)) ? z.tbRes.stability.etaIn : z.ratio); }, 0);
+        var etaStabOutSC = (memberStabSC && memberStabSC.stability && isFinite(memberStabSC.stability.etaOut))
+          ? memberStabSC.stability.etaOut
+          : zonesSC.reduce(function (mx, z) { return Math.max(mx, (z.tbRes && z.tbRes.stability && isFinite(z.tbRes.stability.etaOut)) ? z.tbRes.stability.etaOut : z.ratio); }, 0);
         var etaStabSC = Math.max(etaStabInSC, etaStabOutSC);
-        var etaStrSC = zonesSC.reduce(function (mx, z) {
-          var v = (z.tbRes && z.tbRes.strength && isFinite(z.tbRes.strength.etaMax)) ? z.tbRes.strength.etaMax : Math.max(z.etaNormal || 0, z.etaShear || 0);
-          return Math.max(mx, v);
-        }, 0);
+        var stabRatios3SC = [etaStabSC, etaStabSC, etaStabSC];
         var worstSC = zonesSC.reduce(function (a, b2) { return b2.ratio > a.ratio ? b2 : a; }, zonesSC[0]);
-        var slSC = (worstSC.tbRes && worstSC.tbRes.slender) || null;
-        var locOkSC = zonesSC.every(function (z) { return !(z.tbRes && z.tbRes.local && z.tbRes.local.localOk === false); });
-        var okSC = zonesSC.every(function (z) { return z.ok; });
+        var slSC = memberSlendSC || (memberStabSC && memberStabSC.slender) || (worstSC.tbRes && worstSC.tbRes.slender) || null;
+        var locOkSC = zonesSC.every(function (z) { return z.localOk !== false; });
+        var lamOkSC = slSC ? (slSC.ok !== false) : true;
+        var stabOkSC = (etaStabInSC <= 1.0 + 1e-6) && (etaStabOutSC <= 1.0 + 1e-6);
+        var strOkSC = etaStrSC <= 1.0 + 1e-6;
+        var overallRatioSC = Math.max(etaStrSC, etaStabSC);
+        var okSC = strOkSC && stabOkSC && lamOkSC && locOkSC && !effLen.mechanism;
         return {
           mid: mid, type: "steel", mat: effSteelMat, rawMat: matLabel, kind: kind, cls: cls, L: L,
-          sec: sec, codeConc: codeConc, codeSteel: codeSteel, seismic: seismic,
+          sec: sec, secMax: secMaxSC, codeConc: codeConc, codeSteel: codeSteel, seismic: seismic,
           effLen: effLen, lamLim: lamLimSC,
           ctrl: { N: worstSC.N, V: worstSC.V, M: worstSC.M, Mx: worstSC.Mx, My: worstSC.My, Vx: worstSC.Vx, Vy: worstSC.Vy, T: worstSC.T },
           zones: zonesSC, profile: compactProfile(profile, "col", colZonesSC),
           secs: zonesSC.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, Mx: z.Mx, My: z.My, sigma: z.sigma, ratio: z.ratio }; }),
           ratios3: ratios3SC, yjkEta: yjkEta(ratios3SC),
-          stabRatios3: stabRatios3SC, yjkStabEta: yjkEta(stabRatios3SC),
+          stabRatios3: stabRatios3SC, yjkStabEta: etaStabSC.toFixed(2),
+          memberStabRes: memberStabSC, memberStabMeta: memberStabMetaSC, memberStabCands: memberStabCandSummary,
+          memberSlendRes: memberSlendResSC,
           etaStab: etaStabSC, etaStabIn: etaStabInSC, etaStabOut: etaStabOutSC, etaStrength: etaStrSC,
-          slender: slSC ? { lamX: slSC.lamX, lamY: slSC.lamY, lamMax: slSC.lamMax, lamLim: slSC.lamLim, ok: slSC.ok } : null,
-          localOk: locOkSC,
+          slender: slSC ? { lamX: slSC.lamX, lamY: slSC.lamY, lamYZ: slSC.lamYZ != null ? slSC.lamYZ : slSC.lamY, lamMax: slSC.lamMax, lamLim: slSC.lamLim, ok: slSC.ok } : null,
+          strengthOk: strOkSC, stabOk: stabOkSC, localOk: locOkSC,
           stress: worstSC.sigma, allow: (worstSC.tbRes && worstSC.tbRes.mat) ? worstSC.tbRes.mat.f : fdes,
-          ratio: worstSC.ratio,
+          ratio: overallRatioSC,
           asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
           defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
-          ok: okSC, margin: 1 - worstSC.ratio,
+          ok: okSC, margin: 1 - overallRatioSC,
           note: (effLen.skipInPlanePhi
-            ? ("钢柱直接分析法（PKPM 不细分）三区段包络 η=" + yjkEta(ratios3SC) + "（表5.2.2缺陷+P-δ，§5.5.7 免μ/φx/φy，l0y=" + effLen.l0y.toFixed(2) + "m）")
-            : ("钢柱双向压弯三区段包络 η=" + yjkEta(ratios3SC) + "（μx=" + effLen.muX.toFixed(2) + ", μy=" + effLen.muY.toFixed(2) + "）")) + matAutoSteelNote
+            ? ("钢柱直接分析法（PKPM 不细分）强=" + etaStrSC.toFixed(2) + " 稳=" + etaStabInSC.toFixed(2) + "/" + etaStabOutSC.toFixed(2) + "（表5.2.2缺陷+P-δ，§5.5.7 免μ/φx/φy，l0y=" + effLen.l0y.toFixed(2) + "m）")
+            : ("钢柱（GB 51022 大端整柱稳定与长细比 + 三区段强度包络）强=" + etaStrSC.toFixed(2) + " 稳=" + etaStabInSC.toFixed(2) + "/" + etaStabOutSC.toFixed(2) + (slSC ? (" λ=" + Math.round(slSC.lamX) + "/" + Math.round(slSC.lamYZ != null ? slSC.lamYZ : slSC.lamY)) : "") + "（μx=" + effLen.muX.toFixed(2) + ", μy=" + effLen.muY.toFixed(2) + "）")) + matAutoSteelNote
         };
       }
 
@@ -2047,11 +2161,15 @@
         return {
           key: zi.key, name: zi.name, rangeText: zi.rangeText,
           xRange: zi.xRange, sampleCount: zi.sampleCount,
+          secH: Number(secUseSB.h), secB: Number(secUseSB.b),
+          isTap: isTapSB, tanAlpha: tanAlphaSB, VyRaw: VrawB,
           N: NdBeam, M: Mabs, Mx: Mabs, My: 0, V: Vabs, Vy: Vabs, Vx: 0,
           xM: Msrc.x, comboM: Msrc.comboName, formulaM: Msrc.formula,
           xV: zi.shear.x, comboV: zi.shear.comboName,
           sigmaN: sigmaN, sigmaM: sigmaM, sigma: sigma, tau: tau, fv: fv,
-          etaNormal: etaNormal, etaShear: etaShear, ratio: eta,
+          etaNormal: etaNormal, etaShear: etaShear,
+          etaStrength: (tbRes && tbRes.strength && isFinite(tbRes.strength.etaMax)) ? tbRes.strength.etaMax : Math.max(etaNormal, etaShear),
+          ratio: eta,
           tbRes: tbRes, ok: tbRes ? !!tbRes.ok : (eta <= 1.0 + 1e-6)
         };
       });
@@ -2073,8 +2191,15 @@
         return Math.max(mx, v);
       }, 0);
       var worst = zonesS.reduce(function (a, b2) { return b2.ratio > a.ratio ? b2 : a; }, zonesS[0]);
+      var worstStabB = zonesS.reduce(function (a, b2) {
+        var va = (a.tbRes && a.tbRes.stability) ? a.tbRes.stability.etaMax : a.ratio;
+        var vb = (b2.tbRes && b2.tbRes.stability) ? b2.tbRes.stability.etaMax : b2.ratio;
+        return vb > va ? b2 : a;
+      }, zonesS[0]);
       var slB = (worst.tbRes && worst.tbRes.slender) || null;
       var locOkB = zonesS.every(function (z) { return !(z.tbRes && z.tbRes.local && z.tbRes.local.localOk === false); });
+      var strOkB = etaStrB <= 1.0 + 1e-6;
+      var stabOkB = etaStabB <= 1.0 + 1e-6;
       var okS = zonesS.every(function (z) { return z.ok; });
       return {
         mid: mid, type: "steel", mat: effSteelMat, rawMat: matLabel, kind: kind, cls: cls, L: L,
@@ -2084,14 +2209,15 @@
         secs: zonesS.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, sigma: z.sigma, ratio: z.ratio }; }),
         ratios3: ratios3, yjkEta: yjkEta(ratios3),
         stabRatios3: stabRatios3, yjkStabEta: yjkEta(stabRatios3),
+        memberStabRes: worstStabB ? worstStabB.tbRes : null,
         etaStab: etaStabB, etaStabIn: etaStabInB, etaStabOut: etaStabOutB, etaStrength: etaStrB,
-        slender: slB ? { lamX: slB.lamX, lamY: slB.lamY, lamMax: slB.lamMax, lamLim: slB.lamLim, ok: slB.ok } : null,
-        localOk: locOkB,
+        slender: slB ? { lamX: slB.lamX, lamY: slB.lamY, lamYZ: slB.lamYZ != null ? slB.lamYZ : slB.lamY, lamMax: slB.lamMax, lamLim: slB.lamLim, ok: slB.ok } : null,
+        strengthOk: strOkB, stabOk: stabOkB, localOk: locOkB,
         stress: worst.sigma, allow: (worst.tbRes && worst.tbRes.mat) ? worst.tbRes.mat.f : fdes, ratio: worst.ratio,
         asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
         defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
         ok: okS, margin: 1 - worst.ratio,
-        note: "钢梁三区段包络应力比 η=" + yjkEta(ratios3) + matAutoSteelNote
+        note: "钢梁强=" + etaStrB.toFixed(2) + " 稳=" + etaStabInB.toFixed(2) + "/" + etaStabOutB.toFixed(2) + "（三区段包络 " + yjkEta(ratios3) + "）" + matAutoSteelNote
       };
     }
 
@@ -4169,30 +4295,38 @@
           var slInfo = rr.slender || null;
           var lamX = slInfo && isFinite(slInfo.lamX) ? slInfo.lamX : 0;
           var lamY = slInfo && isFinite(slInfo.lamY) ? slInfo.lamY : 0;
+          var lamYZ = slInfo && isFinite(slInfo.lamYZ) ? slInfo.lamYZ : lamY;
           var lamMax = slInfo && isFinite(slInfo.lamMax) ? slInfo.lamMax : 0;
           var lamLim = slInfo && isFinite(slInfo.lamLim) ? slInfo.lamLim : (rr.lamLim || 150);
           var lamOk = slInfo ? (slInfo.ok !== false) : (lamMax <= lamLim + 1e-6);
-          if (eStab > 1.0 + 1e-6) { failTags.push("稳定超限"); }
+          var strOk = eStr <= 1.0 + 1e-6;
+          var stabInOk = eStabIn <= 1.0 + 1e-6;
+          var stabOutOk = eStabOut <= 1.0 + 1e-6;
+          var stabOk = stabInOk && stabOutOk;
+          if (!stabOk) { failTags.push("稳定超限"); }
           if (!lamOk) { failTags.push("长细比超限"); }
-          if (eStr > 1.0 + 1e-6) { failTags.push("强度超限"); }
+          if (!strOk) { failTags.push("强度超限"); }
           if (rr.localOk === false) { failTags.push("局稳超限"); }
           if (!rr.ok && !failTags.length) { failTags.push("钢超限"); }
           var isColS = (rr.kind === "col" || rr.kind === "brace");
-          var stabPair = Math.abs(eStabIn - eStabOut) >= 0.005
-            ? ("稳" + eStabIn.toFixed(2) + "/" + eStabOut.toFixed(2))
-            : ("稳" + eStab.toFixed(2));
-          var stabLbl = isColS ? stabPair : ("稳" + (rr.yjkStabEta || eStab.toFixed(2)));
-          var lamLbl = (lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamMax) + "/" + Math.round(lamLim)) : "";
+          var strLbl = "强" + eStr.toFixed(2);
+          // 钢柱 4 个值（强度、面内稳定、面外稳定、长细比 λx/λy），钢梁 3 个值（强度、面内稳定、面外稳定）
+          var stabPair = "稳" + eStabIn.toFixed(2) + "/" + eStabOut.toFixed(2);
+          var stabLbl = stabPair;
+          var lamLbl = isColS
+            ? ((lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamX) + "/" + Math.round(lamYZ) + "(" + Math.round(lamLim) + ")") : "")
+            : ((!lamOk && lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamMax) + "/" + Math.round(lamLim)) : "");
           rr.planInfo = {
             kind: "steel", memberKind: rr.kind || "beam",
             eta: maxEta, maxEta: Math.max(maxEta, eStab, lamLim > 0 ? lamMax / lamLim : 0),
             etaStab: eStab, etaStabIn: eStabIn, etaStabOut: eStabOut, etaStrength: eStr,
+            strengthOk: strOk, stabOk: stabOk, stabInOk: stabInOk, stabOutOk: stabOutOk,
             stabRatios3: rr.stabRatios3 || rr.ratios3 || [eStab, eStab, eStab],
             yjkStabEta: rr.yjkStabEta || rr.yjkEta || eStab.toFixed(2),
-            lamX: lamX, lamY: lamY, lamMax: lamMax, lamLim: lamLim, lamOk: lamOk,
+            lamX: lamX, lamY: lamY, lamYZ: lamYZ, lamMax: lamMax, lamLim: lamLim, lamOk: lamOk,
             localOk: rr.localOk !== false,
-            stabLabel: stabLbl, stabShort: stabPair, lamLabel: lamLbl,
-            label: stabLbl + (lamLbl ? (" " + lamLbl) : ""),
+            strLabel: strLbl, stabLabel: stabLbl, stabShort: stabPair, lamLabel: lamLbl,
+            label: strLbl + " " + stabLbl + (lamLbl ? (" " + lamLbl) : ""),
             failTags: failTags
           };
         } else if (rr.kind === "col" || rr.kind === "brace") {
@@ -4351,13 +4485,26 @@
       L.push("- 连梁专项验算（GB 50011 §6.4.7）：跨高比 ln/h=" + r.couplingInfo.spanDepthRatio.toFixed(2) + "，剪压比 V/Vlim=" + r.couplingInfo.vRatio.toFixed(2) + "，" + r.couplingInfo.diagText);
     }
     if (r.type === "steel") {
-      L.push("- 三区段应力比 η（左-中-右）：**" + r.yjkEta + "**");
+      var isColMd = (r.kind === "col" || r.kind === "brace");
+      var eStrMd = isFinite(r.etaStrength) ? r.etaStrength : r.ratio;
+      var eInMd = isFinite(r.etaStabIn) ? r.etaStabIn : (isFinite(r.etaStab) ? r.etaStab : r.ratio);
+      var eOutMd = isFinite(r.etaStabOut) ? r.etaStabOut : (isFinite(r.etaStab) ? r.etaStab : r.ratio);
+      var slMd = r.slender || null;
+      L.push("- 控制指标汇总（" + (isColMd ? "钢柱四项" : "钢梁三项") + "）："
+        + "强度 η强=**" + eStrMd.toFixed(3) + "** | "
+        + "面内稳定 η内=**" + eInMd.toFixed(3) + "** | "
+        + "面外稳定 η外=**" + eOutMd.toFixed(3) + "**"
+        + (isColMd && slMd ? (" | 长细比 λx=**" + slMd.lamX.toFixed(1) + "** / λy(yz)=**" + (slMd.lamYZ != null ? slMd.lamYZ : slMd.lamY).toFixed(1) + "** ([λ]=" + slMd.lamLim + ", " + (slMd.ok ? "满足" : "超限") + ")") : ""));
+      if (isColMd && r.memberStabRes && r.memberStabRes.stability) {
+        var msMd = r.memberStabRes.stability;
+        L.push("- 整柱整体稳定（大端截面统一验算）：φx=" + msMd.phiX.toFixed(3) + ", φy=" + msMd.phiY.toFixed(3) + ", φb=" + msMd.phiB.toFixed(3) + " → η内=" + msMd.etaIn.toFixed(3) + (msMd.okIn ? " ✔" : " ✘") + "，η外=" + msMd.etaOut.toFixed(3) + (msMd.okOut ? " ✔" : " ✘"));
+      }
       (r.zones || []).forEach(function (z) {
         L.push("");
         L.push("### " + z.name + " " + z.rangeText);
         L.push("- 控制内力：M=" + z.M.toFixed(2) + " kN·m（x=" + z.xM.toFixed(2) + "m，" + z.comboM + "），N=" + z.N.toFixed(2) + " kN，V=" + z.V.toFixed(2) + " kN");
         L.push("- 正应力 σ = σN + σM = " + z.sigmaN.toFixed(2) + " + " + z.sigmaM.toFixed(2) + " = " + z.sigma.toFixed(2) + " MPa ≤ f=" + r.allow.toFixed(0) + " MPa；剪应力 τ=" + z.tau.toFixed(2) + " MPa ≤ fv=" + z.fv.toFixed(1) + " MPa");
-        L.push("- 综合利用比 η=" + z.ratio.toFixed(3) + (z.ok ? " ✔ 通过" : " ✘ 不满足"));
+        L.push("- " + (isColMd ? ("截面强度利用比 η强=" + (z.etaStrength != null ? z.etaStrength : z.ratio).toFixed(3)) : ("区段利用比 η=" + z.ratio.toFixed(3))) + (z.ok ? " ✔ 通过" : " ✘ 不满足"));
       });
       return L.join("\n");
     }

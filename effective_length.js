@@ -880,6 +880,71 @@
   }
 
   /**
+   * 计算多段共线连续斜梁（如 PKPM 2~3 段变-等-变斜梁）对近端柱顶的复合转动约束 Kz = M / θ (kN·m/rad)
+   * chain: [{ sec, E, L, nearIsEndB }] 按近端 → 远端顺序排列
+   */
+  function computeCompositeRafterKz(chain, farPinned, farFixed, isSway) {
+    if (!Array.isArray(chain) || !chain.length) { return 0; }
+    if (chain.length === 1) {
+      var s0 = chain[0];
+      return computeTaperedRafterKz(s0.sec, s0.E, s0.L, farPinned, s0.nearIsEndB, farFixed, isSway);
+    }
+    var sway = (isSway !== false);
+    var totalS = 0;
+    for (var ci = 0; ci < chain.length; ci++) { totalS += Math.max(0.05, Number(chain[ci].L) || 0.05); }
+    if (!(totalS > 1e-6)) { return 0; }
+    var useHalf = !farPinned && !farFixed && sway;
+    var spanInt = useHalf ? (0.5 * totalS) : totalS;
+    var Nseg = 12;
+    var f11 = 0, f12 = 0, f22 = 0, thetaNS = 0, thetaHalf = 0;
+    var sStart = 0;
+    for (var k = 0; k < chain.length; k++) {
+      var seg = chain[k];
+      var Ls = Math.max(0.05, Number(seg.L) || 0.05);
+      var Em = Math.max(1.0, Number(seg.E) || 2.06e8);
+      var sEnd = sStart + Ls;
+      var segIntEnd = useHalf ? Math.min(sEnd, spanInt) : sEnd;
+      if (segIntEnd > sStart + 1e-9) {
+        var subL = segIntEnd - sStart;
+        var hStep = subL / (3 * Nseg);
+        for (var i = 0; i <= Nseg; i++) {
+          var w = (i === 0 || i === Nseg) ? 1 : (i % 2 === 1 ? 4 : 2);
+          var tSub = i / Nseg;
+          var sPos = sStart + subL * tSub;
+          var tLocal = (sPos - sStart) / Ls;
+          var tSec = seg.nearIsEndB ? (1.0 - tLocal) : tLocal;
+          var sc = sectionAtT(seg.sec, tSec);
+          var Ii = sectionInertia3D(sc).Iz;
+          var invEI = 1.0 / Math.max(Em * Ii, 1e-12);
+          var u = sPos / totalS;
+          if (farPinned) {
+            f11 += w * hStep * (1 - u) * (1 - u) * invEI;
+          } else if (farFixed) {
+            f11 += w * hStep * (1 - u) * (1 - u) * invEI;
+            f12 += w * hStep * u * (1 - u) * invEI;
+            f22 += w * hStep * u * u * invEI;
+          } else if (!sway) {
+            thetaNS += w * hStep * (1 - u) * invEI;
+          } else {
+            var uH = sPos / spanInt;
+            thetaHalf += w * hStep * (1 - uH) * (1 - uH) * invEI;
+          }
+        }
+      }
+      sStart = sEnd;
+      if (useHalf && sStart >= spanInt - 1e-9) { break; }
+    }
+    if (farPinned) { return f11 > 1e-18 ? (1.0 / f11) : 0; }
+    if (farFixed) {
+      var det = f11 * f22 - f12 * f12;
+      if (det > 1e-36 && f22 > 0) { return f22 / det; }
+      return f11 > 1e-18 ? (1.0 / f11) : 0;
+    }
+    if (!sway) { return thetaNS > 1e-18 ? (1.0 / thetaNS) : 0; }
+    return thetaHalf > 1e-18 ? (1.0 / thetaHalf) : 0;
+  }
+
+  /**
    * GB 51022-2015 附录 A.0.1 ~ A.0.6 单柱局部法精确求解（变截面 12 段离散 2-DOF 特征值法）
    * 参数：
    *   H: 柱高 (m)
@@ -1863,8 +1928,10 @@
         muByMember[c.m.id] = {
           muX: muClamped, muXRaw: muRaw, muXMin: muMin,
           l0x: muClamped * c.H, isRocker: false,
-          Klat: Klat, Qall: Qall, Qrocker: Qrocker, lambdaK: lambdaK,
-          PcrMod: PcrMod, N: c.N, rockerCount: rockerCount
+          Klat: Klat, driftPerKN: drift, Qframe: Qframe, Qrocker: Qrocker, Qall: Qall, lambdaK: lambdaK,
+          PcrMod: PcrMod, N: c.N, nRef: nRef, nFrameComp: nFrameComp,
+          eaveNodeCount: activeEaveF.length, Imax: Imax, Imin: Imin, E: c.info.E, H: c.H,
+          rockerCount: rockerCount
         };
       }
     });
@@ -2079,6 +2146,7 @@
         l0x: bRec.muX * L, l0y: l0yB,
         l1Top: opRes.l1Top, l1Bot: opRes.l1Bot,
         lambdaCr: bRec.lambdaCr, Pcr: bRec.Pcr,
+        bucklingN: bRec.N, bucklingIref: bRec.Iref, bucklingE: selfInfo ? selfInfo.E : null,
         taperInfo: selfTaper, refEnd: selfTaper.tapered ? "large" : "uniform",
         availableMethods: IN_PLANE_METHODS,
         topo: topo,
@@ -2106,6 +2174,10 @@
           manual: false, mechanism: false,
           skipInPlanePhi: false, directAnalysis: false,
           a08Applicable: true, Klat: r8.Klat, Qall: r8.Qall, lambdaK: r8.lambdaK,
+          driftPerKN: r8.driftPerKN, Qframe: r8.Qframe, Qrocker: r8.Qrocker,
+          eaveNodeCount: r8.eaveNodeCount, nFrameComp: r8.nFrameComp, rockerCount: r8.rockerCount || 0,
+          a08N: r8.N, a08Nref: r8.nRef, a08PcrMod: r8.PcrMod,
+          a08Imax: r8.Imax, a08Imin: r8.Imin, a08E: r8.E, a08H: r8.H,
           muXRaw: r8.muXRaw, isRocker: !!r8.isRocker,
           segL: L, LuX: LuX, LuY: LuY,
           chainX: topo.x.chainIds, chainY: topo.y.chainIds,
@@ -2174,6 +2246,7 @@
       var sumKz = 0;
       var sumBeamEq = 0;
       var otherColCnt = 0;
+      var beamTraces = [];
       var selfImax = (axisKey === "x") ? selfInfo.Imax.Iz : selfInfo.Imax.Iy;
       var selfIc = selfInfo.E * selfImax / Math.max(0.1, axRes.Lu);
       var beamKFac = isSway ? 6.0 : 2.0;
@@ -2202,42 +2275,76 @@
           }
         } else if (oInfo.kind === "beam") {
           if (nearRel) { continue; } // 近端铰接：Kz = 0 (A.0.2)
-          var farAdj = ctx.adj[farNid] || [];
-          var farRotFix = !is3D
-            ? !!(farBc.rz || farBc.ry)
-            : ((Math.abs(dirVec.x) >= Math.abs(dirVec.y)) ? !!farBc.ry : !!farBc.rx);
-          var farPinSup = !farRotFix && !!(farBc.ux || farBc.uy || farBc.uz) && farAdj.length === 1;
-          // 识别远端是否为摇摆柱（两端铰接或底铰支座+顶释放）或双坡屋脊节点（无柱且两梁坡度反号/非共线 -> 反弯点位于屋脊处，取全跨 s）
+          // 沿共线连续梁段追踪至真实远端（支持 PKPM 2~3 段变-等-变斜梁复合刚度积分）
+          var beamChain = [{ sec: oInfo.sec, E: oInfo.E, L: oInfo.vec.L, nearIsEndB: (om.b === nid) }];
+          var curBeam = om;
+          var curInfo = oInfo;
+          var curFarNid = farNid;
+          var curFarRel = farRel;
+          var visitedBeams = {};
+          visitedBeams[om.id] = true;
+          var farAdj = ctx.adj[curFarNid] || [];
+          var farNdC = ctx.nodesMap[curFarNid];
+          var farBcC = (farNdC && farNdC.bc) || {};
+          var farRotFix = false;
+          var farPinSup = false;
           var farHasRocker = false;
           var farHasCol = false;
-          var farOtherBeams = [];
-          for (var fi = 0; fi < farAdj.length; fi++) {
-            var fm = farAdj[fi];
-            if (fm.id === om.id) { continue; }
-            var fInfo = ctx.memInfo[fm.id];
-            if (!fInfo) { continue; }
-            if (fInfo.kind === "col") {
-              farHasCol = true;
-              var fTopo = searchUnbracedLengths(fm, ctx);
-              var fAxis = (axisKey === "x") ? fTopo.x : fTopo.y;
-              if (isMemberBothEndsPinned(fm, memRelA) || isColumnChainRocker(fAxis, ctx, memRelA, is3D)) {
-                farHasRocker = true;
-              }
-            } else if (fInfo.kind === "beam") {
-              farOtherBeams.push(fInfo);
-            }
-          }
-          // 双坡屋脊判定：远端无柱且仅接另一根非共线坡梁（夹角 > 2°）
           var farIsRidge = false;
-          if (!farHasCol && !farRotFix && farOtherBeams.length === 1) {
-            var ob = farOtherBeams[0];
-            var dotB = Math.abs(ob.vec.ux * oInfo.vec.ux + ob.vec.uy * oInfo.vec.uy + ob.vec.uz * oInfo.vec.uz);
-            if (dotB < 0.999) { farIsRidge = true; }
+          for (var bHop = 0; bHop < MAX_CHAIN_HOPS; bHop++) {
+            farAdj = ctx.adj[curFarNid] || [];
+            farNdC = ctx.nodesMap[curFarNid];
+            farBcC = (farNdC && farNdC.bc) || {};
+            farRotFix = !is3D
+              ? !!(farBcC.rz || farBcC.ry)
+              : ((Math.abs(dirVec.x) >= Math.abs(dirVec.y)) ? !!farBcC.ry : !!farBcC.rx);
+            farPinSup = !farRotFix && !!(farBcC.ux || farBcC.uy || farBcC.uz) && farAdj.length === 1;
+            farHasRocker = false;
+            farHasCol = false;
+            var farOtherBeams = [];
+            for (var fi = 0; fi < farAdj.length; fi++) {
+              var fm = farAdj[fi];
+              if (visitedBeams[fm.id]) { continue; }
+              var fInfo = ctx.memInfo[fm.id];
+              if (!fInfo) { continue; }
+              if (fInfo.kind === "col") {
+                farHasCol = true;
+                var fTopo = searchUnbracedLengths(fm, ctx);
+                var fAxis = (axisKey === "x") ? fTopo.x : fTopo.y;
+                if (isMemberBothEndsPinned(fm, memRelA) || isColumnChainRocker(fAxis, ctx, memRelA, is3D)) {
+                  farHasRocker = true;
+                }
+              } else if (fInfo.kind === "beam") {
+                farOtherBeams.push({ m: fm, info: fInfo });
+              }
+            }
+            if (!farHasCol && !farRotFix && !curFarRel && farOtherBeams.length === 1) {
+              var obWrap = farOtherBeams[0];
+              var ob = obWrap.info;
+              var obm = obWrap.m;
+              var dotB = Math.abs(ob.vec.ux * curInfo.vec.ux + ob.vec.uy * curInfo.vec.uy + ob.vec.uz * curInfo.vec.uz);
+              if (dotB >= 0.999) {
+                var obRels = getMemberEndReleases(obm, memRelA);
+                var obNearRel = (obm.a === curFarNid) ? obRels.rA : obRels.rB;
+                if (!obNearRel) {
+                  visitedBeams[obm.id] = true;
+                  beamChain.push({ sec: ob.sec, E: ob.E, L: ob.vec.L, nearIsEndB: (obm.b === curFarNid) });
+                  curFarRel = (obm.a === curFarNid) ? obRels.rB : obRels.rA;
+                  curFarNid = (obm.a === curFarNid) ? obm.b : obm.a;
+                  curBeam = obm;
+                  curInfo = ob;
+                  continue;
+                }
+                curFarRel = true;
+              } else {
+                farIsRidge = true;
+              }
+            }
+            break;
           }
-          var farPinned = !!(farRel || farPinSup || farHasRocker || farIsRidge);
+          var farPinned = !!(curFarRel || farPinSup || farHasRocker || farIsRidge);
           var farFixed = !farPinned && farRotFix;
-          var nearIsEndB = (om.b === nid);
-          var kzBeam = computeTaperedRafterKz(oInfo.sec, oInfo.E, oInfo.vec.L, farPinned, nearIsEndB, farFixed, isSway);
+          var kzBeam = computeCompositeRafterKz(beamChain, farPinned, farFixed, isSway);
           if (is3D) {
             var proj = oInfo.vec.ux * dirVec.x + oInfo.vec.uy * dirVec.y + oInfo.vec.uz * dirVec.z;
             kzBeam *= proj * proj;
@@ -2245,6 +2352,19 @@
           sumKz += kzBeam;
           // 等效 GB 50017 K = (Σ(Kz / beamKFac) / Σic)，有侧移 beamKFac=6，无侧移 beamKFac=2
           sumBeamEq += kzBeam / beamKFac;
+          var chainTotalL = 0;
+          for (var btc = 0; btc < beamChain.length; btc++) { chainTotalL += beamChain[btc].L; }
+          beamTraces.push({
+            ids: Object.keys(visitedBeams),
+            segCount: beamChain.length,
+            totalL: chainTotalL,
+            farPinned: farPinned,
+            farFixed: farFixed,
+            farIsRidge: farIsRidge,
+            kz: kzBeam,
+            beamKFac: beamKFac,
+            isSway: isSway
+          });
         }
       }
 
@@ -2263,7 +2383,7 @@
         K = 0;
         fixNote = isBottom ? "铰接柱脚 (A.0.1)" : "铰接支座";
       }
-      return { Kz: effKz, KzTotal: sumKz, K: K, colShare: colShare, botFixed: !!rotFix, selfIc: selfIc, fixNote: fixNote };
+      return { Kz: effKz, KzTotal: sumKz, K: K, colShare: colShare, sumCol: sumCol, sumBeamEq: sumBeamEq, beamKFac: beamKFac, beamTraces: beamTraces, botFixed: !!rotFix, selfIc: selfIc, fixNote: fixNote };
     }
 
     var topKx = calcAxisEndKz(topo.x.topNodeId, "x", topo.x, topColRelX, false);
@@ -2405,7 +2525,12 @@
       isSteppedA05: isSteppedA05,
       rockerEtaA06: rockerInfoA06.eta,
       rockerCountA06: rockerInfoA06.rockerCount,
+      rockerInfoA06: rockerInfoA06,
       KzTop: topKx.Kz, KzBot: botKx.Kz, ic1: sxA.ic1,
+      Pcr: sxA.Pcr, muXBase: muXBaseA,
+      colE: selfInfo.E, colImax: selfTaper.IzMax, colImin: selfTaper.IzMin,
+      endTraceTop: { Kz: topKx.Kz, KzTotal: topKx.KzTotal, colShare: topKx.colShare, sumCol: topKx.sumCol, sumBeamEq: topKx.sumBeamEq, beamKFac: topKx.beamKFac, beamTraces: topKx.beamTraces, botFixed: topKx.botFixed, selfIc: topKx.selfIc, fixNote: topKx.fixNote },
+      endTraceBot: { Kz: botKx.Kz, KzTotal: botKx.KzTotal, colShare: botKx.colShare, sumCol: botKx.sumCol, sumBeamEq: botKx.sumBeamEq, beamKFac: botKx.beamKFac, beamTraces: botKx.beamTraces, botFixed: botKx.botFixed, selfIc: botKx.selfIc, fixNote: botKx.fixNote },
       segL: L,
       LuX: LuX, LuY: LuY,
       chainX: topo.x.chainIds, chainY: topo.y.chainIds,

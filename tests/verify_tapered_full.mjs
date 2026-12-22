@@ -240,7 +240,7 @@ console.log("\n## 4. 变截面门刚模板解析、对称翻转、UI tip 及全�
     memMat[id] = mat;
     if (m.role === "colOuter") memSec[id] = Object.assign({}, cObj);
     else if (m.role === "colInner" || m.role === "colRocker") memSec[id] = Object.assign({}, mcObj);
-    else memSec[id] = m.slopeDir === "down" ? ModelUI.flipTaperEnds(bObj) : Object.assign({}, bObj);
+    else memSec[id] = m.sec ? Object.assign({}, m.sec) : (m.slopeDir === "down" ? ModelUI.flipTaperEnds(bObj) : Object.assign({}, bObj));
   });
   const store = LoadCases.normalizeStore(ModelUI.buildPortalFrameLoads(p, geo, nodeIds, memberIds));
   const model = { nodes, members, areas: [] };

@@ -583,6 +583,12 @@
     }
     delete out.hEnd;
     delete out.bEnd;
+    delete out.I;
+    delete out.Iz;
+    delete out.Iy;
+    delete out.A;
+    delete out.As;
+    delete out.J;
     return out;
   }
   function sectionProps(sec) {

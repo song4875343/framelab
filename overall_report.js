@@ -67,6 +67,14 @@
       stiffWeightMode: "wall", stiffWeightLim: 1.40, stiffWeightPDeltaLim: 2.70,
       dampingRatio: 0.04, windDamping: 0.02, periodFactor: 0.85, periodCoefLo: 0.08, periodCoefHi: 0.15,
       hbLim: 6.5, periodRatioLim: 0.90, driftClause: "GB 50011 §5.5.1 / JGJ 99"
+    },
+    portal_frame: {
+      id: "portal_frame", label: "门式刚架（轻型房屋钢结构）", short: "门式刚架", structMat: "steel", isPortal: true,
+      driftLimDen: 60, dispRatioLim: 1.50, dispRatioStrict: 1.50,
+      stiffRatioLim: 0, massRatioLim: 0, shearCapRatioLim: 0,
+      stiffWeightMode: "frame", stiffWeightLim: 10.0, stiffWeightPDeltaLim: 20.0,
+      dampingRatio: 0.04, windDamping: 0.02, periodFactor: 1.00, periodCoefLo: 0.08, periodCoefHi: 0.18,
+      hbLim: 0, periodRatioLim: 0, driftClause: "GB 51022-2015 表3.3.1"
     }
   };
 
@@ -132,7 +140,7 @@
       desc: "单层/轻型门式刚架：弹性非刚性楼板、无填充墙周期不折减、钢材阻尼比 0.04、柱顶位移角限值 H/60。",
       builtin: true,
       cfg: {
-        structSys: "steel_frame", structMat: "steel", safetyGrade: "2", designLife: "50",
+        structSys: "portal_frame", structMat: "steel", safetyGrade: "2", designLife: "50",
         horizAngle: 0, floorLoadMethod: "once", baseStories: 0, embedFloor: 1,
         podiumStories: 0, transferFloor: 0, rigidFloor: false,
         calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: false,
@@ -326,7 +334,7 @@
       desc: "定义结构体系、主材、安全等级、地下室/嵌固端及加载方式，决定规范条文套用与整体指标算法。",
       fields: [
         { key: "structSys", label: "结构体系", type: "select", presetTrigger: "sys",
-          options: [["frame", "钢筋混凝土框架结构"], ["frame_wall", "框架-剪力墙结构"], ["wall", "剪力墙结构"], ["frame_core", "框架-核心筒结构"], ["steel_frame", "多高层钢结构框架"], ["steel_brace", "钢框架-支撑结构"]],
+          options: [["frame", "钢筋混凝土框架结构"], ["frame_wall", "框架-剪力墙结构"], ["wall", "剪力墙结构"], ["frame_core", "框架-核心筒结构"], ["steel_frame", "多高层钢结构框架"], ["steel_brace", "钢框架-支撑结构"], ["portal_frame", "门式刚架（轻型房屋钢结构）"]],
           help: "GB 50011 §5.5.1 / JGJ 3 表3.7.3：切换体系将自动联动弹性层间位移角限值、刚重比判别模式、阻尼比与周期折减系数。" },
         { key: "structMat", label: "结构材料信息", type: "select",
           options: [["rc", "钢筋混凝土结构"], ["steel", "钢结构"], ["hybrid", "钢与混凝土混合结构"]],
@@ -800,7 +808,7 @@
   }
   function nodeZ(n, hasZ) {
     if (!n) { return 0; }
-    return hasZ ? (n.z || 0) : (isFinite(n.z) ? n.z : (n.y || 0));
+    return hasZ ? (n.z || 0) : (isFinite(n.y) ? n.y : (n.z || 0));
   }
   function nodeY(n, hasZ) {
     if (!n) { return 0; }
@@ -2490,6 +2498,641 @@
       });
     }
 
+    // ==================== 门式刚架（轻型房屋钢结构）专项指标评判分支 ====================
+    var isPortalMode = !!(
+      sys.isPortal ||
+      cfg.structSys === "portal_frame" ||
+      cfg.presetMode === "portal" ||
+      (cfg.codeSteel === "GB51022-2015" &&
+        !areas.some(function (a) { return a && a.etype === "wall"; }) &&
+        members.length > 0 &&
+        members.every(function (m) { var mt = memMat[m.id]; return !mt || isSteelLabel(mt.label); }) &&
+        !(storyMeta && storyMeta.stories && storyMeta.stories.length >= 2))
+    );
+
+    if (isPortalMode) {
+      var portalData = (function () {
+        function taperedArea(sec) {
+          if (!sec) { return 0.01; }
+          var a1 = sectionArea(sec);
+          if (sec.hEnd != null && Math.abs(sec.hEnd - (sec.h || 0)) > 1e-6) {
+            var sEnd = Object.assign({}, sec, { h: sec.hEnd });
+            if (sec.bEnd != null) { sEnd.b = sec.bEnd; }
+            return 0.5 * (a1 + sectionArea(sEnd));
+          }
+          return a1;
+        }
+        function fmtSecPortal(sec) {
+          if (!sec) { return "—"; }
+          var h1 = Math.round((sec.h || 0.4) * 1000);
+          var h2 = sec.hEnd != null ? Math.round(sec.hEnd * 1000) : h1;
+          var b1 = Math.round((sec.b || 0.2) * 1000);
+          var tw = Math.round((sec.tw || 0.008) * 1000);
+          var tf = Math.round((sec.tf || 0.012) * 1000);
+          if (sec.type === "I" || sec.type === "H") {
+            return (h1 !== h2 ? ("H(" + h1 + "~" + h2 + ")") : ("H" + h1)) + "×" + b1 + "×" + tw + "×" + tf;
+          }
+          return sectionText(sec);
+        }
+        function extractLocalInfo(r) {
+          var webText = "—", flgText = "—", webRatio = 0, flgRatio = 0, webVal = 0, webLim = 0, flgVal = 0, flgLim = 0, secClass = "—", postBuck = false;
+          var zs = (r && r.zones) || [];
+          for (var zi = 0; zi < zs.length; zi++) {
+            var loc = (zs[zi] && zs[zi].tbRes && zs[zi].tbRes.local) || null;
+            if (!loc) { continue; }
+            if (loc.postBucklingUsed) { postBuck = true; }
+            if (loc.secClass && secClass === "—") { secClass = loc.secClass; }
+            (loc.items || []).forEach(function (it) {
+              if (!it) { return; }
+              var nm = String(it.name || it.label || it.part || "");
+              var val = isFinite(it.val) ? Number(it.val) : (isFinite(it.slend) ? Number(it.slend) : 0);
+              var lim = isFinite(it.lim) ? Number(it.lim) : (isFinite(it.limit) ? Number(it.limit) : 0);
+              var rat = (lim > 1e-9 && val > 0) ? (val / lim) : 0;
+              if (nm.indexOf("腹板") >= 0) {
+                if (rat >= webRatio) { webRatio = rat; webVal = val; webLim = lim; webText = fx(val, 1) + "/" + fx(lim, 1); }
+              } else if (nm.indexOf("翼缘") >= 0) {
+                if (rat >= flgRatio) { flgRatio = rat; flgVal = val; flgLim = lim; flgText = fx(val, 1) + "/" + fx(lim, 1); }
+              }
+            });
+          }
+          if (webText === "—" && flgText === "—" && r && r.memberSlendRes && r.memberSlendRes.local) {
+            var locM = r.memberSlendRes.local;
+            secClass = locM.secClass || secClass;
+            postBuck = !!locM.postBucklingUsed;
+            (locM.items || []).forEach(function (it) {
+              if (!it) { return; }
+              var nm = String(it.name || it.label || it.part || "");
+              var val = isFinite(it.val) ? Number(it.val) : (isFinite(it.slend) ? Number(it.slend) : 0);
+              var lim = isFinite(it.lim) ? Number(it.lim) : (isFinite(it.limit) ? Number(it.limit) : 0);
+              if (nm.indexOf("腹板") >= 0) { webVal = val; webLim = lim; webRatio = lim > 1e-9 ? val / lim : 0; webText = fx(val, 1) + "/" + fx(lim, 1); }
+              else if (nm.indexOf("翼缘") >= 0) { flgVal = val; flgLim = lim; flgRatio = lim > 1e-9 ? val / lim : 0; flgText = fx(val, 1) + "/" + fx(lim, 1); }
+            });
+          }
+          return { webText: webText, flgText: flgText, webRatio: webRatio, flgRatio: flgRatio, webVal: webVal, webLim: webLim, flgVal: flgVal, flgLim: flgLim, secClass: secClass, postBuck: postBuck };
+        }
+
+        // 1) 支座节点、构件角色与几何特征识别（避免把屋脊节点误判为第二层）
+        var baseNodeSet = {};
+        nodes.forEach(function (nd) {
+          var bc = nd.bc || {};
+          var isVertSup = hasZ ? !!bc.uz : !!(bc.uy || bc.uz);
+          if (isVertSup || Math.abs(nodeZ(nd, hasZ) - minZ) <= 0.15) {
+            baseNodeSet[nd.id] = true;
+          }
+        });
+        var baseNodeIds = Object.keys(baseNodeSet).map(function (k) { return nodesMap[k] ? nodesMap[k].id : k; })
+          .sort(function (a, b) {
+            var nA = nodesMap[a], nB = nodesMap[b];
+            return ((nA ? nA.x : 0) - (nB ? nB.x : 0)) || (nodeY(nA, hasZ) - nodeY(nB, hasZ));
+          });
+
+        var memRoleMap = {};
+        var eaveNodeSet = {};
+        var rafterNodeSet = {};
+        var colLineXs = [];
+        var catWeightKg = { outerCol: 0, innerCol: 0, rockerCol: 0, rafter: 0, brace: 0 };
+        var catCount = { outerCol: 0, innerCol: 0, rockerCol: 0, rafter: 0, brace: 0 };
+        var colList = [], beamList = [], braceList = [];
+        var maxWebVal = 0, maxWebLim = 0, maxFlgVal = 0, maxFlgLim = 0, webRatioMax = 0, flgRatioMax = 0, anyPostBuck = false;
+        var totalSteelKg = 0;
+
+        members.forEach(function (m) {
+          var A = nodesMap[m.a], B = nodesMap[m.b];
+          if (!A || !B) { return; }
+          var xA = A.x || 0, yA = nodeY(A, hasZ), zA = nodeZ(A, hasZ);
+          var xB = B.x || 0, yB = nodeY(B, hasZ), zB = nodeZ(B, hasZ);
+          var dx = xB - xA, dy = yB - yA, dz = zB - zA;
+          var dxy = Math.hypot(dx, dy);
+          var L = m.L || Math.hypot(dx, dy, dz);
+          var r = (designRes && designRes.members) ? designRes.members[m.id] : null;
+          var isColGeom = (m.type === "col") || (Math.abs(dz) > Math.max(dxy, 1e-6) * 1.5);
+          var isBraceGeom = (m.type === "brace") || (!isColGeom && Math.abs(dz) > Math.max(dxy, 1e-6) * 0.45 && (baseNodeSet[m.a] || baseNodeSet[m.b]));
+          var cat = "rafter", role = "斜梁";
+          if (isBraceGeom) {
+            cat = "brace"; role = "支撑/系杆";
+          } else if (isColGeom) {
+            var xMid = 0.5 * (xA + xB);
+            var isOuter = (Math.abs(xMid - minX) <= 0.25) || (Math.abs(xMid - maxX) <= 0.25);
+            var elInfo = (r && r.effLen) || {};
+            var relA = !!(m.relStart || (m.releases && (m.releases.start || m.releases.a)));
+            var relB = !!(m.relEnd || (m.releases && (m.releases.end || m.releases.b)));
+            var clsLbl = String((r && r.cls && r.cls.label) || "");
+            var isRocker = (clsLbl.indexOf("摇摆") >= 0) || !!elInfo.mechanism || (relA && relB) ||
+              (!isOuter && ((baseNodeSet[m.a] && !((A.bc && (A.bc.rz || A.bc.ry))) && relB) || (baseNodeSet[m.b] && !((B.bc && (B.bc.rz || B.bc.ry))) && relA)));
+            if (isRocker) { cat = "rockerCol"; role = "摇摆柱"; }
+            else if (isOuter) { cat = "outerCol"; role = "边柱"; }
+            else { cat = "innerCol"; role = "中柱"; }
+            var topNd = zA >= zB ? A : B;
+            if (!isRocker) { eaveNodeSet[topNd.id] = true; }
+            colLineXs.push(xMid);
+          } else {
+            rafterNodeSet[m.a] = true;
+            rafterNodeSet[m.b] = true;
+          }
+          memRoleMap[m.id] = { cat: cat, role: role };
+          catCount[cat]++;
+
+          var sec = memSec[m.id] || (r && r.sec) || null;
+          var kg = taperedArea(sec) * L * 7850;
+          catWeightKg[cat] += kg;
+          totalSteelKg += kg;
+
+          if (!r) { return; }
+          var locInfo = extractLocalInfo(r);
+          if (locInfo.postBuck) { anyPostBuck = true; }
+          if (locInfo.webRatio > webRatioMax) { webRatioMax = locInfo.webRatio; maxWebVal = locInfo.webVal; maxWebLim = locInfo.webLim; }
+          if (locInfo.flgRatio > flgRatioMax) { flgRatioMax = locInfo.flgRatio; maxFlgVal = locInfo.flgVal; maxFlgLim = locInfo.flgLim; }
+          var sl = (r.memberSlendRes && r.memberSlendRes.slender) || r.slender || {};
+          var el = r.effLen || {};
+          var matLb = r.mat || (memMat[m.id] && memMat[m.id].label) || "Q355";
+          var rec = {
+            mid: m.id, cat: cat, role: role, mat: matLb,
+            secText: fmtSecPortal(sec), L: L,
+            etaStrength: Number(r.etaStrength || 0),
+            etaStabIn: Number(r.etaStabIn || 0),
+            etaStabOut: Number(r.etaStabOut || 0),
+            etaStab: Number(r.etaStab || 0),
+            ratio: Number(r.ratio || 0),
+            strengthOk: r.strengthOk !== false,
+            stabOk: r.stabOk !== false,
+            localOk: r.localOk !== false,
+            lamX: Number(sl.lamX || 0),
+            lamY: Number(sl.lamY || sl.lamYZ || 0),
+            lamMax: Number(sl.lamMax || 0),
+            lamLim: Number(sl.lamLim || r.lamLim || 180),
+            lamOk: sl.ok !== false,
+            muX: isFinite(el.muX) ? Number(el.muX) : null,
+            muY: isFinite(el.muY) ? Number(el.muY) : null,
+            l0x: isFinite(el.l0x) ? Number(el.l0x) : null,
+            l0y: isFinite(el.l0y) ? Number(el.l0y) : null,
+            method: el.method || "",
+            Pcr: isFinite(el.Pcr) ? Number(el.Pcr) : null,
+            rockerCountA06: el.rockerCountA06 || 0,
+            rockerEtaA06: isFinite(el.rockerEtaA06) ? Number(el.rockerEtaA06) : 1.0,
+            webText: locInfo.webText, flgText: locInfo.flgText,
+            webRatio: locInfo.webRatio, flgRatio: locInfo.flgRatio,
+            secClass: locInfo.secClass,
+            ok: !!r.ok,
+            brief: memberFailBrief(r)
+          };
+          if (cat === "rafter") { beamList.push(rec); }
+          else if (cat === "brace") { braceList.push(rec); }
+          else { colList.push(rec); }
+        });
+
+        // 柱轴线聚合并计算跨度序列
+        colLineXs.sort(function (a, b) { return a - b; });
+        var uniqColXs = [];
+        colLineXs.forEach(function (xv) {
+          if (!uniqColXs.length || Math.abs(xv - uniqColXs[uniqColXs.length - 1]) > 0.35) { uniqColXs.push(xv); }
+        });
+        var spans = [];
+        for (var si = 1; si < uniqColXs.length; si++) { spans.push(uniqColXs[si] - uniqColXs[si - 1]); }
+        if (!spans.length && Bx > 0.5) { spans.push(Bx); }
+        var totalSpan = spans.reduce(function (a, b) { return a + b; }, 0) || Bx;
+        var maxSpan = spans.length ? Math.max.apply(null, spans) : Bx;
+
+        var eaveNodeIds = Object.keys(eaveNodeSet).map(function (k) { return nodesMap[k] ? nodesMap[k].id : k; });
+        var rafterNodeIds = Object.keys(rafterNodeSet).map(function (k) { return nodesMap[k] ? nodesMap[k].id : k; });
+        var eaveZs = eaveNodeIds.map(function (nid) { return nodeZ(nodesMap[nid], hasZ) - minZ; });
+        var H_eave = eaveZs.length ? Math.max.apply(null, eaveZs) : H;
+        var H_ridge = H;
+        var slope = (maxSpan > 0.5 && H_ridge > H_eave) ? ((H_ridge - H_eave) / (maxSpan * 0.5)) : 0;
+
+        // 2) GB 51022 表 3.3.1：柱顶水平位移角验算（分工况 + SLS-k 标准组合）
+        var driftLimDen = Math.max(20, Number(cfg.driftLimDen) || 60);
+        var driftAllowMm = H_eave > 1e-6 ? (H_eave * 1000 / driftLimDen) : 0;
+        var eaveDriftRows = [];
+        function evalEaveDrift(oneAna, cid, label, axis) {
+          if (!oneAna || !oneAna.u || !oneAna.idx || !eaveNodeIds.length) { return null; }
+          var st = (oneAna.all && oneAna.all.length && oneAna.u.length >= oneAna.all.length * 6 - 1e-9) ? 6 : 3;
+          var comp = (axis === "y" && st === 6) ? 1 : 0;
+          var maxDisp = 0, maxNid = null;
+          eaveNodeIds.forEach(function (nid) {
+            var gi = oneAna.idx[nid];
+            if (gi === undefined) { return; }
+            var v = Math.abs(oneAna.u[st * gi + comp] || 0);
+            if (v >= maxDisp) { maxDisp = v; maxNid = nid; }
+          });
+          var mm = maxDisp * 1000;
+          var ratio = H_eave > 1e-6 ? (maxDisp / H_eave) : 0;
+          var den = ratio > 1e-9 ? Math.round(1 / ratio) : 0;
+          var ok = driftAllowMm <= 0 || mm <= driftAllowMm + 1e-6;
+          return { cid: cid, label: label, axis: axis, nodeId: maxNid, dispMm: mm, ratio: ratio, den: den, allowMm: driftAllowMm, limDen: driftLimDen, ok: ok, util: driftAllowMm > 0 ? (mm / driftAllowMm) : 0 };
+        }
+        var latOrder = ["WxL", "WxR", "Wx", "Wy", "Ex", "Ey", "Ex+", "Ex-", "Ey+", "Ey-"];
+        latOrder.forEach(function (cid) {
+          if (!caseAnas[cid]) { return; }
+          var ax = (cid === "Wy" || cid === "Ey" || cid === "Ey+" || cid === "Ey-") ? "y" : "x";
+          var lblMap = { WxL: "左风 WxL", WxR: "右风 WxR", Wx: "X向风 Wx", Wy: "Y向风 Wy", Ex: "X向地震 Ex", Ey: "Y向地震 Ey" };
+          var row = evalEaveDrift(caseAnas[cid], cid, lblMap[cid] || cid, ax);
+          if (row) { eaveDriftRows.push(row); }
+        });
+        if (!eaveDriftRows.length && caseAnas.D) {
+          var rowD = evalEaveDrift(caseAnas.D, "D", "恒载 D (水平分量)", "x");
+          if (rowD) { eaveDriftRows.push(rowD); }
+        }
+        if (!eaveDriftRows.length && ana) {
+          var rowA = evalEaveDrift(ana, "CUR", "当前工况", "x");
+          if (rowA) { eaveDriftRows.push(rowA); }
+        }
+        // 也核查含水平力的 SLS-k 标准组合
+        if (lcMod && combos && combos.length && Object.keys(caseAnas).length) {
+          var combineDispFnP = lcMod.combineDisplacements || lcMod.combineAnas;
+          var bufP = (ana && ana.u) ? new Float64Array(ana.u.length) : null;
+          var bestComboDrift = null;
+          combos.forEach(function (cb) {
+            if (!cb || cb.enabled === false || cb.category !== "SLS-k") { return; }
+            var cf = cb.factors || {};
+            var hasLat = Object.keys(cf).some(function (k) { return /^(Wx|Wy|Ex|Ey)/.test(k) && Math.abs(cf[k] || 0) > 0; });
+            if (!hasLat) { return; }
+            var cAna = combineDispFnP(caseAnas, cf, ana, bufP);
+            var ax = Object.keys(cf).some(function (k) { return /^(Wy|Ey)/.test(k) && Math.abs(cf[k] || 0) > 0; }) &&
+              !Object.keys(cf).some(function (k) { return /^(Wx|Ex)/.test(k) && Math.abs(cf[k] || 0) > 0; }) ? "y" : "x";
+            var rw = evalEaveDrift(cAna, cb.id || cb.name, "组合 " + (cb.name || cb.id), ax);
+            if (rw && (!bestComboDrift || rw.dispMm > bestComboDrift.dispMm)) { bestComboDrift = rw; }
+          });
+          if (bestComboDrift && bestComboDrift.dispMm > 0.01) { eaveDriftRows.push(bestComboDrift); }
+        }
+        var maxEaveDrift = eaveDriftRows.reduce(function (best, r) { return (!best || r.dispMm > best.dispMm) ? r : best; }, null);
+
+        // 3) GB 51022 表 3.3.2：斜梁/屋脊竖向挠度验算（相对于檐口平均竖向沉降）
+        var deflLimDen = Math.max(50, Number(cfg.deflLimDen) || 180);
+        var deflAllowMm = maxSpan > 1e-6 ? (maxSpan * 1000 / deflLimDen) : 0;
+        var rafterDeflRows = [];
+        function evalRafterDefl(oneAna, cid, label) {
+          if (!oneAna || !oneAna.u || !oneAna.idx || !rafterNodeIds.length) { return null; }
+          var st = (oneAna.all && oneAna.all.length && oneAna.u.length >= oneAna.all.length * 6 - 1e-9) ? 6 : 3;
+          var zComp = hasZ ? 2 : 1;
+          var eaveZAvg = 0, eaveCnt = 0;
+          eaveNodeIds.forEach(function (nid) {
+            var gi = oneAna.idx[nid];
+            if (gi !== undefined) { eaveZAvg += (oneAna.u[st * gi + zComp] || 0); eaveCnt++; }
+          });
+          if (eaveCnt > 0) { eaveZAvg /= eaveCnt; }
+          var maxDefl = 0, maxNid = null;
+          rafterNodeIds.forEach(function (nid) {
+            if (eaveNodeSet[nid]) { return; }
+            var gi = oneAna.idx[nid];
+            if (gi === undefined) { return; }
+            var rel = Math.abs((oneAna.u[st * gi + zComp] || 0) - eaveZAvg);
+            if (rel >= maxDefl) { maxDefl = rel; maxNid = nid; }
+          });
+          // 若无独立屋脊节点，则直接取梁节点相对差
+          if (maxNid == null) {
+            rafterNodeIds.forEach(function (nid) {
+              var gi = oneAna.idx[nid];
+              if (gi === undefined) { return; }
+              var rel = Math.abs((oneAna.u[st * gi + zComp] || 0) - eaveZAvg);
+              if (rel >= maxDefl) { maxDefl = rel; maxNid = nid; }
+            });
+          }
+          var mm = maxDefl * 1000;
+          var ratio = maxSpan > 1e-6 ? (maxDefl / maxSpan) : 0;
+          var den = ratio > 1e-9 ? Math.round(1 / ratio) : 0;
+          return { cid: cid, label: label, nodeId: maxNid, deflMm: mm, ratio: ratio, den: den, allowMm: deflAllowMm, limDen: deflLimDen, ok: deflAllowMm <= 0 || mm <= deflAllowMm + 1e-6, util: deflAllowMm > 0 ? (mm / deflAllowMm) : 0 };
+        }
+        var gravCases = ["D", "L", "S1", "S2", "S3", "S4"];
+        gravCases.forEach(function (cid) {
+          if (!caseAnas[cid]) { return; }
+          var lblMap = { D: "恒载 D", L: "活载 L", S1: "均匀雪 S1", S2: "左不均雪 S2", S3: "右不均雪 S3", S4: "谷线雪 S4" };
+          var rw = evalRafterDefl(caseAnas[cid], cid, lblMap[cid] || cid);
+          if (rw) { rafterDeflRows.push(rw); }
+        });
+        if (lcMod && combos && combos.length && Object.keys(caseAnas).length) {
+          var combineDFn = lcMod.combineDisplacements || lcMod.combineAnas;
+          var bufD = (ana && ana.u) ? new Float64Array(ana.u.length) : null;
+          var bestGravCombo = null;
+          combos.forEach(function (cb) {
+            if (!cb || cb.enabled === false || cb.category !== "SLS-k") { return; }
+            var cf = cb.factors || {};
+            var hasG = (Math.abs(cf.D || 0) + Math.abs(cf.L || 0) + Math.abs(cf.S1 || 0) + Math.abs(cf.S2 || 0) + Math.abs(cf.S3 || 0) + Math.abs(cf.S4 || 0)) > 0;
+            if (!hasG) { return; }
+            var cAna = combineDFn(caseAnas, cf, ana, bufD);
+            var rw = evalRafterDefl(cAna, cb.id || cb.name, "组合 " + (cb.name || cb.id));
+            if (rw && (!bestGravCombo || rw.deflMm > bestGravCombo.deflMm)) { bestGravCombo = rw; }
+          });
+          if (bestGravCombo) { rafterDeflRows.push(bestGravCombo); }
+        }
+        if (!rafterDeflRows.length && ana) {
+          var rwA = evalRafterDefl(ana, "CUR", "当前工况");
+          if (rwA) { rafterDeflRows.push(rwA); }
+        }
+        var maxRafterDefl = rafterDeflRows.reduce(function (best, r) { return (!best || r.deflMm > best.deflMm) ? r : best; }, null);
+
+        // 4) 柱脚反力包络（精确读取 solver.js reactions.byNode）
+        var rxnCases = [];
+        var rxnByNode = {};
+        baseNodeIds.forEach(function (nid) { rxnByNode[nid] = { nodeId: nid, x: nodesMap[nid] ? nodesMap[nid].x : 0, y: nodesMap[nid] ? nodeY(nodesMap[nid], hasZ) : 0, byCase: {} }; });
+        var maxComp = 0, maxCompInfo = null;
+        var maxUplift = 0, maxUpliftInfo = null;
+        var maxShear = 0, maxShearInfo = null;
+        var maxMoment = 0, maxMomentInfo = null;
+        var caseKeys = Object.keys(caseAnas || {});
+        function ingestRxnCase(cid, oneAna) {
+          if (!oneAna || oneAna.isSpectrum || !oneAna.reactions || !oneAna.reactions.byNode) { return; }
+          var bn = oneAna.reactions.byNode;
+          var hasAny = false;
+          baseNodeIds.forEach(function (nid) {
+            var rc = bn[nid];
+            if (!rc) { return; }
+            hasAny = true;
+            var rx = Number(rc.rx || 0), ry = Number(rc.ry || 0), rz = Number(rc.rz || 0);
+            var rmx = Number(rc.rmx || 0), rmy = Number(rc.rmy || 0), rmz = Number(rc.rmz || 0);
+            var rVert = hasZ ? rz : ry;
+            var rShear = hasZ ? Math.hypot(rx, ry) : Math.abs(rx);
+            var rMoment = hasZ ? Math.max(Math.abs(rmx), Math.abs(rmy)) : Math.abs(rmz);
+            var rMomentSigned = hasZ ? (Math.abs(rmy) >= Math.abs(rmx) ? rmy : rmx) : rmz;
+            rxnByNode[nid].byCase[cid] = { rx: rx, ry: ry, rz: rVert, rmx: rmx, rmy: rmy, rmz: rMomentSigned, rShear: rShear };
+            if (rVert > maxComp) { maxComp = rVert; maxCompInfo = { nid: nid, cid: cid, val: rVert }; }
+            if (rVert < maxUplift) { maxUplift = rVert; maxUpliftInfo = { nid: nid, cid: cid, val: rVert }; }
+            if (rShear > maxShear) { maxShear = rShear; maxShearInfo = { nid: nid, cid: cid, val: rShear }; }
+            if (rMoment > maxMoment) { maxMoment = rMoment; maxMomentInfo = { nid: nid, cid: cid, val: rMoment }; }
+          });
+          if (hasAny) { rxnCases.push(cid); }
+        }
+        if (caseKeys.length) {
+          caseKeys.forEach(function (cid) { ingestRxnCase(cid, caseAnas[cid]); });
+        } else if (ana) {
+          ingestRxnCase("CUR", ana);
+        }
+        var rxnNodeRows = baseNodeIds.map(function (nid) { return rxnByNode[nid]; });
+
+        // 5) 钢柱 / 钢梁控制包络汇总
+        function maxOf(arr, fn) {
+          var best = 0, mid = null;
+          arr.forEach(function (x) { var v = fn(x); if (v > best) { best = v; mid = x.mid; } });
+          return { val: best, mid: mid };
+        }
+        var colStrMax = maxOf(colList, function (x) { return x.etaStrength; });
+        var colInMax = maxOf(colList, function (x) { return x.etaStabIn; });
+        var colOutMax = maxOf(colList, function (x) { return x.etaStabOut; });
+        var colLamMax = maxOf(colList, function (x) { return x.lamMax; });
+        var colLamLim = colList.length ? colList[0].lamLim : 180;
+        var colLamAllOk = colList.every(function (x) { return x.lamOk; });
+        var colFailCnt = colList.filter(function (x) { return !x.ok; }).length;
+        var beamStrMax = maxOf(beamList, function (x) { return x.etaStrength; });
+        var beamInMax = maxOf(beamList, function (x) { return x.etaStabIn; });
+        var beamOutMax = maxOf(beamList, function (x) { return x.etaStabOut; });
+        var beamFailCnt = beamList.filter(function (x) { return !x.ok; }).length;
+        var braceFailCnt = braceList.filter(function (x) { return !x.ok; }).length;
+
+        // 6) 整体稳定与二阶效应信息
+        var inPlaneMethod = (designRes && designRes.inPlaneMethod) || "gb51022_a08";
+        var methodLabels = {
+          gb51022_a08: "GB 51022 附录 A.0.8 整体侧向刚度法",
+          gb51022_a: "GB 51022 附录 A.0.2~A.0.6 查表/摇摆放大法",
+          buckling: "二维弹性特征值屈曲分析法",
+          second_order_elastic: "GB 50017 §5.4 二阶弹性分析法（假想力+P-Δ+计算长度法）",
+          direct_elastic: "GB 50017 §5.5 直接分析法 DAM-E（假想力+二阶刚度+μ=1.0）"
+        };
+        var a08 = (designRes && designRes.a08Summary) || null;
+        var buck = (designRes && designRes.bucklingSummary) || null;
+        var so = (designRes && designRes.secondOrder) || null;
+
+        // 7) 抗震专项核查（GB 51022 §4.4 / §3.4.3 / GB 50011）
+        var seiIntNum = parseFloat(cfg.seismicIntensity || "0") || 0;
+        var needVertSeis = seiIntNum >= 8;
+        var vertSeisPct = seiIntNum >= 9 ? 20 : (seiIntNum >= 8 ? 10 : 0);
+        var hasSeisCombo = combos.some(function (cb) { return cb && cb.enabled !== false && cb.seismic; });
+        var hasBaseShearEx = !!(latEx.hasAny || (modal.directions && modal.directions.Ex && modal.directions.Ex.baseShear));
+        var baseShearEx = Math.max(
+          (latEx.fx || []).reduce(function (a, b) { return a + Math.abs(b || 0); }, 0),
+          Math.abs((modal.directions && modal.directions.Ex && modal.directions.Ex.baseShear) || 0)
+        );
+        var baseShearRatioPct = (totalG > 1 && baseShearEx > 1e-6) ? (baseShearEx / totalG * 100) : 0;
+        var seiColLamLim = 150;
+        var seiLamOk = !hasSeisCombo || colLamMax.val <= seiColLamLim + 1e-6;
+        var seiOk = (!needVertSeis || !!cfg.vertSeismic) && seiLamOk;
+
+        // 8) 分项用钢量统计（2D 门刚默认按 6.0m 柱距折算参考面积，并明确标注）
+        var refSpacing = is3D ? By : 6.0;
+        var refArea = Math.max(1, totalSpan * refSpacing);
+        var steelBreakdown = [
+          { key: "outerCol", label: "刚架边柱", count: catCount.outerCol, kg: catWeightKg.outerCol },
+          { key: "innerCol", label: "刚架中柱", count: catCount.innerCol, kg: catWeightKg.innerCol },
+          { key: "rockerCol", label: "摇摆柱", count: catCount.rockerCol, kg: catWeightKg.rockerCol },
+          { key: "rafter", label: "屋面斜梁", count: catCount.rafter, kg: catWeightKg.rafter },
+          { key: "brace", label: "支撑 / 系杆", count: catCount.brace, kg: catWeightKg.brace }
+        ].filter(function (x) { return x.count > 0 || x.kg > 0; }).map(function (x) {
+          return Object.assign({}, x, {
+            ton: x.kg / 1000,
+            pct: totalSteelKg > 1e-6 ? (x.kg / totalSteelKg * 100) : 0,
+            kgPerM2: x.kg / refArea
+          });
+        });
+
+        return {
+          spans: spans, totalSpan: totalSpan, maxSpan: maxSpan,
+          H_eave: H_eave, H_ridge: H_ridge, slope: slope,
+          refSpacing: refSpacing, refArea: refArea, isRefSpacing: !is3D,
+          baseNodeIds: baseNodeIds, eaveNodeIds: eaveNodeIds,
+          driftLimDen: driftLimDen, driftAllowMm: driftAllowMm, eaveDriftRows: eaveDriftRows, maxEaveDrift: maxEaveDrift,
+          deflLimDen: deflLimDen, deflAllowMm: deflAllowMm, rafterDeflRows: rafterDeflRows, maxRafterDefl: maxRafterDefl,
+          inPlaneMethod: inPlaneMethod, methodLabel: methodLabels[inPlaneMethod] || inPlaneMethod,
+          a08: a08, buckling: buck, secondOrder: so,
+          cols: colList, beams: beamList, braces: braceList,
+          colStrMax: colStrMax, colInMax: colInMax, colOutMax: colOutMax, colLamMax: colLamMax, colLamLim: colLamLim, colLamAllOk: colLamAllOk, colFailCnt: colFailCnt,
+          beamStrMax: beamStrMax, beamInMax: beamInMax, beamOutMax: beamOutMax, beamFailCnt: beamFailCnt, braceFailCnt: braceFailCnt,
+          localSummary: {
+            maxWebVal: maxWebVal, maxWebLim: maxWebLim, webRatioMax: webRatioMax,
+            maxFlgVal: maxFlgVal, maxFlgLim: maxFlgLim, flgRatioMax: flgRatioMax,
+            anyPostBuck: anyPostBuck,
+            allOk: colList.every(function (x) { return x.localOk; }) && beamList.every(function (x) { return x.localOk; }) && braceList.every(function (x) { return x.localOk; })
+          },
+          seismicCheck: {
+            intensity: seiInfo.label, intensityNum: seiIntNum,
+            needVertSeis: needVertSeis, vertSeisPct: vertSeisPct, vertSeisEnabled: !!cfg.vertSeismic,
+            hasSeisCombo: hasSeisCombo, hasBaseShearEx: hasBaseShearEx, baseShearEx: baseShearEx, baseShearRatioPct: baseShearRatioPct,
+            seiColLamLim: seiColLamLim, colLamMax: colLamMax.val, seiLamOk: seiLamOk, ok: seiOk
+          },
+          rxnCases: rxnCases, rxnNodeRows: rxnNodeRows,
+          maxComp: maxComp, maxCompInfo: maxCompInfo,
+          maxUplift: maxUplift, maxUpliftInfo: maxUpliftInfo,
+          maxShear: maxShear, maxShearInfo: maxShearInfo,
+          maxMoment: maxMoment, maxMomentInfo: maxMomentInfo,
+          totalSteelKg: totalSteelKg, steelPerM2: totalSteelKg / refArea, steelBreakdown: steelBreakdown,
+          rockerCount: catCount.rockerCol
+        };
+      })();
+
+      // 构建门刚专属规范核查清单（不含任何多高层噪声项）
+      var pItems = [];
+      function pushP(cat, name, clause, calcText, limitText, ratioText, status, note) {
+        pItems.push({ index: pItems.length + 1, category: cat, name: name, clause: clause, calcText: calcText, limitText: limitText, ratioText: ratioText, status: status, note: note || "" });
+      }
+      var med = portalData.maxEaveDrift;
+      pushP("变形验算", "柱顶水平位移角 Δ/H", "GB 51022-2015 表3.3.1",
+        med ? (fx(med.dispMm, 2) + " mm (" + (med.den ? ("1/" + med.den) : "≈0") + ", " + med.label + ")") : "无水平位移数据",
+        "≤ H/" + portalData.driftLimDen + " (" + fx(portalData.driftAllowMm, 2) + " mm)",
+        med ? fx(med.util, 3) : "—",
+        med ? (med.ok ? "pass" : "fail") : "info",
+        med ? (med.ok ? "满足门式刚架柱顶侧移限值" : "柱顶侧移超限：建议加大柱/梁截面或改刚接柱脚") : "施加风/地震工况后自动核算");
+      var mrd = portalData.maxRafterDefl;
+      pushP("变形验算", "斜梁/屋脊竖向挠度 f/L", "GB 51022-2015 表3.3.2",
+        mrd ? (fx(mrd.deflMm, 2) + " mm (" + (mrd.den ? ("L/" + mrd.den) : "≈0") + ", " + mrd.label + ")") : "无竖向挠度数据",
+        "≤ L/" + portalData.deflLimDen + " (" + fx(portalData.deflAllowMm, 2) + " mm)",
+        mrd ? fx(mrd.util, 3) : "—",
+        mrd ? (mrd.ok ? "pass" : "fail") : "info",
+        mrd ? (mrd.ok ? "满足屋面斜梁挠度控制要求" : "斜梁挠度超限：建议加大梁端/跨中截面高度") : "施加恒/活/雪荷载后自动核算");
+      if (portalData.secondOrder) {
+        var tc = portalData.secondOrder.thetaIICheck || {};
+        var soOk = portalData.secondOrder.failedRuns === 0;
+        pushP("稳定与二阶效应", "二阶弹性/直接分析 θ_II", portalData.secondOrder.codeRef || "GB 50017 §5.4/§5.5",
+          "θ_II=" + fx(portalData.secondOrder.maxThetaII, 4) + "，B2≈" + fx(tc.b2Eq, 3) + "，假想力 Hn≤" + fx(portalData.secondOrder.maxNotional, 2) + " kN",
+          "θ_II ≤ 0.25（二阶分析区间）",
+          tc.value != null ? fx(tc.value / 0.25, 3) : "—",
+          soOk ? (tc.limit025 === false ? "fail" : "pass") : "fail",
+          tc.verdict || "已完成二阶刚度迭代包络求解");
+      } else if (portalData.a08 && portalData.a08.applicable) {
+        pushP("稳定与二阶效应", "整体侧向刚度法 λK / K", "GB 51022-2015 附录A.0.8",
+          "K=" + fx(portalData.a08.Klat, 1) + " kN/m，Q=" + fx(portalData.a08.Qall, 1) + " kN/m，λK=" + fx(portalData.a08.lambdaK, 2),
+          "摇摆柱数 " + portalData.a08.rockerCount + " 根",
+          "—",
+          portalData.a08.ok ? "pass" : "info",
+          portalData.a08.note || "已按门刚附录 A.0.8 求解柱计算长度");
+      } else {
+        pushP("稳定与二阶效应", "柱计算长度求解方法", "GB 51022-2015 附录A",
+          portalData.methodLabel, "摇摆柱 " + portalData.rockerCount + " 根", "—", "info", "已按所选方法计算各柱 μx/l0x");
+      }
+      pushP("钢柱验算", "钢柱强度最大应力比", "GB 51022-2015 §7.1.1 / §8.1.1",
+        portalData.cols.length ? (fx(portalData.colStrMax.val, 3) + "（M" + portalData.colStrMax.mid + "）") : "—",
+        "≤ 1.000", portalData.cols.length ? fx(portalData.colStrMax.val, 3) : "—",
+        portalData.cols.length ? (portalData.colStrMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
+        "取柱身各控制截面（上/中/下）强度最大值");
+      pushP("钢柱验算", "钢柱平面内稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+        portalData.cols.length ? (fx(portalData.colInMax.val, 3) + "（M" + portalData.colInMax.mid + "）") : "—",
+        "≤ 1.000", portalData.cols.length ? fx(portalData.colInMax.val, 3) : "—",
+        portalData.cols.length ? (portalData.colInMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
+        "按大端截面整杆稳定核验");
+      pushP("钢柱验算", "钢柱平面外稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+        portalData.cols.length ? (fx(portalData.colOutMax.val, 3) + "（M" + portalData.colOutMax.mid + "）") : "—",
+        "≤ 1.000", portalData.cols.length ? fx(portalData.colOutMax.val, 3) : "—",
+        portalData.cols.length ? (portalData.colOutMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
+        "按大端截面与侧向支承间距 l0y 核验");
+      pushP("钢柱验算", "钢柱最大长细比 λmax", "GB 51022-2015 表7.1.5",
+        portalData.cols.length ? (fx(portalData.colLamMax.val, 1) + "（M" + portalData.colLamMax.mid + "）") : "—",
+        "≤ " + portalData.colLamLim, portalData.cols.length ? fx(portalData.colLamMax.val / Math.max(1, portalData.colLamLim), 3) : "—",
+        portalData.cols.length ? (portalData.colLamAllOk ? "pass" : "fail") : "info",
+        portalData.colLamAllOk ? "全部钢柱长细比满足限值" : "钢柱长细比超限：需加大截面或增设隅撑/系杆");
+      pushP("钢梁验算", "钢梁强度最大应力比", "GB 51022-2015 §7.1.1 / §8.1.1",
+        portalData.beams.length ? (fx(portalData.beamStrMax.val, 3) + "（M" + portalData.beamStrMax.mid + "）") : "—",
+        "≤ 1.000", portalData.beams.length ? fx(portalData.beamStrMax.val, 3) : "—",
+        portalData.beams.length ? (portalData.beamStrMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
+        "三段截面正/剪/折算应力包络");
+      pushP("钢梁验算", "钢梁平面内稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+        portalData.beams.length ? (fx(portalData.beamInMax.val, 3) + "（M" + portalData.beamInMax.mid + "）") : "—",
+        "≤ 1.000", portalData.beams.length ? fx(portalData.beamInMax.val, 3) : "—",
+        portalData.beams.length ? (portalData.beamInMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
+        "斜梁平面内压弯稳定");
+      pushP("钢梁验算", "钢梁平面外稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+        portalData.beams.length ? (fx(portalData.beamOutMax.val, 3) + "（M" + portalData.beamOutMax.mid + "）") : "—",
+        "≤ 1.000", portalData.beams.length ? fx(portalData.beamOutMax.val, 3) : "—",
+        portalData.beams.length ? (portalData.beamOutMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
+        "受压翼缘侧向支承间距控制，超限可增设隅撑");
+      var lsP = portalData.localSummary;
+      pushP("局部稳定", "板件局部稳定（腹板 / 翼缘）", "GB 51022-2015 §7.1.1 / §6.1",
+        "hw/tw=" + (lsP.maxWebVal > 0 ? (fx(lsP.maxWebVal, 1) + "/" + fx(lsP.maxWebLim, 1)) : "—") +
+          "；b1/tf=" + (lsP.maxFlgVal > 0 ? (fx(lsP.maxFlgVal, 1) + "/" + fx(lsP.maxFlgLim, 1)) : "—"),
+        "≤ 限值" + (lsP.anyPostBuck ? "（已启用腹板屈曲后强度）" : ""),
+        (lsP.webRatioMax > 0 || lsP.flgRatioMax > 0) ? fx(Math.max(lsP.webRatioMax, lsP.flgRatioMax), 3) : "—",
+        lsP.allOk ? "pass" : "fail",
+        lsP.allOk ? "腹板与翼缘宽厚比均满足规范" : "板件宽厚比超限：需加厚腹板/翼缘或设纵向加劲肋");
+      var scP = portalData.seismicCheck;
+      pushP("抗震专项", "抗震设防与竖向地震核查", "GB 51022-2015 §4.4 / §3.4.3",
+        scP.intensity + (scP.needVertSeis ? ("；8/9度竖向地震=" + scP.vertSeisPct + "%G" + (scP.vertSeisEnabled ? "（已启用）" : "（未勾选）")) : "；可不计竖向地震") +
+          (scP.hasBaseShearEx ? ("；V_E/G=" + fx(scP.baseShearRatioPct, 2) + "%") : ""),
+        scP.hasSeisCombo ? ("地震控制柱 λ≤" + scP.seiColLamLim) : "非地震控制 λ≤180",
+        scP.hasSeisCombo ? fx(scP.colLamMax / 150, 3) : "—",
+        scP.ok ? "pass" : "warn",
+        scP.needVertSeis && !scP.vertSeisEnabled ? "GB 51022 §4.4.2 要求 8/9 度必须计算竖向地震作用" : (scP.seiLamOk ? "抗震专项核查满足" : "地震组合控制时柱长细比建议 ≤150"));
+      pushP("静力平衡", "外载合力与支座反力平衡", "有限元求解核验",
+        sanityBalance.available ? ("误差 " + fx(sanityBalance.errPct, 3) + "%（" + sanityBalance.caseId + "）") : "暂无反力数据",
+        "≤ 1.000%", sanityBalance.available ? fx(sanityBalance.errPct, 3) : "—",
+        sanityBalance.available ? (sanityBalance.status === "ok" ? "pass" : sanityBalance.status) : "info",
+        sanityBalance.note);
+      pushP("柱脚反力", "柱脚最大压力 / 抗拔力包络", "GB 51022-2015 §10.2 / 基础设计",
+        "最大压=" + fx(portalData.maxComp, 1) + " kN；最大拔=" + fx(portalData.maxUplift, 1) + " kN；最大剪=" + fx(portalData.maxShear, 1) + " kN",
+        "抗拔锚栓须按净拉力复核", "—",
+        portalData.maxUplift < -1e-3 ? "warn" : "info",
+        portalData.maxUplift < -1e-3 ? ("存在上拔反力（" + fx(portalData.maxUplift, 1) + " kN），请验算柱脚锚栓抗拔与基础抗浮") : "所列工况柱脚均未出现净拉力");
+
+      var pPass = 0, pFail = 0, pInfo = 0;
+      pItems.forEach(function (it) { if (it.status === "pass") { pPass++; } else if (it.status === "fail") { pFail++; } else { pInfo++; } });
+      var pOverallOk = (pFail === 0 && failedCount === 0 && designedMembers > 0);
+      var portalSanity = {
+        balance: sanityBalance,
+        uplift: { ok: portalData.maxUplift >= -1e-3, status: portalData.maxUplift < -1e-3 ? "warn" : "ok", note: portalData.maxUplift < -1e-3 ? ("柱脚出现上拔反力 " + fx(portalData.maxUplift, 1) + " kN（" + (portalData.maxUpliftInfo ? portalData.maxUpliftInfo.cid : "") + "，节点N" + (portalData.maxUpliftInfo ? portalData.maxUpliftInfo.nid : "") + "），需复核锚栓抗拔及基础配重") : "各工况柱脚均受压，无净上拔风险" },
+        webStiff: { ok: lsP.maxWebVal <= 80 * 0.85, status: lsP.maxWebVal > 250 * 0.85 ? "fail" : (lsP.maxWebVal > 80 * 0.85 ? "warn" : "ok"), note: lsP.maxWebVal > 80 * 0.85 ? ("最大腹板高厚比 hw/tw=" + fx(lsP.maxWebVal, 1) + " > 80εk，需按 GB 51022 设置横向加劲肋" + (lsP.anyPostBuck ? "（已启用屈曲后强度）" : "")) : ("最大腹板高厚比 hw/tw=" + fx(lsP.maxWebVal, 1) + "，腹板较厚无需特殊加劲") },
+        highSeis: { ok: !scP.needVertSeis || scP.vertSeisEnabled, status: (scP.needVertSeis && !scP.vertSeisEnabled) ? "warn" : "ok", note: scP.needVertSeis ? (scP.vertSeisEnabled ? "已按 8/9 度要求启用竖向地震作用" : "8/9 度设防未启用竖向地震（GB 51022 §4.4.2 建议开启）") : "设防烈度 ≤7度半，竖向地震可不单独计算" },
+        overlimits: { failItemCount: pFail, failMemberCount: failedCount, ok: pFail === 0 && failedCount === 0, status: (pFail === 0 && failedCount === 0) ? "ok" : "fail", note: (pFail === 0 && failedCount === 0) ? "全部门刚控制指标与构件验算无超限项" : ("检出 " + pFail + " 项整体指标超限、" + failedCount + " 根构件设计超限") },
+        ok: sanityBalance.ok && pFail === 0 && failedCount === 0
+      };
+
+      return {
+        isPortal: true,
+        portalData: portalData,
+        cfg: cfg, sys: sys, safety: safety, seismicIntensity: seiInfo,
+        windComfort: null,
+        embedFloor: 1,
+        v02qSummary: null,
+        seismicGrade: (designRes && designRes.seismicId) || cfg.frameSeismicGrade || "none",
+        seismicGradeLabel: SEISMIC_LABELS[(designRes && designRes.seismicId) || cfg.frameSeismicGrade || "none"] || "非抗震",
+        codeConc: (designRes && designRes.codeConc) || cfg.codeConc || "GB50010-2010",
+        codeSteel: (designRes && designRes.codeSteel) || cfg.codeSteel || "GB51022-2015",
+        dim: is3D ? "3D" : "2D",
+        geometry: {
+          nodes: nodes.length, members: totalMembers, areas: areas.length,
+          stories: 1, height: portalData.H_ridge, Bx: Bx, By: By,
+          minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ,
+          totalD: totalD, totalL: totalL, totalG: totalG, selfWeightTot: selfWeightTot,
+          floorAreaOne: portalData.refArea, equivArea: portalData.refArea
+        },
+        combosList: combosList,
+        modal: modal,
+        dispByCase: dispByCase,
+        equilibrium: equilibrium,
+        memberLedgers: memberLedgers,
+        areaDesigns: {}, areaDesignSummary: null, jointDesigns: [], jointSummary: null,
+        basementEmbed: null,
+        storyMaterials: storyMatBuckets,
+        gradeMaterials: gradeMaterials,
+        spaceLayerStats: spaceLayerStats,
+        memberStats: {
+          total: totalMembers, designed: designedMembers, passed: passedMembers, failed: failedCount,
+          passRate: designedMembers > 0 ? (passedMembers / designedMembers * 100) : 0,
+          beamCnt: portalData.beams.length, colCnt: portalData.cols.length, braceCnt: portalData.braces.length,
+          steelCnt: steelCnt, concCnt: concCnt,
+          beamFail: portalData.beamFailCnt, colFail: portalData.colFailCnt, braceFail: portalData.braceFailCnt, steelFail: steelFail
+        },
+        materials: {
+          concVol: 0, rebarWt: 0, steelWt: portalData.totalSteelKg,
+          concPerM2: 0, rebarPerM2: 0, steelPerM2: portalData.steelPerM2
+        },
+        keyMetrics: {
+          maxTheta: med ? med.ratio : 0, maxThetaDen: med ? med.den : 0,
+          driftLimDen: portalData.driftLimDen, driftOk: !med || med.ok,
+          maxTopDispMm: med ? med.dispMm : 0, maxTopDispCase: med ? med.label : "",
+          maxDispRatio: 1.0,
+          minStiffRatio: null, minStiffRatio3: null, minShearCapRatio: null, maxMassRatio: null,
+          overallSW: null, minShearWeightPct: null,
+          T1raw: T1raw, T1red: T1red, t1Method: t1Method,
+          overturnRatio: 0, Mo: 0, Mr: 0, MoWind: 0, MoQuake: 0,
+          maxMuN: 0, muNLim: 1.0
+        },
+        stories: [],
+        items: pItems,
+        sevenRatios: [],
+        itemStats: { total: pItems.length, checked: pPass + pFail, pass: pPass, fail: pFail, info: pInfo },
+        failedMembers: failedList,
+        sanityChecks: portalSanity,
+        overallOk: pOverallOk,
+        hasLateral: hasAnyLateral,
+        autoSelfWeight: autoSelfWeight,
+        comboCount: combosList.filter(function (c) { return c.enabled; }).length
+      };
+    }
+
     return {
       cfg: cfg, sys: sys, safety: safety, seismicIntensity: seiInfo,
       windComfort: windComfort,
@@ -2577,7 +3220,59 @@
 
   function padL(s, n) { s = String(s == null ? "" : s); while (s.length < n) { s = " " + s; } return s; }
 
+  function toPortalPlainText(rep) {
+    var L = [], c = rep.cfg, g = rep.geometry, ms = rep.memberStats, st = rep.itemStats, pd = rep.portalData || {};
+    var spansTxt = (pd.spans || []).map(function (s) { return fx(s, 1) + "m"; }).join(" + ") || (fx(pd.totalSpan, 1) + "m");
+    L.push("================================================================================");
+    L.push("  FrameLab 门式刚架设计指标报告（GB 51022-2015 / GB 50017 / PKPM STS 口径）");
+    L.push("================================================================================");
+    L.push("【第 1 章 工程概况与设计参数】");
+    L.push("  结构体系        : " + rep.sys.label + " (" + rep.dim + ")   规范: " + rep.codeSteel + " / " + (c.loadCode || "GB55001"));
+    L.push("  跨度 / 标高     : " + spansTxt + " (总跨 " + fx(pd.totalSpan, 2) + "m)   檐高=" + fx(pd.H_eave, 2) + "m  脊高=" + fx(pd.H_ridge, 2) + "m  坡度 i=" + fx(pd.slope * 100, 1) + "%");
+    L.push("  抗震 / 风参数   : " + rep.seismicIntensity.label + "  " + (SITE_CLASSES[c.siteClass] || c.siteClass) + "  Tg=" + fx(c.tg, 2) + "s  w0=" + fx(c.windW0, 2) + " kN/m²");
+    L.push("  计算长度/分析法 : " + (pd.methodLabel || pd.inPlaneMethod || "—") + "   摇摆柱: " + (pd.rockerCount || 0) + " 根");
+    L.push("");
+    L.push("【第 2 章 规范控制指标核查汇总】 共 " + st.total + " 项：通过 " + st.pass + " / 超限 " + st.fail + " / 提示 " + st.info);
+    rep.items.forEach(function (it) {
+      var stTxt = it.status === "pass" ? "[PASS]" : (it.status === "fail" ? "[FAIL]" : (it.status === "warn" ? "[WARN]" : "[INFO]"));
+      L.push("  " + padL(it.index, 2) + ". " + stTxt + " " + it.name + " : " + it.calcText + "  (限值: " + it.limitText + ")");
+    });
+    L.push("");
+    L.push("【第 3 章 变形验算（GB 51022 表3.3.1 / 表3.3.2）】");
+    (pd.eaveDriftRows || []).forEach(function (r) {
+      L.push("  柱顶位移 " + padL(r.cid, 6) + " : " + fx(r.dispMm, 2) + " mm (" + (r.den ? "H/" + r.den : "≈0") + ")  限值 H/" + r.limDen + " (" + fx(r.allowMm, 2) + " mm) [" + (r.ok ? "OK" : "FAIL") + "]");
+    });
+    (pd.rafterDeflRows || []).forEach(function (r) {
+      L.push("  斜梁挠度 " + padL(r.cid, 6) + " : " + fx(r.deflMm, 2) + " mm (" + (r.den ? "L/" + r.den : "≈0") + ")  限值 L/" + r.limDen + " (" + fx(r.allowMm, 2) + " mm) [" + (r.ok ? "OK" : "FAIL") + "]");
+    });
+    L.push("");
+    L.push("【第 4 章 整体稳定与二阶效应】");
+    if (pd.secondOrder) {
+      var tc = pd.secondOrder.thetaIICheck || {};
+      L.push("  " + (pd.secondOrder.codeRef || "GB 50017 §5.4/§5.5") + " : θ_II=" + fx(pd.secondOrder.maxThetaII, 4) + "  B2≈" + fx(tc.b2Eq, 3) + "  假想力≤" + fx(pd.secondOrder.maxNotional, 2) + " kN");
+    } else if (pd.a08 && pd.a08.applicable) {
+      L.push("  附录 A.0.8 : K=" + fx(pd.a08.Klat, 1) + " kN/m  Q=" + fx(pd.a08.Qall, 1) + " kN/m  λK=" + fx(pd.a08.lambdaK, 2));
+    }
+    (pd.cols || []).forEach(function (cl) {
+      L.push("  M" + padL(cl.mid, 3) + " (" + cl.role + ") : μx=" + fx(cl.muX, 2) + "  l0x=" + fx(cl.l0x, 2) + "m  l0y=" + fx(cl.l0y, 2) + "m  λx=" + fx(cl.lamX, 1) + "  λy=" + fx(cl.lamY, 1) + "  [" + (cl.ok ? "OK" : "FAIL") + "]");
+    });
+    L.push("");
+    L.push("【第 6 章 钢柱(4值) / 钢梁(3值) 控制统计】");
+    L.push("  钢柱 " + (pd.cols || []).length + " 根: 强≤" + fx(pd.colStrMax && pd.colStrMax.val, 2) + "  稳内≤" + fx(pd.colInMax && pd.colInMax.val, 2) + "  稳外≤" + fx(pd.colOutMax && pd.colOutMax.val, 2) + "  λmax=" + fx(pd.colLamMax && pd.colLamMax.val, 1) + "/" + (pd.colLamLim || 180));
+    L.push("  钢梁 " + (pd.beams || []).length + " 根: 强≤" + fx(pd.beamStrMax && pd.beamStrMax.val, 2) + "  稳内≤" + fx(pd.beamInMax && pd.beamInMax.val, 2) + "  稳外≤" + fx(pd.beamOutMax && pd.beamOutMax.val, 2));
+    L.push("  柱脚反力包络 : 最大压=" + fx(pd.maxComp, 1) + " kN  最大拔=" + fx(pd.maxUplift, 1) + " kN  最大剪=" + fx(pd.maxShear, 1) + " kN  最大弯矩=" + fx(pd.maxMoment, 1) + " kN·m");
+    L.push("  用钢量合计   : " + fx((pd.totalSteelKg || 0) / 1000, 2) + " t (" + fx(pd.steelPerM2, 1) + " kg/m²，" + (pd.isRefSpacing ? "按6.0m参考柱距" : "按实际柱距") + "折算面积 " + fx(g.equivArea, 1) + " m²)");
+    if (rep.failedMembers && rep.failedMembers.length) {
+      L.push("  超限构件明细 :");
+      rep.failedMembers.forEach(function (fm) {
+        L.push("    - M" + fm.mid + " (" + fm.kindLabel + ", " + fm.secText + "): " + fm.reasons);
+      });
+    }
+    return L.join("\n");
+  }
+
   function toYjkPlainText(rep) {
+    if (rep && rep.isPortal) { return toPortalPlainText(rep); }
     var L = [], c = rep.cfg, g = rep.geometry, ms = rep.memberStats, st = rep.itemStats, km = rep.keyMetrics;
     L.push("================================================================================");
     L.push("  FrameLab 结构综合指标评判报告（综合指标 11 章体系 · 含结果合理性判断）");
@@ -2899,7 +3594,359 @@
     return h.join("");
   }
 
+  function drawPortalDriftSVG(rep, isLight) {
+    var pal = palette(isLight), pd = rep.portalData || {};
+    var dRows = (pd.eaveDriftRows || []).slice(0, 8);
+    var fRows = (pd.rafterDeflRows || []).slice(0, 8);
+    var W = 680, H = 190, padL = 70, padR = 40, padT = 28, padB = 26;
+    var halfW = (W - padL - padR - 46) / 2;
+    var svg = ['<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'];
+    svg.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="4" fill="' + pal.card + '" stroke="' + pal.border + '"/>');
+
+    function drawPanel(x0, title, rows, valKey, allowMm, limLabel) {
+      svg.push('<text x="' + (x0 + halfW / 2) + '" y="17" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">' + esc(title) + '</text>');
+      var plotH = H - padT - padB;
+      if (!rows.length) {
+        svg.push('<text x="' + (x0 + halfW / 2) + '" y="' + (padT + plotH / 2) + '" text-anchor="middle" font-size="10.5" fill="' + pal.muted + '">暂无工况数据</text>');
+        return;
+      }
+      var maxV = Math.max(allowMm * 1.15, 1e-3);
+      rows.forEach(function (r) { if ((r[valKey] || 0) * 1.15 > maxV) { maxV = (r[valKey] || 0) * 1.15; } });
+      var rowH = plotH / rows.length, bh = Math.max(7, Math.min(16, rowH * 0.56));
+      var limX = x0 + Math.min(1, allowMm / maxV) * halfW;
+      rows.forEach(function (r, idx) {
+        var yMid = padT + (idx + 0.5) * rowH;
+        var v = r[valKey] || 0;
+        var bw = Math.max(2, (v / maxV) * halfW);
+        var col = r.ok ? pal.ok : pal.fail;
+        svg.push('<text x="' + (x0 - 6) + '" y="' + (yMid + 3).toFixed(1) + '" text-anchor="end" font-size="9" fill="' + pal.text + '">' + esc(r.cid || r.label) + '</text>');
+        svg.push('<rect x="' + x0.toFixed(1) + '" y="' + (yMid - bh / 2).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + col + '" fill-opacity="0.86"/>');
+        svg.push('<text x="' + (x0 + bw + 4).toFixed(1) + '" y="' + (yMid + 3).toFixed(1) + '" font-size="8.5" fill="' + pal.muted + '">' + fx(v, 1) + 'mm</text>');
+      });
+      if (allowMm > 0) {
+        svg.push('<line x1="' + limX.toFixed(1) + '" y1="' + padT + '" x2="' + limX.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="' + pal.fail + '" stroke-dasharray="3,2" stroke-width="1.2"/>');
+        svg.push('<text x="' + limX.toFixed(1) + '" y="' + (H - 9) + '" text-anchor="middle" font-size="8.5" fill="' + pal.fail + '">限值 ' + esc(limLabel) + '</text>');
+      }
+    }
+    drawPanel(padL, "柱顶水平位移（表3.3.1）", dRows, "dispMm", pd.driftAllowMm || 0, fx(pd.driftAllowMm || 0, 1) + "mm");
+    drawPanel(padL + halfW + 76, "斜梁/屋脊挠度（表3.3.2）", fRows, "deflMm", pd.deflAllowMm || 0, fx(pd.deflAllowMm || 0, 1) + "mm");
+    svg.push('</svg>');
+    return svg.join("");
+  }
+
+  function drawPortalSteelBarSVG(rep, isLight) {
+    var pal = palette(isLight), pd = rep.portalData || {};
+    var rows = pd.steelBreakdown || [];
+    var W = 520, H = Math.max(120, 42 + rows.length * 26), padL = 90, padR = 110, padT = 26, padB = 14;
+    var pw = W - padL - padR, ph = H - padT - padB;
+    var svg = ['<svg class="cb-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'];
+    svg.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="4" fill="' + pal.card + '" stroke="' + pal.border + '"/>');
+    svg.push('<text x="' + (W / 2) + '" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.text + '">分项用钢量分布（合计 ' + fx((pd.totalSteelKg || 0) / 1000, 2) + ' t / ' + fx(pd.steelPerM2 || 0, 1) + ' kg/m²）</text>');
+    if (!rows.length) {
+      svg.push('<text x="' + (W / 2) + '" y="' + (H / 2 + 4) + '" text-anchor="middle" font-size="10.5" fill="' + pal.muted + '">无钢材统计数据</text></svg>');
+      return svg.join("");
+    }
+    var maxKg = Math.max(1, Math.max.apply(null, rows.map(function (r) { return r.kg || 0; })));
+    var colors = [pal.primary, pal.bar2, pal.warn, pal.ok, "#a855f7"];
+    var rowH = ph / rows.length, bh = Math.max(10, Math.min(18, rowH * 0.62));
+    rows.forEach(function (r, idx) {
+      var yMid = padT + (idx + 0.5) * rowH;
+      var bw = Math.max(2, (r.kg / maxKg) * pw);
+      svg.push('<text x="' + (padL - 8) + '" y="' + (yMid + 3).toFixed(1) + '" text-anchor="end" font-size="9.5" fill="' + pal.text + '">' + esc(r.label) + '</text>');
+      svg.push('<rect x="' + padL + '" y="' + (yMid - bh / 2).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + colors[idx % colors.length] + '" fill-opacity="0.88"/>');
+      svg.push('<text x="' + (padL + bw + 6).toFixed(1) + '" y="' + (yMid + 3).toFixed(1) + '" font-size="9" fill="' + pal.muted + '">' + fx(r.ton, 2) + 't (' + fx(r.pct, 1) + '%)</text>');
+    });
+    svg.push('</svg>');
+    return svg.join("");
+  }
+
+  function renderPortalHtml(rep, opts) {
+    opts = opts || {};
+    var isLight = !!opts.isLight;
+    var forPrint = !!opts.forPrint;
+    var mode = opts.reportMode === "brief" ? "brief" : "detail";
+    var pd = rep.portalData || {}, ms = rep.memberStats, g = rep.geometry, st = rep.itemStats, c = rep.cfg;
+    var spansTxt = (pd.spans || []).map(function (s) { return fx(s, 1) + "m"; }).join(" + ") || (fx(pd.totalSpan, 1) + "m");
+    var med = pd.maxEaveDrift, mrd = pd.maxRafterDefl;
+    var h = [];
+    h.push('<div class="cb-doc or-doc">');
+
+    if (!forPrint) {
+      h.push('<div class="cb-toolbar">');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="openParams">⚙ 总信息参数</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="exportHtml">📄 导出 HTML</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="exportWord">📝 导出 Word</button>');
+      h.push('<button type="button" class="cb-btn-reset" data-or-act="copyTxt">📋 复制摘要</button>');
+      h.push('<div class="cb-seg">');
+      h.push('<button type="button" data-or-mode="brief" class="' + (mode === "brief" ? "active" : "") + '">简洁版（审图速查）</button>');
+      h.push('<button type="button" data-or-mode="detail" class="' + (mode === "detail" ? "active" : "") + '">详细版（门刚8章）</button>');
+      h.push('</div></div>');
+    }
+
+    if (mode === "detail" && !forPrint) {
+      var pLinks = [
+        ["or-p1", "1.概况参数"], ["or-p2", "2.指标汇总"], ["or-p3", "3.变形验算"], ["or-p4", "4.稳定·μx"],
+        ["or-p5", "5.抗震专项"], ["or-p6", "6.柱梁台账"], ["or-p7", "7.柱脚反力"], ["or-p8", "8.用钢量诊断"]
+      ];
+      h.push('<div class="or-chnav">');
+      pLinks.forEach(function (lk) { h.push('<button type="button" class="or-ch-btn" data-or-jump="' + lk[0] + '">' + lk[1] + '</button>'); });
+      h.push('</div>');
+    }
+
+    // 顶部总评头卡片
+    h.push('<div class="cb-header-card ' + (rep.overallOk ? 'ok' : 'fail') + '">');
+    h.push('<div class="cb-hc-top">');
+    h.push('<div><div class="cb-hc-title">' + (mode === "brief" ? '门式刚架设计指标汇总表（简洁版 · PKPM STS / GB 51022）' : '门式刚架设计指标详细计算书（门刚 8 章 · GB 51022 / GB 50017 / 抗规）') + '</div>');
+    h.push('<div class="cb-hc-sub">' + esc(rep.sys.label) + ' · ' + esc(rep.dim) + ' · ' + esc(rep.codeSteel) + ' · ' + esc(rep.seismicIntensity.label) + ' · ' + esc(pd.methodLabel || "") + '</div></div>');
+    h.push(rep.overallOk ? '<span class="cb-badge ok">✔ 整体评判通过</span>' : '<span class="cb-badge fail">✘ 存在超限指标</span>');
+    h.push('</div>');
+    h.push('<div class="cb-kv-grid">');
+    h.push('<div><span>跨度序列 / 总跨度</span><b>' + esc(spansTxt) + '（' + fx(pd.totalSpan, 1) + ' m）</b></div>');
+    h.push('<div><span>檐口高度 / 屋脊高度 / 坡度</span><b>' + fx(pd.H_eave, 2) + ' m / ' + fx(pd.H_ridge, 2) + ' m / ' + fx(pd.slope * 100, 1) + '%</b></div>');
+    h.push('<div><span>控制指标（共 ' + st.total + ' 项）</span><b>通过 ' + st.pass + ' · 超限 ' + st.fail + ' · 提示 ' + st.info + '</b></div>');
+    h.push('<div><span>门刚构件统计</span><b>共 ' + ms.total + ' 根（柱 ' + pd.cols.length + ' / 梁 ' + pd.beams.length + (pd.braces.length ? (' / 撑 ' + pd.braces.length) : '') + '）· 超限 ' + ms.failed + '</b></div>');
+    h.push('<div><span>基本风压 / 设防烈度 / Tg</span><b>' + fx(c.windW0, 2) + ' kN/m² · ' + esc(rep.seismicIntensity.label) + ' · ' + fx(c.tg, 2) + ' s</b></div>');
+    h.push('<div><span>总用钢量 / 参考含钢量</span><b>' + fx((pd.totalSteelKg || 0) / 1000, 2) + ' t（' + fx(pd.steelPerM2, 1) + ' kg/m²' + (pd.isRefSpacing ? '，6m柱距' : '') + '）</b></div>');
+    h.push('</div></div>');
+
+    h.push(renderOverlimitBanner(rep));
+
+    function renderPortalKpiCards() {
+      var k = ['<div class="or-seven-grid">'];
+      function card(tag, val, lim, stt) {
+        var cls = (stt === "pass" || stt === "ok") ? "ok" : (stt === "fail" ? "fail" : "info");
+        k.push('<div class="or-seven-card ' + cls + '"><div class="or-sc-top"><b>' + esc(tag) + '</b>' + statusBadge(stt) + '</div><div class="or-sc-val">' + esc(val) + '</div><div class="or-sc-lim">' + esc(lim) + '</div></div>');
+      }
+      card("柱顶位移角", med ? (fx(med.dispMm, 1) + "mm (" + (med.den ? "H/" + med.den : "≈0") + ")") : "—", "限值 H/" + pd.driftLimDen + " (" + fx(pd.driftAllowMm, 1) + "mm)", med ? (med.ok ? "pass" : "fail") : "info");
+      card("斜梁/屋脊挠度", mrd ? (fx(mrd.deflMm, 1) + "mm (" + (mrd.den ? "L/" + mrd.den : "≈0") + ")") : "—", "限值 L/" + pd.deflLimDen + " (" + fx(pd.deflAllowMm, 1) + "mm)", mrd ? (mrd.ok ? "pass" : "fail") : "info");
+      var colOk = pd.cols.length ? pd.cols.every(function (x) { return x.ok; }) : true;
+      card("钢柱控制(4值)", "强" + fx(pd.colStrMax.val, 2) + " / 稳" + fx(Math.max(pd.colInMax.val, pd.colOutMax.val), 2), "λmax=" + fx(pd.colLamMax.val, 1) + " / [" + pd.colLamLim + "]", pd.cols.length ? (colOk ? "pass" : "fail") : "info");
+      var bmOk = pd.beams.length ? pd.beams.every(function (x) { return x.ok; }) : true;
+      card("钢梁控制(3值)", "强" + fx(pd.beamStrMax.val, 2) + " / 稳内" + fx(pd.beamInMax.val, 2), "稳外=" + fx(pd.beamOutMax.val, 2) + " ≤ 1.00", pd.beams.length ? (bmOk ? "pass" : "fail") : "info");
+      var stabLabel = pd.secondOrder ? ("θ_II=" + fx(pd.secondOrder.maxThetaII, 4)) : (pd.a08 && pd.a08.applicable ? ("λK=" + fx(pd.a08.lambdaK, 2)) : ("摇摆柱 " + pd.rockerCount + " 根"));
+      var stabLim = pd.secondOrder ? ("B2≈" + fx((pd.secondOrder.thetaIICheck || {}).b2Eq, 3) + " (≤0.25)") : (pd.a08 && pd.a08.applicable ? ("K=" + fx(pd.a08.Klat, 0) + " kN/m") : esc(pd.inPlaneMethod));
+      card("整体稳定·二阶", stabLabel, stabLim, pd.secondOrder ? (pd.secondOrder.failedRuns ? "fail" : "pass") : (pd.a08 && pd.a08.ok ? "pass" : "info"));
+      card("用钢量经济指标", fx((pd.totalSteelKg || 0) / 1000, 2) + " t", fx(pd.steelPerM2, 1) + " kg/m² (" + (pd.isRefSpacing ? "按6m柱距" : "实测面积") + ")", "info");
+      k.push('</div>');
+      return k.join("");
+    }
+
+    function renderPortalChecklistTable() {
+      var t = ['<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>序</th><th>类别</th><th>门刚控制指标项</th><th>规范条文</th><th>计算结果</th><th>规范限值</th><th>比值</th><th>结论</th></tr></thead><tbody>'];
+      rep.items.forEach(function (it) {
+        t.push('<tr' + (it.status === "fail" ? ' class="or-row-fail"' : '') + '>');
+        t.push('<td style="text-align:center">' + it.index + '</td>');
+        t.push('<td style="text-align:center;white-space:nowrap">' + esc(it.category) + '</td>');
+        t.push('<td style="text-align:left"><b>' + esc(it.name) + '</b></td>');
+        t.push('<td style="text-align:center;font-size:10px;white-space:nowrap">' + esc(it.clause) + '</td>');
+        t.push('<td style="text-align:left">' + esc(it.calcText) + '</td>');
+        t.push('<td style="text-align:center;white-space:nowrap">' + esc(it.limitText) + '</td>');
+        t.push('<td style="text-align:center">' + esc(it.ratioText) + '</td>');
+        t.push('<td style="text-align:center;white-space:nowrap">' + statusBadge(it.status) + '</td></tr>');
+      });
+      t.push('</tbody></table></div>');
+      return t.join("");
+    }
+
+    function renderPortalColTable() {
+      if (!pd.cols.length) { return '<div class="cb-subcell">当前模型未识别到钢柱构件。</div>'; }
+      var t = ['<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>杆号</th><th>角色</th><th>截面 / 材质</th><th>长度(m)</th><th>强度比</th><th>面内稳</th><th>面外稳</th><th>λx / λy (限值)</th><th>腹板 hw/tw</th><th>翼缘 b1/tf</th><th>状态</th>' + (forPrint ? '' : '<th>计算书</th>') + '</tr></thead><tbody>'];
+      pd.cols.forEach(function (cl) {
+        t.push('<tr' + (!cl.ok ? ' class="or-row-fail"' : '') + '>');
+        t.push('<td style="text-align:center"><b>M' + cl.mid + '</b></td>');
+        t.push('<td style="text-align:center">' + esc(cl.role) + '</td>');
+        t.push('<td style="text-align:left">' + esc(cl.secText) + ' / ' + esc(cl.mat) + '</td>');
+        t.push('<td>' + fx(cl.L, 2) + '</td>');
+        t.push('<td' + (cl.etaStrength > 1 ? ' class="or-txt-fail"' : '') + '>' + fx(cl.etaStrength, 2) + '</td>');
+        t.push('<td' + (cl.etaStabIn > 1 ? ' class="or-txt-fail"' : '') + '>' + fx(cl.etaStabIn, 2) + '</td>');
+        t.push('<td' + (cl.etaStabOut > 1 ? ' class="or-txt-fail"' : '') + '>' + fx(cl.etaStabOut, 2) + '</td>');
+        t.push('<td style="text-align:center' + (!cl.lamOk ? ';color:#dc2626;font-weight:700' : '') + '">' + fx(cl.lamX, 1) + ' / ' + fx(cl.lamY, 1) + ' (' + cl.lamLim + ')</td>');
+        t.push('<td style="text-align:center">' + esc(cl.webText) + '</td>');
+        t.push('<td style="text-align:center">' + esc(cl.flgText) + '</td>');
+        t.push('<td style="text-align:center">' + statusBadge(cl.ok ? "ok" : "fail") + '</td>');
+        if (!forPrint) { t.push('<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + cl.mid + '">详情</button></td>'); }
+        t.push('</tr>');
+      });
+      t.push('</tbody></table></div>');
+      return t.join("");
+    }
+
+    function renderPortalBeamTable() {
+      if (!pd.beams.length) { return '<div class="cb-subcell">当前模型未识别到屋面斜梁构件。</div>'; }
+      var t = ['<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>杆号</th><th>角色</th><th>截面 / 材质</th><th>长度(m)</th><th>强度比</th><th>面内稳</th><th>面外稳</th><th>腹板 hw/tw</th><th>翼缘 b1/tf</th><th>状态</th>' + (forPrint ? '' : '<th>计算书</th>') + '</tr></thead><tbody>'];
+      pd.beams.forEach(function (bm) {
+        t.push('<tr' + (!bm.ok ? ' class="or-row-fail"' : '') + '>');
+        t.push('<td style="text-align:center"><b>M' + bm.mid + '</b></td>');
+        t.push('<td style="text-align:center">' + esc(bm.role) + '</td>');
+        t.push('<td style="text-align:left">' + esc(bm.secText) + ' / ' + esc(bm.mat) + '</td>');
+        t.push('<td>' + fx(bm.L, 2) + '</td>');
+        t.push('<td' + (bm.etaStrength > 1 ? ' class="or-txt-fail"' : '') + '>' + fx(bm.etaStrength, 2) + '</td>');
+        t.push('<td' + (bm.etaStabIn > 1 ? ' class="or-txt-fail"' : '') + '>' + fx(bm.etaStabIn, 2) + '</td>');
+        t.push('<td' + (bm.etaStabOut > 1 ? ' class="or-txt-fail"' : '') + '>' + fx(bm.etaStabOut, 2) + '</td>');
+        t.push('<td style="text-align:center">' + esc(bm.webText) + '</td>');
+        t.push('<td style="text-align:center">' + esc(bm.flgText) + '</td>');
+        t.push('<td style="text-align:center">' + statusBadge(bm.ok ? "ok" : "fail") + '</td>');
+        if (!forPrint) { t.push('<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + bm.mid + '">详情</button></td>'); }
+        t.push('</tr>');
+      });
+      t.push('</tbody></table></div>');
+      return t.join("");
+    }
+
+    if (mode === "brief") {
+      // ===== 门刚简洁版（审图速查） =====
+      h.push('<div class="cb-sec"><h3>一、门式刚架核心指标速查（GB 51022-2015 / GB 50017）</h3>' + renderPortalKpiCards() + '</div>');
+      h.push('<div class="cb-sec"><h3>二、规范控制指标核查汇总（通过 ' + st.pass + ' · 超限 ' + st.fail + ' · 提示 ' + st.info + '）</h3>' + renderPortalChecklistTable() + '</div>');
+      h.push('<div class="cb-sec"><h3>三、超限构件与柱脚反力包络速查</h3>');
+      if (rep.failedMembers && rep.failedMembers.length) {
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>杆号</th><th>类别</th><th>截面/材质</th><th>超限原因</th><th>最大利用比</th>' + (forPrint ? '' : '<th>操作</th>') + '</tr></thead><tbody>');
+        rep.failedMembers.forEach(function (fm) {
+          h.push('<tr class="or-row-fail"><td style="text-align:center"><b>M' + fm.mid + '</b></td><td style="text-align:center">' + esc(fm.kindLabel) + '</td><td style="text-align:center">' + esc(fm.secText) + ' / ' + esc(fm.mat) + '</td><td style="text-align:left">' + esc(fm.reasons) + '</td><td style="text-align:center">' + fx(fm.maxUtil, 2) + '</td>' + (forPrint ? '' : '<td style="text-align:center"><button type="button" class="cb-btn-reset or-jump-btn" data-or-mid="' + fm.mid + '">计算书</button></td>') + '</tr>');
+        });
+        h.push('</tbody></table></div>');
+      } else {
+        h.push('<div class="cb-conclusion ok"><div class="cb-con-t">✔ 全部 ' + ms.designed + ' 根门刚构件均满足规范要求，无超限杆件。</div></div>');
+      }
+      h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>最大柱脚压力 Rz,max</th><th>最大上拔力 Rz,min</th><th>最大水平剪力 Vmax</th><th>最大柱脚弯矩 Mmax</th><th>总用钢量</th><th>参考含钢量</th></tr></thead><tbody>');
+      h.push('<tr><td>' + fx(pd.maxComp, 1) + ' kN' + (pd.maxCompInfo ? (' (N' + pd.maxCompInfo.nid + '/' + pd.maxCompInfo.cid + ')') : '') + '</td>');
+      h.push('<td' + (pd.maxUplift < -1e-3 ? ' class="or-txt-fail"' : '') + '>' + fx(pd.maxUplift, 1) + ' kN' + (pd.maxUpliftInfo ? (' (N' + pd.maxUpliftInfo.nid + '/' + pd.maxUpliftInfo.cid + ')') : '') + '</td>');
+      h.push('<td>' + fx(pd.maxShear, 1) + ' kN</td><td>' + fx(pd.maxMoment, 1) + ' kN·m</td>');
+      h.push('<td><b>' + fx((pd.totalSteelKg || 0) / 1000, 2) + ' t</b></td><td><b>' + fx(pd.steelPerM2, 1) + ' kg/m²</b></td></tr>');
+      h.push('</tbody></table></div></div>');
+    } else {
+      // ===== 门刚详细版：专属 8 大章节 =====
+      // 第 1 章
+      h.push('<div class="cb-sec" id="or-p1"><h3>第 1 章 工程概况、设计参数与荷载组合</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><tbody>');
+      h.push('<tr><th>结构体系</th><td style="text-align:left">' + esc(rep.sys.label) + '（' + esc(rep.dim) + '）</td><th>执行规范</th><td style="text-align:left">' + esc(rep.codeSteel) + ' / GB 50017-2017 / GB 50011 / ' + esc(c.loadCode || "GB55001") + '</td></tr>');
+      h.push('<tr><th>跨度与高度</th><td style="text-align:left">' + esc(spansTxt) + '（总跨 ' + fx(pd.totalSpan, 2) + 'm），檐高 ' + fx(pd.H_eave, 2) + 'm，脊高 ' + fx(pd.H_ridge, 2) + 'm，坡度 ' + fx(pd.slope * 100, 1) + '%</td><th>计算模型规模</th><td style="text-align:left">' + g.nodes + ' 节点 / ' + g.members + ' 杆件（边柱/中柱/摇摆柱/斜梁）</td></tr>');
+      h.push('<tr><th>风与地震参数</th><td style="text-align:left">w0=' + fx(c.windW0, 2) + ' kN/m²（' + esc(c.windRoughness) + '类）；' + esc(rep.seismicIntensity.label) + '，' + esc(SITE_CLASSES[c.siteClass] || c.siteClass) + '，Tg=' + fx(c.tg, 2) + 's，ζ=' + fx(c.dampingRatio, 2) + '</td><th>计算长度/分析方法</th><td style="text-align:left">' + esc(pd.methodLabel || "") + '</td></tr>');
+      h.push('<tr><th>变形限值参考</th><td colspan="3" style="text-align:left">表3.3.1 柱顶水平位移：无吊车轻钢墙板 <b>H/60</b>，无吊车砌体墙 H/240，地面操作吊车 H/180，驾驶室吊车 H/400（当前取 <b>H/' + pd.driftLimDen + '</b>）；表3.3.2 斜梁挠度：压型钢板屋面 <b>L/180</b>，有吊顶 L/240，悬挂吊车 L/400（当前取 <b>L/' + pd.deflLimDen + '</b>）。</td></tr>');
+      h.push('</tbody></table></div>');
+      if (rep.combosList && rep.combosList.length) {
+        h.push('<details class="cb-details"' + (forPrint ? ' open' : '') + '><summary>荷载组合全表（共 ' + rep.combosList.length + ' 组，启用 ' + rep.comboCount + ' 组）</summary>');
+        h.push('<div class="cb-tbl-wrap" style="margin-top:4px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>序</th><th>组合名称</th><th>类别</th><th>地震组合</th><th>组合表达式</th></tr></thead><tbody>');
+        rep.combosList.forEach(function (cb) {
+          h.push('<tr><td style="text-align:center">' + cb.index + '</td><td style="text-align:left">' + esc(cb.name) + '</td><td style="text-align:center">' + esc(cb.category) + '</td><td style="text-align:center">' + (cb.seismic ? '是' : '否') + '</td><td style="text-align:left">' + esc(cb.formula) + '</td></tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
+      h.push('</div>');
+
+      // 第 2 章
+      h.push('<div class="cb-sec" id="or-p2"><h3>第 2 章 整体控制指标评判汇总</h3>' + renderPortalKpiCards() + renderPortalChecklistTable() + '</div>');
+
+      // 第 3 章
+      h.push('<div class="cb-sec" id="or-p3"><h3>第 3 章 变形验算（柱顶水平位移与斜梁挠度）</h3>');
+      h.push('<div style="margin-bottom:8px">' + drawPortalDriftSVG(rep, isLight) + '</div>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>工况/组合</th><th>方向</th><th>控制节点</th><th>柱顶水平位移 (mm)</th><th>位移角 Δ/H</th><th>规范限值 (表3.3.1)</th><th>比值</th><th>结论</th></tr></thead><tbody>');
+      (pd.eaveDriftRows || []).forEach(function (r) {
+        h.push('<tr' + (!r.ok ? ' class="or-row-fail"' : '') + '><td style="text-align:left">' + esc(r.label) + '</td><td style="text-align:center">' + r.axis.toUpperCase() + '</td><td style="text-align:center">N' + (r.nodeId != null ? r.nodeId : '—') + '</td><td>' + fx(r.dispMm, 2) + '</td><td style="text-align:center">' + (r.den ? ('1/' + r.den) : '≈0') + '</td><td style="text-align:center">H/' + r.limDen + ' (' + fx(r.allowMm, 2) + 'mm)</td><td>' + fx(r.util, 3) + '</td><td style="text-align:center">' + statusBadge(r.ok ? "ok" : "fail") + '</td></tr>');
+      });
+      h.push('</tbody></table></div>');
+      h.push('<div class="cb-tbl-wrap" style="margin-top:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>工况/组合</th><th>控制节点</th><th>斜梁/屋脊挠度 (mm)</th><th>挠跨比 f/L</th><th>规范限值 (表3.3.2)</th><th>比值</th><th>结论</th></tr></thead><tbody>');
+      (pd.rafterDeflRows || []).forEach(function (r) {
+        h.push('<tr' + (!r.ok ? ' class="or-row-fail"' : '') + '><td style="text-align:left">' + esc(r.label) + '</td><td style="text-align:center">N' + (r.nodeId != null ? r.nodeId : '—') + '</td><td>' + fx(r.deflMm, 2) + '</td><td style="text-align:center">' + (r.den ? ('L/' + r.den) : '≈0') + '</td><td style="text-align:center">L/' + r.limDen + ' (' + fx(r.allowMm, 2) + 'mm)</td><td>' + fx(r.util, 3) + '</td><td style="text-align:center">' + statusBadge(r.ok ? "ok" : "fail") + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+
+      // 第 4 章
+      h.push('<div class="cb-sec" id="or-p4"><h3>第 4 章 整体稳定、二阶效应与柱计算长度汇总</h3>');
+      h.push('<div class="cb-subcell" style="margin-bottom:6px"><b>当前分析与计算长度方法</b>：' + esc(pd.methodLabel || "") + ' &nbsp;|&nbsp; 摇摆柱数量：<b>' + pd.rockerCount + ' 根</b></div>');
+      if (pd.secondOrder) {
+        var tcD = pd.secondOrder.thetaIICheck || {};
+        h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>规范条文</th><th>最大 θ_II</th><th>等效 B2</th><th>假想力 Hn,max</th><th>刚度折减 EI / EA</th><th>运行/失败</th><th>判别结论</th></tr></thead><tbody>');
+        h.push('<tr><td style="text-align:center">' + esc(pd.secondOrder.codeRef || "GB 50017 §5.4/§5.5") + '</td><td><b>' + fx(pd.secondOrder.maxThetaII, 4) + '</b></td><td>' + fx(tcD.b2Eq, 3) + '</td><td>' + fx(pd.secondOrder.maxNotional, 2) + ' kN</td><td style="text-align:center">' + fx(pd.secondOrder.eiFactor, 2) + ' / ' + fx(pd.secondOrder.eaFactor, 2) + '</td><td style="text-align:center">' + pd.secondOrder.runCount + ' / ' + pd.secondOrder.failedRuns + '</td><td style="text-align:left">' + esc(tcD.verdict || "") + '</td></tr>');
+        h.push('</tbody></table></div>');
+      } else if (pd.a08 && pd.a08.applicable) {
+        h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>整体抗侧刚度 K (kN/m)</th><th>竖向压力折算 Q (kN/m)</th><th>无量纲参数 λK</th><th>摇摆柱数</th><th>说明</th></tr></thead><tbody>');
+        h.push('<tr><td>' + fx(pd.a08.Klat, 1) + '</td><td>' + fx(pd.a08.Qall, 1) + '</td><td><b>' + fx(pd.a08.lambdaK, 3) + '</b></td><td style="text-align:center">' + pd.a08.rockerCount + '</td><td style="text-align:left">' + esc(pd.a08.note || "") + '</td></tr>');
+        h.push('</tbody></table></div>');
+      }
+      if (pd.cols.length) {
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>柱号</th><th>角色</th><th>长度 L(m)</th><th>大端/控制截面</th><th>方法</th><th>μx</th><th>l0x (m)</th><th>l0y (m)</th><th>λx</th><th>λy</th><th>限值</th><th>结论</th></tr></thead><tbody>');
+        pd.cols.forEach(function (cl) {
+          h.push('<tr' + (!cl.lamOk ? ' class="or-row-fail"' : '') + '><td style="text-align:center"><b>M' + cl.mid + '</b></td><td style="text-align:center">' + esc(cl.role) + '</td><td>' + fx(cl.L, 2) + '</td><td style="text-align:left">' + esc(cl.secText) + '</td><td style="text-align:center">' + esc(cl.method || pd.inPlaneMethod) + '</td><td><b>' + fx(cl.muX, 2) + '</b></td><td>' + fx(cl.l0x, 2) + '</td><td>' + fx(cl.l0y, 2) + '</td><td>' + fx(cl.lamX, 1) + '</td><td>' + fx(cl.lamY, 1) + '</td><td style="text-align:center">' + cl.lamLim + '</td><td style="text-align:center">' + statusBadge(cl.lamOk ? "ok" : "fail") + '</td></tr>');
+        });
+        h.push('</tbody></table></div>');
+      }
+      h.push('</div>');
+
+      // 第 5 章
+      var sc = pd.seismicCheck;
+      h.push('<div class="cb-sec" id="or-p5"><h3>第 5 章 抗震专项核查（GB 51022-2015 §4.4 / §3.4.3 / GB 50011）</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>核查项目</th><th>规范条文</th><th>当前数值 / 状态</th><th>规范要求</th><th>结论</th></tr></thead><tbody>');
+      h.push('<tr><td style="text-align:left"><b>设防烈度 / 场地 / 阻尼比</b></td><td style="text-align:center">GB 50011 §5.1.5</td><td style="text-align:left">' + esc(sc.intensity) + ' · ' + esc(SITE_CLASSES[c.siteClass] || c.siteClass) + ' · Tg=' + fx(c.tg, 2) + 's · ζ=' + fx(c.dampingRatio, 2) + '</td><td style="text-align:left">单层轻钢门刚周期不折减 ψT=1.00</td><td style="text-align:center">' + statusBadge("info") + '</td></tr>');
+      h.push('<tr' + (sc.needVertSeis && !sc.vertSeisEnabled ? ' class="or-row-fail"' : '') + '><td style="text-align:left"><b>8/9 度竖向地震作用</b></td><td style="text-align:center">GB 51022 §4.4.2</td><td style="text-align:left">' + (sc.needVertSeis ? ('应计竖向地震 ' + sc.vertSeisPct + '%G（当前：' + (sc.vertSeisEnabled ? '已启用' : '未启用') + '）') : '设防烈度 ≤7度半，无需单算') + '</td><td style="text-align:left">8度取10%G，9度取20%G</td><td style="text-align:center">' + statusBadge((sc.needVertSeis && !sc.vertSeisEnabled) ? "warn" : "ok") + '</td></tr>');
+      h.push('<tr' + (!sc.seiLamOk ? ' class="or-row-fail"' : '') + '><td style="text-align:left"><b>地震控制钢柱长细比</b></td><td style="text-align:center">GB 51022 §3.4.3</td><td style="text-align:left">λmax = ' + fx(sc.colLamMax, 1) + (sc.hasSeisCombo ? '（含地震组合）' : '（当前非地震控制）') + '</td><td style="text-align:left">地震控制 ≤ 150，非地震 ≤ 180</td><td style="text-align:center">' + statusBadge(sc.seiLamOk ? "ok" : "warn") + '</td></tr>');
+      h.push('<tr><td style="text-align:left"><b>水平地震基底剪重比 V_E / G</b></td><td style="text-align:center">GB 50011 §5.2.5</td><td style="text-align:left">' + (sc.hasBaseShearEx ? ('V_E=' + fx(sc.baseShearEx, 1) + ' kN，剪重比 ' + fx(sc.baseShearRatioPct, 2) + '%') : '当前模型无 Ex 地震工况结果') + '</td><td style="text-align:left">仅供参考（轻钢单层阻尼比小，按实际振型/静力法）</td><td style="text-align:center">' + statusBadge("info") + '</td></tr>');
+      h.push('</tbody></table></div></div>');
+
+      // 第 6 章
+      h.push('<div class="cb-sec" id="or-p6"><h3>第 6 章 钢柱（4值）与钢梁（3值）构件设计明细台账</h3>');
+      h.push('<div style="font-size:11.5px;font-weight:700;margin:4px 0">6.1 钢柱设计台账（强 / 面内稳 / 面外稳 / 长细比 λx·λy）</div>' + renderPortalColTable());
+      h.push('<div style="font-size:11.5px;font-weight:700;margin:10px 0 4px">6.2 屋面斜梁设计台账（强 / 面内稳 / 面外稳）</div>' + renderPortalBeamTable());
+      h.push('</div>');
+
+      // 第 7 章
+      h.push('<div class="cb-sec" id="or-p7"><h3>第 7 章 柱脚反力包络与静力平衡校核</h3>');
+      h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>包络项目</th><th>数值</th><th>控制节点</th><th>控制工况</th><th>基础设计提示</th></tr></thead><tbody>');
+      h.push('<tr><td style="text-align:left"><b>最大压力 Rz,max</b></td><td>' + fx(pd.maxComp, 2) + ' kN</td><td style="text-align:center">' + (pd.maxCompInfo ? ('N' + pd.maxCompInfo.nid) : '—') + '</td><td style="text-align:center">' + esc(pd.maxCompInfo ? pd.maxCompInfo.cid : '—') + '</td><td style="text-align:left">用于基础承载力与地脚锚栓承压验算</td></tr>');
+      h.push('<tr' + (pd.maxUplift < -1e-3 ? ' class="or-row-fail"' : '') + '><td style="text-align:left"><b>最大上拔力 Rz,min</b></td><td>' + fx(pd.maxUplift, 2) + ' kN</td><td style="text-align:center">' + (pd.maxUpliftInfo ? ('N' + pd.maxUpliftInfo.nid) : '—') + '</td><td style="text-align:center">' + esc(pd.maxUpliftInfo ? pd.maxUpliftInfo.cid : '—') + '</td><td style="text-align:left">' + (pd.maxUplift < -1e-3 ? '存在净拉力，须复核锚栓抗拔与基础抗浮' : '无净上拔力') + '</td></tr>');
+      h.push('<tr><td style="text-align:left"><b>最大水平剪力 Vmax</b></td><td>' + fx(pd.maxShear, 2) + ' kN</td><td style="text-align:center">' + (pd.maxShearInfo ? ('N' + pd.maxShearInfo.nid) : '—') + '</td><td style="text-align:center">' + esc(pd.maxShearInfo ? pd.maxShearInfo.cid : '—') + '</td><td style="text-align:left">用于抗剪键 / 锚栓受剪验算</td></tr>');
+      h.push('<tr><td style="text-align:left"><b>最大柱脚弯矩 Mmax</b></td><td>' + fx(pd.maxMoment, 2) + ' kN·m</td><td style="text-align:center">' + (pd.maxMomentInfo ? ('N' + pd.maxMomentInfo.nid) : '—') + '</td><td style="text-align:center">' + esc(pd.maxMomentInfo ? pd.maxMomentInfo.cid : '—') + '</td><td style="text-align:left">刚接柱脚底板与锚栓拉弯验算</td></tr>');
+      h.push('</tbody></table></div>');
+      if (pd.rxnCases && pd.rxnCases.length && pd.rxnNodeRows && pd.rxnNodeRows.length) {
+        h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>柱脚节点</th><th>工况</th><th>Rx (kN)</th><th>Rz (kN, 压+)</th><th>弯矩 M (kN·m)</th></tr></thead><tbody>');
+        pd.rxnNodeRows.forEach(function (nr) {
+          pd.rxnCases.forEach(function (cid) {
+            var rv = nr.byCase[cid];
+            if (!rv) { return; }
+            var mv = rv.rmz != null ? rv.rmz : (Math.abs(rv.rmy) >= Math.abs(rv.rmx) ? rv.rmy : rv.rmx);
+            h.push('<tr><td style="text-align:center"><b>N' + nr.nodeId + '</b></td><td style="text-align:center">' + esc(cid) + '</td><td>' + fx(rv.rx, 2) + '</td><td' + (rv.rz < -1e-3 ? ' class="or-txt-fail"' : '') + '>' + fx(rv.rz, 2) + '</td><td>' + fx(mv, 2) + '</td></tr>');
+          });
+        });
+        h.push('</tbody></table></div>');
+      }
+      if (rep.equilibrium && rep.equilibrium.length) {
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>工况</th><th>外载 Fx (kN)</th><th>反力 Rx (kN)</th><th>外载竖向 Fv (kN)</th><th>反力竖向 Rv (kN)</th><th>相对误差 %</th><th>平衡状态</th></tr></thead><tbody>');
+        rep.equilibrium.forEach(function (eq) {
+          var isVertZ = Math.abs(eq.extFz || 0) >= Math.abs(eq.extFy || 0) && Math.abs(eq.rz || 0) >= Math.abs(eq.ry || 0);
+          var fV = isVertZ ? eq.extFz : eq.extFy;
+          var rV = isVertZ ? eq.rz : eq.ry;
+          h.push('<tr><td style="text-align:center">' + esc(eq.caseId) + '</td><td>' + fx(eq.extFx, 2) + '</td><td>' + fx(eq.rx, 2) + '</td><td>' + fx(fV, 2) + '</td><td>' + fx(rV, 2) + '</td><td>' + fx(eq.errPct, 4) + '%</td><td style="text-align:center">' + statusBadge(eq.ok ? "ok" : "warn") + '</td></tr>');
+        });
+        h.push('</tbody></table></div>');
+      }
+      h.push('</div>');
+
+      // 第 8 章
+      h.push('<div class="cb-sec" id="or-p8"><h3>第 8 章 分项用钢量统计与合理性诊断结论</h3>');
+      h.push('<div style="margin-bottom:8px">' + drawPortalSteelBarSVG(rep, isLight) + '</div>');
+      h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>构件分类</th><th>数量 (根)</th><th>重量 (kg)</th><th>重量 (t)</th><th>占比 %</th><th>单方含钢量 (kg/m²)</th></tr></thead><tbody>');
+      (pd.steelBreakdown || []).forEach(function (sb) {
+        h.push('<tr><td style="text-align:left">' + esc(sb.label) + '</td><td style="text-align:center">' + sb.count + '</td><td>' + fx(sb.kg, 1) + '</td><td>' + fx(sb.ton, 3) + '</td><td>' + fx(sb.pct, 1) + '%</td><td>' + fx(sb.kgPerM2, 2) + '</td></tr>');
+      });
+      h.push('<tr class="cb-row-total"><td style="text-align:left"><b>合计（' + (pd.isRefSpacing ? '按6.0m柱距参考面积 ' : '实际面积 ') + fx(g.equivArea, 1) + ' m²）</b></td><td style="text-align:center"><b>' + ms.total + '</b></td><td><b>' + fx(pd.totalSteelKg, 1) + '</b></td><td><b>' + fx((pd.totalSteelKg || 0) / 1000, 3) + '</b></td><td><b>100.0%</b></td><td><b>' + fx(pd.steelPerM2, 2) + '</b></td></tr>');
+      h.push('</tbody></table></div>');
+      var ps = rep.sanityChecks || {};
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>诊断项目</th><th>状态</th><th>诊断说明</th></tr></thead><tbody>');
+      [["静力反力平衡", ps.balance], ["柱脚风吸上拔", ps.uplift], ["腹板加劲肋核查", ps.webStiff], ["高烈度竖向地震", ps.highSeis], ["超限汇总", ps.overlimits]].forEach(function (pair) {
+        if (!pair[1]) { return; }
+        h.push('<tr><td style="text-align:left;width:24%"><b>' + pair[0] + '</b></td><td style="text-align:center;width:12%">' + statusBadge(pair[1].status) + '</td><td style="text-align:left">' + esc(pair[1].note) + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+    }
+
+    h.push('<div class="cb-conclusion ' + (rep.overallOk ? 'ok' : 'fail') + '">');
+    h.push('<div class="cb-con-t">' + (rep.overallOk ? '✔ 门式刚架总体评判结论：全部变形、整体稳定、构件承载力及长细比均满足规范要求。' : '✘ 门式刚架总体评判结论：共检出 ' + st.fail + ' 项整体指标超限、' + ms.failed + ' 根构件设计超限，请按清单调整截面或支撑后复算。') + '</div>');
+    h.push('<div class="cb-sign-row"><span>报表模式：' + (mode === "brief" ? "门刚简洁版（审图速查）" : "门刚详细版（8 章 · GB 51022-2015 / GB 50017）") + '</span><span>校核：' + st.total + ' 项指标 / ' + ms.designed + ' 构件</span></div>');
+    h.push('</div></div>');
+    return h.join("");
+  }
+
   function renderHtml(rep, opts) {
+    if (rep && rep.isPortal) { return renderPortalHtml(rep, opts); }
     opts = opts || {};
     var isLight = !!opts.isLight;
     var forPrint = !!opts.forPrint;
@@ -3440,7 +4487,9 @@
     var asWord = !!opts.asWord;
     var mode = opts.reportMode === "brief" ? "brief" : "detail";
     var bodyHtml = renderHtml(rep, { isLight: true, forPrint: true, reportMode: mode });
-    var title = "FrameLab 结构综合指标计算书（" + (mode === "brief" ? "简洁版" : "详细版11章") + "）";
+    var title = rep && rep.isPortal
+      ? ("FrameLab 门式刚架设计指标计算书（" + (mode === "brief" ? "简洁版" : "详细版8章") + "）")
+      : ("FrameLab 结构综合指标计算书（" + (mode === "brief" ? "简洁版" : "详细版11章") + "）");
     var nsAttr = asWord ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"' : '';
     var css = [
       'body{margin:18px auto;max-width:1020px;padding:0 16px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;font-size:12px;color:#1e293b;background:#fff;line-height:1.55}',

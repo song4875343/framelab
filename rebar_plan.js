@@ -220,21 +220,30 @@
       var eStabOut = num(r.etaStabOut, eStab);
       var eStr = num(r.etaStrength, et);
       var sl = r.slender || null;
+      var lamX = sl ? num(sl.lamX, 0) : 0;
+      var lamY = sl ? num(sl.lamY, 0) : 0;
+      var lamYZ = sl ? num(sl.lamYZ, lamY) : lamY;
       var lamMax = sl ? num(sl.lamMax, 0) : 0;
       var lamLim = sl ? num(sl.lamLim, 150) : num(r.lamLim, 150);
       var lamOk = sl ? (sl.ok !== false) : true;
+      var strOk = eStr <= 1.0 + 1e-6;
+      var stabOk = (eStabIn <= 1.0 + 1e-6) && (eStabOut <= 1.0 + 1e-6);
       var isColS = (r.kind === "col" || r.kind === "brace");
-      var stabPair = Math.abs(eStabIn - eStabOut) >= 0.005 ? ("稳" + fx(eStabIn, 2) + "/" + fx(eStabOut, 2)) : ("稳" + fx(eStab, 2));
-      var stabLbl = isColS ? stabPair : ("稳" + (r.yjkStabEta || r.yjkEta || fx(eStab, 2)));
-      var lamLbl = (lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamMax) + "/" + Math.round(lamLim)) : "";
+      var strLbl = "强" + fx(eStr, 2);
+      var stabPair = "稳" + fx(eStabIn, 2) + "/" + fx(eStabOut, 2);
+      var stabLbl = stabPair;
+      var lamLbl = isColS
+        ? ((lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamX) + "/" + Math.round(lamYZ) + "(" + Math.round(lamLim) + ")") : "")
+        : ((!lamOk && lamMax > 0 && lamLim > 0) ? ("λ=" + Math.round(lamMax) + "/" + Math.round(lamLim)) : "");
       return {
         kind: "steel", memberKind: r.kind || "beam",
-        eta: et, maxEta: Math.max(et, eStab),
+        eta: et, maxEta: Math.max(et, eStab, lamLim > 0 ? lamMax / lamLim : 0),
         etaStab: eStab, etaStabIn: eStabIn, etaStabOut: eStabOut, etaStrength: eStr,
+        strengthOk: strOk, stabOk: stabOk,
         yjkStabEta: r.yjkStabEta || r.yjkEta || fx(eStab, 2),
-        lamMax: lamMax, lamLim: lamLim, lamOk: lamOk,
-        stabLabel: stabLbl, stabShort: stabPair, lamLabel: lamLbl,
-        label: stabLbl + (lamLbl ? (" " + lamLbl) : ""),
+        lamX: lamX, lamY: lamY, lamYZ: lamYZ, lamMax: lamMax, lamLim: lamLim, lamOk: lamOk,
+        strLabel: strLbl, stabLabel: stabLbl, stabShort: stabPair, lamLabel: lamLbl,
+        label: strLbl + " " + stabLbl + (lamLbl ? (" " + lamLbl) : ""),
         failTags: r.ok ? [] : ["钢超限"]
       };
     }
@@ -960,14 +969,14 @@
     }
     if (!r || !pi) { return { top: [b.label + "（未设计）"], bot: [], outer: "" }; }
     if (pi.kind === "steel") {
+      var sStr = pi.strLabel || ("强" + fx(num(pi.etaStrength, pi.eta), 2));
       var sTop = pi.stabLabel || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
       var sBot = pi.lamLabel || "";
       if (mode === "info") {
-        var stTag = b.ok ? ("✔ " + sTop) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + " " + (pi.stabShort || sTop));
-        var stSub = sBot + (isFinite(pi.etaStrength) ? ((sBot ? " " : "") + "强" + fx(pi.etaStrength, 2)) : "");
-        return { top: [stTag + suf], bot: stSub ? [stSub] : [], outer: "" };
+        var stTag = b.ok ? ("✔ " + sStr + " " + sTop) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + " " + sStr + " " + (pi.stabShort || sTop));
+        return { top: [stTag + suf], bot: sBot ? [sBot] : [], outer: "" };
       }
-      return { top: [sTop + suf], bot: sBot ? [sBot] : [], outer: "" };
+      return { top: [sStr + " " + sTop + suf], bot: sBot ? [sBot] : [], outer: "" };
     }
     if (mode === "info") {
       var tag = b.ok ? ("✔ η=" + fx(pi.maxEta, 2)) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限"));
@@ -1013,14 +1022,15 @@
     if (mode === "crack_only" || mode === "defl") { return []; }
     if (!r || !pi) { return [c.label + "（未设计）"]; }
     if (pi.kind === "steel") {
+      var cStr = pi.strLabel || ("强" + fx(num(pi.etaStrength, pi.eta), 2));
       var cStab = pi.stabLabel || pi.stabShort || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
       var cLam = pi.lamLabel || "";
       if (mode === "info") {
-        var l1 = c.ok ? (cStab + suf) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + suf);
-        var l2 = (c.ok ? "" : (cStab + " ")) + cLam + (isFinite(pi.etaStrength) ? (" 强" + fx(pi.etaStrength, 2)) : "");
+        var l1 = c.ok ? (cStr + " " + cStab + suf) : ("✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + suf);
+        var l2 = (c.ok ? "" : (cStr + " " + cStab + " ")) + cLam;
         return l2.trim() ? [l1, l2.trim()] : [l1];
       }
-      return cLam ? [cStab + suf, cLam] : [cStab + suf];
+      return cLam ? [cStr + " " + cStab + suf, cLam] : [cStr + " " + cStab + suf];
     }
     if (mode === "info") {
       if (!c.ok) { return ["✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + suf, "Uc=" + fx(pi.muN, 2) + " η=" + fx(pi.etaPmm, 2)]; }

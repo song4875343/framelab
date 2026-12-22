@@ -75,7 +75,7 @@ console.log("## 1. 独立模块与单跨双坡变截面 2D 门式刚架（PKPM �
     memberIds.push(id);
     memMat[id] = mat;
     if (isCol) memSec[id] = Object.assign({}, cObj);
-    else memSec[id] = m.slopeDir === "down" ? ModelUI.flipTaperEnds(bObj) : Object.assign({}, bObj);
+    else memSec[id] = m.sec ? Object.assign({}, m.sec) : (m.slopeDir === "down" ? ModelUI.flipTaperEnds(bObj) : Object.assign({}, bObj));
   });
   const model = { nodes, members, areas: [] };
   const store = LoadCases.normalizeStore(ModelUI.buildPortalFrameLoads(p, geo, nodeIds, memberIds));

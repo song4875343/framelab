@@ -45,13 +45,19 @@
       innerRocker: false,     // 中柱作为摇摆柱（两端铰接）
       midCol: false,          // 单一大双坡时跨中增设摇摆柱
       hasBracing: true,       // 3D 模式下首尾开间增设柱间交叉支撑
-      // 截面与材料（原生支持楔形变截面 H(h1~h2)×b×tw×tf）
+      // 截面与材料（PKPM STS 常规分段：近柱变截面 + 中间等截面 + 跨中/屋脊变或等截面）
       matKey: "Q355",
       colSecStr: "H(350~600)×220×8×12",
       midColSecStr: "H350×200×8×12",
-      beamSecStr: "H(600~350)×220×8×12",
+      beamSegMode: 3,                          // 3=变+等+变/等（PKPM常规） | 2=变+等 | 1=整坡单段
+      beamSeg1Len: 3.0,                        // 近柱变截面段长 (m)
+      beamSeg1SecStr: "H(600~350)×220×8×12",   // 近柱段（大端靠柱，向跨中收缩）
+      beamSeg2SecStr: "H350×220×8×12",         // 中间等截面段
+      beamSeg3Len: 2.5,                        // 跨中/屋脊段长 (m)
+      beamSeg3SecStr: "H(350~450)×220×8×12",   // 跨中/屋脊段（可填等截面如 H350×220×8×12）
+      beamSecStr: "H(600~350)×220×8×12",       // 单段模式整坡截面
       tieSecStr: "Ø140×5",
-      haunchApprox: false,    // 可选：额外切分檐口加腋段
+      haunchApprox: false,                     // 旧版加腋近似（仅兼容历史测试脚本）
       haunchLen: 1.8,
       haunchSecStr: "H(700~500)×220×8×12",
       // 计算长度与面外支撑（默认 GB 51022 附录 A.0.8 整体侧向刚度法）
@@ -2085,6 +2091,18 @@
       spans.forEach(function (w) { xs.push(xs[xs.length - 1] + w); });
       var haunchOn = !!p.haunchApprox;
       var haunchLenCfg = Math.max(0.5, numVal(p.haunchLen, 1.8));
+      var segModeRaw = parseInt(p.beamSegMode, 10);
+      var beamSegMode = haunchOn ? 1 : ((segModeRaw === 1 || segModeRaw === 2 || segModeRaw === 3) ? segModeRaw : 3);
+      var pBmSeg1 = parsePortalSection(p.beamSeg1SecStr || p.beamSecStr, { type: "I", h: 0.60, hEnd: 0.35, b: 0.22, tw: 0.008, tf: 0.012 });
+      var pBmSeg2 = parsePortalSection(p.beamSeg2SecStr, { type: "I", h: 0.35, b: 0.22, tw: 0.008, tf: 0.012 });
+      var pBmSeg3 = parsePortalSection(p.beamSeg3SecStr, { type: "I", h: 0.35, hEnd: 0.45, b: 0.22, tw: 0.008, tf: 0.012 });
+      var pBmSingle = parsePortalSection(p.beamSecStr, { type: "I", h: 0.60, hEnd: 0.35, b: 0.22, tw: 0.008, tf: 0.012 });
+      var seg1LenCfg = Math.max(0.5, numVal(p.beamSeg1Len, 3.0));
+      var seg3LenCfg = Math.max(0.5, numVal(p.beamSeg3Len, 2.5));
+
+      function cloneSecUI(sc) {
+        return sc ? Object.assign({}, sc) : null;
+      }
 
       function roofZAt(x) {
         if (roofType === "single") { return H + x * slp; }
@@ -2100,33 +2118,102 @@
         return H;
       }
 
-      // 构建一榀门刚斜梁坡段（从左 (x0,z0) -> 右 (x1,z1)），支持可选加腋分段等截面近似
+      // 构建一榀门刚斜梁坡段（从左 (x0,z0) -> 右 (x1,z1)），按 PKPM STS 常规 2~3 段切分（近柱变截面 + 中间等截面 + 跨中/屋脊变或等截面）
       function addRafterSlope(y, fi, x0, z0, x1, z1, slopeMeta) {
         var dxS = x1 - x0, dzS = z1 - z0;
         var lenS = Math.hypot(dxS, dzS);
-        var pts = [{ x: x0, z: z0, role: "rafter" }, { x: x1, z: z1, role: "rafter" }];
+        var isDown = (slopeMeta.slopeDir === "down");
+        var pts = [{ x: x0, z: z0 }, { x: x1, z: z1 }];
+        var segDefs = []; // 与 pts 区间一一对应：{ role, sec, segIdx, segKind }
+
         if (haunchOn && lenS > 1.8) {
+          // 兼容旧版加腋近似开关（仅历史脚本使用）
           var hl = Math.min(haunchLenCfg, lenS * 0.35);
           var t0 = hl / lenS;
-          // 在檐口端（较低端）及谷线端切分加腋段
           var lowStart = slopeMeta.haunchStart;
           var lowEnd = slopeMeta.haunchEnd;
           var newPts = [{ x: x0, z: z0 }];
-          if (lowStart) { newPts.push({ x: x0 + dxS * t0, z: z0 + dzS * t0, isHaunchStart: true }); }
-          if (lowEnd) { newPts.push({ x: x1 - dxS * t0, z: z1 - dzS * t0, isHaunchEnd: true }); }
+          if (lowStart) { newPts.push({ x: x0 + dxS * t0, z: z0 + dzS * t0 }); }
+          if (lowEnd) { newPts.push({ x: x1 - dxS * t0, z: z1 - dzS * t0 }); }
           newPts.push({ x: x1, z: z1 });
           pts = newPts;
+          for (var hk = 0; hk < pts.length - 1; hk++) {
+            var isHaunchSeg = (hk === 0 && lowStart) || (hk === pts.length - 2 && lowEnd);
+            segDefs.push({
+              role: isHaunchSeg ? "haunch" : "rafter",
+              sec: isHaunchSeg ? null : cloneSecUI(isDown ? flipTaperEnds(pBmSingle) : pBmSingle),
+              segIdx: hk,
+              segKind: isHaunchSeg ? "haunch" : "single"
+            });
+          }
+        } else if (beamSegMode === 3 && lenS > 2.4) {
+          // PKPM 经典 3 段：近柱变截面 -> 中间等截面 -> 跨中/屋脊段（右坡自动镜像对称）
+          var l1 = seg1LenCfg, l3 = seg3LenCfg;
+          if (l1 + l3 > lenS * 0.78) {
+            var scLen = (lenS * 0.75) / Math.max(l1 + l3, 1e-6);
+            l1 *= scLen; l3 *= scLen;
+          }
+          var tA = (isDown ? l3 : l1) / lenS;
+          var tB = 1.0 - (isDown ? l1 : l3) / lenS;
+          pts = [
+            { x: x0, z: z0 },
+            { x: x0 + dxS * tA, z: z0 + dzS * tA },
+            { x: x0 + dxS * tB, z: z0 + dzS * tB },
+            { x: x1, z: z1 }
+          ];
+          if (!isDown) {
+            segDefs = [
+              { role: "rafter", sec: cloneSecUI(pBmSeg1), segIdx: 0, segKind: "eave" },
+              { role: "rafter", sec: cloneSecUI(pBmSeg2), segIdx: 1, segKind: "mid" },
+              { role: "rafter", sec: cloneSecUI(pBmSeg3), segIdx: 2, segKind: "ridge" }
+            ];
+          } else {
+            segDefs = [
+              { role: "rafter", sec: cloneSecUI(flipTaperEnds(pBmSeg3)), segIdx: 0, segKind: "ridge" },
+              { role: "rafter", sec: cloneSecUI(pBmSeg2), segIdx: 1, segKind: "mid" },
+              { role: "rafter", sec: cloneSecUI(flipTaperEnds(pBmSeg1)), segIdx: 2, segKind: "eave" }
+            ];
+          }
+        } else if (beamSegMode === 2 && lenS > 1.8) {
+          // PKPM 2 段：近柱变截面 -> 其余等截面（右坡自动镜像对称）
+          var l1_2 = Math.min(seg1LenCfg, lenS * 0.55);
+          var tSplit = isDown ? (1.0 - l1_2 / lenS) : (l1_2 / lenS);
+          pts = [
+            { x: x0, z: z0 },
+            { x: x0 + dxS * tSplit, z: z0 + dzS * tSplit },
+            { x: x1, z: z1 }
+          ];
+          if (!isDown) {
+            segDefs = [
+              { role: "rafter", sec: cloneSecUI(pBmSeg1), segIdx: 0, segKind: "eave" },
+              { role: "rafter", sec: cloneSecUI(pBmSeg2), segIdx: 1, segKind: "mid" }
+            ];
+          } else {
+            segDefs = [
+              { role: "rafter", sec: cloneSecUI(pBmSeg2), segIdx: 0, segKind: "mid" },
+              { role: "rafter", sec: cloneSecUI(flipTaperEnds(pBmSeg1)), segIdx: 1, segKind: "eave" }
+            ];
+          }
+        } else {
+          // 1 段整坡
+          segDefs = [
+            { role: "rafter", sec: cloneSecUI(isDown ? flipTaperEnds(pBmSingle) : pBmSingle), segIdx: 0, segKind: "single" }
+          ];
         }
+
         for (var k = 0; k < pts.length - 1; k++) {
           var pA = pts[k], pB = pts[k + 1];
+          var sd = segDefs[k];
           var na = addN(pA.x, y, pA.z, null);
           var nb = addN(pB.x, y, pB.z, null);
-          var isHaunchSeg = haunchOn && ((k === 0 && slopeMeta.haunchStart) || (k === pts.length - 2 && slopeMeta.haunchEnd));
-          addM(na, nb, isHaunchSeg ? "haunch" : "rafter", {
+          addM(na, nb, sd.role, {
             frameIdx: fi,
             spanIdx: slopeMeta.spanIdx,
             slopeIdx: slopeMeta.slopeIdx,
             slopeDir: slopeMeta.slopeDir, // "up" (左升右高) | "down" (左高右低)
+            segIdx: sd.segIdx,
+            segKind: sd.segKind,
+            sec: sd.sec,
             slopeX0: x0, slopeX1: x1,
             segX0: pA.x, segX1: pB.x,
             isFirstWindwardLeft: !!slopeMeta.isFirstWindwardLeft,
@@ -2718,34 +2805,55 @@
       });
     }
 
-    // 杆件预览（门式刚架支持真实楔形变截面轮廓绘制）
-    var pColTap = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.colSecStr) : null;
-    var pMidTap = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.midColSecStr) : null;
-    var pBmTap  = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.beamSecStr) : null;
+    // 杆件预览（门刚所有构件统一按真实截面高度/直径与等比例 scale 渲染，含等截面中柱、摇摆柱与多段梁）
+    var pColSec = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.colSecStr) : null;
+    var pMidSec = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.midColSecStr) : null;
+    var pBmSec  = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.beamSecStr) : null;
+    var pHchSec = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.haunchSecStr) : null;
+    var pTieSec = ui.tplType === "portal" ? parsePortalSection(TPL_PARAMS.portal.tieSecStr) : null;
     geo.members.forEach(function (m) {
       var pa = spts[m.a], pb = spts[m.b];
       ctx.save();
-      // 若为门刚楔形变截面主构件且 2D/正交投影，绘制真实变高梯形轮廓
       var secDraw = null;
       if (ui.tplType === "portal") {
-        if (m.role === "colOuter") { secDraw = pColTap; }
-        else if (m.role === "colInner") { secDraw = pMidTap; }
-        else if (m.role === "rafter") { secDraw = (m.slopeDir === "down") ? flipTaperEnds(pBmTap) : pBmTap; }
+        if (m.role === "colOuter") { secDraw = pColSec; }
+        else if (m.role === "colInner" || m.role === "colRocker") { secDraw = pMidSec; }
+        else if (m.role === "rafter") { secDraw = m.sec || ((m.slopeDir === "down") ? flipTaperEnds(pBmSec) : pBmSec); }
+        else if (m.role === "haunch") { secDraw = pHchSec; }
+        else if (m.role === "tie" || m.role === "brace") { secDraw = pTieSec; }
       }
-      if (secDraw && isTaperedSecUI(secDraw)) {
+      var h0Raw = secDraw ? Number(secDraw.h || secDraw.d || 0) : 0;
+      if (secDraw && h0Raw > 1e-6) {
+        var h1Raw = (isTaperedSecUI(secDraw) && Number(secDraw.hEnd) > 1e-6) ? Number(secDraw.hEnd) : h0Raw;
         var vx = pb.x - pa.x, vy = pb.y - pa.y, vl = Math.hypot(vx, vy) || 1;
         var nx = -vy / vl, ny = vx / vl;
-        var h0p = Math.max(2, Math.min(20, secDraw.h * scale * 0.9));
-        var h1p = Math.max(2, Math.min(20, secDraw.hEnd * scale * 0.9));
-        var fillC = (m.role === "colOuter" || m.role === "colInner")
-          ? (light ? "rgba(29,78,216,0.28)" : "rgba(96,165,250,0.34)")
-          : (light ? "rgba(217,119,6,0.28)" : "rgba(251,191,36,0.34)");
-        var strokeC = (m.role === "colOuter" || m.role === "colInner")
-          ? (light ? "#1d4ed8" : "#60a5fa")
-          : (light ? "#d97706" : "#fbbf24");
+        var h0p = Math.max(1.5, Math.min(48, h0Raw * scale));
+        var h1p = Math.max(1.5, Math.min(48, h1Raw * scale));
+        var fillC, strokeC;
+        if (m.role === "colRocker") {
+          fillC = light ? "rgba(124,58,237,0.22)" : "rgba(192,132,252,0.28)";
+          strokeC = light ? "#7c3aed" : "#c084fc";
+          ctx.setLineDash([4, 2]);
+        } else if (m.role === "colOuter" || m.role === "colInner") {
+          fillC = light ? "rgba(29,78,216,0.28)" : "rgba(96,165,250,0.34)";
+          strokeC = light ? "#1d4ed8" : "#60a5fa";
+        } else if (m.role === "tie") {
+          fillC = light ? "rgba(13,148,136,0.25)" : "rgba(45,212,191,0.30)";
+          strokeC = light ? "#0d9488" : "#2dd4bf";
+        } else if (m.role === "brace") {
+          fillC = light ? "rgba(5,150,105,0.20)" : "rgba(52,211,153,0.25)";
+          strokeC = light ? "#059669" : "#34d399";
+          ctx.setLineDash([4, 3]);
+        } else if (m.role === "haunch") {
+          fillC = light ? "rgba(180,83,9,0.32)" : "rgba(245,158,11,0.38)";
+          strokeC = light ? "#b45309" : "#f59e0b";
+        } else {
+          fillC = light ? "rgba(217,119,6,0.28)" : "rgba(251,191,36,0.34)";
+          strokeC = light ? "#d97706" : "#fbbf24";
+        }
         ctx.fillStyle = fillC;
         ctx.strokeStyle = strokeC;
-        ctx.lineWidth = 1.25;
+        ctx.lineWidth = (m.role === "tie" || m.role === "brace") ? 0.9 : 1.15;
         ctx.beginPath();
         ctx.moveTo(pa.x + nx * h0p * 0.5, pa.y + ny * h0p * 0.5);
         ctx.lineTo(pb.x + nx * h1p * 0.5, pb.y + ny * h1p * 0.5);
@@ -2953,33 +3061,49 @@
           '<div class="tpl-kpi">屋面倾角<b>' + pm.alphaDeg.toFixed(1) + '°</b></div>' +
         '</div>');
       } else if (sub === "sec") {
-        var secTip = "原生支持变截面：输入 H(h1~h2)×b×tw×tf（单位 mm）。边柱为柱脚→柱顶，斜梁按檐口→屋脊自动左右镜像对称。求解器（内置/OpenSees）均自动按 12 段子单元精确积分。";
+        var secTip = "原生支持变截面：输入 H(h1~h2)×b×tw×tf（单位 mm）。边柱为柱脚→柱顶；斜梁按 PKPM 常规拆为 2~3 段（近柱变截面→中间等截面→跨中/屋脊变或等截面），左右坡自动镜像对称。求解器（内置/OpenSees）均自动按 12 段子单元精确积分。";
+        var curSegMode = parseInt(p.beamSegMode, 10);
+        if (curSegMode !== 1 && curSegMode !== 2 && curSegMode !== 3) { curSegMode = 3; }
         h.push('<div class="tpl-sec-row">' +
-          '<label><span class="tpl-tip-inline">边柱截面（支持变截面）' + tipHTML(secTip) + '</span><input type="text" data-tp="colSecStr" value="' + esc(p.colSecStr) + '" /></label>' +
+          '<label><span class="tpl-tip-inline">边柱截面（柱脚→柱顶）' + tipHTML(secTip) + '</span><input type="text" data-tp="colSecStr" value="' + esc(p.colSecStr) + '" /></label>' +
           '<label>中柱截面（摇摆柱可用 Ø219×8）<input type="text" data-tp="midColSecStr" value="' + esc(p.midColSecStr) + '" /></label>' +
-          '<label>屋面斜梁截面（檐口→屋脊）<input type="text" data-tp="beamSecStr" value="' + esc(p.beamSecStr) + '" /></label>' +
           '<label>系杆/支撑截面<input type="text" data-tp="tieSecStr" value="' + esc(p.tieSecStr) + '" /></label>' +
         '</div>');
         h.push('<div class="pp-grid2" style="margin-top:6px">' +
-          '<label style="grid-column:1/-1"><span class="tpl-tip-inline">钢结构稳定设计方法' + tipHTML("各方法实测规律与局限：① A.0.8 常规单层等高门刚比屈曲基准偏保守 +4%~+8%（含摇摆柱更安全），但不适用于带吊车阶形柱/高低跨/3D 多开间（自动回退）；② A.0.1~A.0.6 已补齐 A.0.5 阶形柱（误差 <1.6%）与 A.0.6 摇摆柱 η（双跨坡梁失去中支点时 A.0.8/屈曲法更安全），高低跨低跨柱误差约 -20%；③ 屈曲模态法当前为 2D 面内、不含缺陷；④ 二阶弹性法未含 P-δ，仍须 μ=1.0+φ；⑤ 直接分析法 4A (DAM-E) 默认 +X 单向假想力，2D 下面外仍须按侧撑间距校核，不追踪弹塑性拐点。") + '</span><select data-tp="inPlaneMethod">' +
+          '<label style="grid-column:1/-1">斜梁分段模式（PKPM STS）<select data-tp="beamSegMode">' +
+            '<option value="3"' + (curSegMode === 3 ? " selected" : "") + '>3 段（近柱变截面 + 中间等截面 + 跨中/屋脊段 · 推荐）</option>' +
+            '<option value="2"' + (curSegMode === 2 ? " selected" : "") + '>2 段（近柱变截面 + 其余等截面）</option>' +
+            '<option value="1"' + (curSegMode === 1 ? " selected" : "") + '>1 段（整坡单段）</option>' +
+          '</select></label>' +
+        '</div>');
+        if (curSegMode === 1) {
+          h.push('<div class="tpl-sec-row" style="margin-top:4px">' +
+            '<label>整坡斜梁截面（檐口→屋脊）<input type="text" data-tp="beamSecStr" value="' + esc(p.beamSecStr) + '" /></label>' +
+          '</div>');
+        } else {
+          h.push('<div class="pp-grid2" style="margin-top:4px">' +
+            '<label>近柱段长 L₁ (m)<input type="number" data-tp="beamSeg1Len" step="0.2" min="0.5" max="12" value="' + (p.beamSeg1Len || 3.0) + '" /></label>' +
+            '<label>近柱变截面（大端靠柱）<input type="text" data-tp="beamSeg1SecStr" value="' + esc(p.beamSeg1SecStr || p.beamSecStr) + '" /></label>' +
+            '<label style="grid-column:1/-1">中间等截面段（自动取剩余长度）<input type="text" data-tp="beamSeg2SecStr" value="' + esc(p.beamSeg2SecStr || "H350×220×8×12") + '" /></label>' +
+          '</div>');
+          if (curSegMode === 3) {
+            h.push('<div class="pp-grid2" style="margin-top:4px">' +
+              '<label>跨中/屋脊段长 L₃ (m)<input type="number" data-tp="beamSeg3Len" step="0.2" min="0.5" max="12" value="' + (p.beamSeg3Len || 2.5) + '" /></label>' +
+              '<label>跨中/屋脊段（可等/变截面）<input type="text" data-tp="beamSeg3SecStr" value="' + esc(p.beamSeg3SecStr || "H350×220×8×12") + '" /></label>' +
+            '</div>');
+          }
+        }
+        h.push('<div class="pp-grid2" style="margin-top:6px">' +
+          '<label style="grid-column:1/-1"><span class="tpl-tip-inline">钢结构稳定设计方法' + tipHTML("各方法实测规律与局限：① A.0.8 常规单层等高门刚比屈曲基准偏保守 +4%~+8%（含摇摆柱更安全），但不适用于带吊车阶形柱/高低跨/3D 多开间（自动回退）；② A.0.1~A.0.6 已补齐 A.0.5 阶形柱（误差 <1.6%）与 A.0.6 摇摆柱 η（双跨坡梁失去中支点时 A.0.8/屈曲法更安全），高低跨低跨柱误差约 -20%；③ 屈曲模态法当前为 2D 面内、不含缺陷；④ 二阶弹性法含 ±X 假想力与 K+K_g，仍须 μ=1.0+φ；⑤ 直接分析法采用 PKPM 不细分方式（假想力+K+K_g+后处理表 5.2.2 构件缺陷与 P-δ，§5.5.7 免 μ/φx/φy）。") + '</span><select data-tp="inPlaneMethod">' +
             '<option value="gb51022_a08"' + ((p.inPlaneMethod || "gb51022_a08") === "gb51022_a08" ? " selected" : "") + '>GB 51022 附录 A.0.8 整体侧向刚度法（默认 · 仅单层等高无阶形）</option>' +
             '<option value="gb51022_a"' + (p.inPlaneMethod === "gb51022_a" ? " selected" : "") + '>GB 51022 附录 A.0.1~A.0.6 局部法（含 A.0.5 阶形柱 / A.0.6 η）</option>' +
             '<option value="buckling"' + (p.inPlaneMethod === "buckling" ? " selected" : "") + '>一阶弹性屈曲模态反算法（仅 2D · 不含缺陷）</option>' +
-            '<option value="second_order_elastic"' + (p.inPlaneMethod === "second_order_elastic" ? " selected" : "") + '>GB 50017 §5.4 二阶弹性法（P-Δ+μ=1.0 · 未含 P-δ）</option>' +
-            '<option value="direct_elastic"' + (p.inPlaneMethod === "direct_elastic" ? " selected" : "") + '>GB 50017 §5.5 直接分析法 4A（DAM-E · 面内免 μ/φ，面外仍核）</option>' +
+            '<option value="second_order_elastic"' + (p.inPlaneMethod === "second_order_elastic" ? " selected" : "") + '>GB 50017 §5.4 二阶弹性法（假想力 + K+K_g + μ=1.0）</option>' +
+            '<option value="direct_elastic"' + (p.inPlaneMethod === "direct_elastic" ? " selected" : "") + '>GB 50017 §5.5 直接分析法（PKPM 不细分 · §5.5.7 免 μ/φx/φy）</option>' +
           '</select></label>' +
           '<label>上翼缘侧撑 l₁,top (m)<input type="number" data-tp="l1Top" step="0.5" min="0.5" value="' + (p.l1Top || 1.5) + '" /></label>' +
           '<label>下翼缘隅撑 l₁,bot (m)<input type="number" data-tp="l1Bot" step="0.5" min="0.5" value="' + (p.l1Bot || 3.0) + '" /></label>' +
         '</div>');
-        h.push('<div class="tpl-chk-row">' +
-          '<label class="chk"><input type="checkbox" data-tp="haunchApprox"' + (p.haunchApprox ? " checked" : "") + ' /> 额外切分檐口加腋段</label>' +
-        '</div>');
-        if (p.haunchApprox) {
-          h.push('<div class="pp-grid2" style="margin-top:4px">' +
-            '<label>加腋段长 (m)<input type="number" data-tp="haunchLen" step="0.2" min="0.5" max="6" value="' + p.haunchLen + '" /></label>' +
-            '<label>加腋截面<input type="text" data-tp="haunchSecStr" value="' + esc(p.haunchSecStr) + '" /></label>' +
-          '</div>');
-        }
       } else if (sub === "wind") {
         var windTip = "参考高度 0.5(H+H脊)=" + (0.5 * (pm.eaveH + pm.ridgeH)).toFixed(2) + "m → μz=" + pm.muZ.toFixed(3) + "，wk0=" + (numVal(p.windBeta, 1) * pm.muZ * numVal(p.w0, 0.45)).toFixed(3) + " kN/m²；组合中定向风不反号并含 1.0D+1.5W 防上拔。";
         h.push('<div class="tpl-chk-row" style="margin-top:0">' +
@@ -3174,7 +3298,8 @@
             var wp = PORTAL_WIND_PRESETS[inp.value];
             p.muWallW = wp.wallW; p.muRoofW = wp.roofW; p.muRoofL = wp.roofL; p.muWallL = wp.wallL;
             needRerender = true;
-          } else if (ui.tplType === "portal" && (k === "roofType" || k === "snowMode")) {
+          } else if (ui.tplType === "portal" && (k === "roofType" || k === "snowMode" || k === "beamSegMode")) {
+            if (k === "beamSegMode") { p.haunchApprox = false; p.beamSegMode = parseInt(inp.value, 10) || 3; }
             needRerender = true;
           }
         }
@@ -3307,7 +3432,9 @@
       else if (m.role === "colInner" || m.role === "colRocker") { useSec = midColSec; }
       else if (m.role === "haunch") { useSec = haunchSec; }
       else if (m.role === "web" || m.role === "tie" || m.role === "brace") { useSec = webSec; }
-      if (useSec) {
+      if (ui.tplType === "portal" && m.role === "rafter" && m.sec) {
+        maps.memSec[nm.id] = Object.assign({}, m.sec);
+      } else if (useSec) {
         var payload = makeMemSecPayload(useSec);
         maps.memSec[nm.id] = flipRafter ? flipTaperEnds(payload) : payload;
       }
