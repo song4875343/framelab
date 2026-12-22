@@ -11339,7 +11339,9 @@
 
     model.members.forEach(function (m) {
       var loads = mlMap[m.id]; if (!loads || !loads.length) { return; }
-      var nd = memDirNormal(m), dx = -nd.x, dy = -nd.y; // 局部 +y 的屏幕方向（荷载正方向）
+      var _uzM = (m.uz != null ? m.uz : m.uy) || 0, _uxM = m.ux || 0;
+      var _sgn2 = Math.abs(_uzM) <= 0.99 ? (_uxM >= 0 ? 1 : -1) : -1;
+      var nd = memDirNormal(m), dx = -nd.x * _sgn2, dy = -nd.y * _sgn2; // 与 solver.js 2D/3D 统一后的荷载正方向
       function P(x) { return memScreenPoint(m, x); }
 
       loads.forEach(function (ld) {

@@ -1009,8 +1009,8 @@
     var horiz = Math.hypot(lx, ly);
     var zx, zy, zz;
     if (horiz < 1e-6) {
-      // 竖柱：局部 +z 指向全局 -X（与 2D/3D 约定一致）
-      zx = -1; zy = 0; zz = 0;
+      // 竖柱：局部荷载法向严格对齐 solver.js beamAxes3D（ez>=0 指向 +X，ez<0 指向 -X）
+      zx = lz >= 0 ? 1 : -1; zy = 0; zz = 0;
     } else {
       // 水平或斜梁：局部 z 位于竖直平面内并指向上 (+Z)
       zx = -lx * lz / horiz;

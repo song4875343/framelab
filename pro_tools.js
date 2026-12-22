@@ -94,7 +94,8 @@
   }
 
   // 解析某节点在单个求解结果 ana 中的带符号「柱脚作用于基础」内力
-  // （solver.js 约定支座反力为地基作用于结构，故竖向受压 N = +rz；水平力与弯矩取反，且兼容 2D rmy 与旧格式 rmz）
+  // solver.js 2D/3D 已统一为 SAP2000 右手系 (X右 / Y里 / Z上, reactions.coordSys="RHS-XYZ")：
+  //   N=+rz, Vx=-rx, Vy=-ry, Mx=-rmx, My=-rmy；剪力至基底附加弯矩统一满足 r×F：ΔMx = -Vy·h臂，ΔMy = +Vx·h臂
   function readNodeReaction(r, is3D) {
     if (!r || typeof r !== "object") { return null; }
     var rx = Number(r.rx != null ? r.rx : (r.Rx != null ? r.Rx : (r.Fx || 0)));
@@ -116,10 +117,20 @@
     };
   }
 
-  function extractBaseReactions(model, ana, memSec, caseAnas, combos) {
+  function extractBaseReactions(model, ana, memSec, caseAnas, combos, dimHint) {
     var list = [];
     if (!model || !model.nodes) { return list; }
-    var is3D = model.nodes.some(function (n) { return Math.abs(Number(n.z || 0)) > 1e-6; });
+    // 修复：2D X-Z 门式刚架节点同样有 z>0（檐高），不能仅靠 z≠0 判 3D！
+    var is3D;
+    if (dimHint === true || dimHint === "3d") { is3D = true; }
+    else if (dimHint === false || dimHint === "2d") { is3D = false; }
+    else if (model.is3D != null) { is3D = !!model.is3D; }
+    else if (model.dim === "3d" || model.dim === "2d") { is3D = model.dim === "3d"; }
+    else {
+      var hasY = model.nodes.some(function (n) { return Math.abs(Number(n.y || 0)) > 1e-6; });
+      var hasZ = model.nodes.some(function (n) { return Math.abs(Number(n.z || 0)) > 1e-6; });
+      is3D = hasY && hasZ;
+    }
 
     function reacMapOf(oneAna) {
       if (!oneAna) { return {}; }
@@ -500,7 +511,8 @@
     args = args || {};
     var gCfg = defaultFoundationConfig(args);
     var ovMap = (args.overrides && typeof args.overrides === "object") ? args.overrides : {};
-    var bases = extractBaseReactions(args.model, args.ana, args.memSec, args.caseAnas, args.combos);
+    var dimHint = args.is3D != null ? args.is3D : (args.dim != null ? args.dim : (args.state && args.state.dim));
+    var bases = extractBaseReactions(args.model, args.ana, args.memSec, args.caseAnas, args.combos, dimHint);
     var ceil50 = function (m) { return +(Math.ceil(Math.max(0.05, m) / 0.05) * 0.05).toFixed(2); };
 
     var results = bases.map(function (b) {
@@ -1516,6 +1528,8 @@
       lastRes = designFoundations(Object.assign({}, gCfg, {
         model: ctx.model, ana: ctx.ana, memSec: ctx.memSec,
         caseAnas: ctx.caseAnas, combos: ctx.combos,
+        state: ctx.state,
+        is3D: ctx.state && ctx.state.dim === "3d" ? true : (ctx.state && ctx.state.dim === "2d" ? false : undefined),
         overrides: ovMap
       }));
       return lastRes;
@@ -2050,7 +2064,7 @@
         });
         tbl += '</tbody></table>';
       } else if (activeTab === "reac") {
-        var bases = extractBaseReactions(model, ctx.ana, memSec);
+        var bases = extractBaseReactions(model, ctx.ana, memSec, ctx.caseAnas, ctx.combos, ctx.state && ctx.state.dim);
         exportRows.push(["支座节点", "X(m)", "Y(m)", "Z(m)", "竖向反力Nk(kN)", "Mxk(kN·m)", "Myk(kN·m)", "水平剪力Vk(kN)"]);
         tbl = '<table style="width:100%;border-collapse:collapse;font-size:11.5px"><thead><tr style="background:rgba(128,128,128,0.12)">'
           + '<th style="padding:5px;border:1px solid var(--bd)">支座节点</th><th style="padding:5px;border:1px solid var(--bd)">坐标 (X,Y,Z)</th>'

@@ -943,7 +943,8 @@
       var ux2 = (1 - xi) * ul[0] + xi * ul[3];
       var vy2 = N1 * ul[1] + N2 * ul[2] + N3 * ul[4] + N4 * ul[5];
       if (loads && loads.length && EI2 > 1e-12) {
-        vy2 += clampedParticularDisp(x, L, EI2, GA2, loads, el.xa || 0);
+        var sgn2 = (el.loadSign != null) ? el.loadSign : loadSign2D(c, s);
+        vy2 += sgn2 * clampedParticularDisp(x, L, EI2, GA2, loads, el.xa || 0);
       }
       return [ux2 * c - vy2 * s, 0, ux2 * s + vy2 * c];
     }
@@ -1941,12 +1942,20 @@
     if (ld.type === "trap") { if (x < ld.c || x > ld.d) { return 0; } return (ld.q1 + (ld.q2 - ld.q1) * (x - ld.c) / ((ld.d - ld.c) || 1)); }
     return 0;
   }
+  // 2D 杆件局部横向荷载方向统一系数（与 3D beamAxes3D 严格对齐）：
+  //   非竖杆：正值指向 +Z 上侧（无论从左到右还是从右到左建模）；
+  //   竖杆(|ez|>0.99)：正值与 beamAxes3D 一致（ez>0 指向 +X，ez<0 指向 -X）。
+  function loadSign2D(dx, dz) {
+    var L = Math.hypot(dx, dz) || 1, ex = dx / L, ez = dz / L;
+    return Math.abs(ez) <= 0.99 ? (ex >= 0 ? 1 : -1) : -1;
+  }
   function elemLoadVector(el, memLoads) {
     var p = [0, 0, 0, 0, 0, 0], loads = (memLoads || {})[el.key] || [], xa = el.xa, Ls = el.Lsub;
+    var sgn = (el.loadSign != null) ? el.loadSign : loadSign2D(el.member ? el.member.ux : 1, el.member ? (el.member.uz != null ? el.member.uz : el.member.uy) : 0);
     loads.forEach(function (ld) {
       if (ld.type === "point") {
         if ((ld.a >= xa - 1e-9) && (ld.a < xa + Ls - 1e-9 || xa + Ls >= el.member.L - 1e-9)) {
-          var hp = hermiteTrans(clamp(ld.a - xa, 0, Ls), Ls, ld.P);
+          var hp = hermiteTrans(clamp(ld.a - xa, 0, Ls), Ls, ld.P * sgn);
           for (var i = 0; i < 6; i++) { p[i] += hp[i]; }
         }
       } else {
@@ -1954,7 +1963,7 @@
         if (ld.type === "trap") { s0 = Math.max(ld.c, xa); s1 = Math.min(ld.d, xa + Ls); }
         if (s1 <= s0) { return; }
         for (var k = 0; k < 4; k++) {
-          var x = 0.5 * (s1 - s0) * GP[k] + 0.5 * (s0 + s1), jac = 0.5 * (s1 - s0), q = intensity(ld, x);
+          var x = 0.5 * (s1 - s0) * GP[k] + 0.5 * (s0 + s1), jac = 0.5 * (s1 - s0), q = intensity(ld, x) * sgn;
           if (q === 0) { continue; }
           var N = hermiteShapes(x - xa, Ls), wj = q * jac * GW[k];
           p[1] += N[0] * wj; p[2] += N[1] * wj; p[4] += N[2] * wj; p[5] += N[3] * wj;
@@ -1963,15 +1972,16 @@
     });
     return p;
   }
-  function loadResultants(mem, x0, x1, memLoads) {
+  function loadResultants(mem, x0, x1, memLoads, loadSign) {
     var A = 0, Bb = 0, loads = (memLoads || {})[mem.id] || [];
+    var sgn = (loadSign != null) ? loadSign : loadSign2D(mem ? mem.ux : 1, mem ? (mem.uz != null ? mem.uz : mem.uy) : 0);
     loads.forEach(function (ld) {
-      if (ld.type === "point") { if (ld.a > x0 && ld.a <= x1) { A += ld.P; Bb += ld.P * ld.a; } return; }
+      if (ld.type === "point") { if (ld.a > x0 && ld.a <= x1) { A += ld.P * sgn; Bb += ld.P * sgn * ld.a; } return; }
       var s0, s1;
       if (ld.type === "udl") { s0 = Math.max(0, x0); s1 = Math.min(mem.L, x1); } else { s0 = Math.max(ld.c, x0); s1 = Math.min(ld.d, x1); }
       if (s1 <= s0) { return; }
       for (var k = 0; k < 4; k++) {
-        var x = 0.5 * (s1 - s0) * GP[k] + 0.5 * (s0 + s1), jac = 0.5 * (s1 - s0), q = intensity(ld, x);
+        var x = 0.5 * (s1 - s0) * GP[k] + 0.5 * (s0 + s1), jac = 0.5 * (s1 - s0), q = intensity(ld, x) * sgn;
         A += q * jac * GW[k]; Bb += q * x * jac * GW[k];
       }
     });
@@ -2429,6 +2439,7 @@
       var Tt = transpose(Tuse);
       var kgUse = matMul(matMul(Tt, klUse), Tuse);
       el.kl = klUse; el.klRaw = klRaw; el.relDofs = relDofs; el.T = Tuse; el.Tt = Tt;
+      el.loadSign = loadSign2D(p2[0] - p1[0], p2[1] - p1[1]);
       el.eiUse = eiUse; el.gaUse = gaUse;
       var map = [3 * el.a, 3 * el.a + 1, 3 * el.a + 2, 3 * el.b, 3 * el.b + 1, 3 * el.b + 2];
       K.addBlock(map, kgUse);
@@ -2479,7 +2490,7 @@
       var F = new Float64Array(ndof);
       nodes.forEach(function (n) {
         var nl = nLoads[n.id], ni = idx[n.id];
-        if (nl) { F[3 * ni] += nl.fx || 0; F[3 * ni + 1] += nlFZ(nl); F[3 * ni + 2] += nlMY(nl); }
+        if (nl) { F[3 * ni] += nl.fx || 0; F[3 * ni + 1] += nlFZ(nl); F[3 * ni + 2] -= nlMY(nl); }
       });
       var caseElems = elems.map(function (el0) {
         var el = Object.assign({}, el0);
@@ -2593,7 +2604,7 @@
         var pts = [];
         for (var k = 0; k < stTs.length; k++) {
           var t = stTs[k];
-          var R2 = loadResultants(el.member, el.xa, el.xa + t, mLoads);
+          var R2 = loadResultants(el.member, el.xa, el.xa + t, mLoads, el.loadSign);
           var J = (el.xa + t) * R2.A - R2.Bb;
           var S = fe[1] + R2.A;
           var Mo = -(fe[2] - fe[1] * t - J);
@@ -2605,7 +2616,7 @@
           var sA = pts[kz].S, sB = pts[kz + 1].S;
           if (sA * sB < 0 && (pts[kz + 1].t - pts[kz].t) > 1e-5) {
             var tz = pts[kz].t + (pts[kz + 1].t - pts[kz].t) * (Math.abs(sA) / (Math.abs(sA) + Math.abs(sB)));
-            var Rz = loadResultants(el.member, el.xa, el.xa + tz, mLoads);
+            var Rz = loadResultants(el.member, el.xa, el.xa + tz, mLoads, el.loadSign);
             var MzPeak = -(fe[2] - fe[1] * tz - ((el.xa + tz) * Rz.A - Rz.Bb));
             maxM = Math.max(maxM, Math.abs(MzPeak));
           }
@@ -2677,12 +2688,13 @@
           if (!supportFixed[d0] && !supportFixed[d0 + 1] && !supportFixed[d0 + 2]) { return; }
           var rfx = supportFixed[d0] ? (K.rowDot(d0, u) - (F[d0] || 0)) : 0;
           var rfz = supportFixed[d0 + 1] ? (K.rowDot(d0 + 1, u) - (F[d0 + 1] || 0)) : 0;
-          var rmy = supportFixed[d0 + 2] ? (K.rowDot(d0 + 2, u) - (F[d0 + 2] || 0)) : 0;
+          var rmy = supportFixed[d0 + 2] ? -(K.rowDot(d0 + 2, u) - (F[d0 + 2] || 0)) : 0;
           rxSum += rfx; rzSum += rfz; rmySum += rmy;
           reactByNode[n.id] = { rx: rfx, ry: 0, rz: rfz, rmx: 0, rmy: rmy, rmz: 0 };
         });
       }
       var reactions = {
+        coordSys: "RHS-XYZ",
         extFx: extFx, extFy: 0, extFz: extFz,
         rx: rxSum, ry: 0, rz: rzSum, rmx: 0, rmy: rmySum, rmz: 0,
         errFx: extFx + rxSum, errFy: 0, errFz: extFz + rzSum,
@@ -3561,6 +3573,7 @@
         });
       }
       var reactions3 = {
+        coordSys: "RHS-XYZ",
         extFx: extFx3, extFy: extFy3, extFz: extFz3,
         rx: rxSum3, ry: rySum3, rz: rzSum3, rmx: rmxSum3, rmy: rmySum3, rmz: rmzSum3,
         errFx: extFx3 + rxSum3, errFy: extFy3 + rySum3, errFz: extFz3 + rzSum3,

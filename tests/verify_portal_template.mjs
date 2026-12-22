@@ -102,8 +102,9 @@ function totalAppliedGlobal(model, bucket, is3d) {
     const nA = nMap[m.a], nB = nMap[m.b];
     const dx = nB.x - nA.x, dz = nB.z - nA.z, L = Math.hypot(dx, dz) || 1;
     const isVert = Math.abs(dz / L) > 0.99;
-    const nx = isVert ? (is3d ? 1 : -1) : (-dz / L);
-    const nz = isVert ? 0 : (dx / L);
+    const sgn = isVert ? -1 : (dx >= 0 ? 1 : -1);
+    const nx = (-dz / L) * sgn;
+    const nz = (dx / L) * sgn;
     (bucket.memLoads[mid] || []).forEach((ld) => {
       let qSum = 0;
       if (ld.type === "udl") qSum = (ld.q || 0) * L;

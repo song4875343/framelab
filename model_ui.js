@@ -2544,8 +2544,8 @@
     // 1. 恒载 D 与屋面活载 L（屋面斜梁）
     var qD = Math.max(0, numVal(p.roofD, 0.30));
     var qL = Math.max(0, numVal(p.roofL, 0.50));
-    // 2. 风荷载 WxL / WxR（注意 solver.js 2D/3D 竖向柱局部法向符号相反！）
-    var colSignPlusX = is3d ? 1 : -1;
+    // 2. 风荷载 WxL / WxR（solver.js 2D/3D 已统一对齐 beamAxes3D，竖柱正值统一指向 +X）
+    var colSignPlusX = 1;
     var w0 = Math.max(0.05, numVal(p.w0, 0.45));
     var beta = Math.max(0.5, numVal(p.windBeta, 1.0));
     var muZ = meta.muZ;
