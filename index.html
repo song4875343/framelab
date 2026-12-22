@@ -11183,16 +11183,18 @@
     ctx.strokeStyle = isHL ? "#ff6b35" : TH().support;
     ctx.lineWidth = isHL ? 2.6 : 1.8;
     if (isFix3D || isFix2D) {
-      // 固定端：实心底座 + 底板斜线（3D 6DOF 加双底座边线以区分 2D 固定）
-      ctx.beginPath(); ctx.moveTo(bx - wdt, by + wdt); ctx.lineTo(bx, by); ctx.lineTo(bx + wdt, by + wdt); ctx.closePath();
-      ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(bx - wdt * 1.35, by + wdt); ctx.lineTo(bx + wdt * 1.35, by + wdt); ctx.stroke();
+      // 刚接（固定端）：经典矩形实心块 + 底线与斜线（与铰接三角形一眼区分；3D 6DOF 底边加厚）
+      var fw = wdt * 1.0, fh = wdt * 0.72;
+      ctx.fillRect(bx - fw, by, fw * 2, fh);
+      ctx.strokeRect(bx - fw, by, fw * 2, fh);
+      ctx.beginPath(); ctx.moveTo(bx - wdt * 1.35, by + fh); ctx.lineTo(bx + wdt * 1.35, by + fh); ctx.stroke();
       if (isFix3D) {
-        ctx.fillRect(bx - wdt * 1.15, by + wdt, wdt * 2.3, Math.max(3, wdt * 0.36));
-        ctx.strokeRect(bx - wdt * 1.15, by + wdt, wdt * 2.3, Math.max(3, wdt * 0.36));
+        ctx.fillStyle = isHL ? "#ff6b35" : TH().support;
+        ctx.fillRect(bx - wdt * 1.15, by + fh, wdt * 2.3, Math.max(2.5, wdt * 0.24));
       } else {
-        for (var hi = -1; hi <= 1; hi++) {
-          ctx.beginPath(); ctx.moveTo(bx + hi * wdt * 0.65, by + wdt); ctx.lineTo(bx + hi * wdt * 0.65 - wdt * 0.32, by + wdt * 1.42); ctx.stroke();
+        for (var hi = -2; hi <= 2; hi++) {
+          var hx = bx + hi * wdt * 0.48;
+          ctx.beginPath(); ctx.moveTo(hx, by + fh); ctx.lineTo(hx - wdt * 0.28, by + fh + wdt * 0.36); ctx.stroke();
         }
       }
       return;

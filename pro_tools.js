@@ -64,6 +64,8 @@
       minH: Math.max(0.30, numOr(cfg.minH, 0.40)),             // 最小基础高度 (m)
       stepSize: Math.max(0.05, numOr(cfg.stepSize, 0.10)),     // 平面尺寸模数 (m)
       allowZeroStress: cfg.allowZeroStress === "25pct" ? "25pct" : "none", // "none"不允许 | "25pct"允许≤25%
+      limitAspect: cfg.limitAspect !== false,                  // 是否限制基础长宽比（默认启用）
+      maxAspect: Math.max(1.0, Math.min(5.0, numOr(cfg.maxAspect, 2.0))), // 最大允许长宽比 max(B/L,L/B)，默认 2:1
       extraNk: numOr(cfg.extraNk, 0),                          // 附加竖向力标准值 (kN，如窗下坎墙/地梁)
       extraMxk: numOr(cfg.extraMxk, 0),                        // 附加 X 向弯矩 (kN·m)
       extraMyk: numOr(cfg.extraMyk, 0),                        // 附加 Y 向弯矩 (kN·m)
@@ -434,9 +436,11 @@
   }
 
   // 根据无拉力压力分布平面 press.plane 精确数值积分任意受压梯形冲切力与悬挑弯矩（GB 50007 §8.2.8 / §8.2.11）
-  function integrateFootingEffects(press, B, L, effColB, effColH, h0) {
+  // offsetStress = γG·d：当传含自重总压应力平面时，净反力取 max(0, p_tot(x,y) - γG·d)
+  function integrateFootingEffects(press, B, L, effColB, effColH, h0, offsetStress) {
     var pl = (press && press.plane) ? press.plane : { p0: 0, gx: 0, gy: 0 };
-    function pAt(x, y) { var v = pl.p0 + pl.gx * x + pl.gy * y; return v > 0 ? v : 0; }
+    var off = offsetStress > 0 ? offsetStress : 0;
+    function pAt(x, y) { var v = pl.p0 + pl.gx * x + pl.gy * y; if (v <= 0) { return 0; } var vn = v - off; return vn > 0 ? vn : 0; }
     var N = 16;
 
     // 冲切力 FlX（x ∈ [effColB/2 + h0, B/2]，45° 展开梯形）
@@ -651,6 +655,29 @@
         };
       }
 
+      // 给定 B×L 检查全部 ULS 基本组合抗倾覆（含基础与回填土自重 1.0·Gk 抵抗上拔与偏心）
+      function evalUlsStability(curB, curL) {
+        var GkC = gammaG * depth * curB * curL;
+        var bad = null;
+        for (var ui = 0; ui < ulsTransferred.length; ui++) {
+          var t = ulsTransferred[ui];
+          var FtotD = t.Nk + GkC;
+          var prTot = FtotD > 1e-6 ? solveBasePressure(FtotD, t.Mx, t.My, curB, curL) : solveBasePressure(0, 0, 0, curB, curL);
+          var isOv = FtotD <= 1e-6 || !prTot.converged || prTot.ex >= curB * 0.5 - 1e-4 || prTot.ey >= curL * 0.5 - 1e-4;
+          if (isOv && !bad) { bad = { t: t, caseName: t.caseName, pr: prTot, FtotD: FtotD }; }
+        }
+        return { ok: !bad, bad: bad, Gk: GkC };
+      }
+
+      function enforceAspectStep(curB, curL) {
+        if (!gCfg.limitAspect) { return [curB, curL]; }
+        var ar = gCfg.maxAspect;
+        var nB = curB, nL = curL;
+        if (nB / nL > ar + 1e-6) { nL = +(Math.ceil((nB / ar) / mod) * mod).toFixed(2); }
+        if (nL / nB > ar + 1e-6) { nB = +(Math.ceil((nL / ar) / mod) * mod).toFixed(2); }
+        return [nB, nL];
+      }
+
       var B, L, slsEnv = null, okBear = false;
       if (locked) {
         B = Math.max(0.6, Number(ov.B));
@@ -668,16 +695,25 @@
         var maxAbsMy = slsTransferred.reduce(function (m, t) { return Math.max(m, Math.abs(t.My)); }, 0);
         if (maxAbsMx > maxAbsMy * 1.5 && maxAbsMx > 5) { L = +(Math.ceil((L * 1.15) / mod) * mod).toFixed(2); }
         else if (maxAbsMy > maxAbsMx * 1.5 && maxAbsMy > 5) { B = +(Math.ceil((B * 1.15) / mod) * mod).toFixed(2); }
+        var p0BL = enforceAspectStep(B, L);
+        B = p0BL[0]; L = p0BL[1];
 
-        for (var iter = 0; iter < 50; iter++) {
+        for (var iter = 0; iter < 80; iter++) {
           slsEnv = evalAllSls(B, L);
-          if (slsEnv.allOk) { okBear = true; break; }
-          var gm = slsEnv.ctrlMain;
-          if (gm && gm.pr.ey > gm.pr.ex * 1.35) { L = +(L + mod).toFixed(2); }
-          else if (gm && gm.pr.ex > gm.pr.ey * 1.35) { B = +(B + mod).toFixed(2); }
+          var ulsStab = evalUlsStability(B, L);
+          if (slsEnv.allOk && ulsStab.ok) { okBear = true; break; }
+          var gm = !slsEnv.allOk ? slsEnv.ctrlMain : ulsStab.bad;
+          if (gm && gm.pr && gm.pr.ey > gm.pr.ex * 1.35) { L = +(L + mod).toFixed(2); }
+          else if (gm && gm.pr && gm.pr.ex > gm.pr.ey * 1.35) { B = +(B + mod).toFixed(2); }
           else { B = +(B + mod).toFixed(2); L = +(L + mod).toFixed(2); }
+          var nextBL = enforceAspectStep(B, L);
+          B = nextBL[0]; L = nextBL[1];
         }
+        if (!slsEnv) { slsEnv = evalAllSls(B, L); }
       }
+
+      var aspectRatio = Math.max(B / Math.max(L, 1e-6), L / Math.max(B, 1e-6));
+      var okAspect = !gCfg.limitAspect || aspectRatio <= gCfg.maxAspect + 1e-4;
 
       var cm = slsEnv.ctrlMain;
       var press = cm.pr;
@@ -689,6 +725,7 @@
       var okZero = slsEnv.ctrlZero.okZero;
 
       // 柱墩/柱边冲切验算（GB 50007-2011 §8.2.8）：逐组遍历全部 ULS 基本组合并对真实净反力面积分！
+      // 抗倾覆判断计入基础与回填土自重 1.0·Gk；净反力取 p_net(x,y) = max(0, p_tot(x,y) - γG·d)
       var hMinConstruct = Math.max(gCfg.minH, Math.max(L - effColH, B - effColB) / 4.5);
       var H = (locked && Number(ov.H) >= 0.25) ? Number(ov.H) : gCfg.minH;
       var h0 = H - (cover + 14) / 1000;
@@ -702,13 +739,15 @@
         if (curH > 0.8) { betaHp = curH >= 2.0 ? 0.90 : (1.0 - 0.10 * (curH - 0.8) / 1.2); }
         var rows = [];
         var bestPunch = null, bestBendX = null, bestBendY = null, bestPed = null, overturnCase = null;
+        var soilP = gammaG * depth;
         ulsTransferred.forEach(function (t) {
           var gammaRE = t.seismic ? 0.85 : 1.0; // GB 50011 抗震承载力调整系数（冲切/受弯 0.85）
-          // 基底净反力设计值（不计基础与回填土自重 Gk）
-          var prU = t.Nk > 1e-6 ? solveBasePressure(t.Nk, t.Mx, t.My, B, L) : solveBasePressure(0, 0, 0, B, L);
-          var isOverturn = t.Nk > 1e-6 && !prU.converged;
+          var FtotD = t.Nk + Gk;
+          var prU = FtotD > 1e-6 ? solveBasePressure(FtotD, t.Mx, t.My, B, L) : solveBasePressure(0, 0, 0, B, L);
+          var isOverturn = FtotD <= 1e-6 || !prU.converged || prU.ex >= B * 0.5 - 1e-4 || prU.ey >= L * 0.5 - 1e-4;
           if (isOverturn && !overturnCase) { overturnCase = t.caseName; }
-          var eff = integrateFootingEffects(prU, B, L, effColB, effColH, curH0);
+          var eff = integrateFootingEffects(prU, B, L, effColB, effColH, curH0, soilP);
+          var pmaxNetU = Math.max(0, prU.pmax - soilP);
           var FrX = (0.7 * betaHp * (ft * 1000) * eff.amX * curH0) / gammaRE;
           var FrY = (0.7 * betaHp * (ft * 1000) * eff.amY * curH0) / gammaRE;
           var ratX = FrX > 1e-6 ? (eff.FlX / FrX) : 9.99;
@@ -718,7 +757,7 @@
           var pedRat = Math.max(0, t.NkRaw) / Math.max(1, (fc * 1000 * pedB * pedH) / gammaRE);
           var rec = {
             t: t, caseName: t.caseName, seismic: t.seismic, gammaRE: gammaRE,
-            prU: prU, eff: eff, isOverturn: isOverturn,
+            prU: prU, pmaxNet: pmaxNetU, eff: eff, isOverturn: isOverturn,
             h0: curH0, betaHp: betaHp,
             at: useX ? eff.atX : eff.atY, ab: useX ? eff.abX : eff.abY, am: useX ? eff.amX : eff.amY,
             Al: useX ? eff.AlX : eff.AlY, Fl: useX ? eff.FlX : eff.FlY, Fr: useX ? FrX : FrY,
@@ -782,25 +821,36 @@
         : (B * L * H);
       var concVolPed = pedB * pedH * hPed;
       var concVol = +(concVolBase + concVolPed).toFixed(3);
-      var rebarKg = +(((barX.area * B * L) + (barY.area * L * B)) * 7.85e-6 * 1.05).toFixed(1);
+      // 单位换算：bar.area(mm²/m) × 1e-6(m²/m) × B(m) × L(m) × 7850(kg/m³) × 1.05(锚固余量)
+      var rebarKg = +(((barX.area * B * L) + (barY.area * L * B)) * 7.85e-3 * 1.05).toFixed(1);
 
       var tMain = cm.t;
       var pn_k = Math.max(0, press.pmax - gammaG * depth);
       var pn = punchDetail.prU ? punchDetail.prU.pmax : pn_k * loadFactor;
 
-      // 排序后的前若干组候选包络明细（供计算书展开查验）
-      var slsTable = slsEnv.rows.slice().sort(function (a, c) { return c.govScore - a.govScore; }).slice(0, 10).map(function (r) {
+      // 全部 SLS-k 与 ULS 候选包络明细（按不利程度排序，不截断，便于逐组人工核查最小反力 pmin 与抗倾覆）
+      var slsMinFtot = slsEnv.ctrlUplift ? slsEnv.ctrlUplift.Ftot : Infinity;
+      var slsTable = slsEnv.rows.slice().sort(function (a, c) { return c.govScore - a.govScore; }).map(function (r) {
         return {
           caseName: r.caseName, seismic: r.seismic,
-          Nk: r.t.Nk, Vx: r.t.VxTot, Vy: r.t.VyTot, Mx: r.t.Mx, My: r.t.My,
-          fa: r.fa, pk: r.pr.pk, pmax: r.pr.pmax, zeroStressPct: r.pr.zeroStressPct,
+          Nk: r.t.Nk, Ftot: r.Ftot, Vx: r.t.VxTot, Vy: r.t.VyTot, Mx: r.t.Mx, My: r.t.My,
+          fa: r.fa, pk: r.pr.pk, pmin: r.pr.pmin, pmax: r.pr.pmax, zeroStressPct: r.pr.zeroStressPct,
+          exRel: B > 1e-6 ? r.pr.ex / B : 0, eyRel: L > 1e-6 ? r.pr.ey / L : 0,
+          isMinF: Math.abs(r.Ftot - slsMinFtot) < 1e-4,
           rAvg: r.rAvg, rMax: r.rMax, ok: r.ok
         };
       });
-      var ulsTable = ulsRowsAtH.slice().sort(function (a, c) { return Math.max(c.ratio, c.Mx1 / Math.max(Mx1, 1e-3), c.My1 / Math.max(My1, 1e-3)) - Math.max(a.ratio, a.Mx1 / Math.max(Mx1, 1e-3), a.My1 / Math.max(My1, 1e-3)); }).slice(0, 10).map(function (r) {
+      var ulsMinFtot = Infinity;
+      ulsRowsAtH.forEach(function (r) { if (r.t.Nk + Gk < ulsMinFtot) { ulsMinFtot = r.t.Nk + Gk; } });
+      var ulsTable = ulsRowsAtH.slice().sort(function (a, c) { return Math.max(c.ratio, c.Mx1 / Math.max(Mx1, 1e-3), c.My1 / Math.max(My1, 1e-3)) - Math.max(a.ratio, a.Mx1 / Math.max(Mx1, 1e-3), a.My1 / Math.max(My1, 1e-3)); }).map(function (r) {
+        var fTotD = r.t.Nk + Gk;
         return {
           caseName: r.caseName, seismic: r.seismic, gammaRE: r.gammaRE, isOverturn: r.isOverturn,
-          Nd: r.t.Nk, Mx: r.t.Mx, My: r.t.My, pmaxNet: r.prU.pmax,
+          Nd: r.t.Nk, FtotD: fTotD, Mx: r.t.Mx, My: r.t.My,
+          pminTot: r.prU.pmin, pmaxNet: r.pmaxNet != null ? r.pmaxNet : r.prU.pmax,
+          zeroPctTot: r.prU.zeroStressPct,
+          exRel: B > 1e-6 ? r.prU.ex / B : 0, eyRel: L > 1e-6 ? r.prU.ey / L : 0,
+          isMinF: Math.abs(fTotD - ulsMinFtot) < 1e-4,
           punchRatio: r.ratio, punchDir: r.dir, Mx1: r.Mx1, My1: r.My1
         };
       });
@@ -866,9 +916,10 @@
         barX: barX.text, barY: barY.text,
         MuX: MuX, MuY: MuY, etaMX: etaMX, etaMY: etaMY, okBend: okBend,
         ulsOverturnCase: ulsOverturnCase,
+        aspectRatio: aspectRatio, maxAspect: gCfg.maxAspect, limitAspect: gCfg.limitAspect, okAspect: okAspect,
         concVolBase: +concVolBase.toFixed(3), concVolPed: +concVolPed.toFixed(3),
         concVol: concVol, rebarKg: rebarKg,
-        ok: okBear && okPunch && okBend && !ulsOverturnCase
+        ok: okBear && okPunch && okBend && !ulsOverturnCase && okAspect
       };
     });
 
@@ -1107,7 +1158,7 @@
     h.push('<tr><th>支座 / 类型</th><td style="text-align:left">N' + it.nodeId + '（' + (it.isFixed ? "刚接柱脚" : "铰接柱脚") + '，' + (it.is3D ? "3D" : "2D") + '）</td><th>荷载包络来源</th><td style="text-align:left">' + esc(envBadgeTxt) + (it.isUplift ? (' <span class="or-txt-fail">（上拔 minN=' + fx(it.minN, 1) + ' kN）</span>') : '') + '</td></tr>');
     h.push('<tr><th>标高与力臂</th><td style="text-align:left">室外地坪 ' + fx(it.groundElev, 2) + ' m · 基底 ' + fx(it.baseElev, 2) + ' m · 短柱顶 ' + (it.pedTopElev >= 0 ? '+' : '') + fx(it.pedTopElev, 2) + ' m（剪力力臂 <b>h臂=' + fx(it.hArm, 2) + ' m</b>）</td><th>短柱尺寸</th><td style="text-align:left"><b>' + Math.round(it.pedB * 1000) + '×' + Math.round(it.pedH * 1000) + ' mm</b>（净高 ' + fx(it.hPed, 2) + ' m，' + (it.pedManual ? '手动调整' : '按柱外包自动估算') + '，柱截面 ' + Math.round(it.colB * 1000) + '×' + Math.round(it.colH * 1000) + ' mm）</td></tr>');
     h.push('<tr><th>混凝土 / 钢筋</th><td style="text-align:left">' + esc(it.conc) + '（ft=' + fx(it.ft, 2) + ' MPa, fc=' + fx(it.fc, 1) + ' MPa）；' + esc(it.rebar) + '（fy=' + fx(it.fy, 0) + ' MPa）</td><th>保护层 / 垫层</th><td style="text-align:left">c=' + it.cover + ' mm；h₀=' + fx(it.h0, 3) + ' m；垫层 ' + it.cushionT + ' mm</td></tr>');
-    h.push('<tr><th>承载力修正</th><td style="text-align:left">fak=' + fx(it.fak, 1) + ' kPa' + (it.useBearingCorr ? ('（已按 GB 50007 §5.2.4 修正）') : '（未深宽修正）') + ' · 抗震 ζa=' + fx(it.zetaA, 2) + ' → <b>fa=' + fx(it.fa, 1) + ' kPa</b></td><th>零应力区模式</th><td style="text-align:left">' + esc(zeroModeTxt) + '</td></tr>');
+    h.push('<tr><th>承载力修正</th><td style="text-align:left">fak=' + fx(it.fak, 1) + ' kPa' + (it.useBearingCorr ? ('（已按 GB 50007 §5.2.4 修正）') : '（未深宽修正）') + ' · 抗震 ζa=' + fx(it.zetaA, 2) + ' → <b>fa=' + fx(it.fa, 1) + ' kPa</b></td><th>零应力区 / 长宽比</th><td style="text-align:left">' + esc(zeroModeTxt) + '；长宽比 ' + fx(it.aspectRatio || 1, 2) + ':1' + (it.limitAspect ? ('（≤' + fx(it.maxAspect || 2, 1) + ':1 ' + fndBadge(it.okAspect !== false, "✔", "✘") + '）') : '（不限）') + '</td></tr>');
     if (it.remark) { h.push('<tr><th>备注说明</th><td colspan="3" style="text-align:left">' + esc(it.remark) + '</td></tr>'); }
     h.push('</tbody></table></div></div>');
 
@@ -1153,7 +1204,7 @@
 
     // 4. 抗冲切验算（ULS 全组合 + 净反力面积分）
     h.push('<div class="cb-sec"><h3>4. 柱墩/柱边抗冲切承载力验算（ULS 全组合净反力面积分）</h3><div class="cb-steps">' + fndStep("双向冲切核验（短柱外缘 " + Math.round(it.effColB * 1000) + "×" + Math.round(it.effColH * 1000) + " mm）", "GB 50007 §8.2.8", [
-      '控制基本组合：<b>' + esc(cc.punch || it.ctrlCase) + '</b>' + (pu.seismic ? ('（抗震调整系数 <code>γRE=' + fx(pu.gammaRE, 2) + '</code>）') : '') + '；基底净反力按该组合无拉力分布平面积分 <code>Fl = ∫∫ p_net(x,y) dA</code>',
+      '控制基本组合：<b>' + esc(cc.punch || it.ctrlCase) + '</b>' + (pu.seismic ? ('（抗震调整系数 <code>γRE=' + fx(pu.gammaRE, 2) + '</code>）') : '') + '；抗倾覆计入 <code>1.0·Gk</code>，净反力按 <code>p_net(x,y) = max(0, p_tot - γG·d)</code> 面积分',
       '有效高度 <code>h₀ = H - c - 14</code> = <b>' + fx(pu.h0, 3) + ' m</b>，高度影响系数 <code>βhp = ' + fx(pu.betaHp, 3) + '</code>',
       'X 侧冲切（平行 L）：<code>am=' + fx(pu.amX, 3) + 'm, Al=' + fx(pu.AlX, 3) + 'm², pn均=' + fx(pu.pnAvgX, 1) + 'kPa</code> → <code>Fl=' + fx(pu.FlX, 2) + ' kN</code>，<code>Fr=' + fx(pu.FrX, 2) + ' kN</code>，比值 = <b>' + fx(pu.ratX, 3) + '</b>',
       'Y 侧冲切（平行 B）：<code>am=' + fx(pu.amY, 3) + 'm, Al=' + fx(pu.AlY, 3) + 'm², pn均=' + fx(pu.pnAvgY, 1) + 'kPa</code> → <code>Fl=' + fx(pu.FlY, 2) + ' kN</code>，<code>Fr=' + fx(pu.FrY, 2) + ' kN</code>，比值 = <b>' + fx(pu.ratY, 3) + '</b>',
@@ -1170,20 +1221,22 @@
       '底板双向受力钢筋估算：<b>' + fx(it.rebarKg, 1) + ' kg</b>（含 5% 锚固搭接余量）'
     ]));
 
-    // 可折叠候选组合包络比选明细（SLS-k + ULS）
+    // 可折叠候选组合包络比选明细（SLS-k + ULS 全部组合，含总竖向力、最小基底压应力 pmin、偏心比 e/b）
     if (ei.slsTable && ei.slsTable.length) {
-      h.push('<details class="cb-details" style="margin-top:8px"><summary style="cursor:pointer;font-size:11.8px;font-weight:600;color:var(--tx-1)">查看参与包络比选的 SLS-k / ULS 控制候选组合明细（SLS-k 共 ' + ei.slsCount + ' 组 · ULS 共 ' + ei.ulsCount + ' 组）</summary>');
-      h.push('<div style="margin-top:6px;font-weight:600;font-size:11.5px;color:var(--tx-1)">① SLS-k 标准组合承载力与零应力区比选（按不利程度前 ' + ei.slsTable.length + ' 组）</div>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl" style="font-size:11.2px"><thead><tr><th>组合名称</th><th>Fk(kN)</th><th>Vx/Vy</th><th>Mx/My(基底)</th><th>fa</th><th>pk</th><th>pmax</th><th>零应力%</th><th>态</th></tr></thead><tbody>');
+      h.push('<details class="cb-details" style="margin-top:8px"><summary style="cursor:pointer;font-size:11.8px;font-weight:600;color:var(--tx-1)">查看全部参与包络比选的 SLS-k / ULS 组合明细（SLS-k 共 ' + ei.slsCount + ' 组 · ULS 共 ' + ei.ulsCount + ' 组，含最小反力 pmin）</summary>');
+      h.push('<div style="margin-top:6px;font-weight:600;font-size:11.5px;color:var(--tx-1)">① SLS-k 标准组合承载力、最小反力与零应力区明细（Gk=' + fx(it.Gk, 1) + ' kN，共 ' + ei.slsTable.length + ' 组）</div>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl" style="font-size:11.2px"><thead><tr><th>组合名称</th><th>Fk(kN)</th><th>Fk+Gk</th><th>Vx/Vy</th><th>Mx/My(基底)</th><th>e/b(大)</th><th>fa</th><th>pk</th><th>pmin</th><th>pmax</th><th>零应力%</th><th>态</th></tr></thead><tbody>');
       ei.slsTable.forEach(function (r) {
-        h.push('<tr' + (!r.ok ? ' class="or-row-fail"' : '') + '><td style="text-align:left">' + esc(r.caseName) + '</td><td>' + fx(r.Nk, 1) + '</td><td>' + fx(r.Vx, 1) + '/' + fx(r.Vy, 1) + '</td><td>' + fx(r.Mx, 1) + '/' + fx(r.My, 1) + '</td><td>' + fx(r.fa, 0) + '</td><td>' + fx(r.pk, 1) + '</td><td>' + fx(r.pmax, 1) + '</td><td>' + fx(r.zeroStressPct, 1) + '%</td><td style="text-align:center">' + fndBadge(r.ok, "✔", "✘") + '</td></tr>');
+        var eMax = Math.max(r.exRel || 0, r.eyRel || 0);
+        h.push('<tr' + (!r.ok ? ' class="or-row-fail"' : (r.isMinF ? ' style="background:rgba(245,158,11,0.10)"' : '')) + '><td style="text-align:left">' + esc(r.caseName) + (r.isMinF ? ' <span style="color:#d97706;font-size:10px">[最小F]</span>' : '') + '</td><td>' + fx(r.Nk, 1) + '</td><td>' + fx(r.Ftot != null ? r.Ftot : (r.Nk + it.Gk), 1) + '</td><td>' + fx(r.Vx, 1) + '/' + fx(r.Vy, 1) + '</td><td>' + fx(r.Mx, 1) + '/' + fx(r.My, 1) + '</td><td>' + fx(eMax, 3) + '</td><td>' + fx(r.fa, 0) + '</td><td>' + fx(r.pk, 1) + '</td><td>' + fx(r.pmin != null ? r.pmin : 0, 1) + '</td><td>' + fx(r.pmax, 1) + '</td><td>' + fx(r.zeroStressPct, 1) + '%</td><td style="text-align:center">' + fndBadge(r.ok, "✔", "✘") + '</td></tr>');
       });
       h.push('</tbody></table></div>');
       if (ei.ulsTable && ei.ulsTable.length) {
-        h.push('<div style="margin-top:6px;font-weight:600;font-size:11.5px;color:var(--tx-1)">② ULS 基本组合冲切与双向受弯比选（前 ' + ei.ulsTable.length + ' 组）</div>');
-        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl" style="font-size:11.2px"><thead><tr><th>组合名称</th><th>Nd(kN)</th><th>Mx/My(基底)</th><th>净pmax</th><th>冲切方向</th><th>冲切比</th><th>Mx1</th><th>My1</th></tr></thead><tbody>');
+        h.push('<div style="margin-top:6px;font-weight:600;font-size:11.5px;color:var(--tx-1)">② ULS 基本组合抗倾覆、净反力、冲切与双向受弯明细（共 ' + ei.ulsTable.length + ' 组）</div>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl" style="font-size:11.2px"><thead><tr><th>组合名称</th><th>Nd(kN)</th><th>Nd+Gk</th><th>Mx/My(基底)</th><th>e/b(大)</th><th>总pmin</th><th>零应力%</th><th>净pmax</th><th>冲切比</th><th>Mx1</th><th>My1</th></tr></thead><tbody>');
         ei.ulsTable.forEach(function (r) {
-          h.push('<tr><td style="text-align:left">' + esc(r.caseName) + '</td><td>' + fx(r.Nd, 1) + '</td><td>' + fx(r.Mx, 1) + '/' + fx(r.My, 1) + '</td><td>' + fx(r.pmaxNet, 1) + '</td><td style="text-align:center">' + esc(r.punchDir) + '</td><td>' + fx(r.punchRatio, 3) + '</td><td>' + fx(r.Mx1, 2) + '</td><td>' + fx(r.My1, 2) + '</td></tr>');
+          var eMaxU = Math.max(r.exRel || 0, r.eyRel || 0);
+          h.push('<tr' + (r.isOverturn ? ' class="or-row-fail"' : (r.isMinF ? ' style="background:rgba(245,158,11,0.10)"' : '')) + '><td style="text-align:left">' + esc(r.caseName) + (r.isMinF ? ' <span style="color:#d97706;font-size:10px">[最小F]</span>' : '') + (r.isOverturn ? ' <span class="or-txt-fail">[倾覆]</span>' : '') + '</td><td>' + fx(r.Nd, 1) + '</td><td>' + fx(r.FtotD != null ? r.FtotD : (r.Nd + it.Gk), 1) + '</td><td>' + fx(r.Mx, 1) + '/' + fx(r.My, 1) + '</td><td>' + (eMaxU > 10 ? '&gt;10' : fx(eMaxU, 3)) + '</td><td>' + fx(r.pminTot != null ? r.pminTot : 0, 1) + '</td><td>' + fx(r.zeroPctTot != null ? r.zeroPctTot : 0, 1) + '%</td><td>' + fx(r.pmaxNet, 1) + '</td><td>' + fx(r.punchRatio, 3) + '</td><td>' + fx(r.Mx1, 2) + '</td><td>' + fx(r.My1, 2) + '</td></tr>');
         });
         h.push('</tbody></table></div>');
       }
@@ -1645,7 +1698,7 @@
       if (!isDocked) {
         h.push('<div style="font-size:11px;opacity:0.9;margin-bottom:6px;padding:3px 7px;border-left:3px solid #0b7fa8;background:rgba(11,127,168,0.08)">'
           + 'fa=<b>' + p.fa + 'kPa</b>' + (p.useBearingCorr ? '(深宽修正)' : '') + ' · 埋深 d=<b>' + fx(p.depth, 2) + 'm</b> · 短柱顶=<b>' + (p.pedTopElev >= 0 ? '+' : '') + fx(p.pedTopElev, 2) + 'm</b> · 附加荷载 N=<b>' + fx(p.extraNk, 0) + 'kN</b> · '
-          + esc(p.conc) + '/' + esc(p.rebar) + ' · ' + (p.footingType === "sloped" ? "锥型" : "阶梯型") + ' · 零应力：<b>' + (p.allowZeroStress === "25pct" ? "允许≤25%" : "0%") + '</b>'
+          + esc(p.conc) + '/' + esc(p.rebar) + ' · ' + (p.footingType === "sloped" ? "锥型" : "阶梯型") + ' · 零应力：<b>' + (p.allowZeroStress === "25pct" ? "允许≤25%" : "0%") + '</b>' + (p.limitAspect !== false ? (' · 长宽比≤<b>' + fx(p.maxAspect || 2.0, 1) + ':1</b>') : '')
           + '</div>');
       }
 
@@ -1672,6 +1725,8 @@
           + '<option value="none"' + (p.allowZeroStress === "none" ? ' selected' : '') + '>不允许零应力区（pmin ≥ 0 / e ≤ b/6）</option>'
           + '<option value="25pct"' + (p.allowZeroStress === "25pct" ? ' selected' : '') + '>允许 ≤25% 零应力区（三角形/双向积分重分布）</option>'
           + '</select></label>');
+        h.push('<label style="display:flex;align-items:center;gap:4px;align-self:end"><input id="fs-limar" type="checkbox"' + (p.limitAspect !== false ? ' checked' : '') + ' /><b>限制长宽比</b></label>');
+        h.push('<label>最大长宽比 (:1)<br/><input id="fs-maxar" type="number" value="' + fx(p.maxAspect || 2.0, 1) + '" min="1.0" max="5.0" step="0.1" title="自动选型与验算时要求 max(B/L, L/B) ≤ 该值（默认 2:1）" style="width:100%" /></label>');
         h.push('</div>');
 
         // 附加荷载与深宽修正子行
@@ -1892,6 +1947,8 @@
             loadFactor: body.querySelector("#fs-lf").value,
             zetaA: body.querySelector("#fs-za").value,
             allowZeroStress: body.querySelector("#fs-zero").value,
+            limitAspect: body.querySelector("#fs-limar") ? body.querySelector("#fs-limar").checked : true,
+            maxAspect: body.querySelector("#fs-maxar") ? body.querySelector("#fs-maxar").value : 2.0,
             extraNk: body.querySelector("#fs-enk").value,
             extraMxk: body.querySelector("#fs-emx").value,
             extraMyk: body.querySelector("#fs-emy").value,
