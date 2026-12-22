@@ -455,7 +455,10 @@ function buildCompactSummary(pack) {
     ok: !!(pack.ok && (!chk || chk.ok)),
     scale: pack.digest ? pack.digest.scale : null,
     check: chk ? {
-      ok: chk.ok, score: chk.score, counts: chk.counts,
+      ok: chk.ok,
+      isPortal: !!chk.isPortal,
+      checkSystem: chk.checkSystem || "multistory",
+      score: chk.score, counts: chk.counts,
       autoFixed: pack.autoFixed || [],
       equilibriumErrPct: chk.loadStats && chk.loadStats.balance ? chk.loadStats.balance.errPct : null,
       issues: (chk.issues || []).map((it) => ({

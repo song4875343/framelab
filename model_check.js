@@ -26,6 +26,15 @@
     plane: { label: "平面单元", color: "#fb7185" }
   };
 
+  var PORTAL_ROLE_META = {
+    colOuter:  { label: "刚架边柱", color: "#f59e0b" },
+    colInner:  { label: "刚架中柱", color: "#fb923c" },
+    colRocker: { label: "摇摆柱",   color: "#facc15" },
+    rafter:    { label: "屋面斜梁", color: "#38bdf8" },
+    tie:       { label: "系杆",     color: "#2dd4bf" },
+    brace:     { label: "柱间支撑", color: "#a78bfa" }
+  };
+
   // 按材质固定语义色：混凝土采用冷蓝/青紫系，钢材采用暖橙/琥珀/玫红系，铝合金采用绿色系，
   // 保证任意标准层/单层2D平面与3D全楼视图下，钢结构与混凝土结构颜色绝对区分且前后一致。
   var MATERIAL_COLORS = {
@@ -147,6 +156,63 @@
 
   var RULE_STAGE_MAP = {};
   RULE_CATALOG.forEach(function (r) { RULE_STAGE_MAP[r.code] = r.stage || "model"; });
+
+  /* ==================== 门式刚架专项规则注册表（GB 51022-2015 / GB 50017-2017 / GB 50009-2012） ==================== */
+  var PORTAL_RULE_CATALOG = [
+    // 1. 几何与拓扑
+    { code: "PF-GEO-01",  category: "geo",      stage: "data",  severity: "error",   name: "重合节点 / 过近节点",           desc: "间距 ≤ 消重容差或 < 50mm 的节点", defaultEnabled: true },
+    { code: "PF-GEO-02",  category: "geo",      stage: "data",  severity: "error",   name: "零长度 / 极短杆件",             desc: "长度 < 0.05m 或起终点相同的无效杆", defaultEnabled: true },
+    { code: "PF-GEO-03",  category: "geo",      stage: "data",  severity: "error",   name: "重合重复杆件",                 desc: "同起终点重复布置杆件导致刚度/自重双倍", defaultEnabled: true },
+    { code: "PF-GEO-04",  category: "geo",      stage: "data",  severity: "warning", name: "孤立游离节点",                 desc: "未连接任何刚架构件的节点", defaultEnabled: true },
+    { code: "PF-GEO-05",  category: "geo",      stage: "data",  severity: "error",   name: "T 形未打断连接",               desc: "节点落在斜梁或柱内部未打断连接", defaultEnabled: true },
+    { code: "PF-GEO-06",  category: "geo",      stage: "model", severity: "warning", name: "屋面坡度超出常用范围",         desc: "GB 51022 §3.2.1 宜取 1/20~1/8（5%~12.5%），过缓不利排水、过陡增大风压与推力", defaultEnabled: true },
+    { code: "PF-GEO-07",  category: "geo",      stage: "model", severity: "info",    name: "门刚跨度/檐高/总宽适用范围",   desc: "GB 51022 §1.0.2/§3.2：单跨 > 36m、檐口高 > 18m 或总宽 > 60m 时需核查规范适用性与温度缝", defaultEnabled: true },
+    { code: "PF-GEO-08",  category: "geo",      stage: "model", severity: "warning", name: "变截面斜梁大/小端方向核查",    desc: "近柱变截面斜梁大端应靠檐口负弯矩区（柱顶），疑似反向布置时预警", defaultEnabled: true },
+    { code: "PF-GEO-09",  category: "geo",      stage: "model", severity: "warning", name: "变截面钢柱大/小端方向核查",    desc: "铰接柱脚变截面边柱宜下小上大（大端靠檐口），若倒置则提醒核实", defaultEnabled: true },
+    // 2. 边界与机构稳定
+    { code: "PF-BC-01",   category: "bc",       stage: "data",  severity: "error",   name: "柱脚支座缺失 / 整体约束不足",  desc: "无支座、自由度不足或 3D 铰支座共线失稳", defaultEnabled: true },
+    { code: "PF-BC-02",   category: "bc",       stage: "model", severity: "warning", name: "柱脚支座不在同一标高",         desc: "柱脚分布于多个标高，核实是否为台阶基础或高低跨", defaultEnabled: true },
+    { code: "PF-BC-03",   category: "bc",       stage: "data",  severity: "error",   name: "局部机构 / 铰接超释放",        desc: "排除合法摇摆柱外，节点全铰释放、悬臂根部铰接或全柱脚+柱顶皆铰构成机构", defaultEnabled: true },
+    { code: "PF-BC-04",   category: "bc",       stage: "data",  severity: "error",   name: "孤立子结构检查",               desc: "与主刚架断开且无支座的独立子块", defaultEnabled: true },
+    { code: "PF-BC-05",   category: "bc",       stage: "model", severity: "error",   name: "静力求解奇异 / 极大位移",      desc: "刚度矩阵奇异或最大位移超刚架尺度 1/20", defaultEnabled: true },
+    { code: "PF-BC-06",   category: "bc",       stage: "model", severity: "warning", name: "3D 门刚柱间支撑与系杆完整性",  desc: "3D 多开间门刚应设置柱间支撑与纵向系杆，确保纵向抗侧稳定", defaultEnabled: true },
+    { code: "PF-BC-07",   category: "bc",       stage: "model", severity: "warning", name: "摇摆柱比例与抗侧柱负担核查",   desc: "GB 51022 A.0.6/A.0.8：全部为摇摆柱将失稳；比例 ≥ 50% 应重点复核抗侧边柱稳定", defaultEnabled: true },
+    // 3. 截面、板件宽厚比与材料
+    { code: "PF-PROP-01", category: "prop",     stage: "data",  severity: "error",   name: "非法截面尺寸或材料参数",       desc: "尺寸 ≤ 0、H型钢 2tf ≥ h 或 tw ≥ b、变截面小端越界或 E/ν 非法", defaultEnabled: true },
+    { code: "PF-PROP-02", category: "prop",     stage: "model", severity: "warning", name: "材料与截面类型不匹配",         desc: "门刚主构件应为钢材+H型/箱型/圆管截面，防止误配混凝土或实心矩形", defaultEnabled: true },
+    { code: "PF-PROP-03", category: "prop",     stage: "model", severity: "warning", name: "变截面楔形坡度/突变核查",      desc: "腹板高变化率 (hmax-hmin)/L > 1/6 或相邻斜梁/柱段截面高度突变 > 2.0 倍", defaultEnabled: true },
+    { code: "PF-PROP-04", category: "prop",     stage: "model", severity: "warning", name: "腹板高厚比与翼缘宽厚比预检",   desc: "GB 51022 表7.1.1：翼缘 b1/tf > 15εk 或腹板 hw/tw > 250εk 预警；80εk~250εk 提示屈曲后强度", defaultEnabled: true },
+    { code: "PF-PROP-05", category: "prop",     stage: "model", severity: "warning", name: "钢构件板厚偏薄预警",           desc: "主刚架腹板 tw < 4mm、翼缘 tf < 6mm 或系杆/支撑壁厚 t < 3mm", defaultEnabled: true },
+    { code: "PF-PROP-06", category: "prop",     stage: "model", severity: "warning", name: "钢材牌号非常规核查",           desc: "未匹配常见国标结构钢（Q235/Q345/Q355/Q390/Q420/Q460）", defaultEnabled: true },
+    { code: "PF-PROP-07", category: "prop",     stage: "model", severity: "warning", name: "杆件刚性偏心量过大",           desc: "偏心 > 0.5m 或超过截面最大尺寸 60%", defaultEnabled: true },
+    // 4. 荷载、风雪方向与组合
+    { code: "PF-LOAD-01", category: "load",     stage: "data",  severity: "error",   name: "全模型零荷载 / 恒载缺失",       desc: "未开启自重且恒载/全工况无输入", defaultEnabled: true },
+    { code: "PF-LOAD-02", category: "load",     stage: "data",  severity: "warning", name: "屋面活载与雪荷载同时为空",     desc: "轻钢门刚应至少输入屋面活载 (L) 或雪荷载 (S1~S4)", defaultEnabled: true },
+    { code: "PF-LOAD-03", category: "load",     stage: "data",  severity: "warning", name: "门刚缺少风荷载工况",           desc: "未输入左/右定向风 (WxL/WxR) 或常规风 (Wx/Wy)，风吸上拔常为控制工况", defaultEnabled: true },
+    { code: "PF-LOAD-04", category: "load",     stage: "data",  severity: "warning", name: "定向风荷载方向与对称性核查",   desc: "WxL 应推向 +X、WxR 应推向 -X、屋面吸力 Fz > 0 且宜成对输入", defaultEnabled: true },
+    { code: "PF-LOAD-05", category: "load",     stage: "data",  severity: "warning", name: "重力/雪荷载方向疑似反向",      desc: "D/L/S1~S4 工况下屋面斜梁荷载合力向上（正值）", defaultEnabled: true },
+    { code: "PF-LOAD-06", category: "load",     stage: "data",  severity: "warning", name: "门刚荷载量级异常超大",         desc: "杆件线载 > 100 kN/m 或节点集中力 > 5,000 kN（不误报斜梁轴向补偿小节点力）", defaultEnabled: true },
+    { code: "PF-LOAD-07", category: "load",     stage: "param", severity: "warning", name: "门刚组合完整性/互斥与防上拔",  desc: "核查工况覆盖、L 与 S1~S4 互斥、定向风不反号及 1.0D+1.5W 防风上拔组合", defaultEnabled: true },
+    { code: "PF-LOAD-08", category: "load",     stage: "model", severity: "warning", name: "多跨天沟缺谷线堆积雪 (S4)",    desc: "GB 50009 表7.2.1：多跨双坡带天沟刚架宜补充谷线梯形堆积雪工况 S4", defaultEnabled: true },
+    { code: "PF-LOAD-09", category: "load",     stage: "param", severity: "info",    name: "同向自动与手动风载重复",       desc: "Wx/Wy 同时存在自动生成风载与手动风载，可能重复计入", defaultEnabled: true },
+    { code: "PF-LOAD-10", category: "load",     stage: "param", severity: "info",    name: "反应谱地震状态提示",           desc: "已启用反应谱地震但尚未计算或结果已过期", defaultEnabled: true },
+    // 5. 规范参数与稳定分析方法
+    { code: "PF-CODE-01", category: "code",     stage: "param", severity: "warning", name: "门刚钢结构设计规范一致性",     desc: "门式刚架推荐选用 GB 51022-2015 作为钢结构设计规范", defaultEnabled: true },
+    { code: "PF-CODE-02", category: "code",     stage: "param", severity: "warning", name: "平面内稳定分析方法适用性",     desc: "A.0.8 仅适用单层等檐高 2D 无阶形柱刚架；屈曲模态法当前仅限 2D", defaultEnabled: true },
+    { code: "PF-CODE-03", category: "code",     stage: "param", severity: "warning", name: "8/9 度抗震竖向地震核查",       desc: "GB 51022 §4.4.2：8/9 度设防区必须考虑竖向地震作用", defaultEnabled: true },
+    { code: "PF-CODE-04", category: "code",     stage: "param", severity: "info",    name: "面外侧向支撑间距核查",         desc: "核查上翼缘檩条间距 l1Top 与下翼缘隅撑间距 l1Bot 配置（影响面外稳定）", defaultEnabled: true },
+    { code: "PF-CODE-05", category: "code",     stage: "param", severity: "warning", name: "误开刚性楼板假定核查",         desc: "轻型门式刚架无现浇楼板，不应勾选刚性楼板假定", defaultEnabled: true },
+    // 6. 门刚超常规预警
+    { code: "PF-ABN-01",  category: "abnormal", stage: "model", severity: "warning", name: "屋面等效恒/活/雪荷载异常",     desc: "轻钢屋面常见附加恒载 0.15~1.5、活/雪载 0.3~1.5 kN/m²", defaultEnabled: true },
+    { code: "PF-ABN-02",  category: "abnormal", stage: "model", severity: "warning", name: "刚架钢柱高厚比超常规",         desc: "H 型钢柱 H/hMax > 20（偏柔关注侧移）或 < 5（偏粗关注经济性）", defaultEnabled: true },
+    { code: "PF-ABN-03",  category: "abnormal", stage: "model", severity: "warning", name: "屋面斜梁跨高比超常规",         desc: "跨度/斜梁大端高 L/hMax > 45（偏柔关注挠度）或 < 12（偏深关注用钢量）", defaultEnabled: true },
+    { code: "PF-ABN-04",  category: "abnormal", stage: "model", severity: "warning", name: "较大悬挑雨篷/檐口预警",        desc: "门刚悬挑构件长度 > 2.5m，关注抗风上拔与节点刚度", defaultEnabled: true },
+    { code: "PF-ABN-05",  category: "abnormal", stage: "model", severity: "info",    name: "大跨度全铰接柱脚提示",         desc: "最大跨度 ≥ 24m 且柱脚全部铰接，关注柱顶侧移 Δ/H ≤ H/60", defaultEnabled: true },
+    { code: "PF-ABN-06",  category: "abnormal", stage: "model", severity: "warning", name: "多跨/双坡显著不对称预警",      desc: "相邻跨度比 > 2.0 或同跨两坡高度差显著，提请核查风雪分配与稳定计算", defaultEnabled: true }
+  ];
+
+  var PORTAL_RULE_STAGE_MAP = {};
+  PORTAL_RULE_CATALOG.forEach(function (r) { PORTAL_RULE_STAGE_MAP[r.code] = r.stage || "model"; });
 
   /* ==================== 自定义规则 & LLM 双路径扩展接口 ==================== */
   var customRulesRegistry = [];
@@ -399,6 +465,75 @@
     var ls = rpt.loadStats || {};
     var cfg = (ctx && ctx.overallCfg) || {};
     var D = (ctx && ctx.D) || {};
+    if (rpt.isPortal) {
+      var pm = rpt.portalMeta || {};
+      var pls = ls.portalLoadSummary || {};
+      var pDigest = {
+        schemaVersion: "1.0",
+        checkSystem: "portal",
+        isPortal: true,
+        scale: {
+          dim: ms.is3D ? "3D" : "2D",
+          modelMode: "portal",
+          nodes: (ms.counts && ms.counts.nodes) || 0,
+          members: (ms.counts && ms.counts.members) || 0,
+          spans: pm.spans || [],
+          totalSpan: pm.totalSpan || 0,
+          eaveH: pm.eaveH || 0,
+          ridgeH: pm.ridgeH || 0,
+          slopeDeg: pm.slopeDeg || 0,
+          roofType: pm.roofType || "double"
+        },
+        portalMeta: {
+          outerCols: pm.outerColCount || 0,
+          innerCols: pm.innerColCount || 0,
+          rockerCols: pm.rockerCount || 0,
+          rafters: pm.rafterCount || 0,
+          ties: pm.tieCount || 0,
+          braces: pm.braceCount || 0,
+          fixedBases: pm.fixedBaseCount || 0,
+          pinnedBases: pm.pinnedBaseCount || 0,
+          taperedMembers: pm.taperedCount || 0,
+          isUnevenEave: !!pm.isUnevenEave,
+          hasValley: !!pm.hasValley,
+          steelKg: pm.steelKg || 0,
+          steelPerM2: pm.steelPerM2 || 0
+        },
+        sections: (ms.sections || []).slice(0, 16).map(function (s) {
+          return { label: s.label, count: s.count, totalLen: s.totalLen };
+        }),
+        materials: (ms.materials || []).map(function (m) { return { label: m.label, count: m.count }; }),
+        cases: (pls.cases || []).map(function (c) {
+          return { caseId: c.caseId, items: c.items, fx: c.fx, fy: c.fy, fz: c.fz };
+        }),
+        roofEquiv: {
+          refSpacing: pls.refSpacing || null,
+          refArea: pls.refArea || null,
+          D: pls.roofEquivD || 0,
+          L: pls.roofEquivL || 0,
+          S1: pls.roofEquivS1 || 0
+        },
+        equilibrium: ls.balance || null,
+        overallParams: {
+          structSys: cfg.structSys || "portal_frame",
+          codeSteel: cfg.codeSteel || "GB51022-2015",
+          inPlaneMethod: cfg.inPlaneMethod || "gb51022_a08",
+          seismicIntensity: cfg.seismicIntensity,
+          vertSeismic: !!cfg.vertSeismic,
+          windW0: cfg.windW0,
+          windRoughness: cfg.windRoughness
+        },
+        autoCheck: {
+          score: rpt.score,
+          counts: rpt.counts,
+          topIssues: (rpt.issues || []).slice(0, 20).map(function (it) {
+            return { code: it.code, category: it.category, severity: it.severity, title: it.title };
+          })
+        }
+      };
+      pDigest.approxTokens = Math.ceil(JSON.stringify(pDigest).length / 3.2);
+      return pDigest;
+    }
     var digest = {
       schemaVersion: "1.0",
       scale: {
@@ -506,7 +641,10 @@
       });
   }
 
-  function listAllRules(ruleConfig) {
+  function listAllRules(ruleConfig, opts) {
+    opts = opts || {};
+    var isPortal = !!(opts.isPortal || opts.system === "portal");
+    var catalog = isPortal ? PORTAL_RULE_CATALOG : RULE_CATALOG;
     var disabledMap = (ruleConfig && ruleConfig.disabled) || {};
     var extraCustom = (ruleConfig && Array.isArray(ruleConfig.customRules)) ? ruleConfig.customRules : [];
     var combinedCustom = customRulesRegistry.slice();
@@ -516,11 +654,11 @@
         if (v.ok) { combinedCustom.push(v.rule); }
       }
     });
-    var list = RULE_CATALOG.map(function (r) {
+    var list = catalog.map(function (r) {
       var enabled = disabledMap[r.code] === true ? false : (disabledMap[r.code] === false ? true : (r.defaultEnabled !== false));
       return {
-        code: r.code, category: r.category, severity: r.severity,
-        name: r.name, desc: r.desc, source: "builtin", enabled: enabled
+        code: r.code, category: r.category, stage: r.stage || "model", severity: r.severity,
+        name: r.name, desc: r.desc, source: isPortal ? "portal" : "builtin", enabled: enabled
       };
     });
     combinedCustom.forEach(function (r) {
@@ -561,6 +699,309 @@
   }
 
   var CASE_IDS = ["D", "L", "Wx", "Wy", "Ex", "Ey"];
+  var PORTAL_EXTRA_CASES = ["WxL", "WxR", "S1", "S2", "S3", "S4"];
+  var PORTAL_CASE_IDS = ["D", "L", "WxL", "WxR", "S1", "S2", "S3", "S4", "Wx", "Wy", "Ex", "Ey"];
+  var SNOW_CASE_IDS = ["S1", "S2", "S3", "S4"];
+  var PORTAL_CASE_LABELS = {
+    D: "恒载 D", L: "屋面活载 L",
+    WxL: "左风 WxL", WxR: "右风 WxR",
+    Wx: "X向风 Wx", Wy: "Y向风 Wy",
+    S1: "均匀雪 S1", S2: "左不均雪 S2", S3: "右不均雪 S3", S4: "谷线雪 S4",
+    Ex: "X向地震 Ex", Ey: "Y向地震 Ey"
+  };
+
+  function isSteelLabel(lbl) {
+    var s = String(lbl || "").trim().toUpperCase();
+    return /^(Q\d|S\d{3}|A\d{2,3}|STEEL|SS\d)/.test(s) || /钢/.test(s);
+  }
+
+  function steelYieldMPa(mat) {
+    var lbl = String((mat && mat.label) || "").trim().toUpperCase();
+    var m = lbl.match(/Q(\d{3})/);
+    if (m) { return Math.max(180, Number(m[1])); }
+    if (/S(\d{3})/.test(lbl)) { return Math.max(180, Number(RegExp.$1)); }
+    if (/A36/.test(lbl)) { return 250; }
+    if (/SS400/.test(lbl)) { return 245; }
+    return 355;
+  }
+
+  function isTaperedSection(sec) {
+    if (!sec) { return false; }
+    var h0 = num(sec.h, 0), h1 = num(sec.hEnd, 0);
+    return h0 > 0 && h1 > 0 && Math.abs(h1 - h0) > 1e-4;
+  }
+
+  function hasBucketAnyLoad(b) {
+    if (!b || typeof b !== "object") { return false; }
+    var nk = Object.keys(b.nodeLoads || {});
+    for (var i = 0; i < nk.length; i++) {
+      var nl = b.nodeLoads[nk[i]];
+      if (nl && (Math.abs(num(nl.fx)) + Math.abs(num(nl.fy)) + Math.abs(num(nl.fz)) + Math.abs(num(nl.mx)) + Math.abs(num(nl.my)) + Math.abs(num(nl.mz)) > 1e-12)) {
+        return true;
+      }
+    }
+    var mk = Object.keys(b.memLoads || {});
+    for (var j = 0; j < mk.length; j++) {
+      var arr = b.memLoads[mk[j]];
+      if (Array.isArray(arr) && arr.length) {
+        for (var k = 0; k < arr.length; k++) {
+          var ld = arr[k];
+          if (!ld) { continue; }
+          if (ld.type === "udl" && Math.abs(num(ld.q)) > 1e-12) { return true; }
+          if (ld.type === "point" && Math.abs(num(ld.P)) > 1e-12) { return true; }
+          if (ld.type === "trap" && (Math.abs(num(ld.q1)) + Math.abs(num(ld.q2)) > 1e-12)) { return true; }
+        }
+      }
+    }
+    var ak = Object.keys(b.areaLoads || {});
+    for (var a = 0; a < ak.length; a++) {
+      var al = b.areaLoads[ak[a]];
+      if (al && (Math.abs(num(al.qx)) + Math.abs(num(al.qy)) + Math.abs(num(al.qz)) > 1e-12)) { return true; }
+    }
+    return false;
+  }
+
+  function detectPortalMode(ctx) {
+    ctx = ctx || {};
+    if (ctx.isPortal === true) { return true; }
+    if (ctx.isPortal === false) { return false; }
+    var D = ctx.D || {};
+    if (D.modelMode === "yjk" && ctx.yjkProject) { return false; }
+    var cfg = ctx.overallCfg || {};
+    var model = ctx.model || {};
+    var members = model.members || [];
+    var areas = model.areas || [];
+    var memMat = ctx.memMat || {};
+
+    if (cfg.structSys === "portal_frame" || cfg.presetMode === "portal" || D.tplType === "portal" || D.structMode === "portal") {
+      return true;
+    }
+    if (cfg.codeSteel === "GB51022-2015" &&
+        members.length > 0 &&
+        !areas.some(function (a) { return a && (a.etype === "wall" || a.etype === "slab"); }) &&
+        members.every(function (m) { var mt = memMat[m.id]; return !mt || isSteelLabel(mt.label); })) {
+      return true;
+    }
+    var store = ctx.loadCaseStore || {};
+    var hasPortalCases = PORTAL_EXTRA_CASES.some(function (cid) { return hasBucketAnyLoad(store[cid]); });
+    if (hasPortalCases && members.length > 0 &&
+        !areas.some(function (a) { return a && a.etype === "wall"; }) &&
+        members.every(function (m) { var mt = memMat[m.id]; return !mt || isSteelLabel(mt.label); })) {
+      return true;
+    }
+    return false;
+  }
+
+  /* ---- 门式刚架构件角色与几何拓扑识别（不依赖多高层楼层聚类） ---- */
+  function classifyPortalModel(ctx) {
+    var model = (ctx && ctx.model) || { nodes: [], members: [], areas: [] };
+    var nodes = model.nodes || [], members = model.members || [];
+    var memMat = (ctx && ctx.memMat) || {}, memSec = (ctx && ctx.memSec) || {};
+    var memReleases = (ctx && ctx.memReleases) || {};
+    var is3D = inferIs3D(ctx || {});
+    var nMap = {}, nCoord = {};
+    nodes.forEach(function (n) { nMap[n.id] = n; nCoord[n.id] = nodeCoord(n); });
+
+    var xs = nodes.map(function (n) { return nCoord[n.id][0]; });
+    var ys = nodes.map(function (n) { return nCoord[n.id][1]; });
+    var zs = nodes.map(function (n) { return nCoord[n.id][2]; });
+    var minX = xs.length ? Math.min.apply(null, xs) : 0;
+    var maxX = xs.length ? Math.max.apply(null, xs) : 0;
+    var minY = ys.length ? Math.min.apply(null, ys) : 0;
+    var maxY = ys.length ? Math.max.apply(null, ys) : 0;
+    var minZ = zs.length ? Math.min.apply(null, zs) : 0;
+    var maxZ = zs.length ? Math.max.apply(null, zs) : 0;
+
+    // 识别柱脚支座节点
+    var baseNodeSet = {}, fixedBaseIds = [], pinnedBaseIds = [];
+    nodes.forEach(function (n) {
+      var b = normBC(n.bc);
+      var isSup = b.uz || (Math.abs(nCoord[n.id][2] - minZ) <= 0.15 && hasAnyBC(n.bc, is3D));
+      if (isSup) {
+        baseNodeSet[n.id] = true;
+        if (b.ry) { fixedBaseIds.push(n.id); } else { pinnedBaseIds.push(n.id); }
+      }
+    });
+
+    // 识别构件角色（边柱 / 中柱 / 摇摆柱 / 屋面斜梁 / 系杆 / 柱间支撑）
+    var roleByMem = {};
+    var outerCols = [], innerCols = [], rockerCols = [], rafters = [], ties = [], braces = [];
+    var eaveNodeSet = {}, ridgeNodeSet = {}, colXs = [], frameYs = [];
+    var taperedIds = [];
+    var totalSteelKg = 0;
+
+    members.forEach(function (m) {
+      var pA = nCoord[m.a], pB = nCoord[m.b];
+      if (!pA || !pB) { return; }
+      var dx = pB[0] - pA[0], dy = pB[1] - pA[1], dz = pB[2] - pA[2];
+      var L = Math.hypot(dx, dy, dz);
+      if (L < 1e-6) { return; }
+      var dxy = Math.hypot(dx, dy);
+      var rel = memReleases[m.id] || {};
+      var relA = !!(rel.startM || m.releaseA || (m.releases && m.releases.start));
+      var relB = !!(rel.endM || m.releaseB || (m.releases && m.releases.end));
+      var sec = memSec[m.id] || null;
+      var mat = memMat[m.id] || null;
+      if (isTaperedSection(sec)) { taperedIds.push(m.id); }
+      totalSteelKg += sectionArea(sec) * L * materialUnitWeight(mat) * 100;
+      var isAlongY = is3D && Math.abs(dy) > Math.max(Math.abs(dx), Math.abs(dz), 1e-6) * 2.0;
+      var isVert = (Math.abs(dz) > Math.max(dxy, 1e-6) * 2.0);
+      var isDiagY = is3D && Math.abs(dy) > 0.3 && Math.abs(dz) > 0.3 && Math.abs(dx) < Math.max(Math.abs(dy), Math.abs(dz)) * 0.35;
+
+      var role;
+      if (m.portalRole && PORTAL_ROLE_META[m.portalRole]) {
+        role = m.portalRole;
+      } else if (isDiagY) {
+        role = "brace";
+      } else if (isAlongY && relA && relB) {
+        role = "tie";
+      } else if (isAlongY && (sec && sec.type === "pipe")) {
+        role = "tie";
+      } else if (m.type === "brace" && !isVert) {
+        role = "brace";
+      } else if (isVert || (m.type === "col" && Math.abs(dz) > Math.max(dxy, 1e-6) * 1.2)) {
+        var xMid = 0.5 * (pA[0] + pB[0]);
+        var isOuter = (Math.abs(xMid - minX) <= 0.25) || (Math.abs(xMid - maxX) <= 0.25);
+        var botIsA = pA[2] <= pB[2];
+        var botNid = botIsA ? m.a : m.b;
+        var botBC = nMap[botNid] ? normBC(nMap[botNid].bc) : {};
+        var botRel = botIsA ? relA : relB;
+        var topRel = botIsA ? relB : relA;
+        var isRocker = (relA && relB) ||
+          (!isOuter && baseNodeSet[botNid] && !botBC.ry && topRel) ||
+          (baseNodeSet[botNid] && !botBC.ry && botRel && topRel);
+        if (isRocker) { role = "colRocker"; }
+        else if (isOuter) { role = "colOuter"; }
+        else { role = "colInner"; }
+        colXs.push(xMid);
+        frameYs.push(0.5 * (pA[1] + pB[1]));
+        var topNid = botIsA ? m.b : m.a;
+        if (!isRocker) { eaveNodeSet[topNid] = true; }
+      } else {
+        role = "rafter";
+        frameYs.push(0.5 * (pA[1] + pB[1]));
+      }
+
+      roleByMem[m.id] = role;
+      var rec = { id: m.id, m: m, pA: pA, pB: pB, L: L, dx: dx, dy: dy, dz: dz, relA: relA, relB: relB, sec: sec, mat: mat, role: role };
+      if (role === "colOuter") { outerCols.push(rec); }
+      else if (role === "colInner") { innerCols.push(rec); }
+      else if (role === "colRocker") { rockerCols.push(rec); }
+      else if (role === "rafter") { rafters.push(rec); }
+      else if (role === "tie") { ties.push(rec); }
+      else if (role === "brace") { braces.push(rec); }
+    });
+
+    // 聚合同列 X 轴线计算跨度序列
+    colXs.sort(function (a, b) { return a - b; });
+    var uniqColXs = [];
+    colXs.forEach(function (xv) {
+      if (!uniqColXs.length || Math.abs(xv - uniqColXs[uniqColXs.length - 1]) > 0.35) { uniqColXs.push(xv); }
+    });
+    var spans = [];
+    for (var si = 1; si < uniqColXs.length; si++) { spans.push(round2(uniqColXs[si] - uniqColXs[si - 1])); }
+    if (!spans.length && (maxX - minX) > 0.5) { spans.push(round2(maxX - minX)); }
+    var totalSpan = round2(spans.reduce(function (a, b) { return a + b; }, 0) || (maxX - minX));
+    var maxSpan = spans.length ? Math.max.apply(null, spans) : totalSpan;
+
+    // 聚合 3D 榀 Y 坐标估算开间数与柱距
+    frameYs.sort(function (a, b) { return a - b; });
+    var uniqFrameYs = [];
+    frameYs.forEach(function (yv) {
+      if (!uniqFrameYs.length || Math.abs(yv - uniqFrameYs[uniqFrameYs.length - 1]) > 0.5) { uniqFrameYs.push(yv); }
+    });
+    var baysY = is3D && uniqFrameYs.length >= 2 ? (uniqFrameYs.length - 1) : 1;
+    var baySpacing = is3D && baysY >= 1 ? round2((maxY - minY) / baysY) : 6.0;
+    var refSpacing = is3D ? Math.max(0.5, maxY - minY) : 6.0;
+    var refArea = Math.max(1, totalSpan * refSpacing);
+
+    // 檐高、屋脊与坡度识别
+    var eaveNodeIds = Object.keys(eaveNodeSet).map(function (k) { return nMap[k] ? nMap[k].id : Number(k); });
+    var eaveZs = eaveNodeIds.map(function (nid) { return nCoord[nid][2] - minZ; });
+    var outerColTopZs = outerCols.map(function (c) { return Math.max(c.pA[2], c.pB[2]) - minZ; });
+    var eaveForDiff = outerColTopZs.length ? outerColTopZs : eaveZs;
+    var minEaveH = eaveForDiff.length ? Math.min.apply(null, eaveForDiff) : (maxZ - minZ);
+    var maxEaveH = eaveForDiff.length ? Math.max.apply(null, eaveForDiff) : (maxZ - minZ);
+    var eaveH = round2(outerColTopZs.length ? Math.min.apply(null, outerColTopZs) : (eaveZs.length ? Math.min.apply(null, eaveZs) : (maxZ - minZ)));
+    var ridgeH = round2(maxZ - minZ);
+
+    // 屋面坡度与屋面形式（单坡 / 双坡 / 多跨双坡带天沟）
+    var slopes = [], upCount = 0, downCount = 0;
+    rafters.forEach(function (r) {
+      var hLen = Math.abs(r.dx);
+      if (hLen > 0.5 && Math.abs(r.dz) > 0.01) {
+        var s = Math.abs(r.dz) / hLen;
+        slopes.push(s);
+        if (r.dx * r.dz > 0) { upCount++; } else { downCount++; }
+      }
+    });
+    var avgSlope = slopes.length ? (slopes.reduce(function (a, b) { return a + b; }, 0) / slopes.length) : 0;
+    var slopeDeg = round2(Math.atan(avgSlope) * 180 / Math.PI);
+    var roofType = (upCount > 0 && downCount === 0) || (downCount > 0 && upCount === 0) ? "single" : "double";
+    if (slopes.length === 0) { roofType = "flat"; }
+
+    // 识别屋脊节点与天沟节点（slopeDir 由上升变下降为屋脊，下降变上升为天沟谷线）
+    var nodeRafterDirs = {};
+    rafters.forEach(function (r) {
+      var leftIsA = r.pA[0] <= r.pB[0];
+      var nL = leftIsA ? r.m.a : r.m.b;
+      var nR = leftIsA ? r.m.b : r.m.a;
+      var dir = (r.pB[0] - r.pA[0] !== 0) ? (((r.pB[2] - r.pA[2]) / (r.pB[0] - r.pA[0])) > 0.005 ? "up" : (((r.pB[2] - r.pA[2]) / (r.pB[0] - r.pA[0])) < -0.005 ? "down" : "flat")) : "flat";
+      (nodeRafterDirs[nL] = nodeRafterDirs[nL] || []).push({ side: "right", dir: dir });
+      (nodeRafterDirs[nR] = nodeRafterDirs[nR] || []).push({ side: "left", dir: dir });
+    });
+    var valleyNodeIds = [];
+    Object.keys(nodeRafterDirs).forEach(function (nid) {
+      var arr = nodeRafterDirs[nid];
+      var hasLeftUp = arr.some(function (x) { return x.side === "left" && x.dir === "up"; });
+      var hasRightDown = arr.some(function (x) { return x.side === "right" && x.dir === "down"; });
+      var hasLeftDown = arr.some(function (x) { return x.side === "left" && x.dir === "down"; });
+      var hasRightUp = arr.some(function (x) { return x.side === "right" && x.dir === "up"; });
+      if (hasLeftUp && hasRightDown) { ridgeNodeSet[nid] = true; }
+      if (hasLeftDown && hasRightUp) { valleyNodeIds.push(Number(nid)); }
+    });
+    var ridgeNodeIds = Object.keys(ridgeNodeSet).map(Number);
+    var hasValley = valleyNodeIds.length > 0;
+    var isUnevenEave = (roofType !== "single" && (maxEaveH - minEaveH) > 0.30);
+
+    // 识别阶形柱（同 X、Y 轴线上竖向多段且截面不同）
+    var allCols = outerCols.concat(innerCols);
+    var hasSteppedCol = false;
+    for (var ci = 0; ci < allCols.length; ci++) {
+      for (var cj = ci + 1; cj < allCols.length; cj++) {
+        var c1 = allCols[ci], c2 = allCols[cj];
+        var x1 = 0.5 * (c1.pA[0] + c1.pB[0]), y1 = 0.5 * (c1.pA[1] + c1.pB[1]);
+        var x2 = 0.5 * (c2.pA[0] + c2.pB[0]), y2 = 0.5 * (c2.pA[1] + c2.pB[1]);
+        var z1Top = Math.max(c1.pA[2], c1.pB[2]), z1Bot = Math.min(c1.pA[2], c1.pB[2]);
+        var z2Top = Math.max(c2.pA[2], c2.pB[2]), z2Bot = Math.min(c2.pA[2], c2.pB[2]);
+        if (Math.hypot(x1 - x2, y1 - y2) < 0.25 && (Math.abs(z1Top - z2Bot) < 0.15 || Math.abs(z2Top - z1Bot) < 0.15)) {
+          hasSteppedCol = true;
+        }
+      }
+    }
+
+    return {
+      is3D: is3D,
+      minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ,
+      spans: spans, totalSpan: totalSpan, maxSpan: maxSpan,
+      eaveH: eaveH, minEaveH: round2(minEaveH), maxEaveH: round2(maxEaveH), ridgeH: ridgeH,
+      avgSlope: round3(avgSlope), slopeDeg: slopeDeg, roofType: roofType,
+      isUnevenEave: isUnevenEave, hasValley: hasValley, hasSteppedCol: hasSteppedCol,
+      baysY: baysY, baySpacing: baySpacing, refSpacing: round2(refSpacing), refArea: round2(refArea), isRefSpacing: !is3D,
+      baseNodeSet: baseNodeSet, fixedBaseIds: fixedBaseIds, pinnedBaseIds: pinnedBaseIds,
+      fixedBaseCount: fixedBaseIds.length, pinnedBaseCount: pinnedBaseIds.length,
+      eaveNodeIds: eaveNodeIds, ridgeNodeIds: ridgeNodeIds, valleyNodeIds: valleyNodeIds,
+      colXs: uniqColXs, frameYs: uniqFrameYs,
+      roleByMem: roleByMem,
+      outerCols: outerCols, innerCols: innerCols, rockerCols: rockerCols,
+      rafters: rafters, ties: ties, braces: braces,
+      outerColCount: outerCols.length, innerColCount: innerCols.length, rockerCount: rockerCols.length,
+      colCount: outerCols.length + innerCols.length + rockerCols.length,
+      rafterCount: rafters.length, tieCount: ties.length, braceCount: braces.length,
+      taperedIds: uniq(taperedIds), taperedCount: uniq(taperedIds).length,
+      steelKg: round2(totalSteelKg), steelPerM2: round2(totalSteelKg / refArea)
+    };
+  }
 
   function num(v, fb) {
     var n = Number(v);
@@ -832,6 +1273,8 @@
     var memDesignKind = ctx.memDesignKind || {};
     var areaMat = ctx.areaMat || {}, areaSec = ctx.areaSec || {};
     var is3D = inferIs3D(ctx);
+    var isPortal = detectPortalMode(ctx);
+    var portalInfo = isPortal ? classifyPortalModel(ctx) : null;
 
     var nMap = {}, nCoord = {};
     nodes.forEach(function (n) { nMap[n.id] = n; nCoord[n.id] = nodeCoord(n); });
@@ -864,18 +1307,33 @@
       degMap[m.a] = (degMap[m.a] || 0) + 1;
       degMap[m.b] = (degMap[m.b] || 0) + 1;
       var L = dist3(pA, pB);
-      var role = detectMemberRole(m, pA, pB, memDesignKind);
-      var rm = ROLE_META[role] || ROLE_META.beam;
+      var role, rm, sLabel, mKey, sec, mat;
+      if (isPortal && portalInfo) {
+        role = portalInfo.roleByMem[m.id] || "rafter";
+        rm = PORTAL_ROLE_META[role] || PORTAL_ROLE_META.rafter;
+        sec = memSec[m.id] || { type: "I", h: 0.45, b: 0.22, tw: 0.008, tf: 0.012 };
+        var sKeyP = role + ":" + sectionLabel(sec);
+        sLabel = rm.label + " " + sectionLabel(sec);
+        var sgP = ensureGroup(secMap, sKeyP, sLabel);
+        sgP.count++; sgP.totalLen += L; sgP.memberIds.push(m.id);
+        memberColorBySec[m.id] = sgP.color;
 
-      var sec = memSec[m.id] || { type: "rect", b: 0.3, h: 0.5 };
-      var sKey = role + ":" + sectionLabel(sec);
-      var sLabel = (role === "col" ? "柱 " : (role === "brace" ? "撑 " : "梁 ")) + sectionLabel(sec);
-      var sg = ensureGroup(secMap, sKey, sLabel);
-      sg.count++; sg.totalLen += L; sg.memberIds.push(m.id);
-      memberColorBySec[m.id] = sg.color;
+        mat = memMat[m.id] || { label: "Q355" };
+        mKey = String(mat.label || "Q355");
+      } else {
+        role = detectMemberRole(m, pA, pB, memDesignKind);
+        rm = ROLE_META[role] || ROLE_META.beam;
+        sec = memSec[m.id] || { type: "rect", b: 0.3, h: 0.5 };
+        var sKey = role + ":" + sectionLabel(sec);
+        sLabel = (role === "col" ? "柱 " : (role === "brace" ? "撑 " : "梁 ")) + sectionLabel(sec);
+        var sg = ensureGroup(secMap, sKey, sLabel);
+        sg.count++; sg.totalLen += L; sg.memberIds.push(m.id);
+        memberColorBySec[m.id] = sg.color;
 
-      var mat = memMat[m.id] || { label: "C30" };
-      var mKey = String(mat.label || "C30");
+        mat = memMat[m.id] || { label: "C30" };
+        mKey = String(mat.label || "C30");
+      }
+      var mg = ensureGroup(matMap, mKey, mKey, materialColor(mKey));
       var mg = ensureGroup(matMap, mKey, mKey, materialColor(mKey));
       mg.count++; mg.totalLen += L; mg.memberIds.push(m.id);
       memberColorByMat[m.id] = mg.color;
@@ -970,6 +1428,7 @@
 
     return {
       is3D: is3D,
+      isPortal: isPortal,
       counts: { nodes: nodes.length, members: members.length, areas: areas.length },
       sections: toSortedList(secMap),
       materials: toSortedList(matMap),
@@ -985,7 +1444,11 @@
         hingedMemberIds: hingedMemberIds,
         eccMemberIds: eccMemberIds,
         cantileverNodeIds: cantileverNodeIds,
-        spaceAnchorCount: spaceAnchorCount
+        spaceAnchorCount: spaceAnchorCount,
+        fixedBaseNodeIds: portalInfo ? portalInfo.fixedBaseIds : [],
+        pinnedBaseNodeIds: portalInfo ? portalInfo.pinnedBaseIds : [],
+        rockerColIds: portalInfo ? portalInfo.rockerCols.map(function (c) { return c.id; }) : [],
+        taperedMemberIds: portalInfo ? portalInfo.taperedIds : []
       }
     };
   }
@@ -1130,6 +1593,121 @@
 
     var nCoord = {};
     nodes.forEach(function (n) { nCoord[n.id] = nodeCoord(n); });
+
+    // 门式刚架专项荷载统计（不进行多高层标高聚层，完整统计 WxL/WxR/S1~S4 等 12 工况）
+    if (detectPortalMode(ctx)) {
+      var pInfoL = classifyPortalModel(ctx);
+      var pCaseSummary = {};
+      PORTAL_CASE_IDS.forEach(function (cid) {
+        pCaseSummary[cid] = computeCaseForceTotals(cid, store[cid], model, nCoord, memMat, memSec, areaMat, areaSec, includeSW);
+      });
+      var pCasesList = [];
+      ["D", "L", "WxL", "WxR", "S1", "S2", "S3", "S4", "Wx", "Wy", "Ex", "Ey"].forEach(function (cid) {
+        var cs = pCaseSummary[cid];
+        var isCore = (cid === "D" || cid === "L" || cid === "WxL" || cid === "WxR" || cid === "S1" || cid === "S2" || cid === "S3" || cid === "S4");
+        var hasVal = cs.items > 0 || Math.abs(cs.fx) > 1e-3 || Math.abs(cs.fy) > 1e-3 || Math.abs(cs.fz) > 1e-3;
+        if (isCore || hasVal) {
+          pCasesList.push({
+            caseId: cid,
+            label: PORTAL_CASE_LABELS[cid] || cid,
+            items: cs.items,
+            fx: round2(cs.fx),
+            fy: round2(cs.fy),
+            fz: round2(cs.fz),
+            upliftFz: (cid === "WxL" || cid === "WxR" || cid === "Wx" || cid === "Wy") ? round2(Math.max(0, cs.fz)) : 0,
+            bySource: cs.bySource
+          });
+        }
+      });
+
+      // 屋面等效均布荷载（基于水平投影总面积 refArea）
+      var dAddFz = -(pCaseSummary.D.bySource.manualMem.fz + pCaseSummary.D.bySource.manualNode.fz + pCaseSummary.D.bySource.manualArea.fz);
+      var dSwFz = -pCaseSummary.D.bySource.selfWeight.fz;
+      var roofEquivD = pInfoL.refArea > 1 ? round2(Math.max(0, dAddFz) / pInfoL.refArea) : 0;
+      var roofEquivDTot = pInfoL.refArea > 1 ? round2(Math.max(0, dAddFz + dSwFz) / pInfoL.refArea) : 0;
+      var roofEquivL = pInfoL.refArea > 1 ? round2(Math.max(0, -pCaseSummary.L.fz) / pInfoL.refArea) : 0;
+      var roofEquivS1 = pInfoL.refArea > 1 ? round2(Math.max(0, -pCaseSummary.S1.fz) / pInfoL.refArea) : 0;
+
+      // 静力平衡核验（基于最近一次求解 ana）
+      var pBalance = {
+        available: false, caseId: (ctx.D && ctx.D.viewCase) || "D",
+        sumFx: 0, sumFy: 0, sumFz: 0,
+        rx: 0, ry: 0, rz: 0, errPct: 0, ok: true
+      };
+      var pAna = ctx.ana;
+      if (pAna && pAna.ok && pAna.reactions && typeof pAna.reactions === "object") {
+        var prObj = pAna.reactions;
+        var prx = 0, pry = 0, prz = 0, pfx = 0, pfy = 0, pfz = 0, pHasR = false;
+        if (prObj.rx != null || prObj.ry != null || prObj.rz != null || prObj.extFz != null) {
+          pHasR = true;
+          prx = num(prObj.rx, 0); pry = num(prObj.ry, 0); prz = num(prObj.rz, 0);
+          pfx = num(prObj.extFx, 0); pfy = num(prObj.extFy, 0); pfz = num(prObj.extFz, 0);
+        } else {
+          var pByN = prObj.byNode || prObj;
+          Object.keys(pByN).forEach(function (nid) {
+            var r = pByN[nid];
+            if (!r || typeof r !== "object") { return; }
+            if (r.rx == null && r.ry == null && r.rz == null && r.fx == null && r.fy == null && r.fz == null && r.Fx == null && r.Fy == null && r.Fz == null) { return; }
+            pHasR = true;
+            prx += num(r.rx != null ? r.rx : (r.Fx != null ? r.Fx : r.fx), 0);
+            pry += num(r.ry != null ? r.ry : (r.Fy != null ? r.Fy : r.fy), 0);
+            prz += num(r.rz != null ? r.rz : (r.Fz != null ? r.Fz : r.fz), 0);
+          });
+          var pvc = (ctx.D && ctx.D.viewCase) || "D";
+          if (pHasR && pCaseSummary[pvc]) {
+            pfx = pCaseSummary[pvc].fx; pfy = pCaseSummary[pvc].fy; pfz = pCaseSummary[pvc].fz;
+          }
+        }
+        if (pHasR) {
+          var pfNorm = Math.hypot(pfx, pfy, pfz);
+          var prNorm = Math.hypot(prx, pry, prz);
+          var presNorm = Math.hypot(pfx + prx, pfy + pry, pfz + prz);
+          var pDenom = Math.max(pfNorm, prNorm, 1e-6);
+          pBalance.available = (pfNorm > 1e-3 || prNorm > 1e-3);
+          pBalance.sumFx = round2(pfx); pBalance.sumFy = round2(pfy); pBalance.sumFz = round2(pfz);
+          pBalance.rx = round2(prx); pBalance.ry = round2(pry); pBalance.rz = round2(prz);
+          pBalance.errPct = pBalance.available ? round3((presNorm / pDenom) * 100) : 0;
+          pBalance.ok = !pBalance.available || pBalance.errPct <= 1.0;
+        }
+      }
+
+      return {
+        isPortal: true,
+        caseSummary: pCaseSummary,
+        stories: [],
+        slabTransferCheck: {
+          hasSlabs: false,
+          totalSlabDead: 0, totalBeamDead: 0,
+          totalSlabLive: 0, totalBeamLive: 0,
+          lossPct: 0, missingSlabs: [], lossSlabs: [], slabs: []
+        },
+        portalLoadSummary: {
+          cases: pCasesList,
+          spans: pInfoL.spans,
+          totalSpan: pInfoL.totalSpan,
+          maxSpan: pInfoL.maxSpan,
+          eaveH: pInfoL.eaveH,
+          ridgeH: pInfoL.ridgeH,
+          slopeDeg: pInfoL.slopeDeg,
+          roofType: pInfoL.roofType,
+          baysY: pInfoL.baysY,
+          baySpacing: pInfoL.baySpacing,
+          refSpacing: pInfoL.refSpacing,
+          refArea: pInfoL.refArea,
+          isRefSpacing: pInfoL.isRefSpacing,
+          fixedBaseCount: pInfoL.fixedBaseCount,
+          pinnedBaseCount: pInfoL.pinnedBaseCount,
+          rockerCount: pInfoL.rockerCount,
+          steelKg: pInfoL.steelKg,
+          steelPerM2: pInfoL.steelPerM2,
+          roofEquivD: roofEquivD,
+          roofEquivDTot: roofEquivDTot,
+          roofEquivL: roofEquivL,
+          roofEquivS1: roofEquivS1
+        },
+        balance: pBalance
+      };
+    }
 
     // 1. 分工况总合力统计
     var caseSummary = {};
@@ -1512,9 +2090,1278 @@
     };
   }
 
-  /* ==================== 自动体检主流程（5 大类 22 项规则） ==================== */
+  /* ==================== 门式刚架专项体检引擎（独立体系，绝不套用多高层规则） ==================== */
+
+  function checkPortalFrame(ctx) {
+    var t0 = Date.now();
+    ctx = ctx || {};
+    var model = ctx.model || { nodes: [], members: [], areas: [] };
+    var nodes = model.nodes || [], members = model.members || [], areas = model.areas || [];
+    var memMat = ctx.memMat || {}, memSec = ctx.memSec || {};
+    var memReleases = ctx.memReleases || {}, memEcc = ctx.memEcc || {};
+    var store = ctx.loadCaseStore || {};
+    var combos = ctx.loadCombos || [];
+    var cfg = ctx.overallCfg || {};
+    var D = ctx.D || {};
+    var is3D = inferIs3D(ctx);
+    var tol = Math.max(0.0005, num(D.nodeTolMm, 2) / 1000);
+
+    var nMap = {}, nCoord = {};
+    nodes.forEach(function (n) { nMap[n.id] = n; nCoord[n.id] = nodeCoord(n); });
+
+    var ruleConfig = ctx.ruleConfig || (D && D.checkRuleConfig) || {};
+    var disabledMap = (ruleConfig && ruleConfig.disabled) || {};
+    var modelStats = buildModelStats(ctx);
+    var loadStats = buildLoadStats(ctx);
+    var pInfo = classifyPortalModel(ctx);
+    var issues = [];
+
+    if (nodes.length === 0 && members.length === 0 && areas.length === 0) {
+      var emptyPRules = listAllRules(ruleConfig, { isPortal: true });
+      var emptyPEnabled = emptyPRules.filter(function (r) { return r.enabled; }).length;
+      return {
+        ok: true,
+        isEmptyModel: true,
+        isPortal: true,
+        checkSystem: "portal",
+        checkSystemLabel: "门式刚架专项检查 (GB 51022-2015)",
+        score: 100,
+        elapsedMs: Math.max(1, Date.now() - t0),
+        checkedAt: new Date().toISOString(),
+        counts: { error: 0, warning: 0, info: 0, fixable: 0, total: 0 },
+        byCategory: { geo: 0, bc: 0, prop: 0, load: 0, code: 0, abnormal: 0, custom: 0 },
+        byStage: { data: 0, param: 0, model: 0 },
+        issuesByStage: { data: [], param: [], model: [] },
+        ruleSummary: {
+          total: emptyPRules.length,
+          enabled: emptyPEnabled,
+          disabled: emptyPRules.length - emptyPEnabled,
+          custom: (ruleConfig && Array.isArray(ruleConfig.customRules)) ? ruleConfig.customRules.length : 0
+        },
+        issues: [],
+        portalMeta: pInfo,
+        modelStats: modelStats,
+        loadStats: loadStats,
+        l4Audit: null
+      };
+    }
+
+    function isRuleEnabled(code) {
+      if (!code) { return true; }
+      return disabledMap[code] !== true;
+    }
+
+    function pushIssue(spec) {
+      if (!isRuleEnabled(spec.code)) { return; }
+      var id = spec.id || (spec.code + ":" + fnvHash((spec.nodeIds || []).join(",") + "|" + (spec.memberIds || []).join(",") + "|" + (spec.areaIds || []).join(",") + "|" + spec.title));
+      var fp = spec.fingerprint || fnvHash(spec.code + "|" + spec.severity + "|" + spec.summary + "|" + (spec.nodeIds || []).join(",") + "|" + (spec.memberIds || []).join(",") + "|" + (spec.areaIds || []).join(","));
+      issues.push({
+        id: id,
+        code: spec.code,
+        category: spec.category,
+        stage: spec.stage || PORTAL_RULE_STAGE_MAP[spec.code] || RULE_STAGE_MAP[spec.code] || "model",
+        severity: spec.severity,
+        title: spec.title,
+        summary: spec.summary,
+        lines: spec.lines || [],
+        details: spec.details || null,
+        fingerprint: fp,
+        nodeIds: uniq(spec.nodeIds || []),
+        memberIds: uniq(spec.memberIds || []),
+        areaIds: uniq(spec.areaIds || []),
+        yjkTargets: null,
+        fixAction: spec.fixAction || null,
+        fixLabel: spec.fixLabel || null,
+        ackLabel: spec.ackLabel || null
+      });
+    }
+
+    /* ---------- 1. 门刚几何与拓扑 (PF-GEO-01 ~ PF-GEO-09) ---------- */
+
+    // PF-GEO-01: 重合节点 / 过近节点
+    var dupNodeIds = [], closeNodeIds = [], dupPairs = 0, closePairs = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      var ci = nCoord[nodes[i].id];
+      for (var j = i + 1; j < nodes.length; j++) {
+        var cj = nCoord[nodes[j].id];
+        var d = dist3(ci, cj);
+        if (d <= tol + 1e-9) { dupPairs++; dupNodeIds.push(nodes[i].id, nodes[j].id); }
+        else if (d < 0.05) { closePairs++; closeNodeIds.push(nodes[i].id, nodes[j].id); }
+      }
+    }
+    if (dupPairs > 0) {
+      pushIssue({
+        code: "PF-GEO-01", category: "geo", severity: "error",
+        title: "存在重合节点（" + dupPairs + " 对，间距 ≤ " + Math.round(tol * 1000 * 10) / 10 + "mm）",
+        summary: "容差范围内的重合节点易导致刚架节点断开或刚度矩阵奇异，建议执行一键消重。",
+        nodeIds: dupNodeIds,
+        fixAction: "merge_duplicate_nodes", fixLabel: "一键消重"
+      });
+    } else if (closePairs > 0) {
+      pushIssue({
+        code: "PF-GEO-01", category: "geo", severity: "warning",
+        title: "存在过近节点（" + closePairs + " 对，间距 < 50mm）",
+        summary: "节点间距小于 50mm，可能产生极短杆件或节点偏心异常，请核查是否建模误差。",
+        nodeIds: closeNodeIds
+      });
+    }
+
+    // PF-GEO-02: 零长度 / 极短杆件
+    var zeroMems = [], shortMems = [];
+    members.forEach(function (m) {
+      var pA = nCoord[m.a], pB = nCoord[m.b];
+      if (!pA || !pB || m.a === m.b) { zeroMems.push(m.id); return; }
+      var L = dist3(pA, pB);
+      if (L < 1e-4) { zeroMems.push(m.id); }
+      else if (L < 0.05) { shortMems.push(m.id); }
+    });
+    if (zeroMems.length) {
+      pushIssue({
+        code: "PF-GEO-02", category: "geo", severity: "error",
+        title: "存在零长度或无效杆件（" + zeroMems.length + " 根）",
+        summary: "首尾节点重合或长度接近 0 的杆件会导致求解奇异：杆 #" + zeroMems.slice(0, 8).join(", #") + "。",
+        memberIds: zeroMems,
+        fixAction: "delete_zero_members", fixLabel: "清理零长杆"
+      });
+    }
+    if (shortMems.length) {
+      pushIssue({
+        code: "PF-GEO-02", category: "geo", severity: "warning",
+        title: "存在极短杆件（" + shortMems.length + " 根，L < 50mm）",
+        summary: "极短杆件刚度极大，可能影响数值精度：杆 #" + shortMems.slice(0, 8).join(", #") + "。",
+        memberIds: shortMems
+      });
+    }
+
+    // PF-GEO-03: 重合重复杆件
+    var pairSeen = {}, dupMemIds = [];
+    members.forEach(function (m) {
+      if (m.a === m.b) { return; }
+      var k = Math.min(m.a, m.b) + "-" + Math.max(m.a, m.b);
+      if (pairSeen[k] != null) { dupMemIds.push(m.id); }
+      else { pairSeen[k] = m.id; }
+    });
+    if (dupMemIds.length) {
+      pushIssue({
+        code: "PF-GEO-03", category: "geo", severity: "error",
+        title: "存在重合重复杆件（" + dupMemIds.length + " 根）",
+        summary: "相同起终点重复布置了多根杆件，将导致刚度与自重双倍叠加：杆 #" + dupMemIds.slice(0, 8).join(", #") + "。",
+        memberIds: dupMemIds,
+        fixAction: "dedupe_members", fixLabel: "一键去重"
+      });
+    }
+
+    // PF-GEO-04: 孤立游离节点
+    var usedNodes = {};
+    members.forEach(function (m) { usedNodes[m.a] = true; usedNodes[m.b] = true; });
+    areas.forEach(function (a) { (a.nodes || []).forEach(function (nid) { usedNodes[nid] = true; }); });
+    var orphanIds = nodes.filter(function (n) { return !usedNodes[n.id]; }).map(function (n) { return n.id; });
+    if (orphanIds.length) {
+      pushIssue({
+        code: "PF-GEO-04", category: "geo", severity: "warning",
+        title: "存在孤立游离节点（" + orphanIds.length + " 个）",
+        summary: "未连接任何刚架构件的节点：#" + orphanIds.slice(0, 10).join(", #") + (orphanIds.length > 10 ? "…" : "") + "。",
+        nodeIds: orphanIds,
+        fixAction: "prune_orphan_nodes", fixLabel: "清理孤立点"
+      });
+    }
+
+    // PF-GEO-05: T 形未打断连接
+    var tHits = [], tNodeIds = [], tMemIds = [];
+    var tTol = (ctx && isFinite(ctx.splitTol) && ctx.splitTol >= 0) ? Number(ctx.splitTol) : Math.max(tol, 0.01);
+    members.forEach(function (m) {
+      var pA = nCoord[m.a], pB = nCoord[m.b];
+      if (!pA || !pB || dist3(pA, pB) < 0.05) { return; }
+      var mnX = Math.min(pA[0], pB[0]) - tTol, mxX = Math.max(pA[0], pB[0]) + tTol;
+      var mnY = Math.min(pA[1], pB[1]) - tTol, mxY = Math.max(pA[1], pB[1]) + tTol;
+      var mnZ = Math.min(pA[2], pB[2]) - tTol, mxZ = Math.max(pA[2], pB[2]) + tTol;
+      for (var ni = 0; ni < nodes.length; ni++) {
+        var nd = nodes[ni];
+        if (nd.id === m.a || nd.id === m.b) { continue; }
+        var p = nCoord[nd.id];
+        if (p[0] < mnX || p[0] > mxX || p[1] < mnY || p[1] > mxY || p[2] < mnZ || p[2] > mxZ) { continue; }
+        var ps = pointToSegment3D(p, pA, pB);
+        if (ps.t > 0.01 && ps.t < 0.99 && ps.dist <= tTol) {
+          tHits.push({ memberId: m.id, nodeId: nd.id, t: round3(ps.t) });
+          tNodeIds.push(nd.id); tMemIds.push(m.id);
+        }
+      }
+    });
+    if (tHits.length) {
+      pushIssue({
+        code: "PF-GEO-05", category: "geo", severity: "error",
+        title: "存在 T 形未打断连接（" + tHits.length + " 处）",
+        summary: "节点落在刚架梁/柱内部但未打断杆件，传力路径断开：" +
+          tHits.slice(0, 4).map(function (h) { return "节点#" + h.nodeId + "∈杆#" + h.memberId; }).join("、") + "。",
+        nodeIds: tNodeIds, memberIds: tMemIds, details: tHits,
+        fixAction: "split_t_intersections", fixLabel: "自动打断连接"
+      });
+    }
+
+    // PF-GEO-06: 屋面坡度超出 GB 51022 §3.2.1 常用范围 (1/20 ~ 1/8, 极限提示 < 0.04 或 > 0.20)
+    if (pInfo.rafterCount > 0 && pInfo.avgSlope > 0) {
+      if (pInfo.avgSlope < 0.04) {
+        pushIssue({
+          code: "PF-GEO-06", category: "geo", severity: "warning",
+          title: "屋面坡度偏缓（i=" + round3(pInfo.avgSlope) + "，" + pInfo.slopeDeg + "°）",
+          summary: "GB 51022-2015 §3.2.1 推荐门式刚架屋面坡度取 1/20~1/8（5%~12.5%）。坡度 < 4% 不利于屋面排水与防积水，建议核实。"
+        });
+      } else if (pInfo.avgSlope > 0.20) {
+        pushIssue({
+          code: "PF-GEO-06", category: "geo", severity: "warning",
+          title: "屋面坡度偏陡（i=" + round3(pInfo.avgSlope) + "，" + pInfo.slopeDeg + "°）",
+          summary: "GB 51022-2015 §3.2.1 推荐门式刚架屋面坡度取 1/20~1/8（5%~12.5%）。坡度 > 20% 时需注意屋面正风压、水平推力及 GB 50009 雪载坡度折减系数。"
+        });
+      }
+    }
+
+    // PF-GEO-07: 门刚适用跨度/檐高/总宽核查 (GB 51022 §1.0.2 / §3.2)
+    var scopeNotes = [];
+    if (pInfo.maxSpan > 36.0) { scopeNotes.push("最大单跨 " + pInfo.maxSpan + "m > 36m"); }
+    if (pInfo.maxEaveH > 18.0) { scopeNotes.push("檐口高度 " + pInfo.maxEaveH + "m > 18m"); }
+    if (pInfo.totalSpan > 60.0) { scopeNotes.push("刚架总宽 " + pInfo.totalSpan + "m > 60m（建议核查温度伸缩缝或纵向水平支撑）"); }
+    if (scopeNotes.length) {
+      pushIssue({
+        code: "PF-GEO-07", category: "geo", severity: "info",
+        title: "门式刚架几何尺度超出常规轻钢范围",
+        summary: scopeNotes.join("；") + "。GB 51022-2015 主要适用于常规单层轻型房屋钢结构，大跨/超高刚架请结合 GB 50017 复核。"
+      });
+    }
+
+    // PF-GEO-08: 变截面斜梁大/小端方向核查（近柱节点应接大端）
+    var colTopSet = {};
+    pInfo.outerCols.concat(pInfo.innerCols).forEach(function (c) {
+      var topNid = c.pA[2] >= c.pB[2] ? c.m.a : c.m.b;
+      colTopSet[topNid] = true;
+    });
+    var badTaperRafters = [], badTaperRafterLines = [];
+    pInfo.rafters.forEach(function (r) {
+      if (!isTaperedSection(r.sec)) { return; }
+      var hA = num(r.sec.h, 0), hB = num(r.sec.hEnd, 0);
+      var aAtCol = !!colTopSet[r.m.a], bAtCol = !!colTopSet[r.m.b];
+      if (aAtCol && !bAtCol && hA < hB * 0.95) {
+        badTaperRafters.push(r.id);
+        badTaperRafterLines.push("斜梁#" + r.id + "：接柱顶端 h=" + Math.round(hA * 1000) + "mm < 跨中端 h=" + Math.round(hB * 1000) + "mm（疑似大/小端倒置）");
+      } else if (bAtCol && !aAtCol && hB < hA * 0.95) {
+        badTaperRafters.push(r.id);
+        badTaperRafterLines.push("斜梁#" + r.id + "：接柱顶端 h=" + Math.round(hB * 1000) + "mm < 跨中端 h=" + Math.round(hA * 1000) + "mm（疑似大/小端倒置）");
+      }
+    });
+    if (badTaperRafters.length) {
+      pushIssue({
+        code: "PF-GEO-08", category: "geo", severity: "warning",
+        title: "变截面斜梁近柱大/小端疑似倒置（" + badTaperRafters.length + " 根）",
+        summary: "门式刚架檐口负弯矩最大，近柱变截面斜梁通常应大端接柱顶、小端指向跨中。请核实以下斜梁起终点方向。",
+        lines: badTaperRafterLines.slice(0, 6),
+        memberIds: badTaperRafters
+      });
+    }
+
+    // PF-GEO-09: 铰接柱脚变截面钢柱大/小端方向核查（柱脚应小端、柱顶应大端）
+    var badTaperCols = [], badTaperColLines = [];
+    pInfo.outerCols.concat(pInfo.innerCols).forEach(function (c) {
+      if (!isTaperedSection(c.sec)) { return; }
+      var botIsA = c.pA[2] <= c.pB[2];
+      var botNid = botIsA ? c.m.a : c.m.b;
+      var botBC = nMap[botNid] ? normBC(nMap[botNid].bc) : {};
+      if (botBC.ry) { return; } // 刚接柱脚允许柱脚大端
+      var hBot = botIsA ? num(c.sec.h, 0) : num(c.sec.hEnd, 0);
+      var hTop = botIsA ? num(c.sec.hEnd, 0) : num(c.sec.h, 0);
+      if (hBot > hTop * 1.05) {
+        badTaperCols.push(c.id);
+        badTaperColLines.push("钢柱#" + c.id + "：铰接柱脚 h=" + Math.round(hBot * 1000) + "mm > 柱顶 h=" + Math.round(hTop * 1000) + "mm（疑似倒置）");
+      }
+    });
+    if (badTaperCols.length) {
+      pushIssue({
+        code: "PF-GEO-09", category: "geo", severity: "warning",
+        title: "铰接柱脚变截面钢柱疑似上下倒置（" + badTaperCols.length + " 根）",
+        summary: "铰接柱脚弯矩为 0、柱顶檐口弯矩最大，变截面钢柱一般应下小上大（hBot < hTop）。请核查截面起终点顺序。",
+        lines: badTaperColLines.slice(0, 6),
+        memberIds: badTaperCols
+      });
+    }
+
+    /* ---------- 2. 门刚边界与机构稳定 (PF-BC-01 ~ PF-BC-07) ---------- */
+
+    // PF-BC-01: 柱脚支座缺失 / 整体约束不足
+    var supCount = 0, dofCount = 0, hasUx = false, hasUy = false, hasUz = false, hasRot = false, supPts = [];
+    nodes.forEach(function (n) {
+      var b = normBC(n.bc);
+      if (hasAnyBC(b, is3D)) {
+        supCount++; supPts.push(nCoord[n.id]);
+        if (b.ux) { hasUx = true; dofCount++; }
+        if (b.uz) { hasUz = true; dofCount++; }
+        if (b.ry) { hasRot = true; dofCount++; }
+        if (is3D) {
+          if (b.uy) { hasUy = true; dofCount++; }
+          if (b.rx) { hasRot = true; dofCount++; }
+          if (b.rz) { hasRot = true; dofCount++; }
+        }
+      }
+    });
+    var minDof = is3D ? 6 : 3;
+    if (nodes.length > 0 && (supCount === 0 || dofCount < minDof || !hasUx || !hasUz || (is3D && !hasUy))) {
+      var bcReasons = [];
+      if (supCount === 0) { bcReasons.push("全模型无任何柱脚支座约束"); }
+      else {
+        if (dofCount < minDof) { bcReasons.push("有效约束自由度仅 " + dofCount + " 个（" + (is3D ? "3D 至少需 6 个" : "2D 至少需 3 个") + "）"); }
+        if (!hasUx) { bcReasons.push("缺少 X 向平动约束"); }
+        if (!hasUz) { bcReasons.push("缺少 Z 向竖向约束"); }
+        if (is3D && !hasUy) { bcReasons.push("缺少 Y 向纵向约束"); }
+      }
+      pushIssue({
+        code: "PF-BC-01", category: "bc", severity: "error",
+        title: "柱脚支座约束不足，存在刚体位移机构",
+        summary: bcReasons.join("；") + "。请为门式刚架柱脚节点设置铰接或刚接支座。",
+        nodeIds: modelStats.connections.supportGroups.reduce(function (acc, g) { return acc.concat(g.nodeIds); }, [])
+      });
+    } else if (is3D && supPts.length >= 2 && !hasRot) {
+      var p0 = supPts[0], p1 = null;
+      for (var k = 1; k < supPts.length; k++) {
+        if (dist3(p0, supPts[k]) > 1e-4) { p1 = supPts[k]; break; }
+      }
+      if (p1 && supPts.every(function (p) { return pointToSegment3D(p, p0, p1).dist < 1e-3; })) {
+        pushIssue({
+          code: "PF-BC-01", category: "bc", severity: "error",
+          title: "3D 铰接柱脚全部共线，绕支座轴转动失稳",
+          summary: "所有支座位于同一直线且无转动约束，结构将绕该直线自由翻转。",
+          nodeIds: modelStats.connections.supportGroups.reduce(function (acc, g) { return acc.concat(g.nodeIds); }, [])
+        });
+      }
+    }
+
+    // PF-BC-02: 柱脚支座不在同一标高
+    if (modelStats.connections.supportGroups.length > 1) {
+      var sgs = modelStats.connections.supportGroups;
+      var zMinS = sgs[0].z, zMaxS = sgs[sgs.length - 1].z;
+      var zListTxt = sgs.map(function (dd) { return dd.z.toFixed(2) + "m(" + dd.count + "点)"; }).join(" / ");
+      pushIssue({
+        id: "multi_base_elev",
+        code: "PF-BC-02", category: "bc", severity: "warning",
+        title: "柱脚支座不在同一标高（" + sgs.length + " 个标高）",
+        summary: "共 " + modelStats.connections.supportCount + " 个柱脚分布在 " + sgs.length + " 个标高：" + zListTxt + "，最大高差 " + (zMaxS - zMinS).toFixed(2) + "m。请核实是否为台阶基础或高低跨。",
+        fingerprint: "multi_base:" + sgs.map(function (dd) { return dd.z.toFixed(3) + ":" + dd.count; }).join("|"),
+        nodeIds: sgs.reduce(function (acc, g) { return acc.concat(g.nodeIds); }, []),
+        details: sgs
+      });
+    }
+
+    // PF-BC-03: 局部机构 / 铰接超释放（排除合法摇摆柱，并检验全柱铰接无抗侧机构）
+    var nodeMemInc = {}, nodeHasArea = {};
+    areas.forEach(function (a) { (a.nodes || []).forEach(function (nid) { nodeHasArea[nid] = true; }); });
+    members.forEach(function (m) {
+      var rel = memReleases[m.id] || {};
+      (nodeMemInc[m.a] = nodeMemInc[m.a] || []).push({ mid: m.id, released: !!rel.startM, role: pInfo.roleByMem[m.id] });
+      (nodeMemInc[m.b] = nodeMemInc[m.b] || []).push({ mid: m.id, released: !!rel.endM, role: pInfo.roleByMem[m.id] });
+    });
+    var hingeMechNodes = [], hingeMechMems = [];
+    nodes.forEach(function (n) {
+      var inc = nodeMemInc[n.id];
+      if (!inc || inc.length === 0 || nodeHasArea[n.id]) { return; }
+      var b = normBC(n.bc);
+      var rotFixed = is3D ? (b.rx && b.ry && b.rz) : b.ry;
+      if (!rotFixed && inc.length >= 2 && inc.every(function (x) { return x.released; })) {
+        hingeMechNodes.push(n.id);
+        inc.forEach(function (x) { hingeMechMems.push(x.mid); });
+      }
+    });
+    var cantHingeMems = [];
+    members.forEach(function (m) {
+      var rel = memReleases[m.id];
+      if (!rel || (!rel.startM && !rel.endM)) { return; }
+      var degA = (nodeMemInc[m.a] ? nodeMemInc[m.a].length : 0) + (nodeHasArea[m.a] ? 2 : 0);
+      var degB = (nodeMemInc[m.b] ? nodeMemInc[m.b].length : 0) + (nodeHasArea[m.b] ? 2 : 0);
+      var supA = hasAnyBC(nMap[m.a] && nMap[m.a].bc, is3D);
+      var supB = hasAnyBC(nMap[m.b] && nMap[m.b].bc, is3D);
+      if ((degB === 1 && !supB && rel.startM) || (degA === 1 && !supA && rel.endM)) {
+        cantHingeMems.push(m.id);
+      }
+    });
+    var rigidFrameCols = pInfo.outerCols.concat(pInfo.innerCols);
+    var allLateralFree = false;
+    if (pInfo.colCount > 0 && rigidFrameCols.length === 0) {
+      allLateralFree = true;
+    } else if (rigidFrameCols.length > 0 && pInfo.fixedBaseCount === 0) {
+      // 检查所有抗侧柱柱顶是否全部铰接释放
+      var everyTopReleased = rigidFrameCols.every(function (c) {
+        var botIsA = c.pA[2] <= c.pB[2];
+        return botIsA ? c.relB : c.relA;
+      });
+      if (everyTopReleased) { allLateralFree = true; }
+    }
+    if (hingeMechNodes.length || cantHingeMems.length || allLateralFree) {
+      var partsP3 = [];
+      if (hingeMechNodes.length) { partsP3.push("节点 #" + hingeMechNodes.slice(0, 6).join(", #") + " 相连杆端全部弯矩铰接，局部转动刚度奇异"); }
+      if (cantHingeMems.length) { partsP3.push("悬臂构件 #" + cantHingeMems.slice(0, 6).join(", #") + " 根部铰接，形成几何可变机构"); }
+      if (allLateralFree) { partsP3.push("全部刚架柱脚与柱顶均为铰接（或全为摇摆柱），刚架平面内丧失抗侧刚度"); }
+      pushIssue({
+        code: "PF-BC-03", category: "bc", severity: "error",
+        title: "存在铰接超释放 / 刚架机构失稳风险",
+        summary: partsP3.join("；") + "。",
+        nodeIds: hingeMechNodes,
+        memberIds: hingeMechMems.concat(cantHingeMems)
+      });
+    }
+
+    // PF-BC-04: 孤立子结构
+    var adj = {};
+    nodes.forEach(function (n) { if (usedNodes[n.id]) { adj[n.id] = []; } });
+    members.forEach(function (m) {
+      if (adj[m.a] && adj[m.b]) { adj[m.a].push(m.b); adj[m.b].push(m.a); }
+    });
+    areas.forEach(function (a) {
+      var ns = a.nodes || [];
+      for (var ak = 0; ak < ns.length; ak++) {
+        var u = ns[ak], v = ns[(ak + 1) % ns.length];
+        if (adj[u] && adj[v]) { adj[u].push(v); adj[v].push(u); }
+      }
+    });
+    var vis = {}, comps = [];
+    Object.keys(adj).forEach(function (kk) {
+      var nid = Number(kk);
+      if (vis[nid]) { return; }
+      var q = [nid], comp = [], hasSup = false;
+      vis[nid] = true;
+      while (q.length) {
+        var cur = q.shift(); comp.push(cur);
+        if (nMap[cur] && hasAnyBC(nMap[cur].bc, is3D)) { hasSup = true; }
+        (adj[cur] || []).forEach(function (nb) { if (!vis[nb]) { vis[nb] = true; q.push(nb); } });
+      }
+      comps.push({ nodes: comp, hasSup: hasSup });
+    });
+    if (comps.length > 1) {
+      var floating = comps.filter(function (c) { return !c.hasSup; });
+      if (floating.length) {
+        var flNodes = floating.reduce(function (a, c) { return a.concat(c.nodes); }, []);
+        pushIssue({
+          code: "PF-BC-04", category: "bc", severity: "error",
+          title: "存在无支座的孤立子结构（" + floating.length + " 块，共 " + flNodes.length + " 节点）",
+          summary: "该部分构件与主刚架断开且无任何支座约束，必然导致求解奇异。",
+          nodeIds: flNodes
+        });
+      } else {
+        pushIssue({
+          code: "PF-BC-04", category: "bc", severity: "info",
+          title: "模型包含 " + comps.length + " 个互不相连的独立刚架子结构",
+          summary: "各子结构均有柱脚支座，如为分缝独立厂房属正常，否则请检查连接是否断开。"
+        });
+      }
+    }
+
+    // PF-BC-05: 静力求解奇异 / 极大位移
+    if (ctx.ana && ctx.ana.deferred) {
+      pushIssue({
+        code: "PF-BC-05", category: "bc", severity: "info",
+        title: "模型超自动求解规模，尚未执行静力计算",
+        summary: "请手动点击「静力计算（内置）」或「⚡ 全过程」完成计算。"
+      });
+    } else if (ctx.ana) {
+      var ana = ctx.ana;
+      var hasNaN = Array.isArray(ana.u) && ana.u.some(function (v) { return !isFinite(v); });
+      if (ana.ok === false || ana.singular || hasNaN) {
+        pushIssue({
+          code: "PF-BC-05", category: "bc", severity: "error",
+          title: "门式刚架静力求解奇异或未收敛",
+          summary: (ana.error || "刚度矩阵奇异（存在机构或未约束自由度），请优先处理上方几何/柱脚支座错误。")
+        });
+      } else if (Array.isArray(ana.u) && ana.u.length && Array.isArray(ana.all) && ana.all.length) {
+        var stride = ana.u.length >= ana.all.length * 6 - 1 ? 6 : 3;
+        var maxDisp = 0, maxIdx = -1;
+        for (var ui = 0; ui < ana.all.length; ui++) {
+          var ux = ana.u[stride * ui] || 0;
+          var uy = stride === 6 ? (ana.u[stride * ui + 1] || 0) : 0;
+          var uz = stride === 6 ? (ana.u[stride * ui + 2] || 0) : (ana.u[stride * ui + 1] || 0);
+          var dm = Math.hypot(ux, uy, uz);
+          if (dm > maxDisp) { maxDisp = dm; maxIdx = ui; }
+        }
+        var scaleDim = Math.max(1, pInfo.totalSpan, pInfo.ridgeH, is3D ? (pInfo.maxY - pInfo.minY) : 0);
+        if (maxDisp > Math.max(0.5, scaleDim * 0.05)) {
+          var nidPeak = null;
+          if (ana.nodes && ana.idx) {
+            for (var pk = 0; pk < ana.nodes.length; pk++) {
+              if (ana.idx[ana.nodes[pk].id] === maxIdx) { nidPeak = ana.nodes[pk].id; break; }
+            }
+          }
+          pushIssue({
+            code: "PF-BC-05", category: "bc", severity: "warning",
+            title: "计算位移异常偏大（最大 " + round2(maxDisp * 1000) + " mm）",
+            summary: "最大位移超过刚架特征尺度的 1/20，请核查荷载单位、钢材弹性模量 E 或柱脚/斜梁铰接设置。",
+            nodeIds: nidPeak != null ? [nidPeak] : []
+          });
+        }
+      }
+    }
+
+    // PF-BC-06: 3D 门刚柱间支撑与系杆完整性
+    if (is3D && pInfo.baysY >= 2) {
+      var missBr = [];
+      if (pInfo.braceCount === 0) { missBr.push("未检测到柱间交叉支撑"); }
+      if (pInfo.tieCount === 0) { missBr.push("未检测到檐口/屋脊纵向系杆"); }
+      if (missBr.length) {
+        pushIssue({
+          code: "PF-BC-06", category: "bc", severity: "warning",
+          title: "3D 门刚缺少纵向抗侧体系（" + missBr.join("、") + "）",
+          summary: "GB 51022-2015 第 4.5 节要求多开间门式刚架设置柱间支撑及檐口/屋脊系杆以保证纵向稳定与传递风/地震力。"
+        });
+      }
+    }
+
+    // PF-BC-07: 摇摆柱比例核查
+    if (pInfo.rockerCount > 0 && pInfo.colCount > 0) {
+      var rockerPct = round2(pInfo.rockerCount / pInfo.colCount * 100);
+      if (rockerPct >= 50 && rigidFrameCols.length > 0) {
+        pushIssue({
+          code: "PF-BC-07", category: "bc", severity: "warning",
+          title: "摇摆柱占比较高（" + pInfo.rockerCount + "/" + pInfo.colCount + " 根，" + rockerPct + "%）",
+          summary: "摇摆柱不提供抗侧刚度，需由刚架边柱共同承担其二阶效应负担；请优先采用 GB 51022 附录 A.0.8、屈曲模态法或直接分析法验算抗侧柱稳定。",
+          memberIds: pInfo.rockerCols.map(function (c) { return c.id; })
+        });
+      }
+    }
+
+    /* ---------- 3. 门刚截面、板件宽厚比与材料 (PF-PROP-01 ~ PF-PROP-07) ---------- */
+
+    var badPropMems = [], matSecMismatch = [], matSecLines = [];
+    var taperWarnMems = [], taperWarnLines = [];
+    var localErrMems = [], localErrLines = [], localInfoMems = [], localInfoLines = [];
+    var thinPlateMems = [], thinPlateLines = [];
+    var oddSteelMems = [], eccWarnMems = [];
+
+    members.forEach(function (m) {
+      var pA = nCoord[m.a], pB = nCoord[m.b];
+      if (!pA || !pB) { return; }
+      var L = dist3(pA, pB);
+      var sec = memSec[m.id], mat = memMat[m.id];
+      var role = pInfo.roleByMem[m.id] || "rafter";
+      var isMain = (role === "colOuter" || role === "colInner" || role === "rafter");
+
+      // PF-PROP-01: 非法截面或材料
+      var secOk = true, matOk = true;
+      if (sec) {
+        var h0 = num(sec.h, 0), h1 = num(sec.hEnd, h0);
+        if (sec.type === "rect" && (!(num(sec.b) > 0) || !(h0 > 0) || (sec.hEnd != null && !(h1 > 0)))) { secOk = false; }
+        else if (sec.type === "circle" && !(num(sec.d) > 0)) { secOk = false; }
+        else if (sec.type === "I" && (!(h0 > 0) || !(num(sec.b) > 0) || !(num(sec.tw) > 0) || !(num(sec.tf) > 0) || 2 * num(sec.tf) >= h0 || (sec.hEnd != null && 2 * num(sec.tf) >= h1) || num(sec.tw) >= num(sec.b))) { secOk = false; }
+        else if (sec.type === "box" && (!(h0 > 0) || !(num(sec.b) > 0) || !(num(sec.tw || sec.t) > 0) || !(num(sec.tf || sec.t) > 0) || 2 * num(sec.tf || sec.t) >= h0 || 2 * num(sec.tw || sec.t) >= num(sec.b))) { secOk = false; }
+        else if (sec.type === "pipe" && (!(num(sec.d) > 0) || !(num(sec.t) > 0) || 2 * num(sec.t) >= num(sec.d))) { secOk = false; }
+      }
+      if (mat && (!(num(mat.E) > 0) || !(num(mat.nu, 0.3) > 0 && num(mat.nu, 0.3) < 0.5))) { matOk = false; }
+      if (!secOk || !matOk) { badPropMems.push(m.id); return; }
+
+      // PF-PROP-02: 材料与截面类型匹配（门刚要求钢材+钢截面）
+      if (mat && mat.label) {
+        var lblM = String(mat.label).trim().toUpperCase();
+        var isConc = /^C\d/.test(lblM) || /混凝土|CONC/.test(lblM);
+        var isSt = isSteelLabel(lblM);
+        if (isConc) {
+          matSecMismatch.push(m.id);
+          matSecLines.push("杆#" + m.id + "（" + (PORTAL_ROLE_META[role] ? PORTAL_ROLE_META[role].label : role) + "）：误用了混凝土材料 " + mat.label);
+        } else if (isSt && sec && (sec.type === "rect" || sec.type === "circle")) {
+          matSecMismatch.push(m.id);
+          matSecLines.push("杆#" + m.id + "：使用了实心截面 " + sectionLabel(sec) + "（钢门刚宜用 H型/箱型/圆管）");
+        } else if (!isSt) {
+          oddSteelMems.push(m.id);
+        }
+      }
+
+      // PF-PROP-03: 变截面楔形坡度
+      if (sec && isTaperedSection(sec) && L > 0.2) {
+        var taperSlope = Math.abs(num(sec.hEnd, 0) - num(sec.h, 0)) / L;
+        if (taperSlope > 1 / 6) {
+          taperWarnMems.push(m.id);
+          taperWarnLines.push("杆#" + m.id + " " + sectionLabel(sec) + "：楔形斜率=" + round3(taperSlope) + "（> 1/6 ≈ 0.167）");
+        }
+      }
+
+      // PF-PROP-04 & PF-PROP-05: 板件宽厚比预检与最小板厚
+      if (sec && (sec.type === "I" || sec.type === "H")) {
+        var fy = steelYieldMPa(mat);
+        var ek = Math.sqrt(235 / fy);
+        var hMaxI = Math.max(num(sec.h, 0), num(sec.hEnd, 0));
+        var twI = num(sec.tw, 0), tfI = num(sec.tf, 0), bI = num(sec.b, 0);
+        var hwI = Math.max(0, hMaxI - 2 * tfI);
+        var hwTw = twI > 1e-6 ? (hwI / twI) : 0;
+        var b1Tf = tfI > 1e-6 ? ((bI - twI) * 0.5 / tfI) : 0;
+        var limWebPost = 250 * ek;
+        var limWebNoStiff = 80 * ek;
+        var limFlg = 15 * ek;
+        if (hwTw > limWebPost) {
+          localErrMems.push(m.id);
+          localErrLines.push("杆#" + m.id + "：腹板 hw/tw=" + round2(hwTw) + " > 250εk(" + round2(limWebPost) + ")，超过屈曲后强度上限");
+        } else if (hwTw > limWebNoStiff) {
+          localInfoMems.push(m.id);
+          localInfoLines.push("杆#" + m.id + "：腹板 hw/tw=" + round2(hwTw) + "（80εk=" + round2(limWebNoStiff) + " ~ 250εk=" + round2(limWebPost) + "），设计需计入屈曲后强度或设横向加劲肋");
+        }
+        if (b1Tf > limFlg) {
+          localErrMems.push(m.id);
+          localErrLines.push("杆#" + m.id + "：翼缘 b1/tf=" + round2(b1Tf) + " > 15εk(" + round2(limFlg) + ")，局部易失稳");
+        }
+        if (isMain && (twI < 0.00395 || tfI < 0.00595)) {
+          thinPlateMems.push(m.id);
+          thinPlateLines.push("杆#" + m.id + "：tw=" + round2(twI * 1000) + "mm / tf=" + round2(tfI * 1000) + "mm（主刚架宜 tw≥4mm, tf≥6mm）");
+        }
+      } else if (sec && sec.type === "pipe") {
+        if (num(sec.t, 0) < 0.00295) {
+          thinPlateMems.push(m.id);
+          thinPlateLines.push("杆#" + m.id + "：圆管壁厚 t=" + round2(num(sec.t, 0) * 1000) + "mm < 3mm");
+        }
+      } else if (sec && sec.type === "box") {
+        var twB = num(sec.tw || sec.t, 0), tfB = num(sec.tf || sec.t, twB);
+        if (isMain && (twB < 0.00395 || tfB < 0.00595)) {
+          thinPlateMems.push(m.id);
+          thinPlateLines.push("杆#" + m.id + "：箱型壁厚 " + round2(twB * 1000) + "/" + round2(tfB * 1000) + "mm 偏薄");
+        }
+      }
+
+      // PF-PROP-07: 刚性偏心
+      var ecc = memEcc[m.id];
+      if (ecc) {
+        var eMag = Math.max(
+          Math.hypot(num(ecc.dxA), num(ecc.dyA), num(ecc.dzA)),
+          Math.hypot(num(ecc.dxB), num(ecc.dyB), num(ecc.dzB))
+        );
+        if (eMag > Math.max(0.5, 0.6 * sectionMaxDim(sec))) { eccWarnMems.push(m.id); }
+      }
+    });
+
+    // 相邻斜梁分段突变 > 2.0 倍核查（归入 PF-PROP-03）
+    var raftersByNode = {};
+    pInfo.rafters.forEach(function (r) {
+      if (!r.sec) { return; }
+      (raftersByNode[r.m.a] = raftersByNode[r.m.a] || []).push({ r: r, hAtNode: num(r.sec.h, 0) });
+      (raftersByNode[r.m.b] = raftersByNode[r.m.b] || []).push({ r: r, hAtNode: num(r.sec.hEnd, num(r.sec.h, 0)) });
+    });
+    Object.keys(raftersByNode).forEach(function (nid) {
+      var listR = raftersByNode[nid];
+      if (listR.length === 2) {
+        var h1 = listR[0].hAtNode, h2 = listR[1].hAtNode;
+        if (h1 > 1e-4 && h2 > 1e-4 && Math.max(h1, h2) / Math.min(h1, h2) > 2.0) {
+          taperWarnMems.push(listR[0].r.id, listR[1].r.id);
+          taperWarnLines.push("节点#" + nid + " 处相邻斜梁截高突变：" + Math.round(h1 * 1000) + "mm ↔ " + Math.round(h2 * 1000) + "mm");
+        }
+      }
+    });
+
+    if (badPropMems.length) {
+      pushIssue({
+        code: "PF-PROP-01", category: "prop", severity: "error",
+        title: "存在非法截面尺寸或材料参数（" + badPropMems.length + " 根）",
+        summary: "检测到截面尺寸 ≤ 0、H型钢翼缘/腹板重叠、变截面小端越界或 E/ν 非法，请在属性面板修正。",
+        memberIds: badPropMems
+      });
+    }
+    if (matSecMismatch.length) {
+      pushIssue({
+        code: "PF-PROP-02", category: "prop", severity: "warning",
+        title: "门刚材料与截面类型不匹配（" + uniq(matSecMismatch).length + " 根）",
+        summary: "门式刚架主构件应采用钢材与 H型/箱型/圆管截面，防止误配混凝土或实心矩形。",
+        lines: matSecLines.slice(0, 6),
+        memberIds: matSecMismatch
+      });
+    }
+    if (taperWarnMems.length) {
+      pushIssue({
+        code: "PF-PROP-03", category: "prop", severity: "warning",
+        title: "变截面楔形坡度过大或相邻段突变（" + uniq(taperWarnMems).length + " 根）",
+        summary: "腹板高变化斜率超过 1/6 或节点处相邻斜梁高度突变 > 2.0 倍，易引发局部应力集中。",
+        lines: taperWarnLines.slice(0, 6),
+        memberIds: taperWarnMems
+      });
+    }
+    if (localErrMems.length) {
+      pushIssue({
+        code: "PF-PROP-04", category: "prop", severity: "warning",
+        title: "板件宽厚比超过 GB 51022 限值（" + uniq(localErrMems).length + " 根）",
+        summary: "腹板高厚比 > 250εk 或翼缘宽厚比 > 15εk，请加厚腹板/翼缘或增设纵向加劲肋。",
+        lines: localErrLines.slice(0, 6),
+        memberIds: localErrMems
+      });
+    }
+    if (localInfoMems.length) {
+      pushIssue({
+        code: "PF-PROP-04", category: "prop", severity: "info",
+        title: "细长腹板提示：需考虑屈曲后强度或加劲肋（" + uniq(localInfoMems).length + " 根）",
+        summary: "GB 51022-2015 §7.1.1：腹板 hw/tw 介于 80εk~250εk 属轻钢门刚常见范围，设计阶段须计入有效宽度并核查横向加劲肋。",
+        lines: localInfoLines.slice(0, 5),
+        memberIds: localInfoMems
+      });
+    }
+    if (thinPlateMems.length) {
+      pushIssue({
+        code: "PF-PROP-05", category: "prop", severity: "warning",
+        title: "钢构件板厚偏薄预警（" + uniq(thinPlateMems).length + " 根）",
+        summary: "焊接 H 型主刚架腹板宜 ≥ 4mm、翼缘宜 ≥ 6mm，支撑/系杆管壁宜 ≥ 3mm，请核查防腐与焊接变形。",
+        lines: thinPlateLines.slice(0, 6),
+        memberIds: thinPlateMems
+      });
+    }
+    if (oddSteelMems.length) {
+      pushIssue({
+        code: "PF-PROP-06", category: "prop", severity: "warning",
+        title: "检测到非常规钢材牌号（" + uniq(oddSteelMems).length + " 根）",
+        summary: "未匹配常见国标结构钢（Q235/Q345/Q355/Q390/Q420/Q460），请确认材料强度与 εk 取值。",
+        memberIds: oddSteelMems
+      });
+    }
+    if (eccWarnMems.length) {
+      pushIssue({
+        code: "PF-PROP-07", category: "prop", severity: "warning",
+        title: "杆件刚性偏心量过大（" + eccWarnMems.length + " 根）",
+        summary: "刚性偏心超过 0.5m 或截面最大尺寸的 60%，易引发附加弯矩失真。",
+        memberIds: eccWarnMems
+      });
+    }
+
+    /* ---------- 4. 门刚荷载、风雪方向与组合 (PF-LOAD-01 ~ PF-LOAD-10) ---------- */
+
+    var csMap = loadStats.caseSummary || {};
+    var totalLoadItems = 0;
+    PORTAL_CASE_IDS.forEach(function (cid) { if (csMap[cid]) { totalLoadItems += csMap[cid].items; } });
+    var hasSW = !!(D.autoSelfWeight && members.length > 0);
+    if (totalLoadItems === 0 && !hasSW) {
+      pushIssue({
+        code: "PF-LOAD-01", category: "load", severity: "error",
+        title: "全模型无任何荷载且未开启构件自重",
+        summary: "D/L/WxL/WxR/S1~S4/Ex/Ey 工况下均无荷载且未计自重，计算结果将全为零。",
+        fixAction: "enable_self_weight", fixLabel: "开启构件自重"
+      });
+    } else if ((!csMap.D || csMap.D.items === 0) && !hasSW) {
+      pushIssue({
+        code: "PF-LOAD-01", category: "load", severity: "warning",
+        title: "恒载工况 (D) 为空且未开启构件自重",
+        summary: "建议开启构件自重或补充屋面附加恒载输入。",
+        fixAction: "enable_self_weight", fixLabel: "开启构件自重"
+      });
+    }
+
+    // PF-LOAD-02: 屋面活载 L 与雪载 S1~S4 同时为空
+    var hasL = !!(csMap.L && csMap.L.items > 0);
+    var activeSnowIds = SNOW_CASE_IDS.filter(function (cid) { return csMap[cid] && csMap[cid].items > 0; });
+    if (!hasL && activeSnowIds.length === 0 && pInfo.rafterCount > 0) {
+      pushIssue({
+        code: "PF-LOAD-02", category: "load", severity: "warning",
+        title: "屋面活载 (L) 与雪荷载 (S1~S4) 同时为空",
+        summary: "轻型门式刚架应至少输入屋面活荷载或积雪荷载。"
+      });
+    }
+
+    // PF-LOAD-03: 缺少风荷载工况
+    var hasWxL = !!(csMap.WxL && csMap.WxL.items > 0);
+    var hasWxR = !!(csMap.WxR && csMap.WxR.items > 0);
+    var hasStdW = !!((csMap.Wx && csMap.Wx.items > 0) || (csMap.Wy && csMap.Wy.items > 0));
+    if (!hasWxL && !hasWxR && !hasStdW && pInfo.colCount > 0) {
+      pushIssue({
+        code: "PF-LOAD-03", category: "load", severity: "warning",
+        title: "门式刚架缺少风荷载工况",
+        summary: "未检测到定向风 (WxL/WxR) 或常规风 (Wx/Wy)。轻钢屋面自重轻，风吸上拔往往是斜梁与柱脚锚栓的控制工况！"
+      });
+    }
+
+    // PF-LOAD-04: 定向风荷载方向与对称性核查
+    var windDirLines = [];
+    if (hasWxL !== hasWxR) {
+      windDirLines.push("仅输入了单向定向风（" + (hasWxL ? "WxL 缺 WxR" : "WxR 缺 WxL") + "），建议左右风成对输入以防漏包络");
+    }
+    if (hasWxL) {
+      if (csMap.WxL.fx < -1e-2) { windDirLines.push("左风 WxL 水平合力 Fx=" + round2(csMap.WxL.fx) + " kN（应指向 +X 为正）"); }
+      if (csMap.WxL.fz < -1e-2) { windDirLines.push("左风 WxL 屋面竖向合力 Fz=" + round2(csMap.WxL.fz) + " kN（向下，疑似风吸力符号反向）"); }
+    }
+    if (hasWxR) {
+      if (csMap.WxR.fx > 1e-2) { windDirLines.push("右风 WxR 水平合力 Fx=" + round2(csMap.WxR.fx) + " kN（应指向 -X 为负）"); }
+      if (csMap.WxR.fz < -1e-2) { windDirLines.push("右风 WxR 屋面竖向合力 Fz=" + round2(csMap.WxR.fz) + " kN（向下，疑似风吸力符号反向）"); }
+    }
+    if (windDirLines.length) {
+      pushIssue({
+        code: "PF-LOAD-04", category: "load", severity: "warning",
+        title: "定向风荷载方向或对称性异常（" + windDirLines.length + " 项）",
+        summary: "请核查左风 WxL / 右风 WxR 的迎/背风墙体型系数与屋面风吸力正负号。",
+        lines: windDirLines
+      });
+    }
+
+    // PF-LOAD-05: 重力/雪荷载方向疑似反向
+    var gravCasesChk = ["D", "L", "S1", "S2", "S3", "S4"];
+    var dirWarnMems = [];
+    gravCasesChk.forEach(function (cid) {
+      var b = store[cid];
+      if (!b || !b.memLoads) { return; }
+      Object.keys(b.memLoads).forEach(function (mid) {
+        var m = members.find(function (x) { return String(x.id) === String(mid); });
+        if (!m || pInfo.roleByMem[m.id] !== "rafter") { return; }
+        (b.memLoads[mid] || []).forEach(function (ld) {
+          if (!ld || ld._selfWeight) { return; }
+          if (ld.type === "udl" && num(ld.q) > 0.05) { dirWarnMems.push(m.id); }
+          else if (ld.type === "trap" && (num(ld.q1) > 0.05 || num(ld.q2) > 0.05)) { dirWarnMems.push(m.id); }
+          else if (ld.type === "point" && num(ld.P) > 0.5) { dirWarnMems.push(m.id); }
+        });
+      });
+    });
+    if (dirWarnMems.length) {
+      pushIssue({
+        code: "PF-LOAD-05", category: "load", severity: "warning",
+        title: "重力/雪荷载工况下屋面斜梁存在向上荷载（" + uniq(dirWarnMems).length + " 根）",
+        summary: "D/L/S1~S4 工况下屋面斜梁局部荷载为正值（向上），常规重力与雪载应为负值（向下）。",
+        memberIds: dirWarnMems
+      });
+    }
+
+    // PF-LOAD-06: 荷载量级极端超大（不误报斜梁坡度轴向补偿小节点力 < 0.1 kN）
+    var magWarnMems = [], magWarnNodes = [];
+    PORTAL_CASE_IDS.forEach(function (cid) {
+      var b = store[cid];
+      if (!b) { return; }
+      Object.keys(b.memLoads || {}).forEach(function (mid) {
+        (b.memLoads[mid] || []).forEach(function (ld) {
+          if (!ld || ld._selfWeight) { return; }
+          if (ld.type === "udl" && Math.abs(num(ld.q)) > 100) { magWarnMems.push(Number(mid)); }
+          else if (ld.type === "trap" && Math.max(Math.abs(num(ld.q1)), Math.abs(num(ld.q2))) > 100) { magWarnMems.push(Number(mid)); }
+          else if (ld.type === "point" && Math.abs(num(ld.P)) > 2000) { magWarnMems.push(Number(mid)); }
+        });
+      });
+      Object.keys(b.nodeLoads || {}).forEach(function (nid) {
+        var nl = b.nodeLoads[nid];
+        if (nl && Math.max(Math.abs(num(nl.fx)), Math.abs(num(nl.fy)), Math.abs(num(nl.fz))) > 5000) {
+          magWarnNodes.push(Number(nid));
+        }
+      });
+    });
+    if (magWarnMems.length || magWarnNodes.length) {
+      pushIssue({
+        code: "PF-LOAD-06", category: "load", severity: "warning",
+        title: "门刚荷载量级异常超大（疑似单位 N/kN 误输）",
+        summary: "检测到轻钢构件线载 > 100 kN/m 或节点力 > 5,000 kN，请核对输入单位是否为 kN。",
+        memberIds: magWarnMems, nodeIds: magWarnNodes
+      });
+    }
+
+    // PF-LOAD-07: 门刚组合完整性 / 互斥性 (L vs S1~S4) / 定向风不反号 / 防上拔组合
+    if (Array.isArray(combos)) {
+      var activeIdsP = PORTAL_CASE_IDS.filter(function (cid) {
+        return (cid === "D" && hasSW) || (csMap[cid] && csMap[cid].items > 0);
+      });
+      var coveredP = {};
+      var badMixLS = [], badNegDirW = [];
+      var hasUpliftL = false, hasUpliftR = false, hasUpliftStd = false;
+      combos.forEach(function (c) {
+        if (!c || c.enabled === false) { return; }
+        var f = c.factors || {};
+        Object.keys(f).forEach(function (k) {
+          if (Math.abs(num(f[k], 0)) > 1e-9) { coveredP[k.replace(/[+-]$/, "")] = true; }
+        });
+        var sInC = SNOW_CASE_IDS.filter(function (sk) { return Math.abs(num(f[sk], 0)) > 1e-9; });
+        if (sInC.length > 1 || (Math.abs(num(f.L, 0)) > 1e-9 && sInC.length > 0)) {
+          badMixLS.push(c.name || c.id || "组合");
+        }
+        if (num(f.WxL, 0) < -1e-9 || num(f.WxR, 0) < -1e-9) {
+          badNegDirW.push(c.name || c.id || "组合");
+        }
+        if (c.category === "ULS" || !c.category) {
+          var dF = num(f.D, 0);
+          if (dF > 0 && dF <= 1.05 && num(f.WxL, 0) >= 1.35) { hasUpliftL = true; }
+          if (dF > 0 && dF <= 1.05 && num(f.WxR, 0) >= 1.35) { hasUpliftR = true; }
+          if (dF > 0 && dF <= 1.05 && Math.abs(num(f.Wx, 0)) >= 1.35) { hasUpliftStd = true; }
+        }
+      });
+      var uncoveredP = activeIdsP.filter(function (cid) { return !coveredP[cid]; });
+      var cbProblems = [];
+      if (combos.length === 0) { cbProblems.push("荷载组合列表为空"); }
+      else {
+        if (uncoveredP.length) { cbProblems.push("活跃工况未被组合覆盖：" + uncoveredP.join(", ")); }
+        if (badMixLS.length) { cbProblems.push("活载 L 与雪载 S1~S4 或多雪工况违反互斥原则（" + badMixLS.slice(0, 3).join("、") + "）"); }
+        if (badNegDirW.length) { cbProblems.push("定向风 WxL/WxR 出现负系数反号（" + badNegDirW.slice(0, 3).join("、") + "）"); }
+        if (hasWxL && !hasUpliftL) { cbProblems.push("缺少左风防上拔不利组合（1.0D + 1.5WxL）"); }
+        if (hasWxR && !hasUpliftR) { cbProblems.push("缺少右风防上拔不利组合（1.0D + 1.5WxR）"); }
+        if (!hasWxL && !hasWxR && csMap.Wx && csMap.Wx.items > 0 && !hasUpliftStd) { cbProblems.push("建议核查是否包含防风上拔组合（1.0D + 1.5Wx）"); }
+      }
+      if (cbProblems.length) {
+        pushIssue({
+          code: "PF-LOAD-07", category: "load", severity: "warning",
+          title: "门刚荷载组合完整性/规范性待修正（" + cbProblems.length + " 项）",
+          summary: cbProblems.join("；") + "。",
+          lines: cbProblems,
+          fixAction: "reset_combos", fixLabel: "按规范重置组合"
+        });
+      }
+    }
+
+    // PF-LOAD-08: 多跨天沟双坡缺少谷线堆积雪 (S4)
+    if (pInfo.hasValley && activeSnowIds.length > 0 && activeSnowIds.indexOf("S4") < 0) {
+      pushIssue({
+        code: "PF-LOAD-08", category: "load", severity: "warning",
+        title: "多跨带天沟屋面缺少谷线堆积雪荷载 (S4)",
+        summary: "检测到内部天沟/谷线节点（" + pInfo.valleyNodeIds.length + " 处）且已输入雪荷载，建议按 GB 50009 表7.2.1 补充谷线梯形堆积雪工况 S4。",
+        nodeIds: pInfo.valleyNodeIds
+      });
+    }
+
+    // PF-LOAD-09: 同向自动与手动风载重复
+    (function () {
+      var dupDirs = [];
+      ["Wx", "Wy"].forEach(function (cid) {
+        var b = store && store[cid];
+        if (!b || !b._autoWind) { return; }
+        var stW = (global.FrameLoadCases && typeof global.FrameLoadCases.inspectWindSources === "function")
+          ? global.FrameLoadCases.inspectWindSources(b) : null;
+        if (stW && stW.hasAuto && stW.hasManual) {
+          dupDirs.push(cid + "(自动" + stW.autoCount + "项 + 手动" + stW.manualCount + "项)");
+        }
+      });
+      if (dupDirs.length) {
+        pushIssue({
+          code: "PF-LOAD-09", category: "load", stage: "param", severity: "info",
+          title: "同方向同时存在自动风荷载与手动风荷载",
+          summary: "检测到 " + dupDirs.join("、") + " 同时包含自动与手动风荷载，请确认未重复计入。"
+        });
+      }
+    })();
+
+    // PF-LOAD-10: 反应谱状态提示（仅当设防 ≥ 6 度且开启反应谱时）
+    var seiIntNum = parseFloat(cfg.seismicIntensity || "0") || 0;
+    if (ctx.rsCheck && seiIntNum >= 6 && ctx.rsCheck.enabled !== false && (!ctx.autoLoads || ctx.autoLoads.spectrum !== false)) {
+      var rc = ctx.rsCheck;
+      if (!rc.present) {
+        pushIssue({
+          code: "PF-LOAD-10", category: "load", stage: "param", severity: "info",
+          title: "已启用反应谱地震，但尚未运行计算 (Ex/Ey)",
+          summary: "如本门刚需按反应谱验算抗震，可在分析面板点击「计算反应谱」。",
+          fixAction: "recalc_rs", fixLabel: "立即计算反应谱"
+        });
+      } else if (!rc.consistent) {
+        pushIssue({
+          code: "PF-LOAD-10", category: "load", stage: "param", severity: "info",
+          title: "反应谱结果已过期（模型或地震参数已变更）",
+          summary: "可重算反应谱或运行「⚡ 全过程」自动刷新。",
+          fixAction: "recalc_rs", fixLabel: "重算反应谱"
+        });
+      }
+    }
+
+    /* ---------- 5. 门刚规范参数与稳定方法 (PF-CODE-01 ~ PF-CODE-05) ---------- */
+
+    // PF-CODE-01: 钢结构设计规范一致性
+    if (cfg.codeSteel && cfg.codeSteel !== "GB51022-2015") {
+      pushIssue({
+        code: "PF-CODE-01", category: "code", severity: "warning",
+        title: "钢结构设计规范未设为 GB 51022-2015",
+        summary: "当前处于门式刚架检查体系，但总信息钢结构规范为「" + cfg.codeSteel + "」。门式刚架轻型房屋建议选用 GB 51022-2015（支持腹板屈曲后强度与附录 A 变截面稳定）。"
+      });
+    }
+
+    // PF-CODE-02: 平面内稳定分析方法适用性
+    var method = cfg.inPlaneMethod || "gb51022_a08";
+    if (method === "gb51022_a08") {
+      var a08Issues = [];
+      if (pInfo.isUnevenEave) { a08Issues.push("存在高低跨（檐高差 " + round2(pInfo.maxEaveH - pInfo.minEaveH) + "m）"); }
+      if (pInfo.hasSteppedCol) { a08Issues.push("存在阶形分段柱"); }
+      if (is3D && pInfo.baysY >= 2) { a08Issues.push("为 3D 多开间空间刚架"); }
+      if (a08Issues.length) {
+        pushIssue({
+          code: "PF-CODE-02", category: "code", severity: "warning",
+          title: "当前模型超出 GB 51022 附录 A.0.8 适用范围",
+          summary: a08Issues.join("、") + "。A.0.8 整体侧向刚度法仅适用于单层等檐高、无阶形柱的常规 2D 门式刚架，建议改用「弹性屈曲模态法」「二阶弹性法」或「直接分析法」。"
+        });
+      }
+    } else if (method === "buckling" && is3D) {
+      pushIssue({
+        code: "PF-CODE-02", category: "code", severity: "warning",
+        title: "一阶弹性屈曲模态法当前仅支持 2D X-Z 平面",
+        summary: "当前为 3D 门式刚架模型，建议改用「二阶弹性法」或「直接分析法」进行整体稳定设计。"
+      });
+    } else if (method === "gb51022_a" && pInfo.isUnevenEave) {
+      pushIssue({
+        code: "PF-CODE-02", category: "code", severity: "warning",
+        title: "附录 A.0.1~A.0.6 局部法用于高低跨低跨柱误差偏大",
+        summary: "高低跨（檐高差 " + round2(pInfo.maxEaveH - pInfo.minEaveH) + "m）相互作用显著，建议改用「一阶弹性屈曲模态法」或「直接分析法」复核。"
+      });
+    }
+
+    // PF-CODE-03: 8/9 度抗震竖向地震作用核查 (GB 51022 §4.4.2)
+    if (seiIntNum >= 8 && !cfg.vertSeismic) {
+      pushIssue({
+        code: "PF-CODE-03", category: "code", severity: "warning",
+        title: "8/9 度设防区未启用竖向地震作用（GB 51022 §4.4.2）",
+        summary: "当前设防烈度 " + seiIntNum + " 度，规范要求必须计算竖向地震作用（8 度取 10%G，9 度取 20%G）。请在总信息中勾选「计算竖向地震」。"
+      });
+    }
+
+    // PF-CODE-04: 面外侧向支撑间距 l1Top / l1Bot 核查
+    var mainMembers = pInfo.outerCols.concat(pInfo.innerCols, pInfo.rafters);
+    var badBraceMems = [], missingBraceCount = 0;
+    mainMembers.forEach(function (rec) {
+      var lTop = num(rec.m.l1Top, 0), lBot = num(rec.m.l1Bot, 0);
+      if (lTop <= 0 && lBot <= 0) { missingBraceCount++; }
+      else if (lTop > 2.5 || lBot > 4.5) { badBraceMems.push(rec.id); }
+    });
+    if (badBraceMems.length) {
+      pushIssue({
+        code: "PF-CODE-04", category: "code", severity: "info",
+        title: "面外侧向支撑间距偏大（" + badBraceMems.length + " 根主构件）",
+        summary: "部分斜梁/钢柱上翼缘檩条间距 l1Top > 2.5m 或下翼缘隅撑间距 l1Bot > 4.5m，请核查面外稳定计算长度。",
+        memberIds: badBraceMems
+      });
+    } else if (mainMembers.length > 0 && missingBraceCount === mainMembers.length) {
+      pushIssue({
+        code: "PF-CODE-04", category: "code", severity: "info",
+        title: "主构件未显式指定面外侧向支撑间距 (l1Top / l1Bot)",
+        summary: "设计引擎将采用默认支撑间距校核面外稳定（斜梁重力看上翼缘檩条间距、风吸与檐口看下翼缘隅撑间距）。"
+      });
+    }
+
+    // PF-CODE-05: 误开刚性楼板假定
+    if (cfg.rigidFloor === true) {
+      pushIssue({
+        code: "PF-CODE-05", category: "code", severity: "warning",
+        title: "门式刚架误开启了「刚性楼板假定」",
+        summary: "轻型房屋门式刚架为轻钢压型板屋面，无现浇混凝土楼板，不应勾选刚性楼板假定。请在总信息中关闭 rigidFloor。"
+      });
+    }
+
+    /* ---------- 6. 门刚超常规预警 (PF-ABN-01 ~ PF-ABN-06) ---------- */
+
+    var pls = loadStats.portalLoadSummary || {};
+    var abnLoadLines = [];
+    if (pls.roofEquivD > 1e-3 && (pls.roofEquivD < 0.15 || pls.roofEquivD > 1.50)) {
+      abnLoadLines.push("屋面等效附加恒载 D=" + pls.roofEquivD + " kN/m²（常规轻钢屋面 0.15~1.5 kN/m²）");
+    }
+    if (pls.roofEquivL > 1e-3 && (pls.roofEquivL < 0.30 || pls.roofEquivL > 1.50)) {
+      abnLoadLines.push("屋面等效活载 L=" + pls.roofEquivL + " kN/m²（GB 51022 常取 0.5 kN/m²，范围 0.3~1.5）");
+    }
+    if (pls.roofEquivS1 > 1e-3 && pls.roofEquivS1 > 1.50) {
+      abnLoadLines.push("均匀雪载 S1=" + pls.roofEquivS1 + " kN/m² > 1.5 kN/m²，请核查基本雪压与积雪分布");
+    }
+    if (abnLoadLines.length) {
+      pushIssue({
+        code: "PF-ABN-01", category: "abnormal", severity: "warning",
+        title: "门刚超常规预警：屋面等效面载偏离常规范围",
+        summary: (pls.isRefSpacing ? "2D 门刚按默认 6.0m 柱距估算：" : "") + abnLoadLines.join("；") + "。",
+        lines: abnLoadLines
+      });
+    }
+
+    // PF-ABN-02: 刚架钢柱高厚比 H/hMax
+    var abnColIds = [], abnColLines = [];
+    rigidFrameCols.forEach(function (c) {
+      if (!c.sec || c.sec.type === "pipe" || c.sec.type === "circle") { return; }
+      var hMaxC = Math.max(num(c.sec.h, 0), num(c.sec.hEnd, 0));
+      if (hMaxC > 1e-4) {
+        var ratC = c.L / hMaxC;
+        if (ratC > 20 || ratC < 5) {
+          abnColIds.push(c.id);
+          abnColLines.push("钢柱#" + c.id + " H/hMax=" + round2(ratC) + " (H=" + round2(c.L) + "m, hMax=" + Math.round(hMaxC * 1000) + "mm)");
+        }
+      }
+    });
+    if (abnColIds.length) {
+      pushIssue({
+        code: "PF-ABN-02", category: "abnormal", severity: "warning",
+        title: "门刚超常规预警：刚架钢柱高厚比异常（" + abnColIds.length + " 根）",
+        summary: "H 型钢柱高与大端高比超出常规区间（5~20）：过高偏柔关注柱顶侧移 Δ/H，过低关注经济性。",
+        lines: abnColLines.slice(0, 6),
+        memberIds: abnColIds
+      });
+    }
+
+    // PF-ABN-03: 屋面斜梁跨高比 Lspan / hMaxRafter
+    var hMaxRafterAll = 0;
+    pInfo.rafters.forEach(function (r) {
+      if (r.sec) {
+        var hm = Math.max(num(r.sec.h, 0), num(r.sec.hEnd, 0));
+        if (hm > hMaxRafterAll) { hMaxRafterAll = hm; }
+      }
+    });
+    if (pInfo.maxSpan > 1.0 && hMaxRafterAll > 1e-4) {
+      var spanRat = pInfo.maxSpan / hMaxRafterAll;
+      if (spanRat > 45 || spanRat < 12) {
+        pushIssue({
+          code: "PF-ABN-03", category: "abnormal", severity: "warning",
+          title: "门刚超常规预警：屋面斜梁跨高比 " + round2(spanRat),
+          summary: "最大跨度 " + pInfo.maxSpan + "m / 斜梁最大截面高度 " + Math.round(hMaxRafterAll * 1000) + "mm = " + round2(spanRat) +
+            (spanRat > 45 ? "（> 45 偏柔，重点复核挠度 f/L ≤ L/180）" : "（< 12 偏深，核实用钢量经济性）") + "。"
+        });
+      }
+    }
+
+    // PF-ABN-04: 较大悬挑雨篷/檐口
+    var degP = {};
+    members.forEach(function (m) { degP[m.a] = (degP[m.a] || 0) + 1; degP[m.b] = (degP[m.b] || 0) + 1; });
+    var cantIds = [], cantLines = [];
+    pInfo.rafters.forEach(function (r) {
+      var isCant = (degP[r.m.a] === 1 && !hasAnyBC(nMap[r.m.a] && nMap[r.m.a].bc, is3D)) ||
+                   (degP[r.m.b] === 1 && !hasAnyBC(nMap[r.m.b] && nMap[r.m.b].bc, is3D));
+      if (isCant && r.L > 2.5) {
+        cantIds.push(r.id);
+        cantLines.push("悬挑檐口/雨篷杆#" + r.id + " 挑长 " + round2(r.L) + "m");
+      }
+    });
+    if (cantIds.length) {
+      pushIssue({
+        code: "PF-ABN-04", category: "abnormal", severity: "warning",
+        title: "门刚超常规预警：存在较大悬挑雨篷/檐口（" + cantIds.length + " 根）",
+        summary: "悬挑长度 > 2.5m，请重点复核抗风上拔、根部焊缝与连接节点刚度。",
+        lines: cantLines.slice(0, 6),
+        memberIds: cantIds
+      });
+    }
+
+    // PF-ABN-05: 大跨度全铰接柱脚提示
+    if (pInfo.maxSpan >= 24.0 && pInfo.fixedBaseCount === 0 && pInfo.pinnedBaseCount > 0) {
+      pushIssue({
+        code: "PF-ABN-05", category: "abnormal", severity: "info",
+        title: "大跨度门刚采用全铰接柱脚（最大跨 " + pInfo.maxSpan + "m）",
+        summary: "跨度 ≥ 24m 且无刚接柱脚，建议重点复核柱顶水平位移角 Δ/H ≤ H/60（GB 51022 表3.3.1）及抗风柱布置。",
+        nodeIds: pInfo.pinnedBaseIds
+      });
+    }
+
+    // PF-ABN-06: 多跨显著不对称
+    if (pInfo.spans.length >= 2) {
+      var minSp = Math.min.apply(null, pInfo.spans), maxSp = Math.max.apply(null, pInfo.spans);
+      if (minSp > 0.5 && maxSp / minSp > 2.0) {
+        pushIssue({
+          code: "PF-ABN-06", category: "abnormal", severity: "warning",
+          title: "多跨门刚相邻/各跨跨度显著不对称（" + pInfo.spans.join(" / ") + " m）",
+          summary: "最大跨与最小跨之比 " + round2(maxSp / minSp) + " > 2.0，请核实风/雪不均匀工况及柱稳定计算长度。"
+        });
+      }
+    }
+
+    /* ---------- 7. 自定义 / LLM 规则评估（门刚数据快照） ---------- */
+    var activeCustomRules = customRulesRegistry.slice();
+    if (ruleConfig && Array.isArray(ruleConfig.customRules)) {
+      ruleConfig.customRules.forEach(function (cr) {
+        if (cr && !activeCustomRules.some(function (x) { return x.code === cr.code; })) {
+          var v = validateCustomRule(cr);
+          if (v.ok) { activeCustomRules.push(v.rule); }
+        }
+      });
+    }
+    if (activeCustomRules.length) {
+      var pEvalMembers = members.map(function (m) {
+        var pA = nCoord[m.a], pB = nCoord[m.b];
+        var L = (pA && pB) ? dist3(pA, pB) : 0;
+        var sec = memSec[m.id] || {};
+        var mat = memMat[m.id] || {};
+        var hMax = Math.max(num(sec.h, 0), num(sec.hEnd, 0));
+        return {
+          id: m.id, role: pInfo.roleByMem[m.id] || "rafter",
+          material: String(mat.label || "Q355").toUpperCase(),
+          isConcrete: false, isSteel: true,
+          length: round3(L), spanToDepth: hMax > 1e-6 ? round2(L / hMax) : 0,
+          secMinMm: Math.round(sectionMinDim(sec) * 1000), secMaxMm: Math.round(sectionMaxDim(sec) * 1000)
+        };
+      });
+      var pSnapshot = {
+        isPortal: true, portalMeta: pInfo, members: pEvalMembers,
+        beams: pEvalMembers.filter(function (m) { return m.role === "rafter"; }),
+        cols: pEvalMembers.filter(function (m) { return m.role === "colOuter" || m.role === "colInner" || m.role === "colRocker"; }),
+        braces: pEvalMembers.filter(function (m) { return m.role === "brace" || m.role === "tie"; }),
+        slabs: [], walls: [], areas: [], nodes: [], stories: [],
+        model: { nodeCount: nodes.length, memberCount: members.length, areaCount: areas.length, storyCount: 1 },
+        modelStats: modelStats, loadStats: loadStats, overallCfg: cfg
+      };
+      activeCustomRules.forEach(function (rule) {
+        if (!rule || rule.enabled === false || !isRuleEnabled(rule.code)) { return; }
+        if (rule.script) {
+          try {
+            var runner = rule._compiledScript || compileSandboxedEvaluator(rule.script);
+            var resS = runner(pSnapshot);
+            (Array.isArray(resS) ? resS : (resS ? [resS] : [])).forEach(function (it) {
+              if (it && typeof it === "object") {
+                pushIssue(Object.assign({ code: rule.code, category: rule.category || "custom", severity: rule.severity || "warning", title: rule.name, summary: rule.desc }, it));
+              }
+            });
+          } catch (eScr) {
+            pushIssue({ code: rule.code, category: "custom", severity: "info", title: rule.name + "（沙箱脚本执行异常）", summary: String(eScr && eScr.message ? eScr.message : eScr) });
+          }
+          return;
+        }
+        if (typeof rule.evaluate === "function") {
+          try {
+            var resE = rule.evaluate(ctx, { isPortal: true, portalMeta: pInfo, modelStats: modelStats, loadStats: loadStats, evalMembers: pEvalMembers });
+            (Array.isArray(resE) ? resE : (resE ? [resE] : [])).forEach(function (it) {
+              if (it) { pushIssue(Object.assign({ code: rule.code, category: rule.category || "custom", severity: rule.severity || "warning" }, it)); }
+            });
+          } catch (eCust) {}
+          return;
+        }
+        var sp = rule.spec;
+        if (!sp) { return; }
+        var pool = sp.target === "beam" ? pSnapshot.beams
+          : sp.target === "col" ? pSnapshot.cols
+          : sp.target === "brace" ? pSnapshot.braces
+          : sp.target === "member" ? pEvalMembers
+          : sp.target === "model" ? [pSnapshot.model] : [];
+        var hits = pool.filter(function (rec) { return matchWhere(rec, sp.where) && evalOp(rec[sp.metric], sp.op, sp.value); });
+        if (!hits.length) { return; }
+        pushIssue({
+          code: rule.code, category: rule.category || "custom", severity: rule.severity || "warning",
+          title: rule.name + (hits.length > 1 ? ("（" + hits.length + " 处）") : ""),
+          summary: rule.desc,
+          lines: hits.slice(0, 6).map(function (h) { return "杆#" + h.id + " · " + sp.metric + " = " + h[sp.metric]; }),
+          memberIds: sp.target === "model" ? [] : hits.map(function (h) { return h.id; })
+        });
+      });
+    }
+
+    var sevRank = { error: 0, warning: 1, info: 2 };
+    issues.sort(function (a, b) {
+      var d = (sevRank[a.severity] - sevRank[b.severity]);
+      if (d !== 0) { return d; }
+      return ((CATEGORY_META[a.category] ? CATEGORY_META[a.category].order : 9) - (CATEGORY_META[b.category] ? CATEGORY_META[b.category].order : 9));
+    });
+
+    var counts = { error: 0, warning: 0, info: 0, fixable: 0, total: issues.length };
+    var byCategory = { geo: 0, bc: 0, prop: 0, load: 0, code: 0, abnormal: 0, custom: 0 };
+    var byStage = { data: 0, param: 0, model: 0 };
+    var issuesByStage = { data: [], param: [], model: [] };
+    issues.forEach(function (it) {
+      counts[it.severity]++;
+      if (it.fixAction) { counts.fixable++; }
+      if (byCategory[it.category] != null) { byCategory[it.category]++; }
+      var sg = it.stage || PORTAL_RULE_STAGE_MAP[it.code] || "model";
+      it.stage = sg;
+      if (byStage[sg] == null) { byStage[sg] = 0; issuesByStage[sg] = []; }
+      byStage[sg]++;
+      issuesByStage[sg].push(it);
+    });
+
+    var allPRulesSnap = listAllRules(ruleConfig, { isPortal: true });
+    var enabledPCnt = allPRulesSnap.filter(function (r) { return r.enabled; }).length;
+    var score = Math.max(0, 100 - counts.error * 25 - counts.warning * 6 - counts.info * 1);
+
+    return {
+      ok: counts.error === 0,
+      isPortal: true,
+      checkSystem: "portal",
+      checkSystemLabel: "门式刚架专项检查 (GB 51022-2015)",
+      score: score,
+      elapsedMs: Math.max(1, Date.now() - t0),
+      checkedAt: new Date().toISOString(),
+      counts: counts,
+      byCategory: byCategory,
+      byStage: byStage,
+      issuesByStage: issuesByStage,
+      ruleSummary: {
+        total: allPRulesSnap.length,
+        enabled: enabledPCnt,
+        disabled: allPRulesSnap.length - enabledPCnt,
+        custom: activeCustomRules.length
+      },
+      issues: issues,
+      portalMeta: pInfo,
+      modelStats: modelStats,
+      loadStats: loadStats,
+      l4Audit: null
+    };
+  }
+
+  /* ==================== 自动体检主流程（按体系分流：门式刚架 vs 多高层） ==================== */
 
   function checkAll(ctx) {
+    if (detectPortalMode(ctx)) {
+      return checkPortalFrame(ctx);
+    }
     var t0 = Date.now();
     ctx = ctx || {};
     var model = ctx.model || { nodes: [], members: [], areas: [] };
@@ -3782,21 +5629,49 @@
       var ecc = (ctx.memEcc && ctx.memEcc[id]) || null;
       var role = detectMemberRole(m, pA, pB, ctx.memDesignKind);
       var hVal = (sec.type === "circle" || sec.type === "pipe") ? num(sec.d) : num(sec.h);
+      var isPortalP = detectPortalMode(ctx || {});
+      var pInfoP = isPortalP ? classifyPortalModel(ctx || {}) : null;
+      var pRole = (pInfoP && pInfoP.roleByMem[id]) || null;
+      var pRoleLabel = pRole && PORTAL_ROLE_META[pRole] ? PORTAL_ROLE_META[pRole].label : null;
+      var loadCaseList = isPortalP ? PORTAL_CASE_IDS : CASE_IDS;
       var loadsByCase = {};
-      CASE_IDS.forEach(function (cid) {
+      loadCaseList.forEach(function (cid) {
         var arr = ctx.loadCaseStore && ctx.loadCaseStore[cid] && ctx.loadCaseStore[cid].memLoads && ctx.loadCaseStore[cid].memLoads[id];
         if (Array.isArray(arr) && arr.length) { loadsByCase[cid] = arr; }
       });
       var connMems = (model.members || []).filter(function (x) {
         return x.id !== id && (x.a === m.a || x.b === m.a || x.a === m.b || x.b === m.b);
       }).map(function (x) { return x.id; });
+      var portalExtras = null;
+      if (isPortalP) {
+        var webSlend = null, flgSlend = null, ekP = Math.sqrt(235 / steelYieldMPa(mat));
+        if (sec.type === "I" || sec.type === "H") {
+          var hMaxP = Math.max(num(sec.h, 0), num(sec.hEnd, 0));
+          var twP = num(sec.tw, 0), tfP = num(sec.tf, 0), bP = num(sec.b, 0);
+          if (twP > 1e-6) { webSlend = round2(Math.max(0, hMaxP - 2 * tfP) / twP); }
+          if (tfP > 1e-6) { flgSlend = round2((bP - twP) * 0.5 / tfP); }
+        }
+        portalExtras = {
+          isTapered: isTaperedSection(sec),
+          hStartMm: Math.round(num(sec.h, 0) * 1000),
+          hEndMm: sec.hEnd != null ? Math.round(num(sec.hEnd, 0) * 1000) : null,
+          webSlend: webSlend, webLimNoStiff: round2(80 * ekP), webLimMax: round2(250 * ekP),
+          flgSlend: flgSlend, flgLim: round2(15 * ekP),
+          l1Top: num(m.l1Top, 0) || null,
+          l1Bot: num(m.l1Bot, 0) || null
+        };
+      }
       return {
-        kind: "member", id: id, title: (ROLE_META[role] ? ROLE_META[role].label : "杆件") + " #" + id,
-        role: role, length: round3(L),
+        kind: "member", id: id,
+        title: (pRoleLabel || (ROLE_META[role] ? ROLE_META[role].label : "杆件")) + " #" + id,
+        role: pRole || role,
+        isPortal: isPortalP,
+        length: round3(L),
         nodeA: m.a, nodeB: m.b,
-        section: sectionLabel(sec), material: mat.label || "C30",
-        hOverL: (role === "beam" && hVal > 0 && L > 0) ? ("1/" + round2(L / hVal)) : null,
-        slenderness: (role === "col" && sectionMinDim(sec) > 0) ? round2(L / sectionMinDim(sec)) : null,
+        section: sectionLabel(sec), material: mat.label || (isPortalP ? "Q355" : "C30"),
+        hOverL: (!isPortalP && role === "beam" && hVal > 0 && L > 0) ? ("1/" + round2(L / hVal)) : null,
+        slenderness: (!isPortalP && role === "col" && sectionMinDim(sec) > 0) ? round2(L / sectionMinDim(sec)) : null,
+        portalExtras: portalExtras,
         releases: (rel.startM ? "起端铰 " : "起端刚 ") + "/ " + (rel.endM ? "末端铰" : "末端刚"),
         hasEcc: !!(ecc && (Math.abs(num(ecc.dxA)) + Math.abs(num(ecc.dyA)) + Math.abs(num(ecc.dzA)) + Math.abs(num(ecc.dxB)) + Math.abs(num(ecc.dyB)) + Math.abs(num(ecc.dzB)) > 1e-6)),
         connectedMemberIds: connMems,
@@ -3846,7 +5721,83 @@
 
   /* ==================== 数检报告 HTML 导出 ==================== */
 
+  /* ==================== 门式刚架专项数检报告 HTML 导出 ==================== */
+
+  function buildPortalCheckReportHTML(report, meta) {
+    meta = meta || {};
+    var title = meta.title || "FrameLab 门式刚架模型与荷载数检报告（GB 51022-2015）";
+    var nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
+    var ms = report.modelStats || {};
+    var ls = report.loadStats || {};
+    var pm = report.portalMeta || {};
+    var pls = ls.portalLoadSummary || {};
+    var c = report.counts || {};
+
+    var secRows = (ms.sections || []).map(function (s) {
+      return "<tr><td><span class=\"sw\" style=\"background:" + s.color + "\"></span>" + escHtml(s.label) +
+        "</td><td class=\"r\">" + s.count + "</td><td class=\"r\">" + (s.totalLen > 0 ? s.totalLen + " m" : "—") + "</td></tr>";
+    }).join("");
+
+    var caseRows = (pls.cases || []).map(function (cs) {
+      return "<tr><td><b>" + escHtml(cs.label) + "</b></td><td class=\"r\">" + cs.fx + "</td><td class=\"r\">" + cs.fy +
+        "</td><td class=\"r\">" + cs.fz + "</td><td class=\"r\">" + (cs.upliftFz > 0 ? cs.upliftFz : "—") +
+        "</td><td class=\"r\">" + cs.items + "</td></tr>";
+    }).join("");
+
+    var bal = ls.balance || {};
+    var balHtml = bal.available
+      ? ("外载合力 F=(" + bal.sumFx + ", " + bal.sumFy + ", " + bal.sumFz + ") kN；支座总反力 R=(" +
+         bal.rx + ", " + bal.ry + ", " + bal.rz + ") kN；相对残差 <b>" + bal.errPct + "%</b>（" + (bal.ok ? "✓ 平衡" : "⚠ 超限") + "）")
+      : "当前尚未执行静力求解，暂无反力平衡校核数据。";
+
+    var roofLabel = pm.roofType === "single" ? "单坡屋面" : (pm.roofType === "flat" ? "平坡屋面" : (pm.hasValley ? "多跨双坡（带天沟）" : "双坡屋面"));
+    var supLabel = "刚接 " + (pm.fixedBaseCount || 0) + " / 铰接 " + (pm.pinnedBaseCount || 0) + (pm.rockerCount ? ("（含摇摆柱 " + pm.rockerCount + " 根）") : "");
+
+    return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><title>' + escHtml(title) + '</title>' +
+      '<style>body{font-family:"Microsoft YaHei","Segoe UI",sans-serif;color:#1e293b;max-width:960px;margin:24px auto;padding:0 20px;line-height:1.55;font-size:13px}' +
+      'h1{font-size:20px;margin:0 0 6px;border-bottom:2px solid #0f172a;padding-bottom:8px}h2{font-size:15px;margin:20px 0 8px;color:#0f172a;border-left:4px solid #0284c7;padding-left:8px}' +
+      '.meta{color:#64748b;font-size:12px;margin-bottom:14px}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}' +
+      '.kpi{border:1px solid #cbd5e1;border-radius:6px;padding:10px;text-align:center}.kpi b{display:block;font-size:20px}.kpi.err b{color:#dc2626}.kpi.warn b{color:#d97706}.kpi.ok b{color:#16a34a}' +
+      'table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:12px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}' +
+      'th{background:#f1f5f9;font-weight:600}.r{text-align:right;font-variant-numeric:tabular-nums}.sub{color:#475569;font-size:11.5px;margin-top:3px}' +
+      '.bd{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600}.bd.err{background:#fee2e2;color:#b91c1c}.bd.warn{background:#fef3c7;color:#b45309}.bd.info{background:#e0f2fe;color:#0369a1}' +
+      '.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}.box{background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 12px}' +
+      '@media print{body{margin:0;max-width:none}}</style></head><body>' +
+      '<h1>' + escHtml(title) + '</h1>' +
+      '<div class="meta">检查体系：<b>门式刚架专项检查（GB 51022-2015）</b> ｜ 生成时间：' + escHtml(nowStr) + ' ｜ 模型规模：' + (ms.counts ? ms.counts.nodes : 0) + ' 节点 / ' + (ms.counts ? ms.counts.members : 0) + ' 杆件 ｜ 耗时 ' + report.elapsedMs + ' ms</div>' +
+      '<div class="kpis">' +
+        '<div class="kpi ' + (c.error > 0 ? "err" : "ok") + '"><b>' + report.score + '</b>门刚体检分</div>' +
+        '<div class="kpi err"><b>' + (c.error || 0) + '</b>阻断错误</div>' +
+        '<div class="kpi warn"><b>' + (c.warning || 0) + '</b>警告待核</div>' +
+        '<div class="kpi"><b>' + (c.info || 0) + '</b>规范提示</div>' +
+      '</div>' +
+      '<h2>一、门式刚架几何与结构特征</h2>' +
+      '<table><tbody>' +
+        '<tr><th>体系维度</th><td>' + (pm.is3D ? "3D 多开间门式刚架" : "2D 单榀门式刚架") + '</td><th>屋面形式</th><td>' + escHtml(roofLabel) + '</td></tr>' +
+        '<tr><th>跨度序列</th><td>' + escHtml((pm.spans || []).join(" + ")) + ' m（总宽 ' + (pm.totalSpan || 0) + ' m）</td><th>檐高 / 脊高</th><td>' + (pm.eaveH || 0) + ' m / ' + (pm.ridgeH || 0) + ' m（坡度 ' + (pm.slopeDeg || 0) + '°）</td></tr>' +
+        '<tr><th>柱脚支座</th><td>' + escHtml(supLabel) + '</td><th>变截面杆件</th><td>' + (pm.taperedCount || 0) + ' 根</td></tr>' +
+        '<tr><th>估算用钢量</th><td>' + (pls.steelKg || 0) + ' kg（' + (pls.steelPerM2 || 0) + ' kg/m²' + (pls.isRefSpacing ? "，按6m柱距" : "") + '）</td><th>等效屋面荷载</th><td>D=' + (pls.roofEquivD || 0) + ' / L=' + (pls.roofEquivL || 0) + ' / S1=' + (pls.roofEquivS1 || 0) + ' kN/m²</td></tr>' +
+      '</tbody></table>' +
+      '<h2>二、门刚专项数检问题明细（按三阶段分组）</h2>' +
+      ["data", "param", "model"].map(function (stKey) {
+        var stMeta = STAGE_META[stKey];
+        var stIssues = (report.issues || []).filter(function (x) { return (x.stage || PORTAL_RULE_STAGE_MAP[x.code] || "model") === stKey; });
+        var rowsHtml = stIssues.length ? stIssues.map(function (it, idx) {
+          var badge = it.severity === "error" ? '<span class="bd err">错误</span>' : (it.severity === "warning" ? '<span class="bd warn">警告</span>' : '<span class="bd info">提示</span>');
+          var extra = (it.lines && it.lines.length) ? ('<div class="sub">' + it.lines.map(escHtml).join("<br/>") + '</div>') : "";
+          return '<tr><td>' + (idx + 1) + '</td><td>' + badge + '</td><td><code>' + escHtml(it.code) + '</code></td><td><b>' + escHtml(it.title) + '</b><div class="sub">' + escHtml(it.summary || "") + '</div>' + extra + '</td></tr>';
+        }).join("") : '<tr><td colspan="4" style="color:#16a34a">✓ 本阶段未发现问题</td></tr>';
+        return '<h3>' + escHtml(stMeta.name) + '（' + stIssues.length + ' 项）</h3><table><thead><tr><th style="width:36px">#</th><th style="width:56px">级别</th><th style="width:92px">规则号</th><th>问题描述</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>';
+      }).join("") +
+      '<h2>三、门刚构件截面归类统计</h2><table><thead><tr><th>构件角色与截面规格</th><th class="r">数量</th><th class="r">总长度</th></tr></thead><tbody>' + (secRows || '<tr><td colspan="3">无构件</td></tr>') + '</tbody></table>' +
+      '<h2>四、全工况荷载汇总（含定向风 WxL/WxR 与多工况雪 S1~S4）</h2><table><thead><tr><th>工况</th><th class="r">ΣFx (kN)</th><th class="r">ΣFy (kN)</th><th class="r">ΣFz (kN)</th><th class="r">风吸上拔 (kN)</th><th class="r">条目数</th></tr></thead><tbody>' + (caseRows || '<tr><td colspan="6">无荷载数据</td></tr>') + '</tbody></table>' +
+      '<h2>五、静力平衡核验</h2><div class="box">' + balHtml + '</div></body></html>';
+  }
+
   function buildCheckReportHTML(report, meta) {
+    if (report && report.isPortal) {
+      return buildPortalCheckReportHTML(report, meta);
+    }
     meta = meta || {};
     var title = meta.title || "FrameLab 模型与荷载数检报告";
     var nowStr = new Date().toLocaleString("zh-CN", { hour12: false });
@@ -3929,11 +5880,16 @@
   var api = {
     PALETTE: PALETTE,
     ROLE_META: ROLE_META,
+    PORTAL_ROLE_META: PORTAL_ROLE_META,
     CATEGORY_META: CATEGORY_META,
     STAGE_META: STAGE_META,
     RULE_CATALOG: RULE_CATALOG,
+    PORTAL_RULE_CATALOG: PORTAL_RULE_CATALOG,
     CUSTOM_RULE_SCHEMA: CUSTOM_RULE_SCHEMA,
+    detectPortalMode: detectPortalMode,
+    classifyPortalModel: classifyPortalModel,
     checkAll: checkAll,
+    checkPortalFrame: checkPortalFrame,
     listAllRules: listAllRules,
     validateCustomRule: validateCustomRule,
     registerCustomRule: registerCustomRule,

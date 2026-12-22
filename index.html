@@ -13080,10 +13080,20 @@
     }
   }
 
+  function isPortalCheckActive() {
+    if (lastCheckReport && typeof lastCheckReport.isPortal === "boolean") {
+      return lastCheckReport.isPortal;
+    }
+    if (window.FrameModelCheck && typeof FrameModelCheck.detectPortalMode === "function") {
+      return !!FrameModelCheck.detectPortalMode(buildCheckCtx());
+    }
+    return false;
+  }
+
   function setCheckCategoryEnabled(cat, enabled) {
     if (!window.FrameModelCheck || !FrameModelCheck.listAllRules) { return; }
     var cfg = ensureCheckRuleConfig();
-    var rules = FrameModelCheck.listAllRules(cfg);
+    var rules = FrameModelCheck.listAllRules(cfg, { isPortal: isPortalCheckActive() });
     rules.forEach(function (r) {
       if (cat === "all" || r.category === cat) {
         if (enabled) { delete cfg.disabled[r.code]; }
@@ -13118,7 +13128,14 @@
   function renderCheckRulesModal() {
     if (!window.FrameModelCheck || !FrameModelCheck.listAllRules) { return; }
     var cfg = ensureCheckRuleConfig();
-    var allRules = FrameModelCheck.listAllRules(cfg);
+    var isPortalNow = isPortalCheckActive();
+    var allRules = FrameModelCheck.listAllRules(cfg, { isPortal: isPortalNow });
+    var modalTitleEl = document.querySelector("#checkRulesModal .modal-head span");
+    if (modalTitleEl) {
+      modalTitleEl.textContent = isPortalNow
+        ? "门式刚架专项检查项配置（GB 51022-2015 · 独立于多高层体系）"
+        : "检查项配置（含超常规预警）与自然语言(LLM)规则接口";
+    }
     var enabledAll = allRules.filter(function (r) { return r.enabled; }).length;
     if ($("crCountBadge")) {
       $("crCountBadge").textContent = "已启用 " + enabledAll + " / " + allRules.length;
@@ -13579,9 +13596,11 @@
     if ($("chk-cnt-err")) { $("chk-cnt-err").textContent = String(rpt.counts.error || 0); }
     if ($("chk-cnt-warn")) { $("chk-cnt-warn").textContent = String(rpt.counts.warning || 0); }
     if ($("chk-cnt-info")) { $("chk-cnt-info").textContent = String(rpt.counts.info || 0); }
-    if ($("chk-score-txt")) { $("chk-score-txt").textContent = "健康分：" + rpt.score + " / 100"; }
+    if ($("chk-score-txt")) {
+      $("chk-score-txt").textContent = (rpt.isPortal ? "门刚健康分：" : "健康分：") + rpt.score + " / 100";
+    }
     if ($("chk-rules-cnt") && rpt.ruleSummary) {
-      $("chk-rules-cnt").textContent = "规则 " + rpt.ruleSummary.enabled + "/" + rpt.ruleSummary.total;
+      $("chk-rules-cnt").textContent = (rpt.isPortal ? "门刚规则 " : "规则 ") + rpt.ruleSummary.enabled + "/" + rpt.ruleSummary.total;
     }
     if ($("chk-time-txt")) { $("chk-time-txt").textContent = "耗时 " + rpt.elapsedMs + "ms"; }
 
@@ -13748,7 +13767,9 @@
         note4.className = "pp-sel";
         note4.style.marginTop = "0";
         if (!aud || D.modelMode !== "yjk") {
-          note4.textContent = "四层差异透视仅适用于 YJK 四层建模模式（注：第四层实为处理流程）。";
+          note4.textContent = (rpt && rpt.isPortal)
+            ? "四层差异透视仅适用于 YJK 多高层建模模式；门式刚架请使用「按截面 / 按材料 / 按角色 / 连接透视」。"
+            : "四层差异透视仅适用于 YJK 四层建模模式（注：第四层实为处理流程）。";
           wrap.appendChild(note4);
         } else {
           note4.innerHTML = "未改动标准层主体已半透明灰显：<b>青蓝</b>=L2 空间(" + (aud.spaceMemberCount + aud.spaceAreaCount) + ") · <b>琥珀</b>=L3 建模覆写(" + aud.modelCount + ") · <b>红虚线</b>=本层排除(" + aud.excludedCount + ") · <b>紫菱</b>=L4 打断(" + aud.splitNodeCount + ")";
@@ -13891,8 +13912,16 @@
     if (kind === "member") {
       lines.push("<b>" + info.title + "</b>（节点 #" + info.nodeA + " → #" + info.nodeB + "）");
       lines.push("长度 " + info.length + "m · 截面 " + info.section + " · 材料 " + info.material);
-      if (info.hOverL) { lines.push("梁高跨比 h/L = " + info.hOverL); }
-      if (info.slenderness) { lines.push("柱高厚比 L/b = " + info.slenderness); }
+      if (info.portalExtras) {
+        var pe = info.portalExtras;
+        if (pe.isTapered) { lines.push("变截面：起端 h=" + pe.hStartMm + "mm → 末端 h=" + pe.hEndMm + "mm"); }
+        if (pe.webSlend != null) { lines.push("腹板 hw/tw = " + pe.webSlend + "（限值 " + pe.webLimNoStiff + " / " + pe.webLimMax + "）"); }
+        if (pe.flgSlend != null) { lines.push("翼缘 b1/tf = " + pe.flgSlend + "（限值 " + pe.flgLim + "）"); }
+        if (pe.l1Top || pe.l1Bot) { lines.push("面外侧撑：l1Top=" + (pe.l1Top || "默认") + "m · l1Bot=" + (pe.l1Bot || "默认") + "m"); }
+      } else {
+        if (info.hOverL) { lines.push("梁高跨比 h/L = " + info.hOverL); }
+        if (info.slenderness) { lines.push("柱高厚比 L/b = " + info.slenderness); }
+      }
       lines.push("端连接：" + info.releases + (info.hasEcc ? " · 含刚性偏心" : ""));
       lines.push("相连杆件：" + (info.connectedMemberIds.length ? ("#" + info.connectedMemberIds.slice(0, 6).join(", #")) : "无"));
       var lcKeys = Object.keys(info.loadsByCase || {});
@@ -13918,24 +13947,62 @@
     var rpt = lastCheckReport;
     if (!rpt || !rpt.loadStats) { return; }
     var ls = rpt.loadStats;
+    var isPortal = !!(rpt.isPortal || ls.isPortal);
+    var storySecTtl = document.querySelector("#host-chk-load .prop-sec:nth-of-type(2) .sec-ttl");
+    if (storySecTtl) {
+      storySecTtl.textContent = isPortal ? "门式刚架几何与屋面等效荷载" : "楼层荷载与单位面积质量";
+    }
+    var balSecTtl = document.querySelector("#host-chk-load .prop-sec:nth-of-type(3) .sec-ttl");
+    if (balSecTtl) {
+      balSecTtl.textContent = isPortal ? "静力平衡核验（GB 51022）" : "导荷守恒 & 静力平衡核验";
+    }
+    ["chk-src-slab", "chk-show-trib"].forEach(function (cid) {
+      var el = $(cid);
+      if (el && el.parentElement) { el.parentElement.style.display = isPortal ? "none" : ""; }
+    });
     var csWrap = $("chk-case-summary");
     if (csWrap) {
-      var rows = ["D", "L", "Wx", "Wy", "Ex", "Ey"].map(function (cid) {
-        var cs = ls.caseSummary[cid];
-        if (!cs) { return ""; }
-        var hasVal = cs.items > 0 || Math.abs(cs.fz) > 1e-3 || Math.abs(cs.fx) > 1e-3 || Math.abs(cs.fy) > 1e-3;
-        var valStr = (cid === "D" || cid === "L")
-          ? (Math.round(-cs.fz * 10) / 10 + " kN")
-          : ("Fx=" + Math.round(cs.fx * 10) / 10 + " Fy=" + Math.round(cs.fy * 10) / 10);
-        return "<tr><td><b>" + cid + "</b></td><td class=\"r\">" + (hasVal ? valStr : "—") + "</td><td class=\"r\">" + cs.items + "项</td></tr>";
-      }).join("");
-      csWrap.innerHTML = '<table class="chk-tbl"><thead><tr><th>工况</th><th class="r">合力</th><th class="r">条目</th></tr></thead><tbody>' + rows + "</tbody></table>";
+      if (isPortal && ls.portalLoadSummary && Array.isArray(ls.portalLoadSummary.cases)) {
+        var pRows = ls.portalLoadSummary.cases.map(function (cs) {
+          var hasVal = cs.items > 0 || Math.abs(cs.fx) > 1e-3 || Math.abs(cs.fy) > 1e-3 || Math.abs(cs.fz) > 1e-3;
+          var valStr = (cs.caseId === "D" || cs.caseId === "L" || /^S\d$/.test(cs.caseId))
+            ? ("Fz=" + cs.fz + " kN")
+            : ("Fx=" + cs.fx + (cs.upliftFz > 0 ? (" / ↑" + cs.upliftFz) : ""));
+          return "<tr><td><b>" + cs.caseId + "</b></td><td class=\"r\">" + (hasVal ? valStr : "—") + "</td><td class=\"r\">" + cs.items + "项</td></tr>";
+        }).join("");
+        csWrap.innerHTML = '<table class="chk-tbl"><thead><tr><th>门刚工况</th><th class="r">合力 (kN)</th><th class="r">条目</th></tr></thead><tbody>' + pRows + "</tbody></table>";
+      } else {
+        var rows = ["D", "L", "Wx", "Wy", "Ex", "Ey"].map(function (cid) {
+          var cs = ls.caseSummary[cid];
+          if (!cs) { return ""; }
+          var hasVal = cs.items > 0 || Math.abs(cs.fz) > 1e-3 || Math.abs(cs.fx) > 1e-3 || Math.abs(cs.fy) > 1e-3;
+          var valStr = (cid === "D" || cid === "L")
+            ? (Math.round(-cs.fz * 10) / 10 + " kN")
+            : ("Fx=" + Math.round(cs.fx * 10) / 10 + " Fy=" + Math.round(cs.fy * 10) / 10);
+          return "<tr><td><b>" + cid + "</b></td><td class=\"r\">" + (hasVal ? valStr : "—") + "</td><td class=\"r\">" + cs.items + "项</td></tr>";
+        }).join("");
+        csWrap.innerHTML = '<table class="chk-tbl"><thead><tr><th>工况</th><th class="r">合力</th><th class="r">条目</th></tr></thead><tbody>' + rows + "</tbody></table>";
+      }
     }
 
     var stWrap = $("chk-story-table-wrap");
     if (stWrap) {
       stWrap.innerHTML = "";
-      if (ls.stories && ls.stories.length) {
+      if (isPortal && ls.portalLoadSummary) {
+        var pls = ls.portalLoadSummary;
+        var roofTxt = pls.roofType === "single" ? "单坡屋面" : (pls.roofType === "flat" ? "平坡" : "双坡屋面");
+        var pTbl = document.createElement("table");
+        pTbl.className = "chk-tbl";
+        pTbl.innerHTML = '<tbody>' +
+          '<tr><td>屋面形式 / 跨数</td><td class="r">' + roofTxt + ' · ' + (pls.spans || []).length + ' 跨</td></tr>' +
+          '<tr><td>跨度序列 (m)</td><td class="r">' + ((pls.spans || []).join(" + ") || "—") + '</td></tr>' +
+          '<tr><td>檐高 / 脊高 / 坡度</td><td class="r">' + pls.eaveH + 'm / ' + pls.ridgeH + 'm / ' + pls.slopeDeg + '°</td></tr>' +
+          '<tr><td>柱脚（刚 / 铰 / 摇摆）</td><td class="r">' + pls.fixedBaseCount + ' / ' + pls.pinnedBaseCount + ' / ' + pls.rockerCount + '</td></tr>' +
+          '<tr><td>屋面等效面载 D / L / S1</td><td class="r">' + pls.roofEquivD + ' / ' + pls.roofEquivL + ' / ' + pls.roofEquivS1 + ' kN/m²</td></tr>' +
+          '<tr><td>估算主钢架用钢量</td><td class="r">' + pls.steelKg + ' kg（' + pls.steelPerM2 + ' kg/m²' + (pls.isRefSpacing ? "·按6m" : "") + '）</td></tr>' +
+        '</tbody>';
+        stWrap.appendChild(pTbl);
+      } else if (ls.stories && ls.stories.length) {
         var tbl = document.createElement("table");
         tbl.className = "chk-tbl";
         tbl.innerHTML = '<thead><tr><th>楼层</th><th class="r">恒载D</th><th class="r">活载L</th><th class="r">kN/m²</th></tr></thead>';
