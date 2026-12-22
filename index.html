@@ -417,7 +417,29 @@
   .vsplit:hover::after, .vsplit.dragging::after {
     background: var(--accent); width: 2px;
   }
-  body.hide-side #split-side { display: none; }
+  body.hide-side #split-side { cursor: default; width: 4px; flex: 0 0 4px; }
+  body.hide-side #split-side::after { background: var(--bd-ctrl); }
+  #split-side .side-fold-tab {
+    position: absolute; top: 50%; left: 50%; z-index: 12;
+    transform: translate(-20%, -50%);
+    width: 14px; height: 48px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; line-height: 1; font-weight: 700; cursor: pointer;
+    color: var(--tx-2); background: var(--bg-panel);
+    border: 1px solid var(--bd-ctrl); border-left: none;
+    border-radius: 0 6px 6px 0;
+    box-shadow: 1px 0 4px rgba(0, 0, 0, 0.16);
+    transition: background .12s, color .12s, border-color .12s, width .12s;
+  }
+  body.hide-side #split-side .side-fold-tab {
+    left: 0; transform: translate(0, -50%); width: 15px;
+    color: var(--tx-1); border-color: var(--bd-strong, var(--bd-ctrl));
+  }
+  #split-side .side-fold-tab:hover {
+    background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff;
+    width: 17px;
+  }
+  #btn-side-fold { padding: 0 5px; font-size: 12px; line-height: 1.3; }
   body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
 
   /* ============ 左侧停靠属性检查器（CAD Property Inspector） ============ */
@@ -1790,7 +1812,6 @@
           <button class="tb tb-pri" id="top-full-process" type="button" title="一键全过程：数检 → 自动风载 → 按需反应谱 → 规范设计 → 指标报表">⚡ 全过程</button>
           <button class="tb tb-drop" id="btnSave" type="button" aria-haspopup="menu" aria-expanded="false" title="保存当前工程（鼠标悬停显示「保存 / 另存为」下拉菜单，Ctrl+S 快速保存）"><span data-i18n="top.save">保存</span><span class="tb-caret">▾</span></button>
           <button class="tb" id="btnOpen" type="button" data-i18n="top.open" title="打开工程（支持工程目录、.framelab.zip、单文件 .json 或自动保存草稿）">打开</button>
-          <button class="tb" id="btn-sidepanel" type="button" data-i18n="top.panel" data-i18n-title="top.panelTip" title="折叠/展开左侧面板">面板</button>
           <button class="tb" id="btnTheme" type="button" data-i18n="top.themeLight">亮色主题</button>
           <input type="file" id="fileInput" accept=".json,.zip,.framelab,.txt,application/json,application/zip" style="display:none" />
           <input type="file" id="dirInput" webkitdirectory multiple style="display:none" />
@@ -2033,6 +2054,7 @@
         <span class="sel-acts">
           <button type="button" class="ibtn del" id="pp-del" data-i18n="sel.del" data-i18n-title="sel.delTip" title="删除选中的节点、杆件或面">✕ 删除</button>
           <button type="button" class="ibtn ghost" id="pp-clear" data-i18n="sel.clear" data-i18n-title="sel.clearTip" title="取消当前选择">取消</button>
+          <button type="button" class="ibtn ghost" id="btn-side-fold" title="收起左侧面板">«</button>
         </span>
       </div>
 
@@ -3068,8 +3090,10 @@
       </div>
     </div>
 
-    <!-- 左侧面板宽度拖拽条 -->
-    <div class="vsplit" id="split-side" data-i18n-title="msg.splitSideTip" title="拖拽调节左侧面板宽度（双击恢复默认）"></div>
+    <!-- 左侧面板宽度拖拽条（居中贴边拉耳：展开显示 ‹ 收起，收起显示 › 展开，零遮挡四角视窗标题） -->
+    <div class="vsplit" id="split-side" data-i18n-title="msg.splitSideTip" title="拖拽调节左侧面板宽度（双击恢复默认）">
+      <button type="button" class="side-fold-tab" id="sideFoldTab" title="收起左侧面板">‹</button>
+    </div>
 
     <!-- 右侧最大化图形舞台 -->
     <div class="panel stage" id="stagePanel">
@@ -5037,8 +5061,16 @@
       bL.textContent = D.hideLeft ? "»" : "«";
       bL.title = D.hideLeft ? _t("msg.expandLeft") : _t("msg.collapseLeft");
     }
-    var bS = $("btn-sidepanel");
-    if (bS) { bS.textContent = D.hideSide ? _t("top.panelShow") : _t("top.panel"); bS.classList.toggle("on", !!D.hideSide); }
+    var bTab = $("sideFoldTab");
+    if (bTab) {
+      bTab.textContent = D.hideSide ? "›" : "‹";
+      bTab.title = D.hideSide ? "展开左侧面板" : "收起左侧面板";
+    }
+    var bFold = $("btn-side-fold");
+    if (bFold) {
+      bFold.textContent = D.hideSide ? "»" : "«";
+      bFold.title = D.hideSide ? "展开左侧面板" : "收起左侧面板";
+    }
     var w0 = $("wtag0wrap");
     if (w0) { w0.title = (D.hideLeft && D.hideSide) ? _t("msg.dblExpand") : _t("msg.dblCollapse"); }
   }
@@ -5052,14 +5084,17 @@
         if (ev.stopPropagation) { ev.stopPropagation(); }
       });
     }
-    var bS = $("btn-sidepanel");
-    if (bS && !bS._wired) {
-      bS._wired = true;
-      bS.addEventListener("click", function () {
-        D.hideSide = !D.hideSide;
-        syncCollapseUI(); draw();
-      });
-    }
+    ["btn-side-fold", "sideFoldTab"].forEach(function (fid) {
+      var bf = $(fid);
+      if (bf && !bf._wired) {
+        bf._wired = true;
+        bf.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          D.hideSide = !D.hideSide;
+          syncCollapseUI(); draw();
+        });
+      }
+    });
     var w0 = $("wtag0wrap");
     if (w0 && !w0._wiredDbl) {
       w0._wiredDbl = true;
@@ -22434,6 +22469,8 @@
       }
       h.addEventListener("pointerdown", function (ev) {
         if (ev.button !== 0) { return; }
+        if (ev.target && ev.target.closest && ev.target.closest(".side-fold-tab")) { return; }
+        if (h.id === "split-side" && document.body.classList.contains("hide-side")) { return; }
         ev.preventDefault();
         dragging = true;
         sx = ev.clientX;
@@ -22444,7 +22481,9 @@
         window.addEventListener("pointerup", onUp);
         window.addEventListener("pointercancel", onUp);
       });
-      h.addEventListener("dblclick", function () {
+      h.addEventListener("dblclick", function (ev) {
+        if (ev && ev.target && ev.target.closest && ev.target.closest(".side-fold-tab")) { return; }
+        if (h.id === "split-side" && document.body.classList.contains("hide-side")) { return; }
         resetW();
         try { scheduleDraw(); drawForceCharts(); } catch (e) {}
       });
