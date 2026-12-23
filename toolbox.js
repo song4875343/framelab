@@ -3708,7 +3708,35 @@
       var PKC = getPkpmEngine();
       if (!PKC) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 pkpm_steel_toolbox.js 模块</span></div></div>'; }
       var dutyOpts = Object.keys(PKC.CRANE_DUTY).map(function (k) { return [k, PKC.CRANE_DUTY[k].label]; });
+      var CL = (PKC.getCraneLibrary && PKC.getCraneLibrary()) || global.FrameCraneLibrary || null;
+      var craneLibHtml = "";
+      if (CL && Array.isArray(CL.CRANE_CATALOG)) {
+        var selVendor = p._craneVendor || "all";
+        var selSeries = p._craneSeries || "all";
+        var selDuty = p._craneDuty || "all";
+        var vendorOpts = [["all", "全部厂商"], ["beiqi", "北起 · 梁式"], ["dqdz", "大起大重 · 桥式"]];
+        var serPool = CL.listSeries ? CL.listSeries(selVendor) : [];
+        var seriesOpts = [["all", "全部系列"]].concat(serPool.map(function (s) { return [s.id, s.name]; }));
+        var dutyLibOpts = (CL.DUTY_LEVELS || [{ id: "all", label: "全部工作制" }]).map(function (d) { return [d.id, d.label]; });
+        var modelPool = CL.queryCranes ? CL.queryCranes({ vendor: selVendor, series: selSeries, duty: selDuty }) : CL.CRANE_CATALOG;
+        var modelOpts = [["", "— 选择标准吊车自动填入参数（共 " + modelPool.length + " 型）—"]].concat(modelPool.map(function (c) {
+          var tag = c.isSuspended ? " [悬挂]" : (c.wheelCount === 8 ? " [8轮]" : "");
+          return [c.id, c.label + tag];
+        }));
+        craneLibHtml =
+          '<div class="tbx-group">' +
+            '<div class="tbx-group-head"><span>标准吊车库选型（北起梁式 / 大起大重桥式）</span><span class="tbx-mat-chip">' + modelPool.length + ' 机型</span></div>' +
+            '<table class="tbx-pkpm-grid cols3">' +
+              '<tr><td class="lbl">吊车厂商</td><td class="val" colspan="2"><select data-crane-vendor="1">' + optList(vendorOpts, selVendor) + '</select></td>' +
+                  '<td class="lbl">吊车系列</td><td class="val" colspan="2"><select data-crane-series="1">' + optList(seriesOpts, selSeries) + '</select></td>' +
+                  '<td class="lbl">工作制</td><td class="val" colspan="2"><select data-crane-duty="1">' + optList(dutyLibOpts, selDuty) + '</select></td></tr>' +
+              '<tr><td class="lbl">型号规格</td><td class="val" colspan="8"><select data-crane-lib="1">' + optList(modelOpts, p._craneId || "") + '</select></td></tr>' +
+            '</table>' +
+            (p._craneNote ? '<div class="tbx-note-bar" style="padding:3px 6px">' + esc(p._craneNote) + '</div>' : '<div class="tbx-note-bar" style="padding:3px 6px;opacity:.78">参考样本：北起 LD/LX/LH 梁式（A3~A5）、大起大重 QD/QDY 桥式（A4~A8）；施工图请核对厂家总图。</div>') +
+          '</div>';
+      }
       return (
+        craneLibHtml +
         '<div class="tbx-group">' +
           '<div class="tbx-group-head"><span>PKPM 吊车梁参数表（吊车资料与荷载）</span><span class="tbx-mat-chip">GB 50017-2017</span></div>' +
           '<table class="tbx-pkpm-grid cols3">' +
@@ -3941,9 +3969,15 @@
                      pkCell("supportType", "布置形式", p.supportType, "", [["simply", "简支墙梁"], ["continuous", "连续搭接"]]) +
                      (isContG ? pkCell("nSpan", "连续跨数", p.nSpan, "跨", [[2, "2跨"], [3, "3跨"], [4, "4跨"], [5, "5跨"]])
                               : pkCell("L", "墙梁跨度", p.L, "m", "num", 0.1, 1.5, 18)) + '</tr>' +
-            '<tr>' + pkCell("spacing", "竖向间距", p.spacing, "m", "num", 0.05, 0.5, 4.0) +
+            '<tr>' + pkCell("wallMaterial", "墙体材料", p.wallMaterial || "profile", "", [["profile", "压型钢板"], ["sandwich", "夹芯/复合板"], ["board", "轻质墙板"]]) +
+                     pkCell("wallSide", "墙板设置", p.wallSide || "single", "", [["single", "单侧挂板"], ["double", "双侧挂板"]]) +
+                     pkCell("opening", "开口朝向", p.opening || "down", "", [["down", "口朝下"], ["up", "口朝上"]]) + '</tr>' +
+            '<tr>' + pkCell("spacing", "墙梁间距", p.spacing, "m", "num", 0.05, 0.5, 4.0) +
                      pkCell("zElev", "离地高度", p.zElev, "m", "num", 0.5, 2, 60) +
-                     pkCell("nTie", "拉条道数", p.nTie, "道", [[0, "无"], [1, "1道"], [2, "2道"], [3, "3道"]]) + '</tr>' +
+                     pkCell("nTie", "拉条道数", p.nTie, "道", [[0, "无"], [1, "1道"], [2, "2道"], [3, "3道"], [4, "4道"]]) + '</tr>' +
+            '<tr>' + pkCell("tieAction", "拉条作用", p.tieAction || "inner", "", [["inner", "约束内翼缘"], ["outer", "约束外翼缘"], ["both", "约束内、外翼缘"]]) +
+                     pkCell("wallWeightSupported", "墙板重量由墙梁支撑", p.wallWeightSupported !== false, "", "chk") +
+                     pkCell("wallEccentricity", "墙板重心偏距", p.wallEccentricity || 0, "m", "num", 0.01, 0, 2) + '</tr>' +
             '<tr>' + pkCell("deflDenomH", "水平 L/", p.deflDenomH, "", [[150, "150"], [180, "180"], [200, "200"]]) +
                      pkCell("deflDenomV", "竖向 Ly/", p.deflDenomV, "", [[200, "200"], [250, "250"], [300, "300"]]) +
                      pkCell("extraGk", "洞口附加", p.extraGk, "kN/m", "num", 0.1, 0, 10) + '</tr>' +
@@ -3953,17 +3987,20 @@
           '<div class="tbx-group-head"><span>稳定约束、折减与荷载参数表（标准值）</span></div>' +
           '<table class="tbx-pkpm-grid cols3">' +
             '<tr>' + pkCell("outerRestrained", "墙板约束外翼", p.outerRestrained, "", "chk") +
-                     pkCell("innerTieRestraint", "风吸内翼拉条", p.innerTieRestraint, "", "chk") +
+                     pkCell("innerTieRestraint", "附加内翼缘约束", p.innerTieRestraint, "", "chk") +
                      pkCell("coldFormedEffect", "计冷弯效应", p.coldFormedEffect, "", "chk") + '</tr>' +
             '<tr>' + pkCell("netAreaRatio", "净截面系数", p.netAreaRatio, "", "num", 0.01, 0.75, 1.0) +
                      pkCell("stiffReduce", "刚度折减", p.stiffReduce, "", "num", 0.02, 0.65, 1.0) +
                      pkCell("momentRedist", "弯矩调幅", p.momentRedist, "", "num", 0.02, 0.80, 1.0) + '</tr>' +
-            '<tr>' + pkCell("gk", "墙面自重", p.gk, "kN/m²", "num", 0.05, 0, 5) +
+            '<tr>' + pkCell("gk", "单侧墙板重量", p.gk, "kN/m²", "num", 0.05, 0, 5) +
                      pkCell("w0", "基本风压", p.w0, "kN/m²", "num", 0.05, 0.2, 2.0) +
                      pkCell("roughness", "粗糙度", p.roughness, "类", ["A", "B", "C", "D"]) + '</tr>' +
-            '<tr>' + pkCell("musPos", "迎风 μs+", p.musPos, "", "num", 0.1, 0, 2.0) +
-                     pkCell("musNeg", "风吸 μs-", p.musNeg, "", "num", 0.1, -3.0, 0) +
-                     pkCell("betaZ", "阵风 βgz", p.betaZ, "", "num", 0.05, 1.0, 2.5) + '</tr>' +
+            '<tr>' + pkCell("musPosEdge", "边跨迎风 μ+", p.musPosEdge != null ? p.musPosEdge : p.musPos, "", "num", 0.1, 0, 2.0) +
+                     pkCell("musNegEdge", "边跨风吸 μ−", p.musNegEdge != null ? p.musNegEdge : p.musNeg, "", "num", 0.1, -3.0, 0) +
+                     pkCell("betaZ", "门规风压 β", p.betaZ, "", "num", 0.05, 1.0, 2.5) + '</tr>' +
+            '<tr>' + pkCell("musPosInner", "中跨迎风 μ+", p.musPosInner != null ? p.musPosInner : p.musPos, "", "num", 0.1, 0, 2.0) +
+                     pkCell("musNegInner", "中跨风吸 μ−", p.musNegInner != null ? p.musNegInner : p.musNeg, "", "num", 0.1, -3.0, 0) +
+                     '<td colspan="3" class="unit" style="text-align:center">边跨与中间跨分区取控制包络</td></tr>' +
             '<tr>' + pkCell("gammaG", "恒载 γG", p.gammaG, "", "num", 0.05, 1.0, 1.6) +
                      pkCell("gammaW", "风载 γW", p.gammaW, "", "num", 0.05, 1.0, 1.8) +
                      '<td colspan="3" class="unit" style="text-align:center">水平风强轴·自重弱轴</td></tr>' +
@@ -4149,6 +4186,19 @@
       }
       var cPresetOpts = [["", "自定义尺寸"]].concat(cPresets.map(function (pr) { return [pr.id, pr.label]; }));
 
+      var cCanTap = (p.secType === "H" || p.secType === "box");
+      var cTapOn = !!(cCanTap && p.isTapered);
+      var cTapRowHtml = "";
+      if (cTapOn) {
+        var cHuse = Number((num(p.H, 300) + (num(p.hEnd, 500) - num(p.H, 300)) * clamp(num(p.taperPos, 0.5), 0, 1)).toFixed(0));
+        var cTanA = Math.abs(num(p.hEnd, 500) - num(p.H, 300)) / (Math.max(0.5, num(p.Hcol, 4.5)) * 1000);
+        cTapRowHtml =
+          '<div class="tbx-fgrid4">' +
+            numField("hEnd", "柱顶 H₂", p.hEnd != null ? p.hEnd : 500, "mm", 10, 80, 2500) +
+            selField("taperPos", "验算站位", [[0, "0.00 柱底 H₁"], [0.25, "0.25 1/4柱高"], [0.5, "0.50 柱中"], [0.75, "0.75 3/4柱高"], [1, "1.00 柱顶 H₂"]], p.taperPos != null ? p.taperPos : 0.5, "span2") +
+            '<div class="tbx-field"><span>变截面概要</span><span class="tbx-mat-chip" style="height:24px;display:inline-flex;align-items:center;justify-content:center">H=' + cHuse + ' · α=' + fx(cTanA, 3) + '</span></div>' +
+          '</div>';
+      }
       var cDimRowHtml = "";
       if (p.secType === "pipe") {
         cDimRowHtml =
@@ -4167,11 +4217,11 @@
       } else {
         cDimRowHtml =
           '<div class="tbx-fgrid4">' +
-            numField("H", "截面高 H", p.H, "mm", 10, 80, 2500) +
+            numField("H", cTapOn ? "柱底 H₁" : "截面高 H", p.H, "mm", 10, 80, 2500) +
             numField("B", "翼缘宽 B", p.B, "mm", 10, 40, 1500) +
             numField("tw", "腹板 tw", p.tw, "mm", 0.5, 3, 100) +
             numField("tf", "翼缘 tf", p.tf, "mm", 0.5, 4, 120) +
-          '</div>';
+          '</div>' + cTapRowHtml;
       }
 
       var isFrameX = p.endModeX === "sway_frame" || p.endModeX === "nonsway_frame";
@@ -4229,7 +4279,11 @@
         '</div>' +
 
         '<div class="tbx-group">' +
-          '<div class="tbx-group-head"><span>规范、柱截面类型与规格</span>' + cSteelChip + '</div>' +
+          '<div class="tbx-group-head"><span>规范、柱截面类型与规格</span>' +
+            '<div class="tbx-head-right">' +
+              (cCanTap ? '<label class="tbx-inline-chk" title="启用楔形变截面钢柱（GB 51022 §7.1.2/§7.1.5）"><input type="checkbox" data-k="isTapered"' + (p.isTapered ? ' checked' : '') + '/>变截面</label>' : '') +
+              cSteelChip +
+            '</div></div>' +
           '<div class="tbx-fgrid4">' +
             selField("code", "设计规范", cCodeOpts, p.code, "span2") +
             selField("secType", "截面类型", cSecOpts, p.secType) +
@@ -4280,6 +4334,21 @@
       }
       var presetOpts = [["", "自定义尺寸"]].concat(presets.map(function (pr) { return [pr.id, pr.label]; }));
 
+      var sCanTap = (p.secType === "H" || p.secType === "box");
+      var sTapOn = !!(sCanTap && p.isTapered);
+      var sTapRowHtml = "";
+      if (sTapOn) {
+        var sLmem = Math.max(0.2, num(p.Lmem, num(p.l0x, 6.0)));
+        var sHuse = Number((num(p.H, 400) + (num(p.hEnd, 600) - num(p.H, 400)) * clamp(num(p.taperPos, 0.5), 0, 1)).toFixed(0));
+        var sTanA = Math.abs(num(p.hEnd, 600) - num(p.H, 400)) / (sLmem * 1000);
+        sTapRowHtml =
+          '<div class="tbx-fgrid4">' +
+            numField("hEnd", "末端 H₂", p.hEnd != null ? p.hEnd : 600, "mm", 10, 80, 2500) +
+            numField("Lmem", "构件长 L", sLmem, "m", 0.2, 0.3, 60) +
+            selField("taperPos", "验算站位", [[0, "0.00 起端 H₁"], [0.25, "0.25 1/4跨"], [0.5, "0.50 跨中"], [0.75, "0.75 3/4跨"], [1, "1.00 末端 H₂"]], p.taperPos != null ? p.taperPos : 0.5) +
+            '<div class="tbx-field"><span>变截面概要</span><span class="tbx-mat-chip" style="height:24px;display:inline-flex;align-items:center;justify-content:center">H=' + sHuse + ' · α=' + fx(sTanA, 3) + '</span></div>' +
+          '</div>';
+      }
       var dimRowHtml = "";
       if (p.secType === "pipe") {
         dimRowHtml =
@@ -4298,11 +4367,11 @@
       } else {
         dimRowHtml =
           '<div class="tbx-fgrid4">' +
-            numField("H", "截面高 H", p.H, "mm", 10, 80, 2500) +
+            numField("H", sTapOn ? "起端 H₁" : "截面高 H", p.H, "mm", 10, 80, 2500) +
             numField("B", "翼缘宽 B", p.B, "mm", 10, 40, 1200) +
             numField("tw", "腹板 tw", p.tw, "mm", 0.5, 2, 80) +
             numField("tf", "翼缘 tf", p.tf, "mm", 0.5, 3, 100) +
-          '</div>';
+          '</div>' + sTapRowHtml;
       }
 
       return (
@@ -4323,7 +4392,11 @@
         '</div>' +
 
         '<div class="tbx-group">' +
-          '<div class="tbx-group-head"><span>规范、截面类型与尺寸</span>' + steelChip + '</div>' +
+          '<div class="tbx-group-head"><span>规范、截面类型与尺寸</span>' +
+            '<div class="tbx-head-right">' +
+              (sCanTap ? '<label class="tbx-inline-chk" title="启用楔形变截面钢梁（GB 51022 §7.1.2/§7.1.5）"><input type="checkbox" data-k="isTapered"' + (p.isTapered ? ' checked' : '') + '/>变截面</label>' : '') +
+              steelChip +
+            '</div></div>' +
           '<div class="tbx-fgrid4">' +
             selField("code", "设计规范", codeOpts, p.code, "span2") +
             selField("secType", "截面类型", secOpts, p.secType) +
@@ -4661,38 +4734,92 @@
       lastRes: null
     };
 
-    container.innerHTML =
-      '<div class="tbx-shell">' +
-        '<div class="tbx-topbar">' +
-          '<div class="tbx-tabs-wrap" id="tbx-tabs-wrap">' +
-            '<div class="tbx-member-tabs" id="tbx-mtabs" title="按住左键左右拖动或滚动滚轮浏览全部工具">' +
-              '<button type="button" data-mtype="beam" class="active"><svg viewBox="0 0 20 20"><rect x="2" y="7" width="16" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 13 L2 17 M6 13 L8 17 M14 13 L12 17 M16 13 L18 17" stroke="currentColor" stroke-width="1.4"/></svg>梁 · 受弯</button>' +
-              '<button type="button" data-mtype="slab"><svg viewBox="0 0 20 20"><polygon points="2,11 10,5 18,11 10,16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 11 L2 14 L10 19 L18 14 L18 11" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>板 · 楼板</button>' +
-              '<button type="button" data-mtype="column"><svg viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="15" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><line x1="3" y1="17" x2="17" y2="17" stroke="currentColor" stroke-width="1.8"/></svg>柱 · 偏压</button>' +
-              '<span class="tbx-tab-sep"></span>' +
-              '<button type="button" data-mtype="steel"><svg viewBox="0 0 20 20"><path d="M4 3.5 H16 M4 16.5 H16 M10 3.5 V16.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square"/></svg>钢梁 · 受弯</button>' +
-              '<button type="button" data-mtype="steel_col"><svg viewBox="0 0 20 20"><path d="M6.5 2.5 V16.5 M13.5 2.5 V16.5 M6.5 9.5 H13.5 M3 16.5 H17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square"/></svg>钢柱 · 压弯</button>' +
-              '<span class="tbx-tab-sep"></span>' +
-              '<button type="button" data-mtype="footing"><svg viewBox="0 0 20 20"><rect x="7.5" y="2.5" width="5" height="7" fill="none" stroke="currentColor" stroke-width="1.6"/><polygon points="2,16.5 18,16.5 18,13 13.5,9.5 6.5,9.5 2,13" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>独立基础</button>' +
-              '<span class="tbx-tab-sep"></span>' +
-              '<button type="button" data-mtype="purlin"><svg viewBox="0 0 20 20"><path d="M2 13 L18 6" stroke="currentColor" stroke-width="1.8"/><path d="M5 11.7 V16 M10 9.5 V14 M15 7.3 V12" stroke="currentColor" stroke-width="1.4"/></svg>檩条</button>' +
-              '<button type="button" data-mtype="girt"><svg viewBox="0 0 20 20"><path d="M4 2 V18 M16 2 V18" stroke="currentColor" stroke-width="1.6"/><path d="M4 6 H16 M4 10.5 H16 M4 15 H16" stroke="currentColor" stroke-width="1.5"/></svg>墙梁</button>' +
-              '<button type="button" data-mtype="crane"><svg viewBox="0 0 20 20"><rect x="2" y="10" width="16" height="5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="7.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14" cy="7.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3 V5.5 M14 3 V5.5" stroke="currentColor" stroke-width="1.4"/></svg>吊车梁</button>' +
-              '<span class="tbx-tab-sep"></span>' +
-              '<button type="button" data-mtype="stair"><svg viewBox="0 0 20 20"><path d="M2 16 H6 V12 H10 V8 H14 V4 H18" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M2 18 L18 7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>板式楼梯</button>' +
+    var TOOL_GROUPS = [
+      {
+        title: "混凝土构件",
+        items: [
+          { id: "beam",   label: "梁 · 受弯",  sub: "GB 50010 双筋/受剪/挠裂", icon: '<svg viewBox="0 0 20 20"><rect x="2" y="7" width="16" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 13 L2 17 M6 13 L8 17 M14 13 L12 17 M16 13 L18 17" stroke="currentColor" stroke-width="1.4"/></svg>' },
+          { id: "slab",   label: "板 · 楼板",  sub: "单向板 / 双向板配筋", icon: '<svg viewBox="0 0 20 20"><polygon points="2,11 10,5 18,11 10,16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 11 L2 14 L10 19 L18 14 L18 11" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>' },
+          { id: "column", label: "柱 · 偏压",  sub: "双向 PMM 包络与受剪", icon: '<svg viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="15" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><line x1="3" y1="17" x2="17" y2="17" stroke="currentColor" stroke-width="1.8"/></svg>' }
+        ]
+      },
+      {
+        title: "钢结构构件",
+        items: [
+          { id: "steel",     label: "钢梁 · 受弯", sub: "GB 50017 / 51022 / 50018", icon: '<svg viewBox="0 0 20 20"><path d="M4 3.5 H16 M4 16.5 H16 M10 3.5 V16.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square"/></svg>' },
+          { id: "steel_col", label: "钢柱 · 压弯", sub: "附录E μ 计算与稳定", icon: '<svg viewBox="0 0 20 20"><path d="M6.5 2.5 V16.5 M13.5 2.5 V16.5 M6.5 9.5 H13.5 M3 16.5 H17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square"/></svg>' },
+          { id: "purlin",    label: "檩条",        sub: "PKPM 多跨搭接 / 风吸", icon: '<svg viewBox="0 0 20 20"><path d="M2 13 L18 6" stroke="currentColor" stroke-width="1.8"/><path d="M5 11.7 V16 M10 9.5 V14 M15 7.3 V12" stroke="currentColor" stroke-width="1.4"/></svg>' },
+          { id: "girt",      label: "墙梁",        sub: "PKPM 双向受力 / 搭接", icon: '<svg viewBox="0 0 20 20"><path d="M4 2 V18 M16 2 V18" stroke="currentColor" stroke-width="1.6"/><path d="M4 6 H16 M4 10.5 H16 M4 15 H16" stroke="currentColor" stroke-width="1.5"/></svg>' },
+          { id: "crane",     label: "吊车梁",      sub: "影响线 / 图集 / 优选", icon: '<svg viewBox="0 0 20 20"><rect x="2" y="10" width="16" height="5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="7.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14" cy="7.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3 V5.5 M14 3 V5.5" stroke="currentColor" stroke-width="1.4"/></svg>' }
+        ]
+      },
+      {
+        title: "基础与楼梯",
+        items: [
+          { id: "footing", label: "独立基础", sub: "门刚独基 + 理正沉降", icon: '<svg viewBox="0 0 20 20"><rect x="7.5" y="2.5" width="5" height="7" fill="none" stroke="currentColor" stroke-width="1.6"/><polygon points="2,16.5 18,16.5 18,13 13.5,9.5 6.5,9.5 2,13" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' },
+          { id: "stair",   label: "板式楼梯", sub: "理正 / 16G101-2", icon: '<svg viewBox="0 0 20 20"><path d="M2 16 H6 V12 H10 V8 H14 V4 H18" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M2 18 L18 7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>' }
+        ]
+      }
+    ];
+    var TOOL_MAP = {};
+    TOOL_GROUPS.forEach(function (g) { g.items.forEach(function (it) { TOOL_MAP[it.id] = it; }); });
+    var navHost = hooks.navHost || null;
+
+    var fallbackTabsHtml = navHost ? "" : (
+      '<div class="tbx-tabs-wrap" id="tbx-tabs-wrap">' +
+        '<div class="tbx-member-tabs" id="tbx-mtabs" title="按住左键左右拖动或滚动滚轮浏览全部工具">' +
+          TOOL_GROUPS.map(function (g) {
+            return g.items.map(function (it) {
+              return '<button type="button" data-mtype="' + it.id + '"' + (it.id === state.type ? ' class="active"' : '') + '>' + it.icon + it.label + '</button>';
+            }).join("");
+          }).join('<span class="tbx-tab-sep"></span>') +
+        '</div>' +
+      '</div>'
+    );
+
+    if (navHost) {
+      navHost.innerHTML =
+        '<div class="tbx-side-nav" id="tbx-side-nav">' +
+          '<div class="tbx-side-head">' +
+            '<strong>工具箱</strong>' +
+            '<div class="tbx-side-acts">' +
+              '<button type="button" class="tbx-side-btn" id="tbx-import" title="返回模型点选梁 / 板 / 柱 / 钢梁 / 钢柱 / 支座节点并自动导入工具箱">导入</button>' +
+              '<button type="button" class="tbx-side-btn" id="tbx-reset" title="恢复当前构件默认示例参数">重置</button>' +
+              '<button type="button" class="tbx-side-btn" id="tbx-close" title="返回模型视图">返回</button>' +
             '</div>' +
           '</div>' +
-          '<div class="tbx-top-actions">' +
-            '<select id="tbx-code" title="混凝土设计规范">' +
-              '<option value="GB50010-2010">GB 50010-2010</option>' +
-              '<option value="GB50010-2020">GB 50010-2020</option>' +
-            '</select>' +
-            '<button type="button" class="tbx-tbtn" id="tbx-import" title="将当前模型中选中的杆件尺寸、材料及内力导入工具箱">导入选中构件</button>' +
-            '<button type="button" class="tbx-tbtn" id="tbx-reset" title="恢复当前构件默认示例参数">重置示例</button>' +
-            '<span class="tbx-overall-pill" id="tbx-overall">—</span>' +
-            '<button type="button" class="tbx-tbtn close" id="tbx-close">返回模型</button>' +
-          '</div>' +
-        '</div>' +
+          TOOL_GROUPS.map(function (g) {
+            return '<div class="tbx-side-group">' +
+              '<div class="tbx-side-group-title">' + esc(g.title) + '</div>' +
+              '<div class="tbx-side-list">' +
+                g.items.map(function (it) {
+                  return '<button type="button" class="tbx-side-item' + (it.id === state.type ? ' active' : '') + '" data-mtype="' + it.id + '">' +
+                    it.icon +
+                    '<span class="tbx-si-txt"><b>' + esc(it.label) + '</b><span>' + esc(it.sub) + '</span></span>' +
+                  '</button>';
+                }).join("") +
+              '</div></div>';
+          }).join("") +
+        '</div>';
+    }
+
+    container.innerHTML =
+      '<div class="tbx-shell">' +
+        (navHost ? '' : (
+          '<div class="tbx-topbar">' +
+            fallbackTabsHtml +
+            '<div class="tbx-top-actions">' +
+              '<select id="tbx-code" title="混凝土设计规范">' +
+                '<option value="GB50010-2010">GB 50010-2010</option>' +
+                '<option value="GB50010-2020">GB 50010-2020</option>' +
+              '</select>' +
+              '<button type="button" class="tbx-tbtn" id="tbx-import" title="将当前模型中选中的杆件尺寸、材料及内力导入工具箱">导入选中构件</button>' +
+              '<button type="button" class="tbx-tbtn" id="tbx-reset" title="恢复当前构件默认示例参数">重置示例</button>' +
+              '<span class="tbx-overall-pill" id="tbx-overall">—</span>' +
+              '<button type="button" class="tbx-tbtn close" id="tbx-close">返回模型</button>' +
+            '</div>' +
+          '</div>'
+        )) +
         '<div class="tbx-split" id="tbx-split">' +
           '<div class="tbx-left" id="tbx-left" style="flex:0 0 47%">' +
             '<div class="tbx-diagram-card">' +
@@ -4724,6 +4851,7 @@
                   '<button type="button" data-cmode="simple" class="active">简化版</button>' +
                   '<button type="button" data-cmode="detail">详细版</button>' +
                 '</div>' +
+                (navHost ? '<span class="tbx-overall-pill" id="tbx-overall">—</span>' : '') +
               '</div>' +
               '<div class="tbx-report-btns">' +
                 '<button type="button" class="tbx-tbtn" id="tbx-copy">复制计算书</button>' +
@@ -4736,9 +4864,10 @@
         '</div>' +
       '</div>';
 
-    var q = function (sel) { return container.querySelector(sel); };
+    var q = function (sel) { return container.querySelector(sel) || (navHost ? navHost.querySelector(sel) : null); };
+    var curCode = code0;
     var elCode = q("#tbx-code");
-    elCode.value = code0;
+    if (elCode) { elCode.value = curCode; }
 
     function compute() {
       var p = state.params[state.type];
@@ -4754,7 +4883,7 @@
       }
       if (state.type === "footing") {
         var ft = getFootingEngine();
-        if (p) { p.codeConc = elCode.value; }
+        if (p) { p.codeConc = curCode; }
         state.lastRes = ft ? ft.calcFooting(p) : null;
         return state.lastRes;
       }
@@ -4775,11 +4904,11 @@
       }
       if (state.type === "stair") {
         var stre = getStairEngine();
-        if (p) { p.codeConc = elCode.value; }
+        if (p) { p.codeConc = curCode; }
         state.lastRes = stre ? stre.calcStair(p) : null;
         return state.lastRes;
       }
-      p.codeConc = elCode.value;
+      p.codeConc = curCode;
       if (state.type === "beam") { state.lastRes = calcBeam(p); }
       else if (state.type === "slab") { state.lastRes = calcSlab(p); }
       else { state.lastRes = calcColumn(p); }
@@ -4789,7 +4918,7 @@
     function renderOutputsOnly() {
       var res = compute();
       if (!res) { return; }
-      elCode.style.display = (state.type === "steel" || state.type === "steel_col" || state.type === "purlin" || state.type === "girt" || state.type === "crane") ? "none" : "";
+      if (elCode) { elCode.style.display = (state.type === "steel" || state.type === "steel_col" || state.type === "purlin" || state.type === "girt" || state.type === "crane") ? "none" : ""; }
       var elColView = q("#tbx-colview");
       if (elColView) { elColView.style.display = (state.type === "column") ? "" : "none"; }
       var isLight = document.body.classList.contains("light");
@@ -4823,21 +4952,47 @@
       q("#tbx-report").innerHTML = renderCalcHtml(state.type, res, state.calcMode, isLight);
     }
 
+    function syncActiveTool(t) {
+      var meta = TOOL_MAP[t] || TOOL_MAP.beam;
+      var curBtn = q("#tbx-cur-tool");
+      if (curBtn && meta) {
+        curBtn.innerHTML = meta.icon + '<span>' + esc(meta.label) + '</span><small>' + esc(meta.sub) + '</small>';
+      }
+      if (navHost) {
+        navHost.querySelectorAll("button[data-mtype]").forEach(function (x) {
+          x.classList.toggle("active", x.getAttribute("data-mtype") === t);
+        });
+      }
+      var mtabs = q("#tbx-mtabs");
+      if (mtabs) {
+        mtabs.querySelectorAll("button[data-mtype]").forEach(function (x) {
+          x.classList.toggle("active", x.getAttribute("data-mtype") === t);
+        });
+      }
+    }
+
     function renderAll() {
+      syncActiveTool(state.type);
       q("#tbx-params").innerHTML = renderParamsForm(state.type, state.params[state.type]);
       renderOutputsOnly();
     }
 
-    // 构件类型切换
-    q("#tbx-mtabs").addEventListener("click", function (ev) {
-      var b = ev.target.closest("button[data-mtype]");
-      if (!b) { return; }
-      state.type = b.getAttribute("data-mtype");
-      q("#tbx-mtabs").querySelectorAll("button").forEach(function (x) {
-        x.classList.toggle("active", x === b);
+    // 构件类型切换（优先挂载于左侧主面板 #host-design-toolbox，无 navHost 时回退到顶栏标签）
+    var navClickRoot = navHost || q("#tbx-mtabs");
+    if (navClickRoot) {
+      navClickRoot.addEventListener("click", function (ev) {
+        var b = ev.target.closest("button[data-mtype]");
+        if (!b) { return; }
+        state.type = b.getAttribute("data-mtype");
+        renderAll();
       });
-      renderAll();
-    });
+    }
+    var curToolBtn = q("#tbx-cur-tool");
+    if (curToolBtn) {
+      curToolBtn.addEventListener("click", function () {
+        if (hooks.onShowSidebar) { hooks.onShowSidebar(); }
+      });
+    }
 
     function openSvgZoomModal(clickedSvg) {
       if (!clickedSvg) { return; }
@@ -4970,19 +5125,22 @@
       if (target) { target.scrollIntoView({ behavior: "smooth", block: "start" }); }
     });
 
-    // 规范切换并同步左侧主设计面板
-    elCode.addEventListener("change", function () {
-      var c = elCode.value;
-      var strict = (c === "GB50010-2020");
-      ["beam", "slab", "column", "footing", "stair"].forEach(function (k) {
-        if (!state.params[k]) { return; }
-        state.params[k].codeConc = c;
-        state.params[k].gammaG = strict ? 1.3 : 1.2;
-        state.params[k].gammaQ = strict ? 1.5 : 1.4;
+    // 规范切换并同步左侧主设计面板（仅独立挂载且存在 #tbx-code 时绑定）
+    if (elCode) {
+      elCode.addEventListener("change", function () {
+        var c = elCode.value;
+        curCode = c;
+        var strict = (c === "GB50010-2020");
+        ["beam", "slab", "column", "footing", "stair"].forEach(function (k) {
+          if (!state.params[k]) { return; }
+          state.params[k].codeConc = c;
+          state.params[k].gammaG = strict ? 1.3 : 1.2;
+          state.params[k].gammaQ = strict ? 1.5 : 1.4;
+        });
+        if (hooks.onCodeConcChange) { hooks.onCodeConcChange(c); }
+        renderAll();
       });
-      if (hooks.onCodeConcChange) { hooks.onCodeConcChange(c); }
-      renderAll();
-    });
+    }
 
     // 参数表单实时事件（输入数字时局部更新计算书，避免表单重绘丢失焦点）
     var paramsHost = q("#tbx-params");
@@ -5068,6 +5226,65 @@
     paramsHost.addEventListener("change", function (ev) {
       var el = ev.target;
       var soilK = el.getAttribute && el.getAttribute("data-soil-k");
+      if (el.getAttribute && state.type === "crane") {
+        var PKcl = getPkpmEngine();
+        var CLh = (PKcl && PKcl.getCraneLibrary && PKcl.getCraneLibrary()) || global.FrameCraneLibrary || null;
+        var cpL = state.params.crane;
+        if (el.getAttribute("data-crane-vendor") && cpL) {
+          cpL._craneVendor = el.value;
+          cpL._craneSeries = "all";
+          cpL._craneId = "";
+          renderAll();
+          return;
+        }
+        if (el.getAttribute("data-crane-series") && cpL) {
+          cpL._craneSeries = el.value;
+          cpL._craneId = "";
+          renderAll();
+          return;
+        }
+        if (el.getAttribute("data-crane-duty") && cpL) {
+          cpL._craneDuty = el.value;
+          cpL._craneId = "";
+          renderAll();
+          return;
+        }
+        if (el.getAttribute("data-crane-lib") && cpL && CLh) {
+          var cid = el.value;
+          cpL._craneId = cid;
+          var rec = cid ? CLh.getCraneById(cid) : null;
+          if (rec) {
+            cpL._craneVendor = rec.vendor;
+            cpL._craneSeries = rec.series;
+            cpL.duty = rec.duty;
+            cpL.Q = rec.Q;
+            cpL.gTrolley = rec.Gtrolley;
+            cpL.Scr = rec.S;
+            cpL.Pmax = rec.Pmax;
+            cpL.Pmin = rec.Pmin;
+            cpL.Bw = rec.K;
+            cpL.Bd = rec.dMin;
+            cpL.phiDyn = rec.phiDyn;
+            cpL.alphaH = rec.alphaH;
+            cpL.isHardHook = !!rec.isHardHook;
+            cpL.hRail = rec.hRail;
+            cpL.gTrack = rec.gTrack;
+            if (PKcl && PKcl.CRANE_DUTY && PKcl.CRANE_DUTY[rec.duty]) {
+              cpL.deflDenom = PKcl.CRANE_DUTY[rec.duty].deflDenom;
+            }
+            var extraWarn = "";
+            if (rec.isSuspended) { extraWarn = " ｜注意：LX 为悬挂式，运行于屋架/钢梁下翼缘"; }
+            else if (rec.wheelCount === 8) { extraWarn = " ｜注意：8轮大吨位机型，已按单轮 Pmax 填入"; }
+            cpL._craneNote = "✔ 已选 " + rec.vendorName + " " + rec.model +
+              "｜总重 " + fx(rec.Gtotal, 1) + "t · 小车 " + fx(rec.Gtrolley, 1) + "t · 桥宽 B=" + fx(rec.B, 2) +
+              "m · 轮距 K=" + fx(rec.K, 2) + "m · 轨型 " + rec.rail + "(hr=" + rec.hRail + "mm) · 吊车高 Hc=" + fx(rec.Hcrane, 2) + "m" + extraWarn;
+          } else {
+            cpL._craneNote = "";
+          }
+          renderAll();
+          return;
+        }
+      }
       if (el.getAttribute && el.getAttribute("data-crane-atlas") && state.type === "crane") {
         var PKat = getPkpmEngine();
         var aid = el.value;
@@ -5106,6 +5323,13 @@
       var p = state.params[state.type];
       if (el.type === "checkbox") {
         p[k] = el.checked;
+        if (k === "isTapered" && el.checked && (state.type === "steel" || state.type === "steel_col")) {
+          if (!p.hEnd || Math.abs(num(p.hEnd, p.H) - num(p.H, 300)) < 1) {
+            p.hEnd = Math.round(num(p.H, 300) * 1.5);
+          }
+          if (p.taperPos == null) { p.taperPos = 0.5; }
+          if (state.type === "steel" && (!p.Lmem || p.Lmem <= 0)) { p.Lmem = num(p.l0x, 6.0); }
+        }
         // 关闭自动选筋时把当前自动选出的规格回填给手动框，体验顺滑
         if (k === "autoBar" && !el.checked && state.lastRes) {
           if (state.type === "beam") {
@@ -5129,6 +5353,13 @@
       }
       if (el.tagName === "SELECT") {
         var val = el.value;
+        if (state.type === "girt" && k === "wallMaterial") {
+          p.wallMaterial = val;
+          // 与 PKPM 墙体材料选项联动给出相应的默认水平挠跨比，后续仍可手工调整。
+          p.deflDenomH = val === "profile" ? 150 : 200;
+          renderAll();
+          return;
+        }
         if ((state.type === "steel" || state.type === "steel_col") && k === "preset") {
           var stP = getSteelEngine();
           if (stP && val) {
@@ -5179,7 +5410,7 @@
           renderAll();
           return;
         }
-        var numKeys = ["barDia", "barD", "barS", "compDia", "cornerDia", "sideDia", "barSp", "deflDenom", "deflDenomH", "deflDenomV", "wLim", "minDia", "maxDia", "spans", "nSpan", "lipAngle", "betaMx", "betaMy", "betaB", "lamLim", "nTie", "nCranes"];
+        var numKeys = ["barDia", "barD", "barS", "compDia", "cornerDia", "sideDia", "barSp", "deflDenom", "deflDenomH", "deflDenomV", "wLim", "minDia", "maxDia", "spans", "nSpan", "lipAngle", "betaMx", "betaMy", "betaB", "lamLim", "nTie", "nCranes", "taperPos"];
         p[k] = numKeys.indexOf(k) >= 0 ? parseFloat(val) : val;
         if ((state.type === "purlin" || state.type === "girt") && k === "nSpan") {
           var nSpN = clamp(Math.round(num(p.nSpan, 3)), 2, 5);
@@ -5202,6 +5433,7 @@
           if (stE && k === "secType") {
             if (state.type === "steel_col" && stE.applyColSectionPreset) { stE.applyColSectionPreset(p, val); }
             else { stE.applySectionPreset(p, val); }
+            if (val !== "H" && val !== "box") { p.isTapered = false; }
           }
           renderAll();
           return;
@@ -5573,7 +5805,7 @@
 
     // 重置示例
     q("#tbx-reset").addEventListener("click", function () {
-      var c = elCode.value;
+      var c = curCode;
       if (state.type === "beam") { state.params.beam = defaultBeamParams(c); }
       else if (state.type === "slab") { state.params.slab = defaultSlabParams(c); }
       else if (state.type === "steel") {
@@ -5608,20 +5840,55 @@
       renderAll();
     });
 
-    // 从 FrameLab 当前选中杆件导入
-    q("#tbx-import").addEventListener("click", function () {
-      if (!hooks.getSelectedMember) { return; }
-      var info = hooks.getSelectedMember();
-      if (!info) {
-        alert("请先在模型视图中选中一根梁、柱或钢构件杆件，再点击「导入选中构件」。");
-        return;
+    function importPickedInfo(info) {
+      if (!info) { return false; }
+      if (info.kind === "footing") {
+        if (!state.params.footing) { return false; }
+        state.type = "footing";
+        syncActiveTool("footing");
+        var fp = state.params.footing;
+        fp.loadInputMode = info.hasRealUls ? "both" : "sls";
+        fp.Nk = Number((info.Nk || 0).toFixed(1));
+        fp.Mxk = Number((info.Mxk || 0).toFixed(2));
+        fp.Myk = Number((info.Myk || 0).toFixed(2));
+        fp.Vxk = Number((info.Vxk || 0).toFixed(2));
+        fp.Vyk = Number((info.Vyk || 0).toFixed(2));
+        fp.Nd = Number((info.Nd != null ? info.Nd : fp.Nk * (fp.loadFactor || 1.35)).toFixed(1));
+        fp.Mxd = Number((info.Mxd != null ? info.Mxd : fp.Mxk * (fp.loadFactor || 1.35)).toFixed(2));
+        fp.Myd = Number((info.Myd != null ? info.Myd : fp.Myk * (fp.loadFactor || 1.35)).toFixed(2));
+        fp.Vxd = Number((info.Vxd != null ? info.Vxd : fp.Vxk * (fp.loadFactor || 1.35)).toFixed(2));
+        fp.Vyd = Number((info.Vyd != null ? info.Vyd : fp.Vyk * (fp.loadFactor || 1.35)).toFixed(2));
+        if (info.colB > 0) { fp.pedB = Number(Math.max(0.25, info.colB).toFixed(2)); }
+        if (info.colH > 0) { fp.pedH = Number(Math.max(0.25, info.colH).toFixed(2)); }
+        if (info.conc && /^C(25|30|35|40|45)$/i.test(info.conc)) { fp.conc = info.conc.toUpperCase(); }
+        renderAll();
+        return true;
+      }
+      if (info.kind === "slab") {
+        if (!state.params.slab) { return false; }
+        state.type = "slab";
+        syncActiveTool("slab");
+        var sp = state.params.slab;
+        sp.inputMode = "load";
+        if (info.lx > 0 && info.ly > 0) {
+          var s1 = Math.min(info.lx, info.ly);
+          var s2 = Math.max(info.lx, info.ly);
+          sp.lx = Number(s1.toFixed(2));
+          sp.ly = Number(s2.toFixed(2));
+          sp.slabType = (s2 / Math.max(s1, 0.1) > 2.0) ? "oneway" : "twoway";
+        }
+        if (info.h > 0) { sp.h = Math.round(info.h); }
+        if (info.conc && CONC[info.conc]) { sp.conc = info.conc; }
+        if (info.rebar && REBAR[info.rebar]) { sp.rebar = info.rebar; }
+        if (info.gk != null && isFinite(info.gk) && info.gk >= 0) { sp.gk = Number(info.gk.toFixed(2)); }
+        if (info.qk != null && isFinite(info.qk) && info.qk >= 0) { sp.qk = Number(info.qk.toFixed(2)); }
+        renderAll();
+        return true;
       }
       var useSteel = !!(info.isSteel || (info.sec && (info.sec.type === "I" || info.sec.type === "box" || info.sec.type === "pipe")));
       var targetType = useSteel ? ((info.kind === "col" || info.kind === "brace") ? "steel_col" : "steel") : ((info.kind === "col") ? "column" : "beam");
       state.type = targetType;
-      q("#tbx-mtabs").querySelectorAll("button").forEach(function (x) {
-        x.classList.toggle("active", x.getAttribute("data-mtype") === targetType);
-      });
+      syncActiveTool(targetType);
       var p = state.params[targetType];
       if (targetType === "steel" || targetType === "steel_col") {
         var sc = info.sec || {};
@@ -5631,6 +5898,14 @@
           p.B = Math.round((sc.b || 0.2) * 1000);
           p.tw = Number(((sc.tw || 0.008) * 1000).toFixed(1));
           p.tf = Number(((sc.tf || 0.013) * 1000).toFixed(1));
+          if (sc.hEnd > 0 && Math.abs(sc.hEnd - (sc.h || 0)) > 1e-4) {
+            p.isTapered = true;
+            p.hEnd = Math.round(sc.hEnd * 1000);
+            p.taperPos = 0.5;
+            if (targetType === "steel") { p.Lmem = Number((info.L || 6).toFixed(2)); }
+          } else {
+            p.isTapered = false;
+          }
         } else if (sc.type === "box") {
           p.secType = "box";
           p.H = Math.round((sc.h || 0.3) * 1000);
@@ -5639,16 +5914,27 @@
           var tfb = sc.tf || sc.t || twb;
           p.tw = Number((twb * 1000).toFixed(1));
           p.tf = Number((tfb * 1000).toFixed(1));
+          if (sc.hEnd > 0 && Math.abs(sc.hEnd - (sc.h || 0)) > 1e-4) {
+            p.isTapered = true;
+            p.hEnd = Math.round(sc.hEnd * 1000);
+            p.taperPos = 0.5;
+            if (targetType === "steel") { p.Lmem = Number((info.L || 6).toFixed(2)); }
+          } else {
+            p.isTapered = false;
+          }
         } else if (sc.type === "pipe") {
           p.secType = "pipe";
+          p.isTapered = false;
           p.D = Math.round((sc.d || 0.3) * 1000);
           p.t = Number(((sc.t || 0.008) * 1000).toFixed(1));
         } else if (sc.type === "circle") {
           p.secType = "pipe";
+          p.isTapered = false;
           p.D = Math.round((sc.d || 0.25) * 1000);
           p.t = Math.max(4, Math.round(p.D * 0.04));
         } else {
           p.secType = "box";
+          p.isTapered = false;
           p.H = Math.round((info.h || 0.3) * 1000);
           p.B = Math.round((info.b || 0.15) * 1000);
           p.tw = 8; p.tf = 8;
@@ -5673,7 +5959,7 @@
           p.My = 0; p.Vx = 0; p.T = 0;
         }
         renderAll();
-        return;
+        return true;
       }
       p.inputMode = "force";
       if (info.b) { p.b = Math.round(info.b * 1000); }
@@ -5699,6 +5985,22 @@
         p.Myk = 0;
       }
       renderAll();
+      return true;
+    }
+
+    // 从模型交互点选导入（若宿主提供 onRequestPick，先切回模型选择，再自动回到工具箱并导入）
+    q("#tbx-import").addEventListener("click", function () {
+      if (typeof hooks.onRequestPick === "function") {
+        hooks.onRequestPick();
+        return;
+      }
+      if (!hooks.getSelectedMember) { return; }
+      var info = hooks.getSelectedMember();
+      if (!info) {
+        alert("请先在模型视图中选中一根梁、柱或钢构件杆件，再点击「导入选中构件」。");
+        return;
+      }
+      importPickedInfo(info);
     });
 
     // 复制计算书
@@ -5832,19 +6134,18 @@
     return {
       refreshTheme: function () { renderOutputsOnly(); },
       setCodeConc: function (c) {
-        if (elCode.value === c) { return; }
-        elCode.value = c;
+        if (curCode === c) { return; }
+        curCode = c;
+        if (elCode) { elCode.value = c; }
         ["beam", "slab", "column", "footing", "stair"].forEach(function (k) { if (state.params[k]) { state.params[k].codeConc = c; } });
         renderOutputsOnly();
       },
       setMemberType: function (t) {
         if (!state.params[t]) { return; }
         state.type = t;
-        q("#tbx-mtabs").querySelectorAll("button").forEach(function (x) {
-          x.classList.toggle("active", x.getAttribute("data-mtype") === t);
-        });
         renderAll();
       },
+      importPicked: importPickedInfo,
       setCalcMode: function (m) {
         if (m !== "simple" && m !== "detail") { return; }
         state.calcMode = m;

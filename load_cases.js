@@ -12,9 +12,12 @@
   "use strict";
 
   var CASE_ORDER = ["D", "L", "Wx", "Wy", "Ex", "Ey"];
-  var PORTAL_EXTRA_CASES = ["WxL", "WxR", "S1", "S2", "S3", "S4"];
+  var PORTAL_EXTRA_CASES = ["WxL", "WxR", "S1", "S2", "S3", "S4", "CDL", "CDR", "CTL", "CTR"];
   var SNOW_CASE_IDS = ["S1", "S2", "S3", "S4"];
   var DIR_WIND_IDS = ["WxL", "WxR"];
+  var CRANE_VERT_IDS = ["CDL", "CDR"];
+  var CRANE_LAT_IDS = ["CTL", "CTR"];
+  var CRANE_CASE_IDS = CRANE_VERT_IDS.concat(CRANE_LAT_IDS);
   var EXTRA_CASE_KEYS = ["L_A", "L_B", "Ex+", "Ex-", "Ey+", "Ey-"].concat(PORTAL_EXTRA_CASES);
   var ALL_COMBO_KEYS = CASE_ORDER.concat(EXTRA_CASE_KEYS);
 
@@ -30,7 +33,11 @@
     S1:  { id: "S1",  name: "均匀雪",      short: "S1",  kind: "snow",  color: "#a5f3fc", desc: "屋面全跨均匀积雪（GB 50009 表7.2.1，与活载 L 互斥）" },
     S2:  { id: "S2",  name: "左不均雪",    short: "S2",  kind: "snow",  color: "#bae6fd", desc: "双坡屋面左不均匀积雪（左半坡轻/右半坡满，与 L 及其他雪工况互斥）" },
     S3:  { id: "S3",  name: "右不均雪",    short: "S3",  kind: "snow",  color: "#c7d2fe", desc: "双坡屋面右不均匀积雪（左半坡满/右半坡轻，与 L 及其他雪工况互斥）" },
-    S4:  { id: "S4",  name: "谷线积雪",    short: "S4",  kind: "snow",  color: "#ddd6fe", desc: "多跨天沟/谷线堆积积雪（梯形 μr=1.4→0.5，与 L 及其他雪工况互斥）" }
+    S4:  { id: "S4",  name: "谷线积雪",    short: "S4",  kind: "snow",  color: "#ddd6fe", desc: "多跨天沟/谷线堆积积雪（梯形 μr=1.4→0.5，与 L 及其他雪工况互斥）" },
+    CDL: { id: "CDL", name: "吊车左满",    short: "CDL", kind: "crane", color: "#f59e0b", desc: "吊车左偏满载竖向工况（左轨 Dmax + 右轨 Dmin，含偏心弯矩 M=D·e，与 CDR 互斥）" },
+    CDR: { id: "CDR", name: "吊车右满",    short: "CDR", kind: "crane", color: "#fb923c", desc: "吊车右偏满载竖向工况（左轨 Dmin + 右轨 Dmax，含偏心弯矩 M=D·e，与 CDL 互斥）" },
+    CTL: { id: "CTL", name: "吊车左刹",    short: "CTL", kind: "crane", color: "#eab308", desc: "吊车横向水平制动力向左（-Tmax，含轨顶至牛腿弯矩，与 CTR 互斥）" },
+    CTR: { id: "CTR", name: "吊车右刹",    short: "CTR", kind: "crane", color: "#facc15", desc: "吊车横向水平制动力向右（+Tmax，含轨顶至牛腿弯矩，与 CTL 互斥）" }
   };
 
   function emptyBucket() {
@@ -1022,7 +1029,8 @@
    *   loadCode: "GB55001" (默认，恒1.3/活1.5/风1.5/地震1.4) | "GB50009-2012" (恒1.2/活1.4/风1.4/地震1.3)
    * 返回数组：[{ id, name, category: "ULS"|"SLS-k"|"SLS-q", enabled, seismic, factors:{D,L,...}, formula }]
    */
-  function generateCombos(activeIds, loadCode) {
+  function generateCombos(activeIds, loadCode, opts) {
+    opts = opts || {};
     var ids = (activeIds && activeIds.length) ? activeIds.slice() : ["D"];
     var has = {};
     ids.forEach(function (k) { has[k] = true; });
@@ -1034,8 +1042,17 @@
     var gE = is2012 ? 1.3 : 1.4;
     var gGE = is2012 ? 1.2 : 1.3;
     var psiCL = 0.7, psiQL = 0.5, psiCW = 0.6, psiCS = 0.7, psiQS = 0.2;
+    // GB 50009 表 6.4.1：A1~A7 软钩取 0.70；硬钩或 A8 级软钩取 0.95
+    var psiCC = (opts.cranePsiC != null && isFinite(opts.cranePsiC))
+      ? Number(opts.cranePsiC)
+      : ((opts.craneIsHardHook || opts.craneDuty === "A8") ? 0.95 : 0.70);
+    var craneSeisVert = (opts.craneSeismicFactor != null && isFinite(opts.craneSeismicFactor))
+      ? Number(opts.craneSeismicFactor)
+      : (opts.craneIsHardHook ? 0.30 : 0.0);
     var snowIds = SNOW_CASE_IDS.filter(function (s) { return !!has[s]; });
     var dirWindIds = DIR_WIND_IDS.filter(function (w) { return !!has[w]; });
+    var craneVIds = CRANE_VERT_IDS.filter(function (c) { return !!has[c]; });
+    var craneTIds = CRANE_LAT_IDS.filter(function (c) { return !!has[c]; });
 
     var list = [], idxU = 1, idxK = 1, idxQ = 1;
     function pushCombo(cat, factors, seismic, note) {
@@ -1128,7 +1145,90 @@
       });
     });
 
+    // 吊车荷载基本组合（完全对标 PKPM STS / GB 50009-2012 §6.2 & §6.4 / GB 55001-2021）：
+    //   1) 预组合规则：CDL/CDR 严格互斥，CTL/CTR 严格互斥；对每个竖向工况同时考虑「无刹车 / 左刹 / 右刹」三种状态，避免反向刹车抵消导致漏包络！
+    //   2) 恒载有利：生成 1.0D + γQ·CD(+CT) 与 1.0D + γW·W + ψc·γQ·CD(+CT)（柱脚锚栓受拉/偏心减压控制）。
+    //   3) 多可变荷载全排列：吊车主导、活/雪主导、风主导（均满足 L 与 S1~S4 互斥、定向风 WxL/WxR 不反号）。
+    //   4) 组合值系数 ψc：A1~A7 软钩取 0.70，硬钩及 A8 取 0.95；准永久组合不计吊车荷载（GB 50009 §6.4.2）。
+    if (craneVIds.length) {
+      var ctList = [null].concat(craneTIds);
+      craneVIds.forEach(function (cv) {
+        var cvLbl = cv === "CDL" ? "吊车左满" : "吊车右满";
+        ctList.forEach(function (ct) {
+          var ctLbl = ct === "CTL" ? "+左刹" : (ct === "CTR" ? "+右刹" : "(无刹)");
+          // 1) 恒 + 吊车主导（含不利 gD 与有利 1.0D）
+          var fc1 = {}; if (has.D) { fc1.D = gD; } fc1[cv] = gL; if (ct) { fc1[ct] = gL; }
+          pushCombo("ULS", fc1, false, "恒+" + cvLbl + ctLbl + "主导");
+          if (has.D) {
+            var fcFav = { D: gD_fav }; fcFav[cv] = gL; if (ct) { fcFav[ct] = gL; }
+            pushCombo("ULS", fcFav, false, "恒(有利)+" + cvLbl + ctLbl + "主导");
+          }
+          // 2) 吊车 + 屋面活载 L（与雪互斥）
+          if (has.L) {
+            var fcL = {}; if (has.D) { fcL.D = gD; } fcL[cv] = gL; if (ct) { fcL[ct] = gL; } fcL.L = gL * psiCL;
+            pushCombo("ULS", fcL, false, "恒+" + cvLbl + ctLbl + "主导+活");
+            var fLc = {}; if (has.D) { fLc.D = gD; } fLc.L = gL; fLc[cv] = gL * psiCC; if (ct) { fLc[ct] = gL * psiCC; }
+            pushCombo("ULS", fLc, false, "恒+活主导+" + cvLbl + ctLbl);
+          }
+          // 3) 吊车 + 各雪工况 Si（与 L 及其他雪互斥）
+          snowIds.forEach(function (sid) {
+            var fcS = {}; if (has.D) { fcS.D = gD; } fcS[cv] = gL; if (ct) { fcS[ct] = gL; } fcS[sid] = gL * psiCS;
+            pushCombo("ULS", fcS, false, "恒+" + cvLbl + ctLbl + "主导+" + sid);
+            var fSc = {}; if (has.D) { fSc.D = gD; } fSc[sid] = gL; fSc[cv] = gL * psiCC; if (ct) { fSc[ct] = gL * psiCC; }
+            pushCombo("ULS", fSc, false, "恒+" + sid + "主导+" + cvLbl + ctLbl);
+          });
+          // 4) 吊车 + 定向风 WxL/WxR（不反号）及 3 可变组合（+活 / +雪）
+          dirWindIds.forEach(function (w) {
+            var wLbl = w === "WxL" ? "左风" : "右风";
+            var fcW = {}; if (has.D) { fcW.D = gD; } fcW[cv] = gL; if (ct) { fcW[ct] = gL; } fcW[w] = gW * psiCW;
+            pushCombo("ULS", fcW, false, "恒+" + cvLbl + ctLbl + "主导+" + wLbl);
+            var fWc = {}; if (has.D) { fWc.D = gD; } fWc[w] = gW; fWc[cv] = gL * psiCC; if (ct) { fWc[ct] = gL * psiCC; }
+            pushCombo("ULS", fWc, false, "恒+" + wLbl + "主导+" + cvLbl + ctLbl);
+            if (has.D) {
+              var fWcFav = { D: gD_fav }; fWcFav[w] = gW; fWcFav[cv] = gL * psiCC; if (ct) { fWcFav[ct] = gL * psiCC; }
+              pushCombo("ULS", fWcFav, false, "恒(有利)+" + wLbl + "主导+" + cvLbl + ctLbl + "（抗拔/抗倾覆）");
+            }
+            if (has.L) {
+              var fcLW = {}; if (has.D) { fcLW.D = gD; } fcLW[cv] = gL; if (ct) { fcLW[ct] = gL; } fcLW.L = gL * psiCL; fcLW[w] = gW * psiCW;
+              pushCombo("ULS", fcLW, false, "恒+" + cvLbl + ctLbl + "主导+活+" + wLbl);
+              var fLcW = {}; if (has.D) { fLcW.D = gD; } fLcW.L = gL; fLcW[cv] = gL * psiCC; if (ct) { fLcW[ct] = gL * psiCC; } fLcW[w] = gW * psiCW;
+              pushCombo("ULS", fLcW, false, "恒+活主导+" + cvLbl + ctLbl + "+" + wLbl);
+              var fWLc = {}; if (has.D) { fWLc.D = gD; } fWLc[w] = gW; fWLc.L = gL * psiCL; fWLc[cv] = gL * psiCC; if (ct) { fWLc[ct] = gL * psiCC; }
+              pushCombo("ULS", fWLc, false, "恒+" + wLbl + "主导+活+" + cvLbl + ctLbl);
+            }
+            snowIds.forEach(function (sid) {
+              var fcSW = {}; if (has.D) { fcSW.D = gD; } fcSW[cv] = gL; if (ct) { fcSW[ct] = gL; } fcSW[sid] = gL * psiCS; fcSW[w] = gW * psiCW;
+              pushCombo("ULS", fcSW, false, "恒+" + cvLbl + ctLbl + "主导+" + sid + "+" + wLbl);
+              var fScW = {}; if (has.D) { fScW.D = gD; } fScW[sid] = gL; fScW[cv] = gL * psiCC; if (ct) { fScW[ct] = gL * psiCC; } fScW[w] = gW * psiCW;
+              pushCombo("ULS", fScW, false, "恒+" + sid + "主导+" + cvLbl + ctLbl + "+" + wLbl);
+              var fWSc = {}; if (has.D) { fWSc.D = gD; } fWSc[w] = gW; fWSc[sid] = gL * psiCS; fWSc[cv] = gL * psiCC; if (ct) { fWSc[ct] = gL * psiCC; }
+              pushCombo("ULS", fWSc, false, "恒+" + wLbl + "主导+" + sid + "+" + cvLbl + ctLbl);
+            });
+          });
+          // 5) 常规风 Wx（±双向）
+          if (has.Wx) {
+            [1, -1].forEach(function (sgn) {
+              var fcWx = {}; if (has.D) { fcWx.D = gD; } fcWx[cv] = gL; if (ct) { fcWx[ct] = gL; } fcWx.Wx = sgn * gW * psiCW;
+              pushCombo("ULS", fcWx, false, "恒+" + cvLbl + ctLbl + "主导+风");
+              var fWxc = {}; if (has.D) { fWxc.D = gD; } fWxc.Wx = sgn * gW; fWxc[cv] = gL * psiCC; if (ct) { fWxc[ct] = gL * psiCC; }
+              pushCombo("ULS", fWxc, false, "恒+风主导+" + cvLbl + ctLbl);
+              if (has.D) {
+                var fWxcFav = { D: gD_fav, Wx: sgn * gW }; fWxcFav[cv] = gL * psiCC; if (ct) { fWxcFav[ct] = gL * psiCC; }
+                pushCombo("ULS", fWxcFav, false, "恒(有利)+风主导+" + cvLbl + ctLbl);
+              }
+            });
+          }
+        });
+      });
+    } else if (craneTIds.length) {
+      craneTIds.forEach(function (ct) {
+        var ft = {}; if (has.D) { ft.D = gD; } ft[ct] = gL;
+        pushCombo("ULS", ft, false, "恒+吊车刹车(" + ct + ")");
+      });
+    }
+
     // 地震基本组合（Ex / Ey 及 ±5% 偶然偏心 Ex+/Ex-/Ey+/Ey-）：重力荷载代表值 GE = D + 0.5L
+    // GB 50011-2010 §5.1.3：软钩吊车悬吊物重力组合系数取 0（硬钩取 0.3），且地震组合不考虑吊车横向刹车力 CTL/CTR
     ["Ex", "Ey", "Ex+", "Ex-", "Ey+", "Ey-"].forEach(function (eq) {
       if (!has[eq]) { return; }
       var isEcc = /[+-]$/.test(eq);
@@ -1138,6 +1238,13 @@
         if (has.L) { fE.L = gGE * 0.5; }
         fE[eq] = sgn * gE;
         pushCombo("ULS", fE, true, (isEcc ? "偶然偏心5%地震 " : "重力代表值+地震") + "(" + (sgn > 0 ? "+" : "-") + ")");
+        if (craneSeisVert > 1e-6 && craneVIds.length) {
+          craneVIds.forEach(function (cv) {
+            var fEC = Object.assign({}, fE);
+            fEC[cv] = gGE * craneSeisVert;
+            pushCombo("ULS", fEC, true, "重力代表值+硬钩吊车(" + cv + ")+地震(" + (sgn > 0 ? "+" : "-") + ")");
+          });
+        }
         if (has.D && !isEcc) {
           var fEFav = { D: gD_fav };
           fEFav[eq] = sgn * gE;
@@ -1181,6 +1288,36 @@
         pushCombo("SLS-k", fk2, false, "标准组合（恒+风）");
       });
     });
+    if (craneVIds.length) {
+      var ctListK = [null].concat(craneTIds);
+      craneVIds.forEach(function (cv) {
+        ctListK.forEach(function (ct) {
+          var ctLblK = ct ? ("+" + ct) : "(无刹)";
+          var fkC = {}; if (has.D) { fkC.D = 1.0; } fkC[cv] = 1.0; if (ct) { fkC[ct] = 1.0; }
+          pushCombo("SLS-k", fkC, false, "标准组合（恒+" + cv + ctLblK + "）");
+          if (has.L) {
+            var fkCL = {}; if (has.D) { fkCL.D = 1.0; } fkCL[cv] = 1.0; if (ct) { fkCL[ct] = 1.0; } fkCL.L = psiCL;
+            pushCombo("SLS-k", fkCL, false, "标准组合（恒+" + cv + ctLblK + "+活）");
+            var fkLC = {}; if (has.D) { fkLC.D = 1.0; } fkLC.L = 1.0; fkLC[cv] = psiCC; if (ct) { fkLC[ct] = psiCC; }
+            pushCombo("SLS-k", fkLC, false, "标准组合（恒+活+" + cv + ctLblK + "）");
+          }
+          dirWindIds.forEach(function (w) {
+            var fkCW = {}; if (has.D) { fkCW.D = 1.0; } fkCW[cv] = 1.0; if (ct) { fkCW[ct] = 1.0; } fkCW[w] = psiCW;
+            pushCombo("SLS-k", fkCW, false, "标准组合（恒+" + cv + ctLblK + "主导+" + w + "）");
+            var fkWC = {}; if (has.D) { fkWC.D = 1.0; } fkWC[w] = 1.0; fkWC[cv] = psiCC; if (ct) { fkWC[ct] = psiCC; }
+            pushCombo("SLS-k", fkWC, false, "标准组合（恒+" + w + "主导+" + cv + ctLblK + "）");
+          });
+          if (has.Wx) {
+            [1, -1].forEach(function (sgn) {
+              var fkCWx = {}; if (has.D) { fkCWx.D = 1.0; } fkCWx[cv] = 1.0; if (ct) { fkCWx[ct] = 1.0; } fkCWx.Wx = sgn * psiCW;
+              pushCombo("SLS-k", fkCWx, false, "标准组合（恒+" + cv + ctLblK + "+风）");
+              var fkWxC = {}; if (has.D) { fkWxC.D = 1.0; } fkWxC.Wx = sgn * 1.0; fkWxC[cv] = psiCC; if (ct) { fkWxC[ct] = psiCC; }
+              pushCombo("SLS-k", fkWxC, false, "标准组合（恒+风主导+" + cv + ctLblK + "）");
+            });
+          }
+        });
+      });
+    }
 
     // ---- 3. 准永久组合 (SLS-q) ----
     if (has.D && has.L) {
@@ -2521,6 +2658,9 @@
     PORTAL_EXTRA_CASES: PORTAL_EXTRA_CASES,
     SNOW_CASE_IDS: SNOW_CASE_IDS,
     DIR_WIND_IDS: DIR_WIND_IDS,
+    CRANE_CASE_IDS: CRANE_CASE_IDS,
+    CRANE_VERT_IDS: CRANE_VERT_IDS,
+    CRANE_LAT_IDS: CRANE_LAT_IDS,
     STANDARD_CASES: STANDARD_CASES,
     emptyBucket: emptyBucket,
     createEmptyStore: createEmptyStore,

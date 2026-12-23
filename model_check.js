@@ -699,14 +699,15 @@
   }
 
   var CASE_IDS = ["D", "L", "Wx", "Wy", "Ex", "Ey"];
-  var PORTAL_EXTRA_CASES = ["WxL", "WxR", "S1", "S2", "S3", "S4"];
-  var PORTAL_CASE_IDS = ["D", "L", "WxL", "WxR", "S1", "S2", "S3", "S4", "Wx", "Wy", "Ex", "Ey"];
+  var PORTAL_EXTRA_CASES = ["WxL", "WxR", "S1", "S2", "S3", "S4", "CDL", "CDR", "CTL", "CTR"];
+  var PORTAL_CASE_IDS = ["D", "L", "WxL", "WxR", "S1", "S2", "S3", "S4", "CDL", "CDR", "CTL", "CTR", "Wx", "Wy", "Ex", "Ey"];
   var SNOW_CASE_IDS = ["S1", "S2", "S3", "S4"];
   var PORTAL_CASE_LABELS = {
     D: "恒载 D", L: "屋面活载 L",
     WxL: "左风 WxL", WxR: "右风 WxR",
     Wx: "X向风 Wx", Wy: "Y向风 Wy",
     S1: "均匀雪 S1", S2: "左不均雪 S2", S3: "右不均雪 S3", S4: "谷线雪 S4",
+    CDL: "吊车左满 CDL", CDR: "吊车右满 CDR", CTL: "吊车左刹 CTL", CTR: "吊车右刹 CTR",
     Ex: "X向地震 Ex", Ey: "Y向地震 Ey"
   };
 
@@ -915,10 +916,21 @@
     var refSpacing = is3D ? Math.max(0.5, maxY - minY) : 6.0;
     var refArea = Math.max(1, totalSpan * refSpacing);
 
-    // 檐高、屋脊与坡度识别
+    // 檐高、屋脊与坡度识别（排除阶形柱/牛腿中间截断点，仅取柱链真实柱顶标高）
+    var colContinuingNodes = {};
+    outerCols.concat(innerCols).forEach(function (c) {
+      var botNid = (c.pA[2] <= c.pB[2]) ? c.m.a : c.m.b;
+      colContinuingNodes[botNid] = true;
+    });
     var eaveNodeIds = Object.keys(eaveNodeSet).map(function (k) { return nMap[k] ? nMap[k].id : Number(k); });
     var eaveZs = eaveNodeIds.map(function (nid) { return nCoord[nid][2] - minZ; });
-    var outerColTopZs = outerCols.map(function (c) { return Math.max(c.pA[2], c.pB[2]) - minZ; });
+    var outerColTopZs = outerCols.filter(function (c) {
+      var topNid = (c.pA[2] >= c.pB[2]) ? c.m.a : c.m.b;
+      return !colContinuingNodes[topNid];
+    }).map(function (c) { return Math.max(c.pA[2], c.pB[2]) - minZ; });
+    if (!outerColTopZs.length) {
+      outerColTopZs = outerCols.map(function (c) { return Math.max(c.pA[2], c.pB[2]) - minZ; });
+    }
     var eaveForDiff = outerColTopZs.length ? outerColTopZs : eaveZs;
     var minEaveH = eaveForDiff.length ? Math.min.apply(null, eaveForDiff) : (maxZ - minZ);
     var maxEaveH = eaveForDiff.length ? Math.max.apply(null, eaveForDiff) : (maxZ - minZ);
@@ -1602,7 +1614,7 @@
         pCaseSummary[cid] = computeCaseForceTotals(cid, store[cid], model, nCoord, memMat, memSec, areaMat, areaSec, includeSW);
       });
       var pCasesList = [];
-      ["D", "L", "WxL", "WxR", "S1", "S2", "S3", "S4", "Wx", "Wy", "Ex", "Ey"].forEach(function (cid) {
+      PORTAL_CASE_IDS.forEach(function (cid) {
         var cs = pCaseSummary[cid];
         var isCore = (cid === "D" || cid === "L" || cid === "WxL" || cid === "WxR" || cid === "S1" || cid === "S2" || cid === "S3" || cid === "S4");
         var hasVal = cs.items > 0 || Math.abs(cs.fx) > 1e-3 || Math.abs(cs.fy) > 1e-3 || Math.abs(cs.fz) > 1e-3;
@@ -2952,6 +2964,10 @@
         var sInC = SNOW_CASE_IDS.filter(function (sk) { return Math.abs(num(f[sk], 0)) > 1e-9; });
         if (sInC.length > 1 || (Math.abs(num(f.L, 0)) > 1e-9 && sInC.length > 0)) {
           badMixLS.push(c.name || c.id || "组合");
+        }
+        if ((Math.abs(num(f.CDL, 0)) > 1e-9 && Math.abs(num(f.CDR, 0)) > 1e-9) ||
+            (Math.abs(num(f.CTL, 0)) > 1e-9 && Math.abs(num(f.CTR, 0)) > 1e-9)) {
+          badMixLS.push((c.name || c.id || "组合") + "(吊车方向冲突)");
         }
         if (num(f.WxL, 0) < -1e-9 || num(f.WxR, 0) < -1e-9) {
           badNegDirW.push(c.name || c.id || "组合");

@@ -562,6 +562,29 @@ function assertCleanOutput(type, res) {
   // 9.3 墙梁（4类截面 × 简支/连续）
   const rGirtDef = tb.calcGirt({});
   assert.equal(rGirtDef.ok, true, "default girt C200x70x20x2.5 should pass");
+  const rGirtFive = tb.calcGirt({ supportType: "continuous", nSpan: 5, spanLengths: [5, 6, 7, 6, 5], lapLefts: [0.4, 0.5, 0.5, 0.4], lapRights: [0.45, 0.55, 0.55, 0.45] });
+  assert.equal(rGirtFive.geom.nSpan, 5, "girt should solve the requested five-span layout");
+  assert.deepEqual(rGirtFive.geom.spanLengths, [5, 6, 7, 6, 5], "girt should retain actual unequal span lengths");
+  assert.equal(rGirtFive.forces.solPos.supStats.length, 6, "five spans should render and analyze six column supports");
+  assert.equal(rGirtFive.geom.lapRights[2], 0.55, "girt should retain independent lap dimensions at every support");
+  const rGirtNoWall = tb.calcGirt({ wallWeightSupported: false });
+  assert.ok(rGirtDef.loads.gLineK > rGirtNoWall.loads.gLineK, "wall-weight support toggle should remove wall dead load while retaining girt self-weight");
+  const rGirtDoubleWall = tb.calcGirt({ wallSide: "double" });
+  assert.ok(rGirtDoubleWall.loads.gLineK > rGirtDef.loads.gLineK, "two-sided wall cladding should double the supported wall dead load");
+  const rGirtEdgeWind = tb.calcGirt({ supportType: "continuous", musPosEdge: 1.2, musPosInner: 0.7, musNegEdge: -0.8, musNegInner: -1.3 });
+  assert.equal(rGirtEdgeWind.loads.musPos, 1.2, "edge-span positive wind coefficient should control when larger");
+  assert.equal(rGirtEdgeWind.loads.musNeg, -1.3, "interior-span suction coefficient should control when more adverse");
+  assert.notEqual(rGirtEdgeWind.forces.solPos.spanStats[0].mPos, rGirtEdgeWind.forces.solPos.spanStats[1].mPos, "edge and interior wind coefficients should produce different span-by-span response");
+  assert.ok(rGirtEdgeWind.advices.some(x => x.includes("弯扭双力矩")), "single-sided continuous wall weight should report the PKPM torsional bimoment limitation");
+  const rGirtTieOuter = tb.calcGirt({ tieAction: "outer", nTie: 1, outerRestrained: false });
+  const rGirtTieNone = tb.calcGirt({ tieAction: "outer", nTie: 0, outerRestrained: false });
+  assert.ok(rGirtTieOuter.stability.phiBOut > rGirtTieNone.stability.phiBOut, "outer-flange tie restraint should affect its stability calculation");
+  const rGirtFiveSvg = pk.renderGirtSVG(rGirtFive, { bg: "#fff", text: "#111", dim: "#555", accent: "#00f", concFill: "#999", concStroke: "#777", load: "#f80", rebarMain: "#f00", ok: "#0a0" }, "both");
+  assert.ok(rGirtFiveSvg.includes("支座6") && rGirtFiveSvg.includes("0.50+0.55m"), "continuous girt elevation should depict all supports and each actual lap");
+  const rGirtRedistFull = tb.calcGirt({ supportType: "continuous", nSpan: 5, spanLengths: [5, 6, 7, 6, 5], lapLefts: [0.4, 0.5, 0.5, 0.4], lapRights: [0.45, 0.55, 0.55, 0.45], momentRedist: 1 });
+  assert.ok(rGirtFive.forces.MxPos > rGirtRedistFull.forces.MxPos, "released support moment should be redistributed into adjacent span positive moments");
+  assert.ok(rGirtFive.forces.MxSupPos < rGirtRedistFull.forces.MxSupPos, "support moment adjustment should be reflected in support design moments");
+  assert.ok(!/NaN|Infinity|undefined/.test(rGirtFiveSvg), "five-span girt SVG should have valid values");
   for (const secType of ["c_cold", "z_cold", "H", "channel"]) {
     for (const supportType of ["simply", "continuous"]) {
       const rg = tb.calcGirt({ secType, supportType });
@@ -619,14 +642,23 @@ function assertCleanOutput(type, res) {
   for (const f of ["footing_toolbox.js", "pkpm_steel_toolbox.js", "stair_toolbox.js"]) {
     assert.ok(idxHtml.includes(`src="${f}"`), `index.html missing script ${f}`);
   }
+  assert.ok(idxHtml.includes('id="host-design-toolbox"'), "index.html missing left-panel toolbox host");
+  assert.ok(idxHtml.includes("onRequestPick: startToolboxPick") && idxHtml.includes("buildFootingPayloadForToolbox") && idxHtml.includes("tbx-pick-banner"), "index.html missing interactive pick-to-import flow");
   const tbxJs = fs.readFileSync(path.join(root, "toolbox.js"), "utf8");
-  assert.ok(tbxJs.includes("initTabsDragScroll") && tbxJs.includes("is-dragging"), "toolbox.js missing hand-drag tab scrolling");
+  assert.ok(tbxJs.includes("TOOL_GROUPS") && tbxJs.includes("hooks.navHost") && tbxJs.includes("tbx-side-nav"), "toolbox.js missing left-panel grouped nav");
+  assert.ok(tbxJs.includes('id="tbx-close" title="返回模型视图">返回</button>'), "toolbox.js sidebar close button must be labeled 返回");
+  assert.ok(!tbxJs.includes('tbx-side-btn close" id="tbx-close"'), "toolbox.js 返回 button must use normal button color (no .close red class)");
+  assert.ok(tbxJs.includes("isTapered") && tbxJs.includes("hEnd") && tbxJs.includes("taperPos"), "toolbox.js missing tapered steel UI/import support");
+  assert.ok(tbxJs.includes("function importPickedInfo(info)") && tbxJs.includes("importPicked: importPickedInfo") && tbxJs.includes('info.kind === "footing"') && tbxJs.includes('info.kind === "slab"'), "toolbox.js missing importPicked support for footing/slab");
   assert.ok(tbxJs.includes("openSvgZoomModal") && tbxJs.includes("tbx-svg-zoom-modal"), "toolbox.js missing SVG click-to-zoom lightbox");
   assert.ok(tbxJs.includes("tbx-pkpm-grid cols3") && tbxJs.includes("data-plapl-idx") && tbxJs.includes("data-pspan-idx"), "toolbox.js missing 3-col PKPM purlin table");
+  assert.ok(tbxJs.includes('pkCell("wallMaterial"') && tbxJs.includes('pkCell("tieAction"') && tbxJs.includes('pkCell("wallWeightSupported"'), "wall beam form missing PKPM wall, tie-action, or wall-weight parameters");
   for (const tab of ["footing", "purlin", "girt", "crane", "stair"]) {
-    assert.ok(tbxJs.includes(`data-mtype="${tab}"`), `toolbox.js missing tab ${tab}`);
+    assert.ok(tbxJs.includes(`id: "${tab}"`), `toolbox.js missing tool ${tab} in TOOL_GROUPS`);
   }
   const tbxCss = fs.readFileSync(path.join(root, "toolbox.css"), "utf8");
+  assert.ok(tbxCss.includes(".tbx-side-nav") && tbxCss.includes(".tbx-side-item") && tbxCss.includes(".tbx-cur-tool"), "toolbox.css missing sidebar nav styles");
+  assert.ok(tbxCss.includes(".tbx-pick-banner") && /flex:\s*1\s+0\s+212px/.test(tbxCss), "toolbox.css missing pick banner or flex-grow diagram card");
   assert.ok(tbxCss.includes("cursor: grab") && tbxCss.includes("cursor: grabbing"), "toolbox.css missing grab/grabbing cursors");
   assert.ok(tbxCss.includes("cursor: zoom-in") && tbxCss.includes(".tbx-zoom-card"), "toolbox.css missing SVG zoom lightbox styles");
   assert.ok(/\.tbx-left\s*\{[^}]*overflow-y:\s*auto/.test(tbxCss), ".tbx-left must scroll vertically so diagram scrolls with params");

@@ -892,7 +892,7 @@
 
   /* 分栏计算书（YJK / 理正送审级图文排版） */
   .stage.split { flex-direction: row; }
-  #stageRight { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+  #stageRight { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
   #stageRight.hidden { display: none; }
   .stage.split #stageRight { flex: 1 1 42%; min-width: 0; }
   .stage.split .cvwrap { flex: 1 1 auto; min-width: 0; }
@@ -1692,7 +1692,7 @@
   .mui-adv{margin-top:6px;border:1px solid var(--bd-hair);border-radius:4px;background:var(--bg-surface)}
   .mui-adv summary{padding:6px 8px;font-size:11px;font-weight:600;color:var(--tx-2);cursor:pointer;user-select:none}
   .mui-adv-body{padding:6px 8px 8px;border-top:1px solid var(--bd-hair)}
-  .tpl-modal-box{width:min(980px,95vw);max-height:92vh;display:flex;flex-direction:column}
+  .tpl-modal-box{width:min(1180px,96vw);max-height:92vh;display:flex;flex-direction:column}
 .mui-sec-wrap{display:flex;flex-direction:column;gap:4px}
 .mui-sec-inline{background:var(--bg-sub,rgba(148,163,184,0.08));border:1px solid var(--bd-hair,var(--bd));border-radius:5px;padding:5px 6px}
 .mui-sec-head{display:flex;align-items:center;gap:4px;margin-bottom:4px}
@@ -1725,8 +1725,25 @@
   .tpl-tabs{display:flex;gap:4px;padding:8px 14px;border-bottom:1px solid var(--bd-hair);background:var(--bg-surface)}
   .tpl-tabs button{padding:5px 14px;font-size:12px;border:1px solid var(--bd-ctrl);border-radius:4px;background:var(--bg-btn);color:var(--tx-2);cursor:pointer;font-family:inherit}
   .tpl-tabs button.active{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
-  .tpl-split{display:grid;grid-template-columns:368px 1fr;min-height:465px;flex:1;overflow:hidden}
-  .tpl-left{padding:10px 13px;border-right:1px solid var(--bd-hair);overflow-y:auto;scrollbar-width:thin}
+  .tpl-split{display:grid;grid-template-columns:554px 1fr;min-height:485px;flex:1;overflow:hidden}
+  .tpl-left{padding:10px 12px;border-right:1px solid var(--bd-hair);overflow-y:auto;scrollbar-width:thin}
+  .tpl-pkpm-group{border:1px solid var(--bd-hair);border-radius:6px;background:var(--bg-surface);margin-bottom:7px;overflow:hidden}
+  .tpl-pkpm-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;background:var(--bg-input);border-bottom:1px solid var(--bd-hair);font-size:11px;font-weight:700;color:var(--tx-1)}
+  .tpl-pkpm-chip{font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:10px;border:1px solid var(--bd-ctrl);background:var(--bg-surface);color:var(--tx-2);white-space:nowrap}
+  .tpl-pkpm-grid{width:100%;border-collapse:collapse;table-layout:fixed}
+  .tpl-pkpm-grid td{border-top:1px solid var(--bd-hair);border-right:1px solid var(--bd-hair);padding:2px 3px;vertical-align:middle}
+  .tpl-pkpm-grid tr:first-child td{border-top:none}
+  .tpl-pkpm-grid td:last-child{border-right:none}
+  .tpl-pkpm-grid td.lbl{width:60px;background:var(--bg-input);color:var(--tx-2);font-size:10.5px;font-weight:600;padding:3px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tpl-pkpm-grid td.val{background:var(--bg-surface);padding:2px 3px}
+  .tpl-pkpm-grid td.val input[type="number"],.tpl-pkpm-grid td.val input[type="text"],.tpl-pkpm-grid td.val select{width:100%;height:22px;font-size:11px;padding:1px 4px;border:1px solid var(--bd-ctrl);border-radius:3px;background:var(--bg-input);color:var(--tx-1);box-sizing:border-box;font-family:inherit}
+  .tpl-pkpm-grid td.val input:focus,.tpl-pkpm-grid td.val select:focus{outline:none;border-color:var(--accent-solid)}
+  .tpl-pkpm-grid td.val input[type="checkbox"]{width:auto;height:auto;vertical-align:middle;margin:0}
+  .tpl-pkpm-grid td.val.chk-cell{text-align:center}
+  .tpl-pkpm-grid td.unit{width:28px;font-size:9.5px;color:var(--tx-3);text-align:center;white-space:nowrap;padding:2px 1px;background:var(--bg-surface)}
+  .tpl-pkpm-note{padding:3px 7px;border-top:1px solid var(--bd-hair);font-size:10.5px;line-height:1.4;color:var(--tx-2);background:var(--bg-input)}
+  .tpl-pkpm-note.warn{color:#ef4444;background:rgba(239,68,68,.09);border-top-color:rgba(239,68,68,.28)}
+  .tpl-pkpm-note.ok{color:var(--tx-2);background:rgba(16,185,129,.08);border-top-color:rgba(16,185,129,.26)}
   .tpl-right{position:relative;display:flex;flex-direction:column;background:var(--bg-app);padding:10px;gap:6px}
   .tpl-sec-ttl{font-size:12px;font-weight:600;color:var(--tx-1);margin-bottom:6px;display:flex;align-items:center;gap:5px}
   .tpl-tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid var(--bd-strong);background:var(--bg-input);color:var(--tx-2);font-size:10px;font-weight:700;cursor:help;position:relative;flex:0 0 auto;line-height:1}
@@ -1734,7 +1751,7 @@
   .tpl-tip::after{content:attr(data-tip);position:fixed;left:var(--tip-x,50%);top:var(--tip-y,40%);z-index:9999;max-width:290px;padding:6px 9px;border-radius:5px;background:#0f172a;color:#f1f5f9;border:1px solid rgba(148,163,184,.35);box-shadow:0 8px 22px rgba(0,0,0,.35);font-size:11px;font-weight:400;line-height:1.45;white-space:normal;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s}
   .tpl-tip:hover::after{opacity:1;visibility:visible}
   .tpl-tip-inline{display:inline-flex;align-items:center;gap:4px}
-  .tpl-subtabs{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-bottom:8px;padding:2px;background:var(--bg-input);border:1px solid var(--bd-ctrl);border-radius:4px}
+  .tpl-subtabs{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;margin-bottom:8px;padding:2px;background:var(--bg-input);border:1px solid var(--bd-ctrl);border-radius:4px}
   .tpl-subtabs button{padding:4px 2px;font-size:11px;border:none;border-radius:3px;background:transparent;color:var(--tx-2);cursor:pointer;font-family:inherit;white-space:nowrap}
   .tpl-subtabs button.active{background:var(--accent-solid);color:#fff;font-weight:600}
   .tpl-preview-bar{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
@@ -2300,6 +2317,7 @@
         <div id="pane-design" class="subpane hidden">
           <div id="host-design-main"></div>
           <div id="host-design-sel"></div>
+          <div id="host-design-toolbox" class="hidden"></div>
         </div>
 
         <!-- F. 设置面板 -->
@@ -3583,6 +3601,7 @@
 <script src="column_pmm.js"></script>
 <script src="steel_toolbox.js"></script>
 <script src="footing_toolbox.js"></script>
+<script src="crane_library.js"></script>
 <script src="pkpm_steel_toolbox.js"></script>
 <script src="stair_toolbox.js"></script>
 <script src="second_order.js"></script>
@@ -4662,7 +4681,7 @@
       }
     }
     if (forceRegen || !combosCustom || !loadCombos.length) {
-      loadCombos = FrameLoadCases.generateCombos(activeIds, D.loadCode || "GB55001");
+      loadCombos = FrameLoadCases.generateCombos(activeIds, D.loadCode || "GB55001", D.craneComboOpts || null);
       combosCustom = false;
     }
   }
@@ -15783,6 +15802,55 @@
     if (window.FrameYJKUI && FrameYJKUI.renderManagerPanel && D.modelMode === "yjk") { FrameYJKUI.renderManagerPanel(); }
   }
   function handleLeftClick3D(cvId, p, mod) {
+    // 工具箱导入拾取模式：点击梁 / 板 / 柱 / 钢梁 / 钢柱 / 支座节点直接回填工具箱（支座 -> 独立基础）
+    if (toolboxPickMode) {
+      var pickPayload = null;
+      if (cvId === "cv" && D.view === "design" && (D.dim || "2d") === "3d" && viewKindOf(0) === "plan"
+          && window.__lastPlanRebar && window.FrameRebarPlan) {
+        var rpTbx = FrameRebarPlan.hitTestRebarPlan(window.__lastPlanRebar.scene, window.__lastPlanRebar.tf, p.x, p.y, rebarPlanLayers);
+        if (rpTbx) {
+          if (rpTbx.memberId != null) {
+            selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+            selMembers[rpTbx.memberId] = true;
+            pickPayload = buildMemberPayloadForToolbox(rpTbx.memberId);
+          } else if (rpTbx.areaId != null) {
+            selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+            selAreas[rpTbx.areaId] = true;
+            pickPayload = buildSlabPayloadFromArea(rpTbx.areaId);
+          }
+        }
+      }
+      if (!pickPayload) {
+        var pkTbx = pickInView3(cvId, p.x, p.y);
+        if (pkTbx.node !== null && isNodeSupportForToolbox(pkTbx.node)) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+          selNodes[pkTbx.node] = true;
+          pickPayload = buildFootingPayloadForToolbox(pkTbx.node);
+        } else if (pkTbx.member !== null) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+          selMembers[pkTbx.member] = true;
+          pickPayload = buildMemberPayloadForToolbox(pkTbx.member);
+        } else if (pkTbx.yjkSlab) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = pkTbx.yjkSlab;
+          pickPayload = buildSlabPayloadFromYjk(pkTbx.yjkSlab);
+        } else if (pkTbx.area !== null && pkTbx.area !== undefined) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+          selAreas[pkTbx.area] = true;
+          pickPayload = buildSlabPayloadFromArea(pkTbx.area);
+        } else if (pkTbx.node !== null) {
+          if (typeof showProjToast === "function") {
+            showProjToast("该节点不是支座节点，请点击支座、梁、板或柱进行导入（Esc 取消）", true);
+          }
+          return;
+        }
+      }
+      if (pickPayload) {
+        finishToolboxPick(pickPayload);
+      } else if (typeof showProjToast === "function") {
+        showProjToast("未选中构件，请点击梁 / 板 / 柱 / 钢梁 / 钢柱 或 支座节点（Esc 取消）", true);
+      }
+      return;
+    }
     // YJK 空间层 3D 编辑模式：主体楼层构件锁定不可选，仅空间层可选且绘制时可捕捉主体节点
     if (window.FrameYJKUI && ((FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive()) || (FrameYJKUI.isSpaceNodeSnapActive && FrameYJKUI.isSpaceNodeSnapActive()))) {
       var spHit = pickInView3(cvId, p.x, p.y);
@@ -16088,7 +16156,7 @@
     draw(); updatePopup(); updateCutPanel(false);
     if (window.FrameYJKUI && FrameYJKUI.renderManagerPanel && D.modelMode === "yjk") { FrameYJKUI.renderManagerPanel(); }
   });
-  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { if (D.slicePick) { setSlicePick(false); } pendingMember = null; pendingArea = []; pendingCut = null; cutHover = null; cutDrag = null; setMode("select"); } });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { if (toolboxPickMode) { finishToolboxPick(null); return; } if (D.slicePick) { setSlicePick(false); } pendingMember = null; pendingArea = []; pendingCut = null; cutHover = null; cutDrag = null; setMode("select"); } });
 
   function setMode(mode) {
     D.mode = mode; pendingMember = null; pendingArea = [];
@@ -20037,11 +20105,9 @@
     el.textContent = "同一位置容差内只保留一个节点（当前 " + D.nodeTolMm + "mm" + (c > 0 ? "，检测到约 " + c + " 处重复" : "，暂无重复") + "）。新增 / 导入 / 移动复制时自动合并。";
   }
   // 设计面板事件
-  var toolboxOpen = false, toolboxApi = null;
-  function getSelectedMemberForToolbox() {
-    var ids = Object.keys(selMembers);
-    if (!ids.length) { return null; }
-    var mid = +ids[0], m = memberById(mid);
+  var toolboxOpen = false, toolboxApi = null, toolboxPickMode = false;
+  function buildMemberPayloadForToolbox(mid) {
+    var m = memberById(mid);
     if (!m) { return null; }
     var sec = memSec[mid] || { type: "rect", b: 0.3, h: 0.5 };
     var mat = (memMat[mid] && memMat[mid].label) || "C30";
@@ -20061,16 +20127,206 @@
       N: ctrl ? ctrl.N : 0, V: ctrl ? ctrl.V : 0, M: ctrl ? ctrl.M : 0
     };
   }
+  function getSelectedMemberForToolbox() {
+    var ids = Object.keys(selMembers);
+    if (!ids.length) { return null; }
+    return buildMemberPayloadForToolbox(+ids[0]);
+  }
+  function isNodeSupportForToolbox(nid) {
+    var n = nodeById(nid);
+    if (!n) { return false; }
+    var sup = n.sup || n.support;
+    if (sup && sup !== "free" && sup !== "none") { return true; }
+    var bc = n.bc || n.fix || null;
+    if (bc && (bc.ux || bc.uy || bc.uz || bc.rx || bc.ry || bc.rz || bc.z || bc.y)) { return true; }
+    if (ana && ana.reactions && ana.reactions.byNode && ana.reactions.byNode[nid]) { return true; }
+    if (ana && ana.reac) {
+      if (Array.isArray(ana.reac)) {
+        return ana.reac.some(function (rr) { return rr && rr.id === nid; });
+      }
+      if (ana.reac[nid]) { return true; }
+    }
+    return false;
+  }
+  function buildFootingPayloadForToolbox(nid) {
+    var base = null;
+    if (window.FrameProTools && typeof FrameProTools.extractBaseReactions === "function") {
+      var cAnas = (typeof loadCaseAnas !== "undefined" ? loadCaseAnas : (typeof caseAnas !== "undefined" ? caseAnas : null));
+      var cbs = (typeof loadCombos !== "undefined" ? loadCombos : null);
+      var list = FrameProTools.extractBaseReactions(model, ana, memSec, cAnas, cbs, (D.dim || "2d"));
+      base = list.find(function (it) { return it && it.nodeId === nid; }) || null;
+    }
+    var n = nodeById(nid);
+    var colMat = "C30";
+    var colSec = null;
+    (model.members || []).forEach(function (m) {
+      if (m.a === nid || m.b === nid || m.i === nid || m.j === nid) {
+        if (!colSec && memSec[m.id]) { colSec = memSec[m.id]; }
+        if (memMat[m.id] && memMat[m.id].label && isConcLabel(memMat[m.id].label)) { colMat = memMat[m.id].label; }
+      }
+    });
+    var colB = base ? base.colB : (colSec ? (colSec.b || colSec.d || 0.4) : 0.4);
+    var colH = base ? base.colH : (colSec ? (colSec.h || colSec.d || 0.4) : 0.4);
+    var Nk = base ? Number((base.Nk || 0).toFixed(1)) : 0;
+    var Mxk = base ? Number((base.Mxk || 0).toFixed(2)) : 0;
+    var Myk = base ? Number((base.Myk || 0).toFixed(2)) : 0;
+    var Vxk = base ? Number((base.Vxk || 0).toFixed(2)) : 0;
+    var Vyk = base ? Number((base.Vyk || 0).toFixed(2)) : 0;
+    var ulsCtrl = null;
+    if (base && Array.isArray(base.ulsCandidates) && base.ulsCandidates.length) {
+      ulsCtrl = base.ulsCandidates[0];
+      base.ulsCandidates.forEach(function (cd) {
+        var scCd = Math.max(0, cd.N || 0) + Math.hypot(cd.Mx || 0, cd.My || 0) * 1.5;
+        var scCt = Math.max(0, ulsCtrl.N || 0) + Math.hypot(ulsCtrl.Mx || 0, ulsCtrl.My || 0) * 1.5;
+        if (scCd > scCt) { ulsCtrl = cd; }
+      });
+    }
+    return {
+      kind: "footing",
+      nodeId: nid,
+      x: n ? n.x : 0, y: n ? n.y : 0, z: n ? n.z : 0,
+      Nk: Nk, Mxk: Mxk, Myk: Myk, Vxk: Vxk, Vyk: Vyk,
+      Nd: ulsCtrl ? Number(Math.abs(ulsCtrl.N || 0).toFixed(1)) : Number((Nk * 1.35).toFixed(1)),
+      Mxd: ulsCtrl ? Number(Math.abs(ulsCtrl.Mx || 0).toFixed(2)) : Number((Mxk * 1.35).toFixed(2)),
+      Myd: ulsCtrl ? Number(Math.abs(ulsCtrl.My || 0).toFixed(2)) : Number((Myk * 1.35).toFixed(2)),
+      Vxd: ulsCtrl ? Number((ulsCtrl.Vx || 0).toFixed(2)) : Number((Vxk * 1.35).toFixed(2)),
+      Vyd: ulsCtrl ? Number((ulsCtrl.Vy || 0).toFixed(2)) : Number((Vyk * 1.35).toFixed(2)),
+      hasRealUls: !!(ulsCtrl && base && base.hasRealUls),
+      colB: Number(colB || 0.4),
+      colH: Number(colH || 0.4),
+      conc: colMat,
+      ctrlCase: base ? (base.ctrlCase || "") : ""
+    };
+  }
+  function buildSlabPayloadFromPoints(pts, hM, matLabel, gkVal, qkVal, extraId) {
+    var xs = [], ys = [], zs = [];
+    (pts || []).forEach(function (pt) {
+      if (!pt) { return; }
+      var px = Array.isArray(pt) ? Number(pt[0] || 0) : Number(pt.x || 0);
+      var py = Array.isArray(pt) ? Number(pt[1] || 0) : Number(pt.y || 0);
+      var pz = Array.isArray(pt) ? Number(pt[2] || 0) : Number(pt.z || 0);
+      xs.push(px); ys.push(py); zs.push(pz);
+    });
+    var span1 = 4.2, span2 = 5.4;
+    if (xs.length >= 3) {
+      var dx = Math.max.apply(null, xs) - Math.min.apply(null, xs);
+      var dy = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+      var dz = Math.max.apply(null, zs) - Math.min.apply(null, zs);
+      var dims = [dx, dy, dz].filter(function (v) { return v > 0.25; }).sort(function (a, b) { return a - b; });
+      if (dims.length >= 2) { span1 = dims[0]; span2 = dims[1]; }
+      else if (dims.length === 1) { span1 = dims[0]; span2 = dims[0]; }
+    }
+    return {
+      kind: "slab",
+      id: extraId || "",
+      lx: Number(Math.max(0.8, Math.min(span1, span2)).toFixed(2)),
+      ly: Number(Math.max(0.8, Math.max(span1, span2)).toFixed(2)),
+      h: Math.round(Math.max(0.06, hM || 0.12) * 1000),
+      conc: matLabel || "C30",
+      gk: isFinite(gkVal) && gkVal >= 0 ? Number(gkVal.toFixed(2)) : null,
+      qk: isFinite(qkVal) && qkVal >= 0 ? Number(qkVal.toFixed(2)) : null
+    };
+  }
+  function buildSlabPayloadFromArea(aid) {
+    var a = areaById(aid);
+    if (!a) { return null; }
+    var nIds = a.nodes || a.n || [];
+    var pts = nIds.map(function (id) { return nodeById(id); }).filter(Boolean);
+    var sec = areaSec[aid] || {};
+    var mat = (areaMat[aid] && areaMat[aid].label) || "C30";
+    var hM = sec.t || sec.h || a.t || 0.12;
+    var gk = null, qk = null;
+    if (typeof loadCaseStore === "object" && loadCaseStore) {
+      var alD = loadCaseStore.D && loadCaseStore.D.areaLoads && loadCaseStore.D.areaLoads[aid];
+      var alL = loadCaseStore.L && loadCaseStore.L.areaLoads && loadCaseStore.L.areaLoads[aid];
+      if (alD && isFinite(alD.qz)) { gk = Math.abs(alD.qz); }
+      if (alL && isFinite(alL.qz)) { qk = Math.abs(alL.qz); }
+    }
+    return buildSlabPayloadFromPoints(pts, hM, mat, gk, qk, "A" + aid);
+  }
+  function buildSlabPayloadFromYjk(yjkHit) {
+    if (!yjkHit || !yjkHit.storyId || !yjkHit.slabId) { return null; }
+    var pts = yjkHit.pts3 || null;
+    var hM = yjkHit.t || 0.12;
+    var mat = (yjkHit.mat && yjkHit.mat.label) || (typeof yjkHit.mat === "string" ? yjkHit.mat : "C30");
+    var lds = yjkHit.loads || {};
+    var gk = isFinite(lds.dead) ? Math.abs(Number(lds.dead)) : (isFinite(lds.gk) ? Math.abs(Number(lds.gk)) : null);
+    var qk = isFinite(lds.live) ? Math.abs(Number(lds.live)) : (isFinite(lds.qk) ? Math.abs(Number(lds.qk)) : null);
+    return buildSlabPayloadFromPoints(pts, hM, mat, gk, qk, yjkHit.slabId);
+  }
+  function ensureToolboxPickBanner() {
+    var b = $("tbx-pick-banner");
+    if (b) { return b; }
+    var host = $("stageRight") || $("stagePanel");
+    if (!host) { return null; }
+    b = document.createElement("div");
+    b.id = "tbx-pick-banner";
+    b.className = "tbx-pick-banner hidden";
+    b.innerHTML =
+      '<span class="tbx-pick-dot"></span>' +
+      '<span class="tbx-pick-txt">导入拾取：请点击模型中的 <b>梁 / 板 / 柱 / 钢梁 / 钢柱</b> 或 <b>支座节点</b>（点击支座自动进入独立基础并导入反力）</span>' +
+      '<button type="button" class="tbx-pick-cancel" id="tbx-pick-cancel">取消 (Esc)</button>';
+    host.appendChild(b);
+    b.querySelector("#tbx-pick-cancel").addEventListener("click", function () {
+      finishToolboxPick(null);
+    });
+    return b;
+  }
+  function startToolboxPick() {
+    if (!toolboxOpen || toolboxPickMode) { return; }
+    toolboxPickMode = true;
+    D.mode = "select";
+    if (typeof syncRibbonToggles === "function") { syncRibbonToggles(); }
+    if ($("toolboxView")) { $("toolboxView").classList.add("hidden"); }
+    if ($("host-design-toolbox")) { $("host-design-toolbox").classList.add("hidden"); }
+    if ($("host-design-main")) { $("host-design-main").classList.remove("hidden"); }
+    if ($("host-design-sel")) { $("host-design-sel").classList.remove("hidden"); }
+    if ($("stageRight")) { $("stageRight").classList.remove("hidden"); }
+    if ($("cvwrap")) { $("cvwrap").classList.remove("hidden"); }
+    $("calcPane").classList.add("hidden");
+    $("popup").classList.add("hidden");
+    var banner = ensureToolboxPickBanner();
+    if (banner) { banner.classList.remove("hidden"); }
+    if ($("cv")) { $("cv").style.cursor = "crosshair"; }
+    draw();
+    setTimeout(draw, 30);
+  }
+  function finishToolboxPick(payload) {
+    if (!toolboxPickMode) { return; }
+    toolboxPickMode = false;
+    var banner = $("tbx-pick-banner");
+    if (banner) { banner.classList.add("hidden"); }
+    if (!toolboxOpen) { return; }
+    if ($("host-design-main")) { $("host-design-main").classList.add("hidden"); }
+    if ($("host-design-sel")) { $("host-design-sel").classList.add("hidden"); }
+    if ($("host-design-toolbox")) { $("host-design-toolbox").classList.remove("hidden"); }
+    $("stagePanel").classList.remove("split");
+    $("calcPane").classList.add("hidden");
+    $("cvwrap").classList.add("hidden");
+    if ($("stageRight")) { $("stageRight").classList.add("hidden"); }
+    $("popup").classList.add("hidden");
+    $("toolboxView").classList.remove("hidden");
+    if (payload && toolboxApi && typeof toolboxApi.importPicked === "function") {
+      toolboxApi.importPicked(payload);
+    }
+    if (typeof syncRibbonToggles === "function") { syncRibbonToggles(); }
+  }
   function openToolbox() {
     if (!window.FrameToolbox) { alert("缺少 toolbox.js，请与 index.html 放在同一目录"); return; }
     if (!toolboxApi) {
       toolboxApi = window.FrameToolbox.mount($("toolboxView"), {
+        navHost: $("host-design-toolbox"),
         getCodeConc: function () { return D.designConc || (D.overallCfg && D.overallCfg.codeConc) || "GB50010-2010"; },
         onCodeConcChange: function (c) {
           D.designConc = c;
           if (D.overallCfg) { D.overallCfg.codeConc = c; }
           designRes = null; updateDesignSummary(); updateOverallCfgBrief();
         },
+        onShowSidebar: function () {
+          D.hideSide = false;
+          if (typeof syncCollapseUI === "function") { syncCollapseUI(); }
+        },
+        onRequestPick: startToolboxPick,
         getSelectedMember: getSelectedMemberForToolbox,
         onClose: closeToolbox
       });
@@ -20079,9 +20335,17 @@
       toolboxApi.refreshTheme();
     }
     toolboxOpen = true;
+    toolboxPickMode = false;
+    var banner = $("tbx-pick-banner");
+    if (banner) { banner.classList.add("hidden"); }
     currentCalcMid = null;
     currentCalcSlab = null;
     calcPaneMode = "member";
+    D.hideSide = false;
+    if (typeof syncCollapseUI === "function") { syncCollapseUI(); }
+    if ($("host-design-main")) { $("host-design-main").classList.add("hidden"); }
+    if ($("host-design-sel")) { $("host-design-sel").classList.add("hidden"); }
+    if ($("host-design-toolbox")) { $("host-design-toolbox").classList.remove("hidden"); }
     $("stagePanel").classList.remove("split");
     $("calcPane").classList.add("hidden");
     $("cvwrap").classList.add("hidden");
@@ -20093,6 +20357,12 @@
   function closeToolbox() {
     if (!toolboxOpen) { return; }
     toolboxOpen = false;
+    toolboxPickMode = false;
+    var banner = $("tbx-pick-banner");
+    if (banner) { banner.classList.add("hidden"); }
+    if ($("host-design-toolbox")) { $("host-design-toolbox").classList.add("hidden"); }
+    if ($("host-design-main")) { $("host-design-main").classList.remove("hidden"); }
+    if ($("host-design-sel")) { $("host-design-sel").classList.remove("hidden"); }
     $("toolboxView").classList.add("hidden");
     if ($("stageRight")) { $("stageRight").classList.remove("hidden"); }
     $("cvwrap").classList.remove("hidden");
@@ -24612,6 +24882,7 @@
         syncTemplateLoads: function (opts) {
           opts = opts || {};
           if (opts.autoSelfWeight != null) { D.autoSelfWeight = !!opts.autoSelfWeight; }
+          if (opts.craneComboOpts !== undefined) { D.craneComboOpts = opts.craneComboOpts || null; }
           if (opts.activeCase && loadCaseStore && loadCaseStore[opts.activeCase]) { activeEditCase = opts.activeCase; }
           if (typeof syncActiveCaseRefs === "function") { syncActiveCaseRefs(); }
           if (typeof ensureCombosUpToDate === "function") { ensureCombosUpToDate(true); }

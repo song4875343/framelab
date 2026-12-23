@@ -1,7 +1,7 @@
 /* FrameLab PKPM 风格钢结构次构件工具箱模块
  * 包含：
  *   1. 屋面檩条 (purlin) — 完全参考 PKPM STS 檩条设计参数输入表格（GB 50018-2002 / GB 51022-2015）
- *   2. 墙面墙梁 (girt)   — 后续按步骤扩充
+ *   2. 墙面墙梁 (girt)   — PKPM 简支/搭接连续墙梁参数与计算
  *   3. 工业吊车梁 (crane) — 后续按步骤扩充
  */
 (function (global) {
@@ -306,6 +306,11 @@
       supX.push(xAcc);
     }
     var totalL = xAcc + cantR;
+    function qAtX(x) {
+      if (!Array.isArray(q)) { return q; }
+      for (var qi = 0; qi < nSp; qi++) { if (x <= supX[qi + 1] + 1e-7) { return num(q[qi], 0); } }
+      return num(q[nSp - 1], 0);
+    }
 
     // 搭接区间列表（每个中间支座 [x_sup - lapL, x_sup + lapR]）
     var lapZones = [];
@@ -344,6 +349,7 @@
     for (var e = 0; e < N - 1; e++) {
       var xe0 = nodes[e], xe1 = nodes[e + 1], le = xe1 - xe0;
       var xm = 0.5 * (xe0 + xe1);
+      var qe = qAtX(xm);
       var ei = inLap(xm) ? (2.0 * stiffReduce) : 1.0; // 归一化 EI（搭接区考虑双檩刚度×折减）
       var c1 = 12 * ei / (le * le * le), c2 = 6 * ei / (le * le), c3 = 4 * ei / le, c4 = 2 * ei / le;
       var ke = [
@@ -352,7 +358,7 @@
         [-c1, -c2, c1, -c2],
         [c2,  c4, -c2,  c3]
       ];
-      var fe = [-q * le / 2, -q * le * le / 12, -q * le / 2, q * le * le / 12];
+      var fe = [-qe * le / 2, -qe * le * le / 12, -qe * le / 2, qe * le * le / 12];
       var idx = [2 * e, 2 * e + 1, 2 * e + 2, 2 * e + 3];
       for (var a = 0; a < 4; a++) {
         F[idx[a]] += fe[a];
@@ -379,16 +385,17 @@
     for (var e2 = 0; e2 < N - 1; e2++) {
       var x0e = nodes[e2], x1e = nodes[e2 + 1], le2 = x1e - x0e;
       var xm2 = 0.5 * (x0e + x1e);
+      var qe2 = qAtX(xm2);
       var ei2 = inLap(xm2) ? (2.0 * stiffReduce) : 1.0;
       var isDouble = inLap(xm2);
       var v1 = U[2 * e2], t1 = U[2 * e2 + 1], v2 = U[2 * e2 + 2], t2 = U[2 * e2 + 3];
       // 端部弯矩 = 刚度项 - 固端弯矩（梁底受拉为正：M(x) = -EI·v''(x)，固端 -q·le²/12，简支端 0）
-      var fem = q * le2 * le2 / 12;
+      var fem = qe2 * le2 * le2 / 12;
       var M1 = ei2 * ((-6 * v1 - 4 * le2 * t1 + 6 * v2 - 2 * le2 * t2) / (le2 * le2)) - fem;
       var M2 = ei2 * ((6 * v1 + 2 * le2 * t1 - 6 * v2 + 4 * le2 * t2) / (le2 * le2)) - fem;
       // 等效剪力 V = (M2 - M1)/le2 + q*le2/2
-      var V1 = (M2 - M1) / le2 + q * le2 / 2;
-      var V2 = (M2 - M1) / le2 - q * le2 / 2;
+      var V1 = (M2 - M1) / le2 + qe2 * le2 / 2;
+      var V2 = (M2 - M1) / le2 - qe2 * le2 / 2;
       var vAbs = Math.max(Math.abs(V1), Math.abs(V2));
       if (vAbs > maxV) { maxV = vAbs; }
       if (isDouble) { if (vAbs > maxVSup) { maxVSup = vAbs; } }
@@ -415,21 +422,22 @@
         var exA = nodes[ee], exB = nodes[ee + 1], elE = exB - exA;
         if (exB <= xa + 1e-4 || exA >= xb - 1e-4) { continue; }
         var xmE = 0.5 * (exA + exB);
+        var qeE = qAtX(xmE);
         var isDblE = inLap(xmE);
         var eiE = isDblE ? (2.0 * stiffReduce) : 1.0;
-        var femE = q * elE * elE / 12;
+        var femE = qeE * elE * elE / 12;
         var mA = eiE * ((-6 * U[2 * ee] - 4 * elE * U[2 * ee + 1] + 6 * U[2 * ee + 2] - 2 * elE * U[2 * ee + 3]) / (elE * elE)) - femE;
         var mB = eiE * ((6 * U[2 * ee] + 2 * elE * U[2 * ee + 1] - 6 * U[2 * ee + 2] + 4 * elE * U[2 * ee + 3]) / (elE * elE)) - femE;
-        var vA = (mB - mA) / elE + q * elE / 2;
-        var vB = (mB - mA) / elE - q * elE / 2;
+        var vA = (mB - mA) / elE + qeE * elE / 2;
+        var vB = (mB - mA) / elE - qeE * elE / 2;
         var vMaxE = Math.max(Math.abs(vA), Math.abs(vB));
         var dMaxE = Math.max(Math.abs(U[2 * ee]), Math.abs(U[2 * ee + 2]));
         if (dMaxE > dUnit) { dUnit = dMaxE; }
         if (vMaxE > vSp) { vSp = vMaxE; }
         if (!isDblE) {
           [mA, mB].forEach(function (mv) {
-            if (mv * q >= -1e-4 && Math.abs(mv) > Math.abs(mPos)) { mPos = mv; }
-            if (mv * q < -1e-4 && Math.abs(mv) > Math.abs(mLapEnd)) { mLapEnd = mv; }
+            if (mv * qeE >= -1e-4 && Math.abs(mv) > Math.abs(mPos)) { mPos = mv; }
+            if (mv * qeE < -1e-4 && Math.abs(mv) > Math.abs(mLapEnd)) { mLapEnd = mv; }
           });
         }
       }
@@ -441,12 +449,13 @@
       var sx2 = supX[si2], mAt = 0, rSum = 0;
       for (var e3 = 0; e3 < N - 1; e3++) {
         var ex0 = nodes[e3], ex1 = nodes[e3 + 1], el3 = ex1 - ex0;
+        var qe3 = qAtX(0.5 * (ex0 + ex1));
         var ei3 = inLap(0.5 * (ex0 + ex1)) ? (2.0 * stiffReduce) : 1.0;
-        var fem3 = q * el3 * el3 / 12;
+        var fem3 = qe3 * el3 * el3 / 12;
         var mL = ei3 * ((-6 * U[2 * e3] - 4 * el3 * U[2 * e3 + 1] + 6 * U[2 * e3 + 2] - 2 * el3 * U[2 * e3 + 3]) / (el3 * el3)) - fem3;
         var mR = ei3 * ((6 * U[2 * e3] + 2 * el3 * U[2 * e3 + 1] - 6 * U[2 * e3 + 2] + 4 * el3 * U[2 * e3 + 3]) / (el3 * el3)) - fem3;
-        var vL = (mR - mL) / el3 + q * el3 / 2;
-        var vR = (mR - mL) / el3 - q * el3 / 2;
+        var vL = (mR - mL) / el3 + qe3 * el3 / 2;
+        var vR = (mR - mL) / el3 - qe3 * el3 / 2;
         if (Math.abs(ex0 - sx2) < 1e-4) { mAt = mL; rSum += vL; }
         if (Math.abs(ex1 - sx2) < 1e-4) { mAt = mR; rSum -= vR; }
       }
@@ -988,6 +997,9 @@
     return {
       code: "GB51022-2015",     // 'GB51022-2015' | 'GB50018-2002'
       supportType: "simply",    // 'simply' | 'continuous'
+      wallMaterial: "profile",  // profile | board | ceiling
+      wallSide: "single",       // single | double
+      opening: "down",          // C型钢口朝向
       L: 6.0,                   // 墙梁跨度(柱距) m
       nSpan: 3,                 // 连续跨数 2~5
       spanLengths: [6.0, 6.0, 6.0],
@@ -996,22 +1008,27 @@
       lapRights: [0.6, 0.6],
       spacing: 1.5,             // 竖向间距 m
       zElev: 8.0,               // 离地计算高度 m
-      nTie: 1,                  // 拉条道数 0 / 1 / 2 / 3
+      nTie: 1,                  // 拉条道数 0~4
+      tieAction: "inner",       // inner | outer | both
       hasDiagTie: true,         // 设斜拉条与撑杆
       outerRestrained: true,    // 墙面板能阻止外翼缘侧向失稳
-      innerTieRestraint: true,  // 构造保证风吸力内翼缘稳定
+      innerTieRestraint: false, // 构造保证风吸力内翼缘稳定
       coldFormedEffect: false,  // 考虑冷弯效应提高强度
       netAreaRatio: 0.92,       // 净截面系数
       stiffReduce: 0.90,        // 搭接刚度折减系数
       momentRedist: 0.90,       // 支座弯矩调幅系数
       // 荷载（完全对应 PKPM 墙梁参数表）
-      gk: 0.25,                 // 墙面自重标准值(不含墙梁自重) kN/m²
+      gk: 0.30,                 // 单侧墙板自重标准值 kN/m²
+      wallWeightSupported: true,// 墙板重量由墙梁承担
+      wallEccentricity: 0.20,   // 墙板重心至墙梁外皮距离 m
       extraGk: 0.0,             // 洞口边/窗台附加竖向线荷载 kN/m
       w0: 0.45,                 // 基本风压 kN/m²
       roughness: "B",           // 地面粗糙度 A/B/C/D
       musPos: 0.8,              // 外迎风正压体型系数
       musNeg: -1.0,             // 背风/侧风吸力体型系数
-      betaZ: 1.5,               // 围护构件阵风系数 βgz
+      musPosEdge: 0.8, musNegEdge: -1.0, // 边跨区风荷载系数
+      musPosInner: 0.8, musNegInner: -1.0, // 中间跨区风荷载系数
+      betaZ: 1.5,               // 门规风压调整系数 β
       gammaG: 1.3, gammaW: 1.5,
       deflDenomH: 150,          // 水平挠度限值 L/150 (压型板) ~ L/200 (夹芯板/砌体)
       deflDenomV: 250,          // 竖向挠度限值 Ly/250
@@ -1061,16 +1078,23 @@
     var lapWexFactor = hasAnyLap ? (2.0 * stiffReduce) : 1.0;
 
     var sp = Math.max(0.5, num(p.spacing, 1.5));
-    var nTie = clamp(Math.round(num(p.nTie, 1)), 0, 3);
+    var nTie = clamp(Math.round(num(p.nTie, 1)), 0, 4);
     var Ly = L / (nTie + 1);
 
     var sw = 78.5 * sec.A * 1e-6;
-    var gkArea = num(p.gk, 0.25), extraGk = Math.max(0, num(p.extraGk, 0));
-    var gLineK = gkArea * sp + extraGk + sw; // 竖向线荷载（弱轴 y-y）
+    var wallWeightSupported = p.wallWeightSupported !== false;
+    var wallSideFactor = p.wallSide === "double" ? 2 : 1;
+    var gkArea = num(p.gk, 0.30), extraGk = Math.max(0, num(p.extraGk, 0));
+    var gLineK = (wallWeightSupported ? gkArea * wallSideFactor * sp : 0) + extraGk + sw; // 竖向线荷载（弱轴 y-y）
     var muzInfo = windMuZInfo(p.roughness, num(p.zElev, 8.0));
     var muz = muzInfo.val;
     var w0 = num(p.w0, 0.45), betaZ = num(p.betaZ, 1.5);
-    var musPos = Math.max(0, num(p.musPos, 0.8)), musNeg = Math.min(0, num(p.musNeg, -1.0));
+    var musPosEdge = Math.max(0, num(p.musPosEdge, num(p.musPos, 0.8)));
+    var musPosInner = Math.max(0, num(p.musPosInner, num(p.musPos, 0.8)));
+    var musNegEdge = Math.min(0, num(p.musNegEdge, num(p.musNeg, -1.0)));
+    var musNegInner = Math.min(0, num(p.musNegInner, num(p.musNeg, -1.0)));
+    // 边跨区和中间跨区分别录入体型系数，取各方向控制值包络连续墙梁。
+    var musPos = Math.max(musPosEdge, musPosInner), musNeg = Math.min(musNegEdge, musNegInner);
     var wPosK = betaZ * musPos * muz * w0;
     var wNegK = betaZ * musNeg * muz * w0;
     var wPosLine = wPosK * sp;             // 水平正压（外翼缘受压）
@@ -1078,14 +1102,88 @@
     var gG = num(p.gammaG, 1.3), gW = num(p.gammaW, 1.5);
 
     // 精确矩阵位移法求解水平风荷载（强轴）
-    var solPos = solveMultiSpanPurlin(spanLengths, lapLefts, lapRights, 0, 0, gW * wPosLine, stiffReduce);
-    var solNeg = solveMultiSpanPurlin(spanLengths, lapLefts, lapRights, 0, 0, gW * wNegLine, stiffReduce);
+    var qPosBySpan = spanLengths.map(function (_len, idx) {
+      return gW * betaZ * (idx === 0 || idx === spanLengths.length - 1 ? musPosEdge : musPosInner) * muz * w0 * sp;
+    });
+    var qNegBySpan = spanLengths.map(function (_len, idx) {
+      return gW * Math.abs(betaZ * (idx === 0 || idx === spanLengths.length - 1 ? musNegEdge : musNegInner) * muz * w0 * sp);
+    });
+    var solPos = solveMultiSpanPurlin(spanLengths, lapLefts, lapRights, 0, 0, qPosBySpan, stiffReduce);
+    var solNeg = solveMultiSpanPurlin(spanLengths, lapLefts, lapRights, 0, 0, qNegBySpan, stiffReduce);
     var solDeflH = solveMultiSpanPurlin(spanLengths, lapLefts, lapRights, 0, 0, Math.max(wPosLine, wNegLine), stiffReduce);
 
-    var MxPos = solPos.maxMSingle, MxSupPos = solPos.maxMSup * momentRedist;
-    var MxNeg = solNeg.maxMSingle, MxSupNeg = solNeg.maxMSup * momentRedist;
+    // 按 PKPM 计算说明对连续支座弯矩调幅，并将释放的支座弯矩按均布荷载梁的平衡关系
+    // 回分配到相邻跨的跨中正弯矩；同步更新剪力、支座反力、搭接端弯矩与带 isDouble 标记的弯矩线。
+    function redistributeSupportMoments(sol, q, factor) {
+      if (factor >= 0.999999 || !sol || !sol.supStats || sol.supStats.length < 3) { return; }
+      sol.supStats.forEach(function (sup, idx) {
+        if (idx > 0 && idx < sol.supStats.length - 1) { sup.M *= factor; }
+        sup.R = 0;
+      });
+      var lapZones = sol.lapZones || [];
+      function inLapZone(x) {
+        for (var zi = 0; zi < lapZones.length; zi++) {
+          if (x > lapZones[zi].x0 + 1e-4 && x < lapZones[zi].x1 - 1e-4) { return true; }
+        }
+        return false;
+      }
+      sol.maxMSup = 0;
+      sol.maxMSingle = 0;
+      sol.maxV = 0;
+      var revisedPts = [];
+      sol.spanStats.forEach(function (span, idx) {
+        var ml = sol.supStats[idx].M, mr = sol.supStats[idx + 1].M, Ls = span.L;
+        var qHere = Array.isArray(q) ? num(q[idx], 0) : q;
+        var qAbs = Math.abs(qHere), signQ = qHere >= 0 ? 1 : -1;
+        // 平衡方程：M(x) = q·x·(L-x)/2 + ml·(1-x/L) + mr·(x/L)；V(x) = q·(L/2-x) + (mr-ml)/L
+        var xPeak = qAbs > 1e-10 ? Ls * 0.5 + (mr - ml) / (qAbs * Ls) : Ls * 0.5;
+        xPeak = clamp(xPeak, 0, Ls);
+        var mAt = function (xx) { return qAbs * xx * (Ls - xx) / 2 + ml * (1 - xx / Ls) + mr * xx / Ls; };
+        var vAt = function (xx) { return qAbs * (Ls * 0.5 - xx) + (mr - ml) / Ls; };
+        var mPeak = mAt(xPeak);
+        var vLeft = vAt(0), vRight = vAt(Ls);
+        var vSpanMax = Math.max(Math.abs(vLeft), Math.abs(vRight));
+        sol.supStats[idx].R += vLeft;
+        sol.supStats[idx + 1].R -= vRight;
+
+        // 采样点包含均分点与真实极值点 xPeak，保留 isDouble 与 V
+        var lo = span.x0, points = 12, xs = [];
+        for (var j = 0; j <= points; j++) { xs.push(Ls * j / points); }
+        xs.push(xPeak);
+        xs.sort(function (a, b) { return a - b; });
+        for (var k = 0; k < xs.length; k++) {
+          if (k > 0 && Math.abs(xs[k] - xs[k - 1]) < 1e-4) { continue; }
+          var xx = xs[k];
+          revisedPts.push({ x: lo + xx, M: mAt(xx) * signQ, isDouble: inLapZone(lo + xx), v: 0, V: vAt(xx) * signQ });
+        }
+
+        // 搭接端部（单檩与双檩交界截面）真实弯矩
+        var xLapL = (idx > 0 && lapRights[idx - 1] > 0) ? lapRights[idx - 1] : 0;
+        var xLapR = (idx < sol.spanStats.length - 1 && lapLefts[idx] > 0) ? (Ls - lapLefts[idx]) : Ls;
+        var mLapEnd = 0;
+        if (xLapL > 0.01) { mLapEnd = Math.min(mLapEnd, mAt(xLapL)); }
+        if (xLapR < Ls - 0.01) { mLapEnd = Math.min(mLapEnd, mAt(xLapR)); }
+        if (xLapL <= 0.01 && xLapR >= Ls - 0.01) { mLapEnd = Math.min(ml, mr); }
+
+        span.mPos = Math.max(0, mPeak);
+        span.mLapEnd = mLapEnd;
+        span.vMax = vSpanMax;
+        sol.maxMSingle = Math.max(sol.maxMSingle, Math.max(0, mPeak));
+        sol.maxV = Math.max(sol.maxV, vSpanMax);
+        if (idx > 0) { sol.maxMSup = Math.max(sol.maxMSup, Math.abs(ml)); }
+      });
+      sol.mPts = revisedPts;
+    }
+    redistributeSupportMoments(solPos, qPosBySpan, momentRedist);
+    redistributeSupportMoments(solNeg, qNegBySpan, momentRedist);
+
+    var MxPos = solPos.maxMSingle, MxSupPos = solPos.maxMSup;
+    var MxNeg = solNeg.maxMSingle, MxSupNeg = solNeg.maxMSup;
     var MxCtrl = Math.max(MxPos, MxNeg);
     var cMy = nTie === 0 ? 0.125 : 0.10;
+    var tieAction = p.tieAction || "inner";
+    // PKPM 的拉条可只约束内翼缘、外翼缘或双翼缘。强度弯曲分担随支撑道数取跨长，
+    // 整体稳定验算按拉条实际约束的翼缘选用侧向计算长度。
     var MyVert = cMy * gG * gLineK * Ly * Ly;
     var VyMax = Math.max(solPos.maxV, solNeg.maxV);
     var VxMax = (nTie === 0 ? 0.50 : 0.60) * gG * gLineK * Ly;
@@ -1106,11 +1204,22 @@
     var shearOk = etaShear <= 1.0 + 1e-6;
 
     // 3. 整体稳定（外迎风压外翼缘 / 内吸风压内翼缘）
-    var lyOut = p.outerRestrained ? 0 : (Ly * 1000);
+    var wallBoardRestrainsOuter = p.outerRestrained !== false;
+    var tieRestraintsOuter = (tieAction === "outer" || tieAction === "both") && nTie > 0;
+    var tieRestraintsInner = ((tieAction === "inner" || tieAction === "both") && nTie > 0) || p.innerTieRestraint === true;
+    var outerRestraintNote = wallBoardRestrainsOuter
+      ? "外墙面板与自攻钉蒙皮约束外翼缘，阻止侧移"
+      : (tieRestraintsOuter ? "外翼缘由拉条约束（无蒙皮约束，取分段跨度 Ly）" : "外翼缘无蒙皮与拉条约束（取整跨 L）");
+    var innerRestraintNote = wNegLine <= 1e-3
+      ? "无风吸工况"
+      : (p.innerTieRestraint === true
+          ? "构造保证风吸力下内翼缘稳定（取分段长度 Ly）"
+          : (tieRestraintsInner ? "拉条约束内翼缘（取分段长度 Ly）" : "内翼缘无侧向约束（取整跨 L）"));
+    var lyOut = wallBoardRestrainsOuter ? 0 : (tieRestraintsOuter ? (Ly * 1000) : (L * 1000));
     var phiBOutInfo = calcPhiBDetail(lyOut, sec.H, sec.B, sec.tf, mat.fy, sec);
     var phiBOut = phiBOutInfo.phiB;
     var etaStabOut = (MxPos * 1e6 / (phiBOut * sec.Wx) + MyVert * 1e6 / sec.Wy) / f;
-    var lyIn = p.innerTieRestraint ? (Ly * 1000 * 0.7) : (L * 1000);
+    var lyIn = tieRestraintsInner ? (Ly * 1000) : (L * 1000);
     var phiBInInfo = wNegLine <= 1e-3
       ? { phiB: 1.0, restrained: true, lyMm: 0, iy: sec.iy, lamY: 0, betaB: 1.07, ratio: 0, phi0: 1.0, adjusted: false }
       : calcPhiBDetail(lyIn, sec.H, sec.B, sec.tf, mat.fy, sec);
@@ -1146,6 +1255,9 @@
     var ok = failCount === 0;
     var advices = [];
     if (!strOk) { advices.push("墙梁双向弯曲应力超限（η=" + fx(etaStr, 2) + "），建议加大截面或增设拉条降低竖向弯矩。"); }
+    if (p.wallSide === "single" && wallWeightSupported && num(p.wallEccentricity, 0.20) > 1e-4 && isCont) {
+      advices.push("单侧墙板自重存在偏心。PKPM 连续墙梁不计算弯扭双力矩，请按 GB 50018-2002 第8.3.1条采取防扭构造措施；偏距参数已记录，未计入本次内力。");
+    }
     if (!stabOk) { advices.push("风吸力下内翼缘稳定不足（η=" + fx(etaStab, 2) + "），建议增加拉条/斜拉条撑杆。"); }
     if (!deflOk) { advices.push("挠度超限（水平 " + fx(vH, 1) + "/" + fx(vAllowH, 0) + "，竖向 " + fx(vV, 1) + "/" + fx(vAllowV, 0) + "），请加大截面高度或增加拉条。"); }
     if (advices.length === 0) { advices.push("墙梁强度、整体稳定与双向挠度均满足 " + p.code + " 要求。"); }
@@ -1155,77 +1267,231 @@
       params: p, sec: sec, mat: mat, f: f, fBase: fBase, coldFactor: coldFactor, fv: fv,
       netRatio: netRatio, stiffReduce: stiffReduce, momentRedist: momentRedist,
       WexNet: WexNet, WeyNet: WeyNet, lapWexFactor: lapWexFactor, shearAreaEff: shearAreaEff,
-      geom: { L: L, nSpan: nSpan, spanLengths: spanLengths, lapLefts: lapLefts, lapRights: lapRights, spacing: sp, Ly: Ly, nTie: nTie, isCont: isCont, hasAnyLap: hasAnyLap, zElev: num(p.zElev, 8.0) },
-      loads: { sw: sw, gkArea: gkArea, extraGk: extraGk, gLineK: gLineK, muz: muz, muzInfo: muzInfo, w0: w0, betaZ: betaZ, musPos: musPos, musNeg: musNeg, wPosK: wPosK, wNegK: wNegK, wPosLine: wPosLine, wNegLine: wNegLine, gG: gG, gW: gW, cMy: cMy },
+      geom: { L: L, nSpan: nSpan, spanLengths: spanLengths, lapLefts: lapLefts, lapRights: lapRights, spacing: sp, Ly: Ly, nTie: nTie, tieAction: tieAction, opening: p.opening || "down", wallMaterial: p.wallMaterial || "profile", wallSide: p.wallSide || "single", wallEccentricity: num(p.wallEccentricity, 0), isCont: isCont, hasAnyLap: hasAnyLap, zElev: num(p.zElev, 8.0) },
+      loads: { sw: sw, gkArea: gkArea, extraGk: extraGk, wallWeightSupported: wallWeightSupported, wallSideFactor: wallSideFactor, gLineK: gLineK, muz: muz, muzInfo: muzInfo, w0: w0, betaZ: betaZ, musPos: musPos, musNeg: musNeg, musPosEdge: musPosEdge, musPosInner: musPosInner, musNegEdge: musNegEdge, musNegInner: musNegInner, wPosK: wPosK, wNegK: wNegK, wPosLine: wPosLine, wNegLine: wNegLine, gG: gG, gW: gW, cMy: cMy },
       forces: { MxPos: MxPos, MxSupPos: MxSupPos, MxNeg: MxNeg, MxSupNeg: MxSupNeg, MxCtrl: MxCtrl, MyVert: MyVert, VyMax: VyMax, VxMax: VxMax, solPos: solPos, solNeg: solNeg, solDeflH: solDeflH },
       strength: { sigPos: sigPos, sigNeg: sigNeg, sigSup: sigSup, sigMax: sigMax, etaStr: etaStr, tau: tau, etaShear: etaShear, strOk: strOk, shearOk: shearOk },
-      stability: { phiBOut: phiBOut, phiBIn: phiBIn, phiBOutInfo: phiBOutInfo, phiBInInfo: phiBInInfo, etaStabOut: etaStabOut, etaStabIn: etaStabIn, etaStab: etaStab, ok: stabOk },
+      stability: { phiBOut: phiBOut, phiBIn: phiBIn, phiBOutInfo: phiBOutInfo, phiBInInfo: phiBInInfo, outerRestraintNote: outerRestraintNote, innerRestraintNote: innerRestraintNote, etaStabOut: etaStabOut, etaStabIn: etaStabIn, etaStab: etaStab, ok: stabOk },
       defl: { vH: vH, vV: vV, vAllowH: vAllowH, vAllowV: vAllowV, dDenH: dDenH, dDenV: dDenV, ok: deflOk },
       checks: checks, failCount: failCount, ok: ok, advices: advices
     };
   }
 
   function renderGirtSVG(res, pal, viewMode) {
-    var g = res.geom, s = res.sec, ld = res.loads;
+    var g = res.geom, s = res.sec, ld = res.loads, p = res.params;
+    var isLight = pal.bg === "#f7f9fe";
     var concF = pal.concFill || "#333b54", concS = pal.concStroke || "#9aa8cf";
     var loadC = pal.load || "#fb923c", rebarC = pal.rebarMain || "#f87171";
+    var okC = pal.ok || "#4ade80", failC = pal.fail || "#f87171";
+    var mutedC = pal.muted || pal.dim || "#9aa8cf", gridC = pal.grid || "rgba(128,140,170,0.35)";
+    var mFillC = pal.momentFill || "rgba(229,181,103,0.18)";
+    var pillBg = isLight ? "rgba(255,255,255,0.92)" : "rgba(24,29,44,0.88)";
+    var maxEta = Math.max.apply(null, res.checks.map(function (ck) { return ck.ratio || 0; }));
 
-    var W1 = 380, H1 = 230;
-    var left = '<svg class="tbx-svg" viewBox="0 0 ' + W1 + ' ' + H1 + '" xmlns="http://www.w3.org/2000/svg">';
+    // ==================== 左图：多跨墙梁、柱支座、搭接区、拉条与真实 Mx 弯矩图 ====================
+    var W1 = 420, H1 = 262;
+    var left = '<svg class="tbx-svg tbx-girt-elevation" viewBox="0 0 ' + W1 + ' ' + H1 + '" xmlns="http://www.w3.org/2000/svg">';
     left += '<rect width="' + W1 + '" height="' + H1 + '" fill="' + pal.bg + '"/>';
-    left += '<text x="10" y="16" fill="' + pal.dim + '" font-size="10.5" font-weight="600">墙梁立面与风荷载简图（' + (g.isCont ? "连续" : "简支") + ' · ' + g.nTie + '道拉条）</text>';
-    var x0 = 40, x1 = 340, yB = 112;
-    left += '<rect x="' + x0 + '" y="' + (yB - 8) + '" width="' + (x1 - x0) + '" height="16" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.3"/>';
-    // 两端刚架柱支座
-    left += '<rect x="' + (x0 - 10) + '" y="44" width="10" height="145" fill="' + concS + '" fill-opacity="0.3" stroke="' + pal.text + '" stroke-width="1.1"/>';
-    left += '<rect x="' + x1 + '" y="44" width="10" height="145" fill="' + concS + '" fill-opacity="0.3" stroke="' + pal.text + '" stroke-width="1.1"/>';
-    // 竖向拉条（挂在墙梁之间承受墙重）
-    for (var t = 1; t <= g.nTie; t++) {
-      var xt = x0 + (x1 - x0) * t / (g.nTie + 1);
-      left += '<line x1="' + xt + '" y1="48" x2="' + xt + '" y2="' + (yB + 54) + '" stroke="' + pal.ok + '" stroke-width="1.5" stroke-dasharray="4,2"/>';
-      left += '<circle cx="' + xt + '" cy="' + yB + '" r="4" fill="' + pal.ok + '"/>';
-      left += '<text x="' + xt + '" y="44" text-anchor="middle" fill="' + pal.ok + '" font-size="10" font-weight="600">拉条' + t + '</text>';
+    left += '<text x="10" y="18" fill="' + pal.dim + '" font-size="12.2" font-weight="700">墙梁布置与风压弯矩（' + (g.isCont ? (g.nSpan + "跨连续") : "简支单跨") + ' · 拉条' + g.nTie + '道）</text>';
+    left += '<text x="' + (W1 - 10) + '" y="18" text-anchor="end" fill="' + (res.ok ? okC : failC) + '" font-size="11.5" font-weight="700">η=' + fx(maxEta, 2) + (res.ok ? ' ✔' : ' ✘') + '</text>';
+
+    var windSub = 'w+=' + fx(ld.wPosLine, 2) + ' / |w−|=' + fx(ld.wNegLine, 2) + ' kN/m';
+    if (g.isCont && (Math.abs(ld.musPosEdge - ld.musPosInner) > 1e-3 || Math.abs(ld.musNegEdge - ld.musNegInner) > 1e-3)) {
+      windSub += '（边/中分区）';
     }
-    // 水平风荷载标记（交叉圆点表示垂直墙面）
-    for (var i = 0; i <= 6; i++) {
-      var xi = x0 + 20 + (x1 - x0 - 40) * i / 6;
-      left += '<line x1="' + xi + '" y1="68" x2="' + xi + '" y2="' + (yB - 10) + '" stroke="' + loadC + '" stroke-width="1.1"/>';
-      left += '<polygon points="' + xi + ',' + (yB - 8) + ' ' + (xi - 3) + ',' + (yB - 14) + ' ' + (xi + 3) + ',' + (yB - 14) + '" fill="' + loadC + '"/>';
+    left += '<text x="' + (W1 * 0.5) + '" y="35" text-anchor="middle" fill="' + loadC + '" font-size="10.2" font-weight="600">' + windSub + (g.isCont && g.hasAnyLap ? ' · 绿框为双檩搭接区' : '') + '</text>';
+
+    var x0 = 30, x1 = 390, drawW = x1 - x0, yB = 96;
+    var lengths = (g.spanLengths && g.spanLengths.length) ? g.spanLengths : [g.L];
+    var totalSpan = lengths.reduce(function (a, b) { return a + b; }, 0);
+    var scaleX = drawW / Math.max(totalSpan, 0.1);
+    var sx = [x0];
+    lengths.forEach(function (len) { sx.push(sx[sx.length - 1] + len * scaleX); });
+
+    // 墙梁主梁条
+    left += '<rect x="' + x0 + '" y="' + (yB - 4) + '" width="' + drawW + '" height="8" rx="1" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.2"/>';
+
+    // 双檩搭接区（绿色半透明高亮，对齐檩条图样式）
+    if (g.isCont) {
+      for (var li = 0; li < lengths.length - 1; li++) {
+        var leftLen = g.lapLefts[li] || 0, rightLen = g.lapRights[li] || 0, xS = sx[li + 1];
+        if (leftLen + rightLen > 0.02) {
+          var zx0 = xS - leftLen * scaleX, zx1 = xS + rightLen * scaleX;
+          left += '<rect x="' + zx0.toFixed(1) + '" y="' + (yB - 8) + '" width="' + Math.max(6, zx1 - zx0).toFixed(1) + '" height="16" rx="1.5" fill="' + okC + '" fill-opacity="0.28" stroke="' + okC + '" stroke-width="1.3"/>';
+          var lapLy = (lengths.length >= 5 && li % 2 === 1) ? (yB + 46) : (yB + 35);
+          left += '<text x="' + xS.toFixed(1) + '" y="' + lapLy + '" text-anchor="middle" fill="' + okC + '" font-size="10" font-weight="700">' + fx(leftLen, 2) + '+' + fx(rightLen, 2) + 'm</text>';
+        }
+      }
     }
-    left += '<text x="190" y="62" text-anchor="middle" fill="' + loadC + '" font-size="10.2" font-weight="600">自重 g=' + fx(ld.gLineK, 2) + ' · 风压/吸 ' + fx(ld.wPosLine, 2) + '/' + fx(ld.wNegLine, 2) + ' kN/m</text>';
-    // 水平风挠度/弯矩包络
-    var pth = [];
-    for (var k = 0; k <= 20; k++) {
-      var u = k / 20, px = x0 + (x1 - x0) * u, py = yB + 42 * Math.sin(Math.PI * u);
-      pth.push((k === 0 ? "M" : "L") + px.toFixed(1) + "," + py.toFixed(1));
+
+    // 墙柱支座（三角支座 + 简洁支座编号）
+    sx.forEach(function (x, i) {
+      left += '<line x1="' + x.toFixed(1) + '" y1="58" x2="' + x.toFixed(1) + '" y2="' + (yB + 17) + '" stroke="' + concS + '" stroke-width="0.9" stroke-opacity="0.35" stroke-dasharray="2,2"/>';
+      left += '<polygon points="' + x.toFixed(1) + ',' + (yB + 4) + ' ' + (x - 6).toFixed(1) + ',' + (yB + 14) + ' ' + (x + 6).toFixed(1) + ',' + (yB + 14) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.2"/>';
+      left += '<text x="' + x.toFixed(1) + '" y="' + (yB + 24) + '" text-anchor="middle" fill="' + pal.dim + '" font-size="10" font-weight="600">支座' + (i + 1) + '</text>';
+    });
+
+    // 风荷载箭头（按边跨/中间跨真实系数比例绘制箭头长度）
+    var musRef = Math.max(0.1, ld.musPosEdge, ld.musPosInner);
+    lengths.forEach(function (len, si) {
+      var isEdge = (si === 0 || si === lengths.length - 1);
+      var musHere = isEdge ? ld.musPosEdge : ld.musPosInner;
+      var arrowH = clamp(16 + (musHere / musRef) * 14, 14, 30);
+      var nArr = (lengths.length >= 4) ? 2 : 3;
+      for (var i = 1; i <= nArr; i++) {
+        var xi = sx[si] + (sx[si + 1] - sx[si]) * i / (nArr + 1);
+        left += '<line x1="' + xi.toFixed(1) + '" y1="' + (yB - 5 - arrowH).toFixed(1) + '" x2="' + xi.toFixed(1) + '" y2="' + (yB - 6) + '" stroke="' + loadC + '" stroke-width="1.2"/>';
+        left += '<polygon points="' + xi.toFixed(1) + ',' + (yB - 5) + ' ' + (xi - 2.8).toFixed(1) + ',' + (yB - 11) + ' ' + (xi + 2.8).toFixed(1) + ',' + (yB - 11) + '" fill="' + loadC + '"/>';
+      }
+      left += '<text x="' + ((sx[si] + sx[si + 1]) * 0.5).toFixed(1) + '" y="' + (yB - 39) + '" text-anchor="middle" fill="' + pal.text + '" font-size="10" font-weight="600">L' + (si + 1) + '=' + fx(len, 1) + 'm</text>';
+    });
+
+    // 拉条点标记（每跨均布 nTie 个绿点，与跨内计算 Ly 一致）
+    for (var siTie = 0; siTie < lengths.length; siTie++) {
+      for (var t = 1; t <= g.nTie; t++) {
+        var xt = sx[siTie] + (sx[siTie + 1] - sx[siTie]) * t / (g.nTie + 1);
+        left += '<circle cx="' + xt.toFixed(1) + '" cy="' + yB + '" r="3.2" fill="' + okC + '" stroke="' + pal.bg + '" stroke-width="0.9"/>';
+      }
     }
-    left += '<path d="' + pth.join(" ") + '" fill="none" stroke="' + pal.accent + '" stroke-width="1.8"/>';
-    left += '<text x="190" y="196" text-anchor="middle" fill="' + pal.accent + '" font-size="10.2" font-weight="600">Mx(风)=' + fx(res.forces.MxCtrl, 2) + ' · My(重)=' + fx(res.forces.MyVert, 2) + ' kN·m · L=' + fx(g.L, 2) + 'm</text>';
-    left += '<text x="190" y="214" text-anchor="middle" fill="' + pal.dim + '" font-size="10">水平挠度 ' + fx(res.defl.vH, 1) + '/' + fx(res.defl.vAllowH, 0) + 'mm · 竖向 ' + fx(res.defl.vV, 1) + '/' + fx(res.defl.vAllowV, 0) + 'mm</text>';
+
+    // 风压工况 Mx 弯矩图（向下为正，填充半透明，零轴清晰，与檩条图口径一致）
+    var sol = res.forces.solPos, pts = (sol && sol.mPts) || [];
+    var mY0 = 186;
+    left += '<text x="10" y="154" fill="' + pal.accent + '" font-size="10.4" font-weight="700">风压 Mx 弯矩图（正压下凸 · 支座负弯上凸）</text>';
+    left += '<line x1="' + x0 + '" y1="' + mY0 + '" x2="' + x1 + '" y2="' + mY0 + '" stroke="' + gridC + '" stroke-width="1"/>';
+    if (pts.length > 1) {
+      var maxMPt = 0.05;
+      pts.forEach(function (pt) { if (Math.abs(pt.M || 0) > maxMPt) { maxMPt = Math.abs(pt.M || 0); } });
+      var totalX = sol.totalL || totalSpan, mScale = 29 / maxMPt;
+      var mPath = ['M' + x0 + ',' + mY0];
+      pts.forEach(function (pt) {
+        var px = x0 + drawW * pt.x / totalX;
+        var py = mY0 + (pt.M || 0) * mScale; // 正弯矩向下，支座负弯矩向上
+        mPath.push('L' + px.toFixed(1) + ',' + py.toFixed(1));
+      });
+      mPath.push('L' + x1 + ',' + mY0 + ' Z');
+      left += '<path d="' + mPath.join(" ") + '" fill="' + mFillC + '" stroke="' + pal.accent + '" stroke-width="1.8"/>';
+      left += '<text x="' + x1 + '" y="154" text-anchor="end" fill="' + mutedC + '" font-size="10">max=' + fx(maxMPt, 2) + ' kN·m</text>';
+    }
+
+    // 独立底部状态栏（与弯矩图、拉条点彻底隔离）
+    left += '<rect x="8" y="232" width="' + (W1 - 16) + '" height="24" rx="5" fill="' + pillBg + '" stroke="' + gridC + '" stroke-width="0.8"/>';
+    left += '<text x="' + (W1 * 0.5) + '" y="248" text-anchor="middle" fill="' + pal.text + '" font-size="10.4" font-weight="600">g=' + fx(ld.gLineK, 2) + 'kN/m · Mx=' + fx(res.forces.MxCtrl, 2) + ' · My=' + fx(res.forces.MyVert, 2) + 'kN·m · vH=' + fx(res.defl.vH, 1) + '/' + fx(res.defl.vAllowH, 0) + 'mm</text>';
     left += '</svg>';
 
-    // 右图：墙梁剖面（水平安装承受水平风载强轴 + 竖向墙重弱轴）
-    var W2 = 280, H2 = 230;
+    // ==================== 右图：墙梁真实竖向安装断面（外墙在右、重力向下、风载水平） ====================
+    var W2 = 330, H2 = 262;
     var right = '<svg class="tbx-svg" viewBox="0 0 ' + W2 + ' ' + H2 + '" xmlns="http://www.w3.org/2000/svg">';
     right += '<rect width="' + W2 + '" height="' + H2 + '" fill="' + pal.bg + '"/>';
-    right += '<text x="10" y="16" fill="' + pal.dim + '" font-size="10.5" font-weight="600">剖面 ' + esc(s.name) + '（水平风强轴）</text>';
-    var sc = Math.min(130 / s.H, 90 / Math.max(s.B * 1.4, 60));
-    var hs = s.H * sc, bs = s.B * sc, cs = s.c * sc, cx = W2 * 0.5, cy = 112;
-    // 水平布置（腹板水平，抵抗垂直墙面风荷载 → 旋转 90° 绘制）
-    if (s.secType === "c_cold") {
-      var xL = cx - hs * 0.5, yT = cy - bs * 0.5;
-      right += '<path d="M' + (xL + cs) + ',' + (yT + bs) + ' L' + xL + ',' + (yT + bs) + ' L' + xL + ',' + yT + ' L' + (xL + hs) + ',' + yT + ' L' + (xL + hs) + ',' + (yT + bs) + ' L' + (xL + hs - cs) + ',' + (yT + bs) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + Math.max(3, s.t * sc * 1.2).toFixed(1) + '"/>';
-    } else if (s.secType === "z_cold") {
-      var xLz = cx - hs * 0.5;
-      right += '<path d="M' + (xLz + cs) + ',' + (cy - bs) + ' L' + xLz + ',' + (cy - bs) + ' L' + xLz + ',' + cy + ' L' + (xLz + hs) + ',' + cy + ' L' + (xLz + hs) + ',' + (cy + bs) + ' L' + (xLz + hs - cs) + ',' + (cy + bs) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + Math.max(3, s.t * sc * 1.2).toFixed(1) + '"/>';
-    } else {
-      right += '<rect x="' + (cx - hs * 0.5) + '" y="' + (cy - bs * 0.5) + '" width="' + hs + '" height="' + bs + '" fill="none" stroke="' + pal.accent + '" stroke-width="2.5"/>';
+    var openDown = (g.opening !== "up");
+    var secSub = (s.secType === "c_cold" || s.secType === "double_c" || s.secType === "channel") ? (openDown ? "口朝下" : "口朝上") : (s.secType === "z_cold" ? ("卷边" + num(p.lipAngle, 90) + "°") : "强轴抗风");
+    right += '<text x="10" y="18" fill="' + pal.dim + '" font-size="12.2" font-weight="700">断面 ' + esc(s.name) + '（' + secSub + '）</text>';
+
+    // 墙梁水平放置：腹板宽 H（水平方向），翼缘宽 B（竖直方向）
+    // 外墙面板贴在右侧外翼缘，内翼缘贴左侧墙柱
+    var sc = Math.min(118 / s.H, 86 / Math.max(s.B, 40));
+    var hs = Math.max(58, s.H * sc);
+    var bs = Math.max(36, s.B * sc);
+    var cs = clamp(s.c * sc, 6, bs * 0.42);
+    var tStroke = Math.max(3.2, (s.t || s.tf || 2.5) * sc * 1.15);
+    var cx = (g.wallSide === "double") ? 165 : 158;
+    var cy = 114;
+    var xIn = cx - hs * 0.5;   // 内翼缘（靠墙柱）
+    var xOut = cx + hs * 0.5;  // 外翼缘（靠外墙面板）
+    var yTop = cy - bs * 0.5;
+    var yBot = cy + bs * 0.5;
+
+    // 左侧墙柱示意
+    right += '<line x1="' + (xIn - 4).toFixed(1) + '" y1="42" x2="' + (xIn - 4).toFixed(1) + '" y2="186" stroke="' + concS + '" stroke-width="2" stroke-dasharray="5,3"/>';
+    right += '<text x="' + (xIn - 8).toFixed(1) + '" y="48" text-anchor="end" fill="' + pal.dim + '" font-size="10">柱面</text>';
+
+    // 右侧外墙面板紧贴外翼缘（单侧/双侧挂板联动）
+    var wallOutX = xOut + 6;
+    right += '<line x1="' + wallOutX.toFixed(1) + '" y1="40" x2="' + wallOutX.toFixed(1) + '" y2="188" stroke="' + concS + '" stroke-width="4.2"/>';
+    right += '<text x="' + (wallOutX + 7).toFixed(1) + '" y="48" fill="' + pal.text + '" font-size="10" font-weight="600">外墙</text>';
+    if (g.wallSide === "double") {
+      var wallInX = xIn - 10;
+      right += '<line x1="' + wallInX.toFixed(1) + '" y1="40" x2="' + wallInX.toFixed(1) + '" y2="188" stroke="' + concS + '" stroke-width="3.6"/>';
+      right += '<text x="' + (wallInX - 6).toFixed(1) + '" y="182" text-anchor="end" fill="' + pal.dim + '" font-size="10">内墙</text>';
     }
-    // 墙面板外侧示意线与风压箭头
-    right += '<line x1="' + (cx - 90) + '" y1="54" x2="' + (cx + 90) + '" y2="54" stroke="' + concS + '" stroke-width="2"/>';
-    right += '<text x="' + cx + '" y="46" text-anchor="middle" fill="' + pal.dim + '" font-size="10">外墙面板 (风压/风吸 ↓↑)</text>';
-    right += '<text x="' + cx + '" y="198" text-anchor="middle" fill="' + pal.text + '" font-size="10.2" font-weight="600">A=' + fx(s.A / 100, 2) + 'cm² · Wex=' + fx(s.Wex / 1000, 1) + 'cm³</text>';
-    right += '<text x="' + cx + '" y="215" text-anchor="middle" fill="' + rebarC + '" font-size="10">Wey=' + fx(s.Wey / 1000, 1) + 'cm³ · ρbf=' + fx(s.rhoBf, 2) + '</text>';
+
+    // 风压 / 风吸水平箭头（打在外墙面上）
+    var wxA0 = wallOutX + 36, wxA1 = wallOutX + 5;
+    right += '<line x1="' + wxA0.toFixed(1) + '" y1="86" x2="' + wxA1.toFixed(1) + '" y2="86" stroke="' + loadC + '" stroke-width="1.8"/>';
+    right += '<polygon points="' + wxA1.toFixed(1) + ',86 ' + (wxA1 + 7).toFixed(1) + ',82 ' + (wxA1 + 7).toFixed(1) + ',90" fill="' + loadC + '"/>';
+    right += '<text x="' + ((wxA0 + wxA1) * 0.5).toFixed(1) + '" y="79" text-anchor="middle" fill="' + loadC + '" font-size="10" font-weight="700">w+</text>';
+    right += '<line x1="' + (wallOutX + 5).toFixed(1) + '" y1="142" x2="' + wxA0.toFixed(1) + '" y2="142" stroke="' + rebarC + '" stroke-width="1.6" stroke-dasharray="3,2"/>';
+    right += '<polygon points="' + wxA0.toFixed(1) + ',142 ' + (wxA0 - 7).toFixed(1) + ',138 ' + (wxA0 - 7).toFixed(1) + ',146" fill="' + rebarC + '"/>';
+    right += '<text x="' + ((wxA0 + wxA1) * 0.5).toFixed(1) + '" y="157" text-anchor="middle" fill="' + rebarC + '" font-size="10" font-weight="700">w−</text>';
+
+    // 墙板重力箭头（与 wallWeightSupported 联动）
+    if (ld.wallWeightSupported) {
+      right += '<line x1="' + wallOutX.toFixed(1) + '" y1="192" x2="' + wallOutX.toFixed(1) + '" y2="213" stroke="' + pal.accent + '" stroke-width="1.8"/>';
+      right += '<polygon points="' + wallOutX.toFixed(1) + ',216 ' + (wallOutX - 3.5).toFixed(1) + ',209 ' + (wallOutX + 3.5).toFixed(1) + ',209" fill="' + pal.accent + '"/>';
+      right += '<text x="' + (wallOutX + 6).toFixed(1) + '" y="210" fill="' + pal.accent + '" font-size="10" font-weight="600">g</text>';
+      if (g.wallSide === "single" && g.wallEccentricity > 0.01) {
+        right += '<text x="' + (wallOutX - 6).toFixed(1) + '" y="207" text-anchor="end" fill="' + mutedC + '" font-size="10">e=' + fx(g.wallEccentricity, 2) + 'm</text>';
+      }
+    } else {
+      right += '<text x="' + wallOutX.toFixed(1) + '" y="204" text-anchor="middle" fill="' + mutedC + '" font-size="10">墙重落地</text>';
+    }
+
+    // 断面钢形（完整支持全部 5 种截面 + opening 朝向 + lipAngle 斜卷边）
+    if (s.secType === "c_cold") {
+      if (openDown) {
+        right += '<path d="M' + (xIn + cs).toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + (xOut - cs).toFixed(1) + ',' + yBot.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + tStroke.toFixed(1) + '" stroke-linejoin="round"/>';
+      } else {
+        right += '<path d="M' + (xIn + cs).toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + (xOut - cs).toFixed(1) + ',' + yTop.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + tStroke.toFixed(1) + '" stroke-linejoin="round"/>';
+      }
+    } else if (s.secType === "double_c") {
+      var gapC = 3.0;
+      if (openDown) {
+        right += '<path d="M' + (xIn + cs).toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + (cy - gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + (cy - gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + (xOut - cs).toFixed(1) + ',' + yBot.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + (tStroke * 0.9).toFixed(1) + '" stroke-linejoin="round"/>';
+        right += '<path d="M' + (xIn + cs).toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + (cy + gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + (cy + gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + (xOut - cs).toFixed(1) + ',' + yTop.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + (tStroke * 0.9).toFixed(1) + '" stroke-linejoin="round" opacity="0.88"/>';
+      } else {
+        right += '<path d="M' + (xIn + cs).toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + (cy - gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + (cy - gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + (xOut - cs).toFixed(1) + ',' + yTop.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + (tStroke * 0.9).toFixed(1) + '" stroke-linejoin="round"/>';
+        right += '<path d="M' + (xIn + cs).toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + (cy + gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + (cy + gapC).toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + (xOut - cs).toFixed(1) + ',' + yBot.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + (tStroke * 0.9).toFixed(1) + '" stroke-linejoin="round" opacity="0.88"/>';
+      }
+    } else if (s.secType === "z_cold") {
+      var lAng = clamp(num(p.lipAngle, 90), 30, 90) * Math.PI / 180;
+      var dyL = Math.cos(lAng) * cs, dxL = Math.sin(lAng) * cs;
+      var yUp = cy - bs * 0.55, yDn = cy + bs * 0.55;
+      right += '<path d="M' + (xIn + dxL).toFixed(1) + ',' + (yUp + dyL).toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yUp.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + cy.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + cy.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yDn.toFixed(1) + ' L' + (xOut - dxL).toFixed(1) + ',' + (yDn - dyL).toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + tStroke.toFixed(1) + '" stroke-linejoin="round"/>';
+    } else if (s.secType === "channel") {
+      if (openDown) {
+        right += '<path d="M' + xIn.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yBot.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + Math.max(4, (s.tf || 8) * sc * 0.9).toFixed(1) + '" stroke-linejoin="round"/>';
+      } else {
+        right += '<path d="M' + xIn.toFixed(1) + ',' + yTop.toFixed(1) + ' L' + xIn.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yBot.toFixed(1) + ' L' + xOut.toFixed(1) + ',' + yTop.toFixed(1) + '" fill="none" stroke="' + pal.accent + '" stroke-width="' + Math.max(4, (s.tf || 8) * sc * 0.9).toFixed(1) + '" stroke-linejoin="round"/>';
+      }
+    } else { // H 型钢（腹板水平、翼缘竖直贴墙与贴柱）
+      var tfS = Math.max(4, (s.tf || 8) * sc * 0.95);
+      var twS = Math.max(3, (s.tw || 5.5) * sc * 0.95);
+      right += '<line x1="' + xIn.toFixed(1) + '" y1="' + yTop.toFixed(1) + '" x2="' + xIn.toFixed(1) + '" y2="' + yBot.toFixed(1) + '" stroke="' + pal.accent + '" stroke-width="' + tfS.toFixed(1) + '"/>';
+      right += '<line x1="' + xOut.toFixed(1) + '" y1="' + yTop.toFixed(1) + '" x2="' + xOut.toFixed(1) + '" y2="' + yBot.toFixed(1) + '" stroke="' + pal.accent + '" stroke-width="' + tfS.toFixed(1) + '"/>';
+      right += '<line x1="' + xIn.toFixed(1) + '" y1="' + cy.toFixed(1) + '" x2="' + xOut.toFixed(1) + '" y2="' + cy.toFixed(1) + '" stroke="' + pal.accent + '" stroke-width="' + twS.toFixed(1) + '"/>';
+    }
+
+    // 拉条约束点标记（与 nTie 和 tieAction 完全联动）
+    if (g.nTie > 0) {
+      var ta = g.tieAction || "inner";
+      if (ta === "inner" || ta === "both") {
+        right += '<circle cx="' + (xIn - 1).toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.2" fill="' + okC + '" stroke="' + pal.bg + '" stroke-width="1"/>';
+        right += '<text x="' + (xIn - 9).toFixed(1) + '" y="' + (cy + 3.5).toFixed(1) + '" text-anchor="end" fill="' + okC + '" font-size="10" font-weight="700">拉条</text>';
+      }
+      if (ta === "outer" || ta === "both") {
+        right += '<circle cx="' + (xOut + 1).toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.2" fill="' + okC + '" stroke="' + pal.bg + '" stroke-width="1"/>';
+      }
+    }
+
+    // H / B 尺寸标注
+    right += '<line x1="' + xIn.toFixed(1) + '" y1="' + (yTop - 16).toFixed(1) + '" x2="' + xOut.toFixed(1) + '" y2="' + (yTop - 16).toFixed(1) + '" stroke="' + pal.dim + '" stroke-width="0.9"/>';
+    right += '<text x="' + cx.toFixed(1) + '" y="' + (yTop - 20).toFixed(1) + '" text-anchor="middle" fill="' + pal.text + '" font-size="10.2" font-weight="600">H=' + s.H + '</text>';
+    right += '<text x="' + cx.toFixed(1) + '" y="' + (yBot + 17).toFixed(1) + '" text-anchor="middle" fill="' + mutedC + '" font-size="10">B=' + s.B + (s.c ? (' c=' + s.c) : '') + '</text>';
+
+    // 底部独立信息栏
+    right += '<rect x="8" y="218" width="' + (W2 - 16) + '" height="38" rx="5" fill="' + pillBg + '" stroke="' + gridC + '" stroke-width="0.8"/>';
+    right += '<text x="' + (W2 * 0.5) + '" y="233" text-anchor="middle" fill="' + pal.text + '" font-size="10.4" font-weight="600">A=' + fx(s.A / 100, 2) + 'cm² · Wex=' + fx(s.Wex / 1000, 1) + 'cm³</text>';
+    right += '<text x="' + (W2 * 0.5) + '" y="249" text-anchor="middle" fill="' + rebarC + '" font-size="10">Wey=' + fx(s.Wey / 1000, 1) + 'cm³ · ρbf=' + fx(s.rhoBf, 2) + '</text>';
     right += '</svg>';
 
     if (viewMode === "elev") { return '<div class="tbx-svg-grid single">' + left + '</div>'; }
@@ -1291,10 +1557,14 @@
         '布置形式：<b>' + esc(spanTxt) + '</b>；搭接长度：<b>' + esc(lapTxt) + '</b>；竖向间距 <code>B=' + fx(g.spacing, 2) + ' m</code>',
         '粗糙度 <b>' + esc(p.roughness) + ' 类</b>，离地高度 <code>z=' + fx(mi.zUse, 1) + ' m</code> → <code>μz = ' + fx(mi.coef, 3) + '×(z/10)^' + fx(mi.exp, 2) + ' = <b>' + fx(ld.muz, 3) + '</b></code>',
         '迎风正压：<code>wk+ = βgz(' + fx(ld.betaZ, 2) + ')×μs+(' + fx(ld.musPos, 2) + ')×μz(' + fx(ld.muz, 3) + ')×w0(' + fx(ld.w0, 2) + ') = ' + fx(ld.wPosK, 3) + ' kN/m²</code> → 线荷载 <code>q_w+ = ' + fx(ld.wPosLine, 3) + ' kN/m</code>',
+        '分区风荷载系数（边跨/中间跨）：<code>μs+ = ' + fx(ld.musPosEdge, 2) + ' / ' + fx(ld.musPosInner, 2) + '</code>，<code>μs− = ' + fx(ld.musNegEdge, 2) + ' / ' + fx(ld.musNegInner, 2) + '</code>；已逐跨施加相应风荷载，再对正、负风工况包络',
         '背风吸力：<code>wk- = βgz(' + fx(ld.betaZ, 2) + ')×μs-(' + fx(ld.musNeg, 2) + ')×μz(' + fx(ld.muz, 3) + ')×w0(' + fx(ld.w0, 2) + ') = ' + fx(ld.wNegK, 3) + ' kN/m²</code> → 线荷载 <code>|q_w-| = ' + fx(ld.wNegLine, 3) + ' kN/m</code>'
       ]) +
       eqStep("2. 竖向自重与洞口附加线荷载（由弱轴 y-y 承担）", "PKPM 墙梁口径", [
-        '<code>g_k = g_wall(' + fx(ld.gkArea, 2) + ')×B(' + fx(g.spacing, 2) + ') + g_extra(' + fx(ld.extraGk, 2) + ') + sw(' + fx(ld.sw, 4) + ') = <b>' + fx(ld.gLineK, 3) + ' kN/m</b></code>',
+        ld.wallWeightSupported
+          ? ('<code>g_k = g_wall(' + fx(ld.gkArea, 2) + ')×' + ld.wallSideFactor + '(侧)×B(' + fx(g.spacing, 2) + ') + g_extra(' + fx(ld.extraGk, 2) + ') + sw(' + fx(ld.sw, 4) + ') = <b>' + fx(ld.gLineK, 3) + ' kN/m</b></code>')
+          : ('<code>g_k = 0(墙板落地不计) + g_extra(' + fx(ld.extraGk, 2) + ') + sw(' + fx(ld.sw, 4) + ') = <b>' + fx(ld.gLineK, 3) + ' kN/m</b></code>'),
+        '截面安装：开口 <b>' + (g.opening === "up" ? "朝上" : "朝下") + '</b> · 墙体类型：<b>' + (g.wallMaterial === "profile" ? "压型钢板" : (g.wallMaterial === "sandwich" ? "夹芯/复合板" : (g.wallMaterial === "board" ? "轻质墙板" : esc(g.wallMaterial)))) + '</b> · 拉条作用：<b>' + (g.tieAction === "both" ? "内外双翼缘" : (g.tieAction === "outer" ? "外翼缘" : "内翼缘")) + '</b>',
         '设 <b>' + g.nTie + ' 道</b>竖向拉条 → 弱轴计算跨度 <code>Ly = L/(nTie+1) = ' + fx(g.L, 2) + '/' + (g.nTie + 1) + ' = <b>' + fx(g.Ly, 3) + ' m</b></code>'
       ]) + '</div></div>');
 
@@ -1308,7 +1578,8 @@
     }
     h.push('<div class="tbx-sec" id="sec-force"><h3>三、内力分析明细（矩阵位移法 · 强/弱轴分解）</h3><div class="tbx-formula-box">' +
       eqStep("荷载分项与控制内力包络", "PKPM STS 墙梁口径", [
-        '分项系数：恒载 <code>γG=' + fx(ld.gG, 2) + '</code>，风载 <code>γW=' + fx(ld.gW, 2) + '</code>；支座刚度折减 <code>' + fx(r.stiffReduce, 2) + '</code>，弯矩调幅 <code>' + fx(r.momentRedist, 2) + '</code>',
+        '分项系数：恒载 <code>γG=' + fx(ld.gG, 2) + '</code>，风载 <code>γW=' + fx(ld.gW, 2) + '</code>；支座刚度折减 <code>' + fx(r.stiffReduce, 2) + '</code>，支座弯矩系数 <code>' + fx(r.momentRedist, 2) + '</code>。释放的支座弯矩按均布荷载梁平衡关系回分配到相邻跨正弯矩',
+        '墙板重量由墙梁支撑：' + (ld.wallWeightSupported ? '是' : '否') + '；墙板侧数系数 <code>' + ld.wallSideFactor + '</code>；墙板偏距 <code>' + fx(num(p.wallEccentricity, 0), 3) + ' m</code>' + (g.isCont && p.wallSide === 'single' && ld.wallWeightSupported ? '（单侧偏心的弯扭双力矩未计，需按构造防扭）' : ''),
         '强轴弯矩（水平风）：正压单檩 <code>Mx+ = <b>' + fx(f.MxPos, 2) + ' kN·m</b></code>（支座 <code>' + fx(f.MxSupPos, 2) + '</code>），风吸单檩 <code>Mx- = <b>' + fx(f.MxNeg, 2) + ' kN·m</b></code>（支座 <code>' + fx(f.MxSupNeg, 2) + '</code>）',
         '弱轴弯矩（竖向重力，系数 <code>cMy=' + fx(ld.cMy, 3) + '</code>）：<code>My = cMy·γG·g_k·Ly² = ' + fx(ld.cMy, 3) + '×' + fx(ld.gG, 2) + '×' + fx(ld.gLineK, 3) + '×' + fx(g.Ly, 3) + '² = <b>' + fx(f.MyVert, 3) + ' kN·m</b></code>',
         '最大剪力：<code>Vy,max = <b>' + fx(f.VyMax, 2) + ' kN</b></code>，<code>Vx,max = ' + fx(f.VxMax, 2) + ' kN</code>'
@@ -1328,14 +1599,14 @@
     h.push('<div class="tbx-sec" id="sec-stab"><h3>五、整体稳定验算（外翼缘风压 / 内翼缘风吸）</h3><div class="tbx-formula-box">' +
       eqStep("1. 迎风正压（外翼缘受压）", "GB 50017-2017 附录C / GB 50018", [
         pO.restrained
-          ? ('外墙面板与自攻钉蒙皮约束外翼缘，阻止侧移 → <code>φb,外 = <b>1.000</b></code>')
-          : ('侧向自由长 <code>ly=' + fx(pO.lyMm, 0) + ' mm</code>，<code>λy=' + fx(pO.lyMm, 0) + '/' + fx(pO.iy, 1) + '=' + fx(pO.lamY, 1) + '</code>，<code>φ0=' + fx(pO.phi0, 3) + '</code>' + (pO.adjusted ? '（>0.6，修正 <code>1.07-0.282/φ0</code>）' : '') + ' → <code>φb,外 = <b>' + fx(sb.phiBOut, 3) + '</b></code>'),
+          ? (esc(sb.outerRestraintNote || "外翼缘充分侧向约束") + ' → <code>φb,外 = <b>1.000</b></code>')
+          : (esc(sb.outerRestraintNote || "外翼缘侧向自由") + '：<code>ly=' + fx(pO.lyMm, 0) + ' mm</code>，<code>λy=' + fx(pO.lyMm, 0) + '/' + fx(pO.iy, 1) + '=' + fx(pO.lamY, 1) + '</code>，<code>φ0=' + fx(pO.phi0, 3) + '</code>' + (pO.adjusted ? '（>0.6，修正 <code>1.07-0.282/φ0</code>）' : '') + ' → <code>φb,外 = <b>' + fx(sb.phiBOut, 3) + '</b></code>'),
         '稳定应力比：<code>η_out = Mx+×10⁶/(φb,外·Wx·f) + My×10⁶/(Wy·f) = <b>' + fx(sb.etaStabOut, 3) + '</b> ≤ 1.000</code> ' + badge(sb.etaStabOut <= 1 + 1e-6)
       ]) +
       eqStep("2. 背风吸力（内翼缘受压）", "GB 50017-2017 附录C / GB 50018", [
         pI.restrained
-          ? ('无风吸工况或充分约束 → <code>φb,内 = <b>1.000</b></code>')
-          : ('侧向计算长度 <code>ly=' + fx(pI.lyMm, 0) + ' mm</code>（' + (p.innerTieRestraint ? '0.7·Ly 拉条约束' : '整跨 L') + '），<code>λy=' + fx(pI.lamY, 1) + '</code>，<code>φ0=' + fx(pI.phi0, 3) + '</code>' + (pI.adjusted ? '（>0.6，修正 <code>1.07-0.282/φ0</code>）' : '') + ' → <code>φb,内 = <b>' + fx(sb.phiBIn, 3) + '</b></code>'),
+          ? (esc(sb.innerRestraintNote || "无风吸工况或充分约束") + ' → <code>φb,内 = <b>1.000</b></code>')
+          : (esc(sb.innerRestraintNote || "内翼缘侧向计算长度") + '：<code>ly=' + fx(pI.lyMm, 0) + ' mm</code>，<code>λy=' + fx(pI.lamY, 1) + '</code>，<code>φ0=' + fx(pI.phi0, 3) + '</code>' + (pI.adjusted ? '（>0.6，修正 <code>1.07-0.282/φ0</code>）' : '') + ' → <code>φb,内 = <b>' + fx(sb.phiBIn, 3) + '</b></code>'),
         '稳定应力比：<code>η_in = Mx-×10⁶/(φb,内·Wx·f) + My×10⁶/(Wy·f) = <b>' + fx(sb.etaStabIn, 3) + '</b> ≤ 1.000</code> ' + badge(sb.etaStabIn <= 1 + 1e-6)
       ]) + '</div></div>');
 
@@ -1357,6 +1628,14 @@
   }
 
   /* ==================== 3. 工业吊车梁（完全参考 PKPM 参数输入表 · GB 50017-2017） ==================== */
+  function getCraneLibrary() {
+    if (global.FrameCraneLibrary) { return global.FrameCraneLibrary; }
+    if (typeof require === "function") {
+      try { return require("./crane_library.js"); } catch (e) {}
+    }
+    return null;
+  }
+
   var CRANE_DUTY = {
     A1_A3: { label: "轻级 A1~A3", deflDenom: 800,  psi: 1.0,  phiDyn: 1.05, fatigueAuto: false, alphaF: 0.7 },
     A4_A5: { label: "中级 A4~A5", deflDenom: 1000, psi: 1.0,  phiDyn: 1.05, fatigueAuto: false, alphaF: 0.8 },
@@ -1532,6 +1811,11 @@
       gTrolley: 0,           // 横行小车自重 t（0=按规范经验自动估算：Q≤50t取0.4Q，>50t取0.3Q）
       Scr: 19.5,             // 吊车跨度 m
       nCranes: 1,            // 参与计算台数 1 / 2
+      _craneVendor: "all",   // 吊车库厂商筛选：'all' | 'beiqi' | 'dqdz'
+      _craneSeries: "all",   // 吊车库系列筛选：'all' | 'LD' | 'LX' | 'LH' | 'QD' | 'QD6' | 'QDY'
+      _craneDuty: "all",     // 吊车库工作制筛选：'all' | 'A1_A3' | 'A4_A5' | 'A6_A7' | 'A8'
+      _craneId: "",          // 已选吊车库型号 ID
+      _craneNote: "",        // 吊车库选型摘要提示
       Pmax: 145,             // 最大轮压标准值 kN
       Pmin: 48,              // 最小轮压标准值 kN
       Bw: 3.4,               // 同车轮距 K (m)
@@ -2169,6 +2453,7 @@
     PURLIN_PRESETS: PURLIN_PRESETS,
     CRANE_DUTY: CRANE_DUTY,
     CRANE_ATLAS_PRESETS: CRANE_ATLAS_PRESETS,
+    getCraneLibrary: getCraneLibrary,
     optimizeCraneSection: optimizeCraneSection,
     calcThinSection: calcThinSection,
     windMuZ: windMuZ,

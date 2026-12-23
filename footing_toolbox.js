@@ -818,96 +818,141 @@
     var isLight = pal.bg === "#f7f9fe";
     var concF = pal.concFill || "#333b54", concS = pal.concStroke || "#9aa8cf";
     var rebarC = pal.rebarMain || "#f87171", warnC = pal.load || "#fb923c";
-    var pillBg = isLight ? "rgba(255,255,255,0.88)" : "rgba(24,29,44,0.85)";
-    var W = 420, H = 280;
+    var pillBg = isLight ? "rgba(255,255,255,0.92)" : "rgba(24,29,44,0.90)";
+    var W = 420, H = 262;
     var s = '<svg class="tbx-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    s += '<defs><clipPath id="ft-soil-lbl-clip"><rect x="8" y="44" width="128" height="180"/></clipPath></defs>';
     s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + pal.bg + '"/>';
-    s += '<text x="12" y="19" fill="' + pal.dim + '" font-size="12.5" font-weight="700">剖面 / 土层柱状与附加应力 σz 曲线</text>';
 
-    var soilTopY = 44, soilBotY = 236, maxPlotD = Math.max(g.depth + st.zn + 1.0, g.depth + 4.0);
-    var mapY = function (d) { return soilTopY + clamp(d / maxPlotD, 0, 1) * (soilBotY - soilTopY); };
-    var colX0 = 14, colW = 228;
+    // 顶部标题栏
+    var znCol = st.ok ? pal.ok : pal.fail;
+    s += '<text x="10" y="18" fill="' + pal.dim + '" font-size="13" font-weight="700">剖面 / 土层柱状与应力曲线</text>';
+    s += '<text x="' + (W - 10) + '" y="18" text-anchor="end" fill="' + znCol + '" font-size="12" font-weight="700">s=' + fx(st.sFinal, 1) + 'mm ' + (st.ok ? '✔' : '✘') + '</text>';
 
-    // 土层背景
+    // 三区紧凑布局（左: 土层文字柱 x=8..138；中: 独立基础剖面 x=138..282；右: σz/σc曲线 x=290..412）
+    var soilTopY = 44, soilBotY = 224, soilH = soilBotY - soilTopY;
+    var maxPlotD = Math.max(g.depth + st.zn + 1.0, g.depth + 4.0);
+    var mapY = function (d) { return soilTopY + clamp(d / maxPlotD, 0, 1) * soilH; };
+    var colX0 = 8, lblEndX = 138, secEndX = 282, colW = secEndX - colX0;
+
+    // 土层背景（贯通左/中两区，文字仅绘制在左侧专属列，彻底杜绝与基础重叠）
     layers.forEach(function (lay) {
       var y0 = mapY(lay.top), y1 = mapY(lay.bot);
       if (y1 <= soilTopY || y0 >= soilBotY) { return; }
       var c0 = Math.max(soilTopY, y0), c1 = Math.min(soilBotY, y1);
+      var hBand = Math.max(1, c1 - c0);
       var meta = SOIL_TYPES[lay.type] || SOIL_TYPES.clay;
       var fillC = isLight ? meta.colorLight : meta.colorDark;
-      s += '<rect x="' + colX0 + '" y="' + c0.toFixed(1) + '" width="' + colW + '" height="' + Math.max(1, c1 - c0).toFixed(1) + '" fill="' + fillC + '" fill-opacity="0.55" stroke="' + pal.grid + '" stroke-width="0.7"/>';
-      if (c1 - c0 >= 16) {
-        s += '<text x="' + (colX0 + 6) + '" y="' + ((c0 + c1) * 0.5 + 4).toFixed(1) + '" fill="' + pal.text + '" font-size="10.8" font-weight="500">' + esc(lay.name) + ' Es=' + fx(lay.Es, 1) + '</text>';
+      s += '<rect x="' + colX0 + '" y="' + c0.toFixed(1) + '" width="' + colW + '" height="' + hBand.toFixed(1) + '" fill="' + fillC + '" fill-opacity="' + (isLight ? '0.68' : '0.52') + '" stroke="' + pal.grid + '" stroke-width="0.7"/>';
+      if (hBand >= 29) {
+        var cyBand = (c0 + c1) * 0.5;
+        s += '<text x="' + (colX0 + 6) + '" y="' + (cyBand - 2).toFixed(1) + '" fill="' + pal.text + '" font-size="11.2" font-weight="600" clip-path="url(#ft-soil-lbl-clip)">' + esc(lay.name) + '</text>';
+        s += '<text x="' + (colX0 + 6) + '" y="' + (cyBand + 12).toFixed(1) + '" fill="' + pal.muted + '" font-size="10.2" clip-path="url(#ft-soil-lbl-clip)">Es=' + fx(lay.Es, 1) + ' MPa · -' + fx(lay.bot, 1) + 'm</text>';
+      } else if (hBand >= 16) {
+        var shortNm = String(lay.name || "").replace(/\s+/g, "");
+        if (shortNm.length > 6) { shortNm = shortNm.slice(0, 6); }
+        s += '<text x="' + (colX0 + 5) + '" y="' + ((c0 + c1) * 0.5 + 4).toFixed(1) + '" fill="' + pal.text + '" font-size="10.4" font-weight="600" clip-path="url(#ft-soil-lbl-clip)">' + esc(shortNm) + ' Es=' + fx(lay.Es, 1) + '</text>';
       }
     });
 
+    // 左/中分区细虚线
+    s += '<line x1="' + lblEndX + '" y1="' + soilTopY + '" x2="' + lblEndX + '" y2="' + soilBotY + '" stroke="' + pal.grid + '" stroke-width="0.9" stroke-dasharray="3,2"/>';
+
     // 地表线
-    s += '<line x1="' + (colX0 - 4) + '" y1="' + soilTopY + '" x2="' + (colX0 + colW) + '" y2="' + soilTopY + '" stroke="' + pal.accent + '" stroke-width="1.6"/>';
+    s += '<line x1="' + colX0 + '" y1="' + soilTopY + '" x2="' + secEndX + '" y2="' + soilTopY + '" stroke="' + pal.accent + '" stroke-width="1.8"/>';
+    s += '<text x="' + (colX0 + 5) + '" y="' + (soilTopY - 5) + '" fill="' + pal.accent + '" font-size="10.5" font-weight="700">±0.00m</text>';
 
-    // 地下水位线
-    if (st.waterDepth >= 0 && st.waterDepth <= maxPlotD) {
-      var wy = mapY(st.waterDepth);
-      s += '<line x1="' + colX0 + '" y1="' + wy.toFixed(1) + '" x2="' + (colX0 + colW) + '" y2="' + wy.toFixed(1) + '" stroke="#38bdf8" stroke-width="1.4" stroke-dasharray="5,3"/>';
-      s += '<polygon points="' + (colX0 + colW - 22) + ',' + (wy - 6).toFixed(1) + ' ' + (colX0 + colW - 12) + ',' + (wy - 6).toFixed(1) + ' ' + (colX0 + colW - 17) + ',' + wy.toFixed(1) + '" fill="#38bdf8"/>';
-      s += '<rect x="' + (colX0 + colW - 88) + '" y="' + (wy - 18).toFixed(1) + '" width="64" height="14" rx="3" fill="' + pillBg + '"/>';
-      s += '<text x="' + (colX0 + colW - 56) + '" y="' + (wy - 7.5).toFixed(1) + '" text-anchor="middle" fill="#38bdf8" font-size="10" font-weight="600">水位-' + fx(st.waterDepth, 1) + 'm</text>';
-    }
-
-    // 独立基础剖面
-    var cx = colX0 + colW * 0.62;
+    // 独立基础剖面（居中于中区，放大轮廓更清晰）
+    var cx = (lblEndX + secEndX) * 0.5;
     var fBaseY = mapY(g.depth);
-    var fHpx = Math.max(22, Math.min(44, g.H / maxPlotD * (soilBotY - soilTopY) * 1.55));
-    var fWpx = clamp(g.B * 24, 54, 102);
-    var pWpx = clamp(g.pedB * 24, 18, fWpx * 0.48);
+    var fHpx = clamp(g.H / maxPlotD * soilH * 1.55, 28, 48);
+    var fWpx = clamp(g.B * 34, 78, 114);
+    var pWpx = clamp(g.pedB * 34, 22, fWpx * 0.44);
+    var fTopY = fBaseY - fHpx;
+
     if (g.footingType === "sloped") {
-      var eHpx = Math.max(8, fHpx * (g.hEdge / Math.max(g.H, 0.1)));
-      s += '<polygon points="' + (cx - fWpx / 2) + ',' + fBaseY.toFixed(1) + ' ' + (cx + fWpx / 2) + ',' + fBaseY.toFixed(1) + ' ' +
-           (cx + fWpx / 2) + ',' + (fBaseY - eHpx).toFixed(1) + ' ' + (cx + pWpx / 2 + 5) + ',' + (fBaseY - fHpx).toFixed(1) + ' ' +
-           (cx - pWpx / 2 - 5) + ',' + (fBaseY - fHpx).toFixed(1) + ' ' + (cx - fWpx / 2) + ',' + (fBaseY - eHpx).toFixed(1) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.5"/>';
+      var eHpx = Math.max(10, fHpx * (g.hEdge / Math.max(g.H, 0.1)));
+      s += '<polygon points="' + (cx - fWpx / 2).toFixed(1) + ',' + fBaseY.toFixed(1) + ' ' + (cx + fWpx / 2).toFixed(1) + ',' + fBaseY.toFixed(1) + ' ' +
+           (cx + fWpx / 2).toFixed(1) + ',' + (fBaseY - eHpx).toFixed(1) + ' ' + (cx + pWpx / 2 + 6).toFixed(1) + ',' + fTopY.toFixed(1) + ' ' +
+           (cx - pWpx / 2 - 6).toFixed(1) + ',' + fTopY.toFixed(1) + ' ' + (cx - fWpx / 2).toFixed(1) + ',' + (fBaseY - eHpx).toFixed(1) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.6"/>';
     } else {
-      var sHpx = Math.max(11, fHpx * (g.stepH / Math.max(g.H, 0.1)));
-      var mWpx = Math.min(fWpx - 10, Math.max(pWpx + 14, fWpx * 0.68));
-      s += '<polygon points="' + (cx - fWpx / 2) + ',' + fBaseY.toFixed(1) + ' ' + (cx + fWpx / 2) + ',' + fBaseY.toFixed(1) + ' ' +
-           (cx + fWpx / 2) + ',' + (fBaseY - sHpx).toFixed(1) + ' ' + (cx + mWpx / 2) + ',' + (fBaseY - sHpx).toFixed(1) + ' ' +
-           (cx + mWpx / 2) + ',' + (fBaseY - fHpx).toFixed(1) + ' ' + (cx - mWpx / 2) + ',' + (fBaseY - fHpx).toFixed(1) + ' ' +
-           (cx - mWpx / 2) + ',' + (fBaseY - sHpx).toFixed(1) + ' ' + (cx - fWpx / 2) + ',' + (fBaseY - sHpx).toFixed(1) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.5"/>';
+      var sHpx = Math.max(12, fHpx * (g.stepH / Math.max(g.H, 0.1)));
+      var mWpx = Math.min(fWpx - 14, Math.max(pWpx + 18, fWpx * 0.66));
+      s += '<polygon points="' + (cx - fWpx / 2).toFixed(1) + ',' + fBaseY.toFixed(1) + ' ' + (cx + fWpx / 2).toFixed(1) + ',' + fBaseY.toFixed(1) + ' ' +
+           (cx + fWpx / 2).toFixed(1) + ',' + (fBaseY - sHpx).toFixed(1) + ' ' + (cx + mWpx / 2).toFixed(1) + ',' + (fBaseY - sHpx).toFixed(1) + ' ' +
+           (cx + mWpx / 2).toFixed(1) + ',' + fTopY.toFixed(1) + ' ' + (cx - mWpx / 2).toFixed(1) + ',' + fTopY.toFixed(1) + ' ' +
+           (cx - mWpx / 2).toFixed(1) + ',' + (fBaseY - sHpx).toFixed(1) + ' ' + (cx - fWpx / 2).toFixed(1) + ',' + (fBaseY - sHpx).toFixed(1) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.6"/>';
     }
+    // 底板受力筋示意线
+    s += '<line x1="' + (cx - fWpx / 2 + 5).toFixed(1) + '" y1="' + (fBaseY - 4).toFixed(1) + '" x2="' + (cx + fWpx / 2 - 5).toFixed(1) + '" y2="' + (fBaseY - 4).toFixed(1) + '" stroke="' + rebarC + '" stroke-width="2.1"/>';
     // 短柱
-    s += '<rect x="' + (cx - pWpx / 2).toFixed(1) + '" y="' + (soilTopY - 10) + '" width="' + pWpx.toFixed(1) + '" height="' + (fBaseY - fHpx - soilTopY + 10).toFixed(1) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.3"/>';
-    // 基底尺寸标注（带底色衬底保证清晰）
-    s += '<rect x="' + (cx - 56).toFixed(1) + '" y="' + (fBaseY + 2).toFixed(1) + '" width="112" height="15" rx="3" fill="' + pillBg + '"/>';
-    s += '<text x="' + cx.toFixed(1) + '" y="' + (fBaseY + 13).toFixed(1) + '" text-anchor="middle" fill="' + warnC + '" font-size="10.8" font-weight="700">B=' + fx(g.B, 2) + 'm · H=' + fx(g.H * 1000, 0) + '</text>';
+    var pedTopY = Math.max(25, soilTopY - 12);
+    var pedH = Math.max(6, fTopY - pedTopY);
+    s += '<rect x="' + (cx - pWpx / 2).toFixed(1) + '" y="' + pedTopY.toFixed(1) + '" width="' + pWpx.toFixed(1) + '" height="' + pedH.toFixed(1) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.4"/>';
 
-    // 变形计算深度 zn 标注
-    var znY = mapY(g.depth + st.zn);
-    var znCol = st.ok ? pal.ok : pal.fail;
-    s += '<line x1="' + colX0 + '" y1="' + znY.toFixed(1) + '" x2="' + (W - 14) + '" y2="' + znY.toFixed(1) + '" stroke="' + znCol + '" stroke-width="1.3" stroke-dasharray="5,3"/>';
-    var znLblY = Math.min(266, znY + 15);
-    s += '<rect x="' + colX0 + '" y="' + (znLblY - 12).toFixed(1) + '" width="154" height="16" rx="3" fill="' + pillBg + '"/>';
-    s += '<text x="' + (colX0 + 5) + '" y="' + znLblY.toFixed(1) + '" fill="' + znCol + '" font-size="11" font-weight="700">zn=' + fx(st.zn, 2) + 'm · s=' + fx(st.sFinal, 1) + 'mm</text>';
+    // 地下水位线（始终贯通左/中区；标签若靠近基础底板则自动移至底部状态栏，杜绝重叠）
+    var hasWater = (st.waterDepth >= 0 && st.waterDepth <= maxPlotD);
+    var waterNearBase = false;
+    if (hasWater) {
+      var wy = mapY(st.waterDepth);
+      waterNearBase = Math.abs(wy - (fBaseY + 12)) < 26 || (wy >= fTopY - 6 && wy <= fBaseY + 28);
+      s += '<line x1="' + colX0 + '" y1="' + wy.toFixed(1) + '" x2="' + secEndX + '" y2="' + wy.toFixed(1) + '" stroke="#38bdf8" stroke-width="1.4" stroke-dasharray="5,3"/>';
+      s += '<polygon points="' + (lblEndX - 18) + ',' + (wy - 6).toFixed(1) + ' ' + (lblEndX - 8) + ',' + (wy - 6).toFixed(1) + ' ' + (lblEndX - 13) + ',' + wy.toFixed(1) + '" fill="#38bdf8"/>';
+      if (!waterNearBase) {
+        var wyTagY = (wy - 17 < soilTopY + 2) ? (wy + 3) : (wy - 17);
+        s += '<rect x="' + (secEndX - 70) + '" y="' + wyTagY.toFixed(1) + '" width="66" height="15" rx="3" fill="' + pillBg + '"/>';
+        s += '<text x="' + (secEndX - 37) + '" y="' + (wyTagY + 11).toFixed(1) + '" text-anchor="middle" fill="#38bdf8" font-size="10.2" font-weight="700">水位-' + fx(st.waterDepth, 1) + 'm</text>';
+      }
+    }
 
-    // 右侧附加应力 σz 与自重应力 σc 曲线
-    var px0 = 256, pw = 150;
+    // 基底尺寸标注胶囊（仅放在中区基础正下方，包含 B / H / d 三要素）
+    var dimBoxY = clamp(fBaseY + 4, soilTopY + 42, soilBotY - 21);
+    s += '<rect x="' + (cx - 67).toFixed(1) + '" y="' + dimBoxY.toFixed(1) + '" width="134" height="18" rx="4" fill="' + pillBg + '" stroke="' + warnC + '" stroke-opacity="0.45" stroke-width="0.9"/>';
+    s += '<text x="' + cx.toFixed(1) + '" y="' + (dimBoxY + 13).toFixed(1) + '" text-anchor="middle" fill="' + warnC + '" font-size="10.8" font-weight="700">B=' + fx(g.B, 2) + ' H=' + fx(g.H * 1000, 0) + ' d=' + fx(g.depth, 1) + '</text>';
+
+    // 右侧附加应力 σz 与自重应力 σc 曲线（完整拉宽到右边距）
+    var px0 = 290, pw = 122;
     var maxSig = 100;
     st.curve.forEach(function (pt) { if (pt.sigZ > maxSig) { maxSig = pt.sigZ; } if (pt.sigC > maxSig) { maxSig = pt.sigC; } });
-    s += '<rect x="' + px0 + '" y="' + soilTopY + '" width="' + pw + '" height="' + (soilBotY - soilTopY) + '" fill="none" stroke="' + pal.grid + '" stroke-width="1"/>';
-    s += '<text x="' + (px0 + pw / 2) + '" y="' + (soilTopY - 6) + '" text-anchor="middle" fill="' + pal.dim + '" font-size="10.5" font-weight="600">应力 kPa (max ' + fx(maxSig, 0) + ')</text>';
+    s += '<rect x="' + px0 + '" y="' + soilTopY + '" width="' + pw + '" height="' + soilH + '" fill="' + (isLight ? 'rgba(255,255,255,0.45)' : 'rgba(18,22,36,0.35)') + '" stroke="' + pal.grid + '" stroke-width="1"/>';
+    // 纵向参考网格线
+    s += '<line x1="' + (px0 + pw * 0.5).toFixed(1) + '" y1="' + soilTopY + '" x2="' + (px0 + pw * 0.5).toFixed(1) + '" y2="' + soilBotY + '" stroke="' + pal.grid + '" stroke-width="0.7" stroke-dasharray="3,3"/>';
+    s += '<text x="' + (px0 + 2) + '" y="' + (soilTopY - 5) + '" fill="' + pal.muted + '" font-size="10">0</text>';
+    s += '<text x="' + (px0 + pw * 0.5).toFixed(1) + '" y="' + (soilTopY - 5) + '" text-anchor="middle" fill="' + pal.dim + '" font-size="10.4" font-weight="600">应力 kPa</text>';
+    s += '<text x="' + (px0 + pw - 2) + '" y="' + (soilTopY - 5) + '" text-anchor="end" fill="' + pal.muted + '" font-size="10">' + fx(maxSig, 0) + '</text>';
 
-    var pathZ = [], pathC = [];
+    var pathZ = [], areaZ = [], pathC = [];
     st.curve.forEach(function (pt, idx) {
       var yy = mapY(g.depth + pt.z).toFixed(1);
-      var xz = (px0 + clamp(pt.sigZ / maxSig, 0, 1) * (pw - 8)).toFixed(1);
-      var xc = (px0 + clamp(pt.sigC / maxSig, 0, 1) * (pw - 8)).toFixed(1);
+      var xz = (px0 + clamp(pt.sigZ / maxSig, 0, 1) * (pw - 6)).toFixed(1);
+      var xc = (px0 + clamp(pt.sigC / maxSig, 0, 1) * (pw - 6)).toFixed(1);
       pathZ.push((idx === 0 ? "M" : "L") + xz + "," + yy);
+      areaZ.push((idx === 0 ? ("M" + px0 + "," + yy + " L") : "L") + xz + "," + yy);
       pathC.push((idx === 0 ? "M" : "L") + xc + "," + yy);
     });
     if (pathZ.length > 1) {
-      s += '<path d="' + pathZ.join(" ") + '" fill="none" stroke="' + pal.accent + '" stroke-width="2.1"/>';
-      s += '<path d="' + pathC.join(" ") + '" fill="none" stroke="' + rebarC + '" stroke-width="1.6" stroke-dasharray="4,2"/>';
+      var lastY = mapY(g.depth + st.curve[st.curve.length - 1].z).toFixed(1);
+      areaZ.push("L" + px0 + "," + lastY + " Z");
+      s += '<path d="' + areaZ.join(" ") + '" fill="' + pal.accent + '" fill-opacity="0.16"/>';
+      s += '<path d="' + pathZ.join(" ") + '" fill="none" stroke="' + pal.accent + '" stroke-width="2.2"/>';
+      s += '<path d="' + pathC.join(" ") + '" fill="none" stroke="' + rebarC + '" stroke-width="1.8" stroke-dasharray="4,2"/>';
     }
-    // 图例
-    s += '<line x1="' + px0 + '" y1="262" x2="' + (px0 + 18) + '" y2="262" stroke="' + pal.accent + '" stroke-width="2.3"/><text x="' + (px0 + 23) + '" y="266" fill="' + pal.text + '" font-size="10.8" font-weight="600">附加 σz</text>';
-    s += '<line x1="' + (px0 + 78) + '" y1="262" x2="' + (px0 + 96) + '" y2="262" stroke="' + rebarC + '" stroke-width="1.8" stroke-dasharray="4,2"/><text x="' + (px0 + 101) + '" y="266" fill="' + pal.text + '" font-size="10.8" font-weight="600">自重 σc</text>';
+
+    // 变形计算深度 zn 水平线（贯通三区）
+    var znY = mapY(g.depth + st.zn);
+    s += '<line x1="' + colX0 + '" y1="' + znY.toFixed(1) + '" x2="' + (px0 + pw) + '" y2="' + znY.toFixed(1) + '" stroke="' + znCol + '" stroke-width="1.4" stroke-dasharray="6,3"/>';
+    var znTagY = znY > soilTopY + 18 ? (znY - 4) : (znY + 12);
+    s += '<rect x="' + (px0 + pw - 58) + '" y="' + (znTagY - 11).toFixed(1) + '" width="56" height="14" rx="2.5" fill="' + pillBg + '"/>';
+    s += '<text x="' + (px0 + pw - 30) + '" y="' + (znTagY - 0.5).toFixed(1) + '" text-anchor="middle" fill="' + znCol + '" font-size="10.2" font-weight="700">zn=' + fx(st.zn, 1) + 'm</text>';
+
+    // 独立底部状态与图例栏（完全独立于图表区，绝不重叠）
+    s += '<rect x="' + colX0 + '" y="232" width="' + (W - 16) + '" height="24" rx="5" fill="' + pillBg + '" stroke="' + pal.grid + '" stroke-width="0.8"/>';
+    s += '<text x="16" y="248" fill="' + znCol + '" font-size="11.2" font-weight="700">zn=' + fx(st.zn, 2) + 'm · s=' + fx(st.sFinal, 1) + 'mm</text>';
+    if (hasWater) {
+      s += '<text x="160" y="248" fill="#38bdf8" font-size="10.8" font-weight="600">水位-' + fx(st.waterDepth, 1) + 'm</text>';
+    }
+    s += '<line x1="276" y1="244" x2="294" y2="244" stroke="' + pal.accent + '" stroke-width="2.4"/><text x="299" y="248" fill="' + pal.text + '" font-size="11" font-weight="600">附加 σz</text>';
+    s += '<line x1="348" y1="244" x2="366" y2="244" stroke="' + rebarC + '" stroke-width="1.9" stroke-dasharray="4,2"/><text x="371" y="248" fill="' + pal.text + '" font-size="11" font-weight="600">自重 σc</text>';
     s += '</svg>';
     return s;
   }
@@ -916,46 +961,47 @@
     var g = r.geom, fl = r.flex, pr = r.sls.pr;
     var concF = pal.concFill || "#333b54", concS = pal.concStroke || "#9aa8cf";
     var rebarC = pal.rebarMain || "#f87171";
-    var W = 330, H = 280;
+    var W = 330, H = 262;
     var s = '<svg class="tbx-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
     s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + pal.bg + '"/>';
-    s += '<text x="12" y="19" fill="' + pal.dim + '" font-size="12.5" font-weight="700">平面尺寸与底板配筋图</text>';
+    s += '<text x="12" y="18" fill="' + pal.dim + '" font-size="13" font-weight="700">平面尺寸与底板配筋图</text>';
 
-    var sc = Math.min(175 / g.B, 148 / g.L);
+    var cyP = 108;
+    var sc = Math.min(190 / g.B, 144 / g.L);
     var bw = g.B * sc, lh = g.L * sc;
-    var ox = W * 0.52 - bw * 0.5, oy = 114 - lh * 0.5;
+    var ox = W * 0.52 - bw * 0.5, oy = cyP - lh * 0.5;
     s += '<rect x="' + ox.toFixed(1) + '" y="' + oy.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + lh.toFixed(1) + '" fill="' + concF + '" stroke="' + concS + '" stroke-width="1.8"/>';
     // 配筋示意网格
     var nGrid = 5;
     for (var i = 1; i < nGrid; i++) {
       var gx = ox + bw * i / nGrid, gy = oy + lh * i / nGrid;
-      s += '<line x1="' + gx.toFixed(1) + '" y1="' + (oy + 5).toFixed(1) + '" x2="' + gx.toFixed(1) + '" y2="' + (oy + lh - 5).toFixed(1) + '" stroke="' + rebarC + '" stroke-width="1.1" stroke-opacity="0.75"/>';
-      s += '<line x1="' + (ox + 5).toFixed(1) + '" y1="' + gy.toFixed(1) + '" x2="' + (ox + bw - 5).toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="' + pal.accent + '" stroke-width="1.1" stroke-opacity="0.75"/>';
+      s += '<line x1="' + gx.toFixed(1) + '" y1="' + (oy + 5).toFixed(1) + '" x2="' + gx.toFixed(1) + '" y2="' + (oy + lh - 5).toFixed(1) + '" stroke="' + rebarC + '" stroke-width="1.2" stroke-opacity="0.78"/>';
+      s += '<line x1="' + (ox + 5).toFixed(1) + '" y1="' + gy.toFixed(1) + '" x2="' + (ox + bw - 5).toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="' + pal.accent + '" stroke-width="1.2" stroke-opacity="0.78"/>';
     }
     // 台阶/坡面内框
     if (g.footingType === "stepped") {
       var mB = Math.min(g.B - 0.1, g.pedB + 0.6) * sc, mL = Math.min(g.L - 0.1, g.pedH + 0.6) * sc;
-      s += '<rect x="' + (W * 0.52 - mB / 2).toFixed(1) + '" y="' + (114 - mL / 2).toFixed(1) + '" width="' + mB.toFixed(1) + '" height="' + mL.toFixed(1) + '" fill="none" stroke="' + pal.dim + '" stroke-width="1.2" stroke-dasharray="4,2"/>';
+      s += '<rect x="' + (W * 0.52 - mB / 2).toFixed(1) + '" y="' + (cyP - mL / 2).toFixed(1) + '" width="' + mB.toFixed(1) + '" height="' + mL.toFixed(1) + '" fill="none" stroke="' + pal.dim + '" stroke-width="1.2" stroke-dasharray="4,2"/>';
     }
     // 短柱
     var pb = g.pedB * sc, pl = g.pedH * sc;
-    s += '<rect x="' + (W * 0.52 - pb / 2).toFixed(1) + '" y="' + (114 - pl / 2).toFixed(1) + '" width="' + pb.toFixed(1) + '" height="' + pl.toFixed(1) + '" fill="' + concS + '" fill-opacity="0.35" stroke="' + pal.text + '" stroke-width="1.5"/>';
+    s += '<rect x="' + (W * 0.52 - pb / 2).toFixed(1) + '" y="' + (cyP - pl / 2).toFixed(1) + '" width="' + pb.toFixed(1) + '" height="' + pl.toFixed(1) + '" fill="' + concS + '" fill-opacity="0.35" stroke="' + pal.text + '" stroke-width="1.5"/>';
     if (g.footingType === "sloped") {
       var x0 = ox, y0 = oy, x1 = ox + bw, y1 = oy + lh;
-      var px0 = W * 0.52 - pb / 2, py0 = 114 - pl / 2, px1 = W * 0.52 + pb / 2, py1 = 114 + pl / 2;
+      var px0 = W * 0.52 - pb / 2, py0 = cyP - pl / 2, px1 = W * 0.52 + pb / 2, py1 = cyP + pl / 2;
       s += '<line x1="' + x0 + '" y1="' + y0 + '" x2="' + px0 + '" y2="' + py0 + '" stroke="' + pal.dim + '" stroke-width="0.9"/>';
       s += '<line x1="' + x1 + '" y1="' + y0 + '" x2="' + px1 + '" y2="' + py0 + '" stroke="' + pal.dim + '" stroke-width="0.9"/>';
       s += '<line x1="' + x0 + '" y1="' + y1 + '" x2="' + px0 + '" y2="' + py1 + '" stroke="' + pal.dim + '" stroke-width="0.9"/>';
       s += '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + px1 + '" y2="' + py1 + '" stroke="' + pal.dim + '" stroke-width="0.9"/>';
     }
     // 标注
-    s += '<text x="' + (W * 0.52) + '" y="' + (oy + lh + 18).toFixed(1) + '" text-anchor="middle" fill="' + pal.text + '" font-size="12" font-weight="700">B = ' + fx(g.B, 2) + ' m</text>';
-    s += '<text x="' + Math.max(14, ox - 14).toFixed(1) + '" y="114" text-anchor="middle" transform="rotate(-90 ' + Math.max(14, ox - 14).toFixed(1) + ' 114)" fill="' + pal.text + '" font-size="12" font-weight="700">L = ' + fx(g.L, 2) + ' m</text>';
+    s += '<text x="' + (W * 0.52) + '" y="' + (oy + lh + 17).toFixed(1) + '" text-anchor="middle" fill="' + pal.text + '" font-size="12" font-weight="700">B = ' + fx(g.B, 2) + ' m</text>';
+    s += '<text x="' + Math.max(14, ox - 14).toFixed(1) + '" y="' + cyP + '" text-anchor="middle" transform="rotate(-90 ' + Math.max(14, ox - 14).toFixed(1) + ' ' + cyP + ')" fill="' + pal.text + '" font-size="12" font-weight="700">L = ' + fx(g.L, 2) + ' m</text>';
 
     // 底部信息条
-    s += '<text x="12" y="232" fill="' + pal.accent + '" font-size="11.5" font-weight="700">沿B向: ' + esc(fl.barB.text) + '  ·  沿L向: ' + esc(fl.barL.text) + '</text>';
-    s += '<text x="12" y="251" fill="' + pal.text + '" font-size="10.8">pk=' + fx(pr.pk, 1) + ' / pmax=' + fx(pr.pmax, 1) + ' / fa=' + fx(r.loads.fa, 1) + ' kPa</text>';
-    s += '<text x="12" y="269" fill="' + pal.dim + '" font-size="10.5">混凝土 ' + fx(g.volTot, 2) + ' m³ · 钢筋≈' + fx(g.rebarKg, 1) + ' kg · 零区 ' + fx(pr.zeroStressPct, 1) + '%</text>';
+    s += '<text x="12" y="218" fill="' + pal.accent + '" font-size="11.6" font-weight="700">沿B向: ' + esc(fl.barB.text) + '  ·  沿L向: ' + esc(fl.barL.text) + '</text>';
+    s += '<text x="12" y="236" fill="' + pal.text + '" font-size="11">pk=' + fx(pr.pk, 1) + ' / pmax=' + fx(pr.pmax, 1) + ' / fa=' + fx(r.loads.fa, 1) + ' kPa</text>';
+    s += '<text x="12" y="253" fill="' + pal.dim + '" font-size="10.8">混凝土 ' + fx(g.volTot, 2) + ' m³ · 钢筋≈' + fx(g.rebarKg, 1) + ' kg · 零区 ' + fx(pr.zeroStressPct, 1) + '%</text>';
     s += '</svg>';
     return s;
   }
