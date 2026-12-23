@@ -562,6 +562,7 @@
 
   /* ---------------- 截面几何 ---------------- */
   var TAPER_MIN_SEG = 12;
+  var TAPER_MIN_SUB_LEN = 0.25; // 极短变截面杆自动细分最小子段长度下限 (m)
   function isTaperedSec(sec) {
     if (!sec) { return false; }
     if (sec.type !== "I" && sec.type !== "rect" && sec.type !== "box") { return false; }
@@ -622,7 +623,7 @@
     }
     return null;
   }
-  /* 3D 截面特性：双向抗弯 Iy/Iz + 抗扭 J（内置 3D 杆系用；Iz 为 2D 面内弯曲惯性矩，保持与 2D 一致） */
+  /* 3D 截面特性：双向抗弯 Iy/Iz + 抗扭 J + 双向有效抗剪面积 Asy/Asz（内置 3D Timoshenko 杆系用；Iz/Asy 与 2D 保持一致） */
   function sectionProps3D(sec) {
     if (!sec) { return null; }
     if (sec.type === "rect") {
@@ -630,11 +631,13 @@
       var Iz = b * Math.pow(h, 3) / 12, Iy = h * Math.pow(b, 3) / 12;
       var mx = Math.max(b, h), mn = Math.min(b, h);
       var J = mx * Math.pow(mn, 3) * (1 / 3 - 0.21 * mn / mx);
-      return { A: A, Iy: Iy, Iz: Iz, J: J, As: 5 / 6 * A };
+      var AsR = 5 / 6 * A;
+      return { A: A, Iy: Iy, Iz: Iz, J: J, As: AsR, Asy: AsR, Asz: AsR };
     }
     if (sec.type === "circle") {
       var d = sec.d, A2 = Math.PI * d * d / 4, I2 = Math.PI * Math.pow(d, 4) / 64;
-      return { A: A2, Iy: I2, Iz: I2, J: 2 * I2, As: 0.9 * A2 };
+      var AsC = 0.9 * A2;
+      return { A: A2, Iy: I2, Iz: I2, J: 2 * I2, As: AsC, Asy: AsC, Asz: AsC };
     }
     if (sec.type === "I") {
       var h2 = sec.h, b2 = sec.b, tw = sec.tw, tf = sec.tf;
@@ -642,7 +645,8 @@
       var Iz3 = (b2 * Math.pow(h2, 3) - (b2 - tw) * Math.pow(h2 - 2 * tf, 3)) / 12;
       var Iy3 = (2 * tf * Math.pow(b2, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 12;
       var J3 = (2 * b2 * Math.pow(tf, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 3;
-      return { A: A3, Iy: Iy3, Iz: Iz3, J: J3, As: h2 * tw };
+      var Asy3 = h2 * tw, Asz3 = (5 / 6) * (2 * b2 * tf);
+      return { A: A3, Iy: Iy3, Iz: Iz3, J: J3, As: Asy3, Asy: Asy3, Asz: Asz3 };
     }
     if (sec.type === "box") {
       var hb2 = sec.h, bb2 = sec.b, twb2 = sec.tw || sec.t || 0.01, tfb2 = sec.tf || sec.t || twb2;
@@ -652,13 +656,15 @@
       var Iyb = (hb2 * Math.pow(bb2, 3) - hi2 * Math.pow(bi2, 3)) / 12;
       var bm2 = Math.max(1e-6, bb2 - twb2), hm2 = Math.max(1e-6, hb2 - tfb2);
       var Jb = (2 * twb2 * tfb2 * bm2 * bm2 * hm2 * hm2) / Math.max(bb2 * twb2 + hb2 * tfb2 - twb2 * twb2 - tfb2 * tfb2, 1e-12);
-      return { A: Ab2, Iy: Iyb, Iz: Izb, J: Jb, As: 2 * hb2 * twb2 };
+      var AsyB = 2 * hb2 * twb2, AszB = 2 * bb2 * tfb2;
+      return { A: Ab2, Iy: Iyb, Iz: Izb, J: Jb, As: AsyB, Asy: AsyB, Asz: AszB };
     }
     if (sec.type === "pipe") {
       var dp2 = sec.d, tp2 = Math.min(sec.t || 0.008, dp2 * 0.49), di2 = Math.max(0, dp2 - 2 * tp2);
       var Ap2 = Math.PI * (dp2 * dp2 - di2 * di2) / 4;
       var Ip2 = Math.PI * (Math.pow(dp2, 4) - Math.pow(di2, 4)) / 64;
-      return { A: Ap2, Iy: Ip2, Iz: Ip2, J: 2 * Ip2, As: 0.5 * Ap2 };
+      var AsP = 0.5 * Ap2;
+      return { A: Ap2, Iy: Ip2, Iz: Ip2, J: 2 * Ip2, As: AsP, Asy: AsP, Asz: AsP };
     }
     return null;
   }
@@ -677,6 +683,8 @@
       var up = [0, 1, 0];
       if (Math.abs(ex * up[0] + ey * up[1] + ez * up[2]) > 0.99) { up = [1, 0, 0]; }
       yx = up[1] * ez - up[2] * ey; yy = up[2] * ex - up[0] * ez; yz = up[0] * ey - up[1] * ex;
+      // 行业习惯统一：无论竖柱从下向上还是从上向下建模，局部 +y 始终指向整体 +X
+      if (ez < 0) { yx = -yx; yy = -yy; yz = -yz; }
     }
     var yl = Math.hypot(yx, yy, yz) || 1;
     yx /= yl; yy /= yl; yz /= yl;
@@ -809,6 +817,12 @@
     }
     if (GA > 1e-12) {
       v += (x <= s ? (x * (L - s)) : (s * (L - x))) / (GA * L);
+      if (EI > 1e-12) {
+        // 精确 Timoshenko 固端梁反对称弯矩重分布修正项（严格对称，满足 Maxwell 互等定理）
+        var phi = 12 * EI / (GA * L * L);
+        var xi = s / L, eta = x / L;
+        v += (phi / (1 + phi)) * (L * L * L / (12 * EI)) * xi * (1 - xi) * (2 * xi - 1) * eta * (1 - eta) * (2 * eta - 1);
+      }
     }
     return v;
   }
@@ -949,7 +963,7 @@
       return [ux2 * c - vy2 * s, 0, ux2 * s + vy2 * c];
     }
 
-    // 3D Euler-Bernoulli 双向 Hermite + 跨内荷载固端解析特解
+    // 3D Timoshenko 双向形函数 + 跨内荷载固端解析特解（含弯剪变形）
     var ax = el.ax3;
     if (!ax) {
       var pA3 = (ana.all3 && ana.all3[el.a]) || (ana.all && ana.all[el.a] ? [ana.all[el.a][0], 0, ana.all[el.a][1]] : [0, 0, 0]);
@@ -968,16 +982,17 @@
       ];
       ul3 = el.R ? matVec(el.R, ue3) : matVec(rot12(ax), ue3);
     }
-    var H1 = 1 - 3 * xi2 + 2 * xi3;
-    var H2 = L * (xi - 2 * xi2 + xi3);
-    var H3 = 3 * xi2 - 2 * xi3;
-    var H4 = L * (-xi2 + xi3);
+    var EIz = el.eizUse || 0, GAy = el.gayUse || 0;
+    var EIy = el.eiyUse || 0, GAz = el.gazUse || 0;
+    var phiY = (GAy > 1e-12 && EIz > 1e-12) ? (12 * EIz / (GAy * L * L)) : 0;
+    var phiZ = (GAz > 1e-12 && EIy > 1e-12) ? (12 * EIy / (GAz * L * L)) : 0;
+    var Ny = timoShapes(x, L, phiY);
+    var Nz = timoShapes(x, L, phiZ);
     var ux3 = (1 - xi) * ul3[0] + xi * ul3[6];
-    var vy3 = H1 * ul3[1] + H2 * ul3[5] + H3 * ul3[7] + H4 * ul3[11];
-    var wz3 = H1 * ul3[2] - H2 * ul3[4] + H3 * ul3[8] - H4 * ul3[10];
-    var EIz = el.eizUse || 0;
+    var vy3 = Ny[0] * ul3[1] + Ny[1] * ul3[5] + Ny[2] * ul3[7] + Ny[3] * ul3[11];
+    var wz3 = Nz[0] * ul3[2] - Nz[1] * ul3[4] + Nz[2] * ul3[8] - Nz[3] * ul3[10];
     if (loads && loads.length && EIz > 1e-12) {
-      vy3 += clampedParticularDisp(x, L, EIz, 0, loads, el.xa || 0);
+      vy3 += clampedParticularDisp(x, L, EIz, GAy, loads, el.xa || 0);
     }
     return [
       ux3 * ax.x[0] + vy3 * ax.y[0] + wz3 * ax.z[0],
@@ -1296,19 +1311,34 @@
     for (a = 0; a < 3; a++) { kl[6 * a + 5][6 * a + 5] += kDrill; }
     return { kl: kl, Bm0: cm.B, Bb0: Bb0, Bs0: Bs0, Db: Db, Ds: Ds, area: A };
   }
-  /* 3D 欧拉梁局部刚度 12x12（轴向 + 扭转 + 双向弯曲；自由度序 ux,uy,uz,rx,ry,rz × 两端） */
-  function beamKe3D(EA, EIz, EIy, GJ, L) {
+  /* 3D Timoshenko 梁局部刚度 12x12（轴向 + 扭转 + 双向弯剪变形；GAy/GAz 省略或 ≤0 时退化为欧拉梁；自由度序 ux,uy,uz,rx,ry,rz × 两端） */
+  function timoShapes(x, L, phi) {
+    var xi = x / L, xi2 = xi * xi, xi3 = xi2 * xi;
+    if (!phi || !(phi > 0)) {
+      return [1 - 3 * xi2 + 2 * xi3, L * (xi - 2 * xi2 + xi3), 3 * xi2 - 2 * xi3, L * (-xi2 + xi3)];
+    }
+    var d1 = 1 + phi;
+    return [
+      (1 - 3 * xi2 + 2 * xi3 + (1 - xi) * phi) / d1,
+      L * (xi - 2 * xi2 + xi3 + 0.5 * (xi - xi2) * phi) / d1,
+      (3 * xi2 - 2 * xi3 + xi * phi) / d1,
+      L * (-xi2 + xi3 - 0.5 * (xi - xi2) * phi) / d1
+    ];
+  }
+  function beamKe3D(EA, EIz, EIy, GJ, L, GAy, GAz) {
     var k = zeros(12, 12);
     function add(i, j, v) { k[i][j] += v; }
     var ea = EA / L, gj = GJ / L;
     add(0, 0, ea); add(0, 6, -ea); add(6, 0, -ea); add(6, 6, ea);
     add(3, 3, gj); add(3, 9, -gj); add(9, 3, -gj); add(9, 9, gj);
-    var a = 12 * EIz / (L * L * L), b = 6 * EIz / (L * L), c = 4 * EIz / L, d = 2 * EIz / L;
+    var phiY = (GAy > 1e-12 && EIz > 1e-12) ? (12 * EIz / (GAy * L * L)) : 0, dy = 1 + phiY;
+    var a = 12 * EIz / (L * L * L * dy), b = 6 * EIz / (L * L * dy), c = (4 + phiY) * EIz / (L * dy), d = (2 - phiY) * EIz / (L * dy);
     add(1, 1, a); add(1, 5, b); add(1, 7, -a); add(1, 11, b);
     add(5, 1, b); add(5, 5, c); add(5, 7, -b); add(5, 11, d);
     add(7, 1, -a); add(7, 5, -b); add(7, 7, a); add(7, 11, -b);
     add(11, 1, b); add(11, 5, d); add(11, 7, -b); add(11, 11, c);
-    var a2 = 12 * EIy / (L * L * L), b2 = 6 * EIy / (L * L), c2 = 4 * EIy / L, d2 = 2 * EIy / L;
+    var phiZ = (GAz > 1e-12 && EIy > 1e-12) ? (12 * EIy / (GAz * L * L)) : 0, dz = 1 + phiZ;
+    var a2 = 12 * EIy / (L * L * L * dz), b2 = 6 * EIy / (L * L * dz), c2 = (4 + phiZ) * EIy / (L * dz), d2 = (2 - phiZ) * EIy / (L * dz);
     add(2, 2, a2); add(2, 4, -b2); add(2, 8, -a2); add(2, 10, -b2);
     add(4, 2, -b2); add(4, 4, c2); add(4, 8, b2); add(4, 10, d2);
     add(8, 2, -a2); add(8, 4, b2); add(8, 8, a2); add(8, 10, b2);
@@ -1942,21 +1972,22 @@
     if (ld.type === "trap") { if (x < ld.c || x > ld.d) { return 0; } return (ld.q1 + (ld.q2 - ld.q1) * (x - ld.c) / ((ld.d - ld.c) || 1)); }
     return 0;
   }
-  // 2D 杆件局部横向荷载方向统一系数（与 3D beamAxes3D 严格对齐）：
-  //   非竖杆：正值指向 +Z 上侧（无论从左到右还是从右到左建模）；
-  //   竖杆(|ez|>0.99)：正值与 beamAxes3D 一致（ez>0 指向 +X，ez<0 指向 -X）。
+  // 2D 杆件局部横向荷载与弯矩方向统一系数（与 3D beamAxes3D 及行业习惯严格对齐）：
+  //   非竖杆(|ez|≤0.99)：正值始终指向 +Z 上侧（负值为重力向下，无论左→右或右→左建模）；
+  //   竖杆(|ez|>0.99)：正值始终指向 +X 右侧（负值向左，无论下→上或上→下建模）。
   function loadSign2D(dx, dz) {
     var L = Math.hypot(dx, dz) || 1, ex = dx / L, ez = dz / L;
-    return Math.abs(ez) <= 0.99 ? (ex >= 0 ? 1 : -1) : -1;
+    return Math.abs(ez) <= 0.99 ? (ex >= 0 ? 1 : -1) : (ez >= 0 ? -1 : 1);
   }
   function elemLoadVector(el, memLoads) {
     var p = [0, 0, 0, 0, 0, 0], loads = (memLoads || {})[el.key] || [], xa = el.xa, Ls = el.Lsub;
+    var phi = (el.gaUse > 1e-12 && el.eiUse > 1e-12 && Ls > 1e-12) ? (12 * el.eiUse / (el.gaUse * Ls * Ls)) : 0;
     var sgn = (el.loadSign != null) ? el.loadSign : loadSign2D(el.member ? el.member.ux : 1, el.member ? (el.member.uz != null ? el.member.uz : el.member.uy) : 0);
     loads.forEach(function (ld) {
       if (ld.type === "point") {
         if ((ld.a >= xa - 1e-9) && (ld.a < xa + Ls - 1e-9 || xa + Ls >= el.member.L - 1e-9)) {
-          var hp = hermiteTrans(clamp(ld.a - xa, 0, Ls), Ls, ld.P * sgn);
-          for (var i = 0; i < 6; i++) { p[i] += hp[i]; }
+          var Np = timoShapes(clamp(ld.a - xa, 0, Ls), Ls, phi), pv = ld.P * sgn;
+          p[1] += Np[0] * pv; p[2] += Np[1] * pv; p[4] += Np[2] * pv; p[5] += Np[3] * pv;
         }
       } else {
         var s0 = xa, s1 = xa + Ls;
@@ -1965,7 +1996,7 @@
         for (var k = 0; k < 4; k++) {
           var x = 0.5 * (s1 - s0) * GP[k] + 0.5 * (s0 + s1), jac = 0.5 * (s1 - s0), q = intensity(ld, x) * sgn;
           if (q === 0) { continue; }
-          var N = hermiteShapes(x - xa, Ls), wj = q * jac * GW[k];
+          var N = timoShapes(x - xa, Ls, phi), wj = q * jac * GW[k];
           p[1] += N[0] * wj; p[2] += N[1] * wj; p[4] += N[2] * wj; p[5] += N[3] * wj;
         }
       }
@@ -2200,7 +2231,13 @@
         if (o.lmax > 0 && m.L > 0) { n = Math.max(n, Math.ceil(m.L / o.lmax)); }
         n = clampInt(n, 1, 50);
       }
-      if (isTaperedSec(C.memSec[m.id])) { n = Math.max(n, TAPER_MIN_SEG); }
+      if (isTaperedSec(C.memSec[m.id])) {
+        var tapAuto = TAPER_MIN_SEG;
+        if (m.L > 0 && TAPER_MIN_SUB_LEN > 0) {
+          tapAuto = Math.max(1, Math.min(TAPER_MIN_SEG, Math.floor(m.L / TAPER_MIN_SUB_LEN + 1e-9)));
+        }
+        n = Math.max(n, tapAuto);
+      }
       return n;
     }
     function nzS(n) { return yo(n); }
@@ -2602,12 +2639,13 @@
         maxN = Math.max(maxN, Math.abs(el.axial));
         var stTs = buildElemStations(el, mLoads, 12);
         var pts = [];
+        var sgnM = (el.loadSign != null) ? el.loadSign : 1;
         for (var k = 0; k < stTs.length; k++) {
           var t = stTs[k];
-          var R2 = loadResultants(el.member, el.xa, el.xa + t, mLoads, el.loadSign);
+          var R2 = loadResultants(el.member, el.xa, el.xa + t, mLoads, sgnM);
           var J = (el.xa + t) * R2.A - R2.Bb;
-          var S = fe[1] + R2.A;
-          var Mo = -(fe[2] - fe[1] * t - J);
+          var S = (fe[1] + R2.A) * sgnM;
+          var Mo = -(fe[2] - fe[1] * t - J) * sgnM;
           pts.push({ t: t, S: S, M: Mo });
           maxM = Math.max(maxM, Math.abs(Mo)); maxV = Math.max(maxV, Math.abs(S));
         }
@@ -2616,8 +2654,8 @@
           var sA = pts[kz].S, sB = pts[kz + 1].S;
           if (sA * sB < 0 && (pts[kz + 1].t - pts[kz].t) > 1e-5) {
             var tz = pts[kz].t + (pts[kz + 1].t - pts[kz].t) * (Math.abs(sA) / (Math.abs(sA) + Math.abs(sB)));
-            var Rz = loadResultants(el.member, el.xa, el.xa + tz, mLoads, el.loadSign);
-            var MzPeak = -(fe[2] - fe[1] * tz - ((el.xa + tz) * Rz.A - Rz.Bb));
+            var Rz = loadResultants(el.member, el.xa, el.xa + tz, mLoads, sgnM);
+            var MzPeak = -(fe[2] - fe[1] * tz - ((el.xa + tz) * Rz.A - Rz.Bb)) * sgnM;
             maxM = Math.max(maxM, Math.abs(MzPeak));
           }
         }
@@ -2723,7 +2761,7 @@
   }
 
   /* ---------------- 3D 杆系求解（6 自由度/节点：ux,uy,uz,rx,ry,rz） ----------------
-   * 触发条件见 solve() 内 is3DModel()。杆件为 3D 欧拉梁（轴向+扭转+双向弯曲），
+   * 触发条件见 solve() 内 is3DModel()。杆件为 3D Timoshenko 梁（轴向+扭转+双向弯剪变形），
    * 非竖向杆局部 y 取竖向平面内横向（梁均布即重力），竖向杆 y 取水平横向；
    * 杆件横向荷载（udl/point/trap）一律沿局部 y 施加（与 xara 真 3D 同坐标架）；
    * 面单元仅支承共 XY 平面（等 z）者（膜行为耦合 ux/uy），空间斜面跳过并计数
@@ -2746,7 +2784,13 @@
         if (o.lmax > 0 && m.L > 0) { n = Math.max(n, Math.ceil(m.L / o.lmax)); }
         n = clampInt(n, 1, 50);
       }
-      if (isTaperedSec(C.memSec[m.id])) { n = Math.max(n, TAPER_MIN_SEG); }
+      if (isTaperedSec(C.memSec[m.id])) {
+        var tapAuto = TAPER_MIN_SEG;
+        if (m.L > 0 && TAPER_MIN_SUB_LEN > 0) {
+          tapAuto = Math.max(1, Math.min(TAPER_MIN_SEG, Math.floor(m.L / TAPER_MIN_SUB_LEN + 1e-9)));
+        }
+        n = Math.max(n, tapAuto);
+      }
       return n;
     }
     function effAreaDiv(a) {
@@ -2764,18 +2808,18 @@
     }
     function stiff3Of(m, tMid) {
       var ov = C.memStiff[m.id];
-      if (ov) { return { EA: ov.EA, EIz: ov.EI, EIy: ov.EI, GJ: 0.77 * ov.EI }; }
+      if (ov) { return { EA: ov.EA, EIz: ov.EI, EIy: ov.EI, GJ: 0.77 * ov.EI, GAy: ov.GA || 0, GAz: ov.GA || 0 }; }
       var mat = C.memMat[m.id], sec = C.memSec[m.id];
       if (mat && sec) {
         var useSec = (tMid != null && isTaperedSec(sec)) ? sectionAtT(sec, tMid) : sec;
         var p = sectionProps3D(useSec);
         if (p && p.A > 0) {
           var G = mat.E / (2 * (1 + (mat.nu || 0.3)));
-          return { EA: mat.E * p.A, EIz: mat.E * p.Iz, EIy: mat.E * p.Iy, GJ: G * p.J };
+          return { EA: mat.E * p.A, EIz: mat.E * p.Iz, EIy: mat.E * p.Iy, GJ: G * p.J, GAy: G * (p.Asy || p.As || 0), GAz: G * (p.Asz || p.As || 0) };
         }
       }
       var d = C.DEF_STIFF[m.type] || C.DEF_STIFF.user;
-      return { EA: d.EA, EIz: d.EI, EIy: d.EI, GJ: 0.77 * d.EI };
+      return { EA: d.EA, EIz: d.EI, EIy: d.EI, GJ: 0.77 * d.EI, GAy: d.GA || 0, GAz: d.GA || 0 };
     }
 
     var nodes = model.nodes || [];
@@ -3024,10 +3068,11 @@
     }
     function elemLoadLocal(el, memLoadsMap) {
       var p = new Array(12).fill(0), loads = (memLoadsMap || C.memLoads || {})[el.key] || [], xa = el.xa, Ls = el.Lsub, Lm = el.member.L;
+      var phiY = (el.gayUse > 1e-12 && el.eizUse > 1e-12 && Ls > 1e-12) ? (12 * el.eizUse / (el.gayUse * Ls * Ls)) : 0;
       loads.forEach(function (ld) {
         if (ld.type === "point") {
           if ((ld.a >= xa - 1e-9) && (ld.a < xa + Ls - 1e-9 || xa + Ls >= Lm - 1e-9)) {
-            var xx = clamp(ld.a - xa, 0, Ls), N = hShapes(xx, Ls);
+            var xx = clamp(ld.a - xa, 0, Ls), N = timoShapes(xx, Ls, phiY);
             p[1] += N[0] * ld.P; p[5] += N[1] * ld.P; p[7] += N[2] * ld.P; p[11] += N[3] * ld.P;
           }
         } else {
@@ -3037,7 +3082,7 @@
           for (var k = 0; k < 4; k++) {
             var x = 0.5 * (s1 - s0) * GP3[k] + 0.5 * (s0 + s1), jac = 0.5 * (s1 - s0), q = inten(ld, x);
             if (q === 0) { continue; }
-            var Nh = hShapes(x - xa, Ls), wj = q * jac * GW3[k];
+            var Nh = timoShapes(x - xa, Ls, phiY), wj = q * jac * GW3[k];
             p[1] += Nh[0] * wj; p[5] += Nh[1] * wj; p[7] += Nh[2] * wj; p[11] += Nh[3] * wj;
           }
         }
@@ -3072,12 +3117,16 @@
       var eizUse = st.EIz * (el.eiFactor || 1) * rzMul;
       var eiyMul = (el.eiyFactor != null) ? el.eiyFactor : (el.member.isCouplingBeam ? (el.eiFactor || 1) : 1);
       var eiyUse = st.EIy * eiyMul * rzMul;
+      var gayUse = (st.GAy || 0) * rzMul;
+      var gazUse = (st.GAz || 0) * rzMul;
       var klRaw = beamKe3D(
         st.EA * (el.eaFactor || 1) * rzMul,
         eizUse,
         eiyUse,
         st.GJ * (el.gjFactor || 1) * rzMul,
-        Lsub
+        Lsub,
+        gayUse,
+        gazUse
       );
       var kl = klRaw;
       var relDofs = null;
@@ -3116,7 +3165,7 @@
       var Rt = transpose(R);
       var kg = matMul(matMul(Rt, kl), R);
       el.R = R; el.Rt = Rt; el.kl = kl; el.klRaw = klRaw; el.relDofs = relDofs;
-      el.ax3 = ax3; el.eizUse = eizUse; el.eiyUse = eiyUse;
+      el.ax3 = ax3; el.eizUse = eizUse; el.eiyUse = eiyUse; el.gayUse = gayUse; el.gazUse = gazUse;
       var map = [6 * el.a, 6 * el.a + 1, 6 * el.a + 2, 6 * el.a + 3, 6 * el.a + 4, 6 * el.a + 5,
                  6 * el.b, 6 * el.b + 1, 6 * el.b + 2, 6 * el.b + 3, 6 * el.b + 4, 6 * el.b + 5];
       K.addBlock(map, kg);
@@ -3844,7 +3893,7 @@
     return {
       name: "FrameLab built-in solver", version: VERSION,
       method: "direct stiffness, linear elastic",
-      frame: "2D X-Z: Timoshenko beam-column (ux,uz,ry) + end releases/ecc; 3D(auto): Euler beam 12x12 (ux,uy,uz,rx,ry,rz) + torsion + biaxial bending + end releases/ecc + rigid diaphragms",
+      frame: "2D X-Z: Timoshenko beam-column (ux,uz,ry) + end releases/ecc; 3D(auto): Timoshenko beam 12x12 (ux,uy,uz,rx,ry,rz) + torsion + biaxial bending/shear + end releases/ecc + rigid diaphragms",
       plane: "Q4 (2x2 Gauss, center stress) / CST, plane stress or plane strain; stress sx,sz,txz",
       shell: "3D 6DOF flat shell (membrane + Mindlin-Reissner SRI bending/shear + drilling) supporting arbitrary 3D orientation, plate moments mx/my/mxy & shears vx/vy",
       units: "m, kN, kN*m, kPa; roof/maxDisp in mm",
@@ -3963,7 +4012,7 @@
     info: info,
     utils: {
       sectionProps: sectionProps, sectionProps3D: sectionProps3D,
-      isTaperedSec: isTaperedSec, sectionAtT: sectionAtT, TAPER_MIN_SEG: TAPER_MIN_SEG,
+      isTaperedSec: isTaperedSec, sectionAtT: sectionAtT, TAPER_MIN_SEG: TAPER_MIN_SEG, TAPER_MIN_SUB_LEN: TAPER_MIN_SUB_LEN,
       planeD: planeD, solveLin: solveLin, SparseSym: SparseSym, factorizeSparseSym: factorizeSparseSym
     }
   };

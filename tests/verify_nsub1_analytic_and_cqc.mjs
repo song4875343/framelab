@@ -83,11 +83,11 @@ console.log("\n## 1. NSUB=1 精确解析挠度与集中力/梯形精准内力站
     memReleases: { 1: { startM: true, endM: true } },
     memLoads: { 1: [{ type: "udl", q: -10 }] }
   });
-  const exactEulerMm = (5 * 10 * Math.pow(L, 4) / (384 * EI)) * 1000;
+  const exactTimoRelMm = (5 * 10 * Math.pow(L, 4) / (384 * EI) + 10 * L * L / (8 * GA)) * 1000;
   const relDeflMm = FrameLoadCases.sampleMemberMaxRelDeflMm(a3Rel, m3Rel.members[0], { 1: m3Rel.nodes[0], 2: m3Rel.nodes[1] });
-  check("3D 双端释放梁 NSUB=1 解析挠度与 5qL⁴/(384EI) 误差 < 1e-6",
-    relErr(relDeflMm, exactEulerMm) < 1e-6 && relErr(a3Rel.res.maxDisp, exactEulerMm) < 1e-6,
-    `relDefl=${relDeflMm.toFixed(6)}mm exact=${exactEulerMm.toFixed(6)}mm`);
+  check("3D 双端释放梁 NSUB=1 解析挠度与 Timoshenko 闭式解误差 < 1e-6",
+    relErr(relDeflMm, exactTimoRelMm) < 1e-6 && relErr(a3Rel.res.maxDisp, exactTimoRelMm) < 1e-6,
+    `relDefl=${relDeflMm.toFixed(6)}mm exact=${exactTimoRelMm.toFixed(6)}mm`);
 
   // 1C: 3D 非等分点集中力（a=0.37L）+ 梯形荷载组合（不同站位网格线性合并）
   const aPt = 0.37 * L, P = -50;
@@ -104,14 +104,14 @@ console.log("\n## 1. NSUB=1 精确解析挠度与集中力/梯形精准内力站
     memLoads: { 1: [{ type: "point", P, a: aPt }] }
   });
   const exactMpt = Math.abs(P) * aPt * (L - aPt) / L;
-  const exactWptMm = (Math.abs(P) * aPt * aPt * (L - aPt) * (L - aPt) / (3 * EI * L)) * 1000;
+  const exactWptMm = (Math.abs(P) * aPt * aPt * (L - aPt) * (L - aPt) / (3 * EI * L) + Math.abs(P) * aPt * (L - aPt) / (GA * L)) * 1000;
   const gotWptMm = Math.abs(FrameSolver.evalElemDisp(aPt1, aPt1.elems[0], aPt)[2]) * 1000;
   const sL = FrameLoadCases.sampleMemberFromAna(aPt1, 1, aPt - 1e-4);
   const sR = FrameLoadCases.sampleMemberFromAna(aPt1, 1, aPt + 1e-4);
   check("3D 集中力(0.37L) NSUB=1 弯矩尖峰无削平且剪力跳变精确等于 P",
     relErr(aPt1.res.maxM, exactMpt) < 1e-5 && Math.abs((sR.V - sL.V) - P) < 1e-3,
     `M=${aPt1.res.maxM.toFixed(4)} vs ${exactMpt.toFixed(4)}, ΔV=${(sR.V - sL.V).toFixed(3)} vs ${P}`);
-  check("3D 集中力(0.37L) NSUB=1 挠度与闭式解误差 < 1e-6",
+  check("3D 集中力(0.37L) NSUB=1 挠度与 Timoshenko 闭式解误差 < 1e-6",
     relErr(gotWptMm, exactWptMm) < 1e-6, `got=${gotWptMm.toFixed(6)}mm exact=${exactWptMm.toFixed(6)}mm`);
 
   // 组合工况（工况 D 为梯形荷载，工况 L 为集中力 -> 站位数不同，检验 combineAnas 合并与组合挠度）

@@ -70,7 +70,7 @@ console.log("## 1. 内置求解器 2D/3D 变截面悬臂梁 vs 解析虚功积�
   }
   const dx = L / (3 * Nint);
   const deltaExact2D = Math.abs(P) * (bendInt + shearInt) * dx * 1000; // mm (Timoshenko)
-  const deltaExact3D = Math.abs(P) * bendInt * dx * 1000; // mm (Euler)
+  const deltaExact3D = deltaExact2D; // mm (3D 现已同步支持 Timoshenko 双向剪切变形)
 
   const res2 = Solver.solve({
     model: {
@@ -106,7 +106,59 @@ console.log("## 1. 内置求解器 2D/3D 变截面悬臂梁 vs 解析虚功积�
   });
   const uz3Mm = Math.abs(res3.u[res3.idx[2] * 6 + 2]) * 1000;
   const err3 = Math.abs(uz3Mm - deltaExact3D) / deltaExact3D;
-  check("3D 变截面悬臂梁挠度 vs 精确虚功解 (<1%)", err3 < 0.01, `solver=${uz3Mm.toFixed(3)}mm, exact=${deltaExact3D.toFixed(3)}mm, err=${(err3 * 100).toFixed(3)}%`);
+  check("3D 变截面悬臂梁挠度 vs 精确 Timoshenko 虚功解 (<1%)", err3 < 0.01, `solver=${uz3Mm.toFixed(3)}mm, exact=${deltaExact3D.toFixed(3)}mm, err=${(err3 * 100).toFixed(3)}%`);
+
+  // 极短变截面杆自动细分最小子段长度下限核验（TAPER_MIN_SUB_LEN = 0.25m）
+  const shortRes2 = Solver.solve({
+    model: {
+      nodes: [{ id: 1, x: 0, z: 0, bc: { ux: true, uz: true, ry: true } }, { id: 2, x: 0.5, z: 0, bc: {} }],
+      members: [{ id: 1, a: 1, b: 2, type: "beam" }], areas: []
+    },
+    memMat: { 1: mat }, memSec: { 1: secTap }, nodeLoads: { 2: { fz: P } }, NSUB: 1
+  });
+  const shortRes3 = Solver.solve({
+    model: {
+      nodes: [{ id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } }, { id: 2, x: 0.5, y: 0, z: 0, bc: {} }],
+      members: [{ id: 1, a: 1, b: 2, type: "beam" }], areas: []
+    },
+    memMat: { 1: mat }, memSec: { 1: secTap }, nodeLoads: { 2: { fz: P } }, NSUB: 1
+  });
+  const ultraShortRes2 = Solver.solve({
+    model: {
+      nodes: [{ id: 1, x: 0, z: 0, bc: { ux: true, uz: true, ry: true } }, { id: 2, x: 0.2, z: 0, bc: {} }],
+      members: [{ id: 1, a: 1, b: 2, type: "beam" }], areas: []
+    },
+    memMat: { 1: mat }, memSec: { 1: secTap }, nodeLoads: { 2: { fz: P } }, NSUB: 1
+  });
+  const shortOverride2 = Solver.solve({
+    model: {
+      nodes: [{ id: 1, x: 0, z: 0, bc: { ux: true, uz: true, ry: true } }, { id: 2, x: 0.5, z: 0, bc: {} }],
+      members: [{ id: 1, a: 1, b: 2, type: "beam" }], areas: []
+    },
+    memMat: { 1: mat }, memSec: { 1: secTap }, memDiv: { 1: { n: 8 } }, nodeLoads: { 2: { fz: P } }, NSUB: 1
+  });
+  check("极短变截面杆(L=0.5m) 2D/3D 自动限制为 2 段(Lsub=0.25m)", shortRes2.elems.length === 2 && shortRes3.elems.length === 2, `2D=${shortRes2.elems.length}, 3D=${shortRes3.elems.length}`);
+  check("超短变截面杆(L=0.2m) 自动退化为 1 段", ultraShortRes2.elems.length === 1, `n=${ultraShortRes2.elems.length}`);
+  check("显式 memDiv.n=8 不受自动下限截断影响", shortOverride2.elems.length === 8, `n=${shortOverride2.elems.length}`);
+  // 3D 深短梁双向剪切变形核验（强轴 y 与弱轴 z）
+  const Ls = 2.0, bs = 0.3, hs = 0.6, Es = 3.0e7, nus = 0.2, Ps = -100;
+  const Gs = Es / (2 * (1 + nus));
+  const Izy = bs * hs ** 3 / 12, Iyz = hs * bs ** 3 / 12, Ass = (5 / 6) * bs * hs;
+  const exactDeepY = (Math.abs(Ps) * Ls ** 3 / (3 * Es * Izy) + Math.abs(Ps) * Ls / (Gs * Ass)) * 1000;
+  const exactDeepZ = (Math.abs(Ps) * Ls ** 3 / (3 * Es * Iyz) + Math.abs(Ps) * Ls / (Gs * Ass)) * 1000;
+  const deepY = Solver.solve({
+    model: { nodes: [{ id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } }, { id: 2, x: Ls, y: 0, z: 0, bc: {} }], members: [{ id: 1, a: 1, b: 2, type: "beam" }], areas: [] },
+    memMat: { 1: { E: Es, nu: nus } }, memSec: { 1: { type: "rect", b: bs, h: hs } }, nodeLoads: { 2: { fz: Ps } }, NSUB: 1
+  });
+  const deepZ = Solver.solve({
+    model: { nodes: [{ id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } }, { id: 2, x: Ls, y: 0, z: 0, bc: {} }], members: [{ id: 1, a: 1, b: 2, type: "beam" }], areas: [] },
+    memMat: { 1: { E: Es, nu: nus } }, memSec: { 1: { type: "rect", b: bs, h: hs } }, nodeLoads: { 2: { fy: Ps } }, NSUB: 1
+  });
+  const gotDeepY = Math.abs(deepY.u[deepY.idx[2] * 6 + 2]) * 1000;
+  const gotDeepZ = Math.abs(deepZ.u[deepZ.idx[2] * 6 + 1]) * 1000;
+  check("3D 深短悬臂梁双向 Timoshenko 挠度与闭式解吻合 (<1e-6)",
+    Math.abs(gotDeepY - exactDeepY) / exactDeepY < 1e-6 && Math.abs(gotDeepZ - exactDeepZ) / exactDeepZ < 1e-6,
+    `强轴=${gotDeepY.toFixed(5)} vs ${exactDeepY.toFixed(5)}mm, 弱轴=${gotDeepZ.toFixed(5)} vs ${exactDeepZ.toFixed(5)}mm`);
 
   // 确认与等截面均高 H450 差异明显（验证变截面不是被误当成均高！）
   const resUniform = Solver.solve({
@@ -135,10 +187,10 @@ console.log("\n## 2. OpenSees/Xara 2D & 3D 脚本变截面分段导出核验");
     memMat: { 1: mat }, memSec: { 1: secTap }, nodeLoads: { 2: { fx: 20, fz: 0, my: 0 } }, D: { dim: "2d", NSUB: 1 }
   };
   const x2 = Xara.buildScript(st2, {});
-  const eleLines2 = x2.script.split("\n").filter((l) => l.includes("elasticBeamColumn"));
-  check("Xara 2D 自动将变截面柱离散为 12 段 elasticBeamColumn", eleLines2.length === 12, `count=${eleLines2.length}`);
-  const firstI2 = parseFloat(eleLines2[0].split(",")[6]);
-  const lastI2 = parseFloat(eleLines2[11].split(",")[6]);
+  const eleLines2 = x2.script.split("\n").filter((l) => l.includes("ElasticTimoshenkoBeam"));
+  check("Xara 2D 自动将变截面柱离散为 12 段 ElasticTimoshenkoBeam", eleLines2.length === 12, `count=${eleLines2.length}`);
+  const firstI2 = parseFloat(eleLines2[0].split(",")[7]);
+  const lastI2 = parseFloat(eleLines2[11].split(",")[7]);
   check("Xara 2D 首末子段惯性矩 I 严格递增", lastI2 > firstI2 * 3.0, `I0=${firstI2.toExponential(3)} -> I11=${lastI2.toExponential(3)}`);
 
   const st3 = {
@@ -149,8 +201,8 @@ console.log("\n## 2. OpenSees/Xara 2D & 3D 脚本变截面分段导出核验");
     memMat: { 1: mat }, memSec: { 1: secTap }, nodeLoads: { 2: { fx: 20, fy: 0, fz: 0 } }, D: { dim: "3d", NSUB: 1 }
   };
   const x3 = Xara.buildScript(st3, {});
-  const eleLines3 = x3.script.split("\n").filter((l) => l.includes("elasticBeamColumn"));
-  check("Xara 3D 自动将变截面柱离散为 12 段 elasticBeamColumn", eleLines3.length === 12, `count=${eleLines3.length}`);
+  const eleLines3 = x3.script.split("\n").filter((l) => l.includes("ElasticTimoshenkoBeam"));
+  check("Xara 3D 自动将变截面柱离散为 12 段 ElasticTimoshenkoBeam", eleLines3.length === 12, `count=${eleLines3.length}`);
 }
 
 console.log("\n## 3. 计算长度引擎（多接口 + 变截面 + 欧拉屈曲特征值基准）");

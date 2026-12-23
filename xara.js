@@ -44,6 +44,7 @@
 
   /* ---------------- 小工具（自包含，不依赖 index.html） ---------------- */
   var TAPER_MIN_SEG = 12;
+  var TAPER_MIN_SUB_LEN = 0.25; // 与 solver.js 同步：极短变截面杆自动细分最小子段长度下限 (m)
   function isTaperedSec(sec) {
     if (!sec) { return false; }
     if (sec.type !== "I" && sec.type !== "rect" && sec.type !== "box") { return false; }
@@ -71,24 +72,25 @@
     if (!sec) { return null; }
     if (sec.type === "rect") {
       var A = sec.b * sec.h;
-      return { A: A, I: sec.b * Math.pow(sec.h, 3) / 12 };
+      return { A: A, I: sec.b * Math.pow(sec.h, 3) / 12, As: 5 / 6 * A };
     }
     if (sec.type === "circle") {
       var d = sec.d, A2 = Math.PI * d * d / 4;
-      return { A: A2, I: Math.PI * Math.pow(d, 4) / 64 };
+      return { A: A2, I: Math.PI * Math.pow(d, 4) / 64, As: 0.9 * A2 };
     }
     if (sec.type === "I") {
       var h = sec.h, b = sec.b, tw = sec.tw, tf = sec.tf;
-      return { A: 2 * b * tf + (h - 2 * tf) * tw, I: (b * Math.pow(h, 3) - (b - tw) * Math.pow(h - 2 * tf, 3)) / 12 };
+      return { A: 2 * b * tf + (h - 2 * tf) * tw, I: (b * Math.pow(h, 3) - (b - tw) * Math.pow(h - 2 * tf, 3)) / 12, As: h * tw };
     }
     if (sec.type === "box") {
       var hb = sec.h, bb = sec.b, twb = sec.tw || sec.t || 0.01, tfb = sec.tf || sec.t || twb;
       var bi = Math.max(0, bb - 2 * twb), hi = Math.max(0, hb - 2 * tfb);
-      return { A: bb * hb - bi * hi, I: (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12 };
+      return { A: bb * hb - bi * hi, I: (bb * Math.pow(hb, 3) - bi * Math.pow(hi, 3)) / 12, As: 2 * hb * twb };
     }
     if (sec.type === "pipe") {
       var dp = sec.d, tp = Math.min(sec.t || 0.008, dp * 0.49), di = Math.max(0, dp - 2 * tp);
-      return { A: Math.PI * (dp * dp - di * di) / 4, I: Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64 };
+      var Ap = Math.PI * (dp * dp - di * di) / 4;
+      return { A: Ap, I: Math.PI * (Math.pow(dp, 4) - Math.pow(di, 4)) / 64, As: 0.5 * Ap };
     }
     return null;
   }
@@ -109,7 +111,13 @@
       n = clampInt(n, 1, 50);
     }
     var sec = (state && state.memSec || {})[mid];
-    if (isTaperedSec(sec)) { n = Math.max(n, TAPER_MIN_SEG); }
+    if (isTaperedSec(sec)) {
+      var tapAuto = TAPER_MIN_SEG;
+      if (L > 0 && TAPER_MIN_SUB_LEN > 0) {
+        tapAuto = Math.max(1, Math.min(TAPER_MIN_SEG, Math.floor(L / TAPER_MIN_SUB_LEN + 1e-9)));
+      }
+      n = Math.max(n, tapAuto);
+    }
     return n;
   }
   function signedArea(P) {
@@ -446,7 +454,7 @@
 
     // 框架杆件刚度（零长杆件跳过，与内置求解器一致）；
     // 杆段切分（与内置求解器同规则）：NSUB/memDiv 等分 + 共边规划 + 落在杆上的分析节点投影切分
-    var DEF = { col: { EA: 4.5e6, EI: 93750 }, beam: { EA: 4.5e6, EI: 150000 }, user: { EA: 4.5e6, EI: 150000 } };
+    var DEF = { col: { EA: 4.5e6, EI: 93750, GA: 1.0e9 }, beam: { EA: 4.5e6, EI: 150000, GA: 1.0e9 }, user: { EA: 4.5e6, EI: 150000, GA: 1.0e9 } };
     var mMods2 = computeMemberModifiersX(model, state, opts);
     var members = [];
     (model.members || []).forEach(function (m) {
@@ -456,10 +464,11 @@
       if (!(L > 1e-9)) { return; }
       var ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, uz = uy;
       var st = (state.memStiff || {})[m.id], mat = (state.memMat || {})[m.id], sec = (state.memSec || {})[m.id];
-      var E = (mat && mat.E) || 3.0e7, Asec = 0, Isec = 0;
-      if (st) { Asec = st.EA / E; Isec = st.EI / E; }
-      else if (mat && sec) { var p = sectionProps(sec); if (p) { Asec = p.A; Isec = p.I; } }
-      else { var d0 = DEF[m.type] || DEF.user; Asec = d0.EA / E; Isec = d0.EI / E; }
+      var E = (mat && mat.E) || 3.0e7, nu = (mat && mat.nu != null) ? mat.nu : 0.3;
+      var G = E / (2 * (1 + nu)), Asec = 0, Isec = 0, AsSec = 0;
+      if (st) { Asec = st.EA / E; Isec = st.EI / E; AsSec = (st.GA > 0) ? (st.GA / G) : 0; }
+      else if (mat && sec) { var p = sectionProps(sec); if (p) { Asec = p.A; Isec = p.I; AsSec = p.As || 0; } }
+      else { var d0 = DEF[m.type] || DEF.user; Asec = d0.EA / E; Isec = d0.EI / E; AsSec = (d0.GA > 0) ? (d0.GA / G) : 0; }
       var mod = mMods2[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
       var rel = memberReleaseOf(state, m);
       var rA = Math.min(mod.rigidA || 0, 0.25 * L), rB = Math.min(mod.rigidB || 0, 0.25 * L);
@@ -491,15 +500,16 @@
         var xm = tMid * L;
         var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > L - rB + 1e-6);
         var rzMul = isRz ? 100 : 1;
-        var Ause = Asec, Iuse = Isec;
+        var Ause = Asec, Iuse = Isec, AsUse = AsSec;
         if (!st && mat && sec && isTaperedSec(sec)) {
           var pTap = sectionProps(sectionAtT(sec, tMid));
-          if (pTap) { Ause = pTap.A; Iuse = pTap.I; }
+          if (pTap) { Ause = pTap.A; Iuse = pTap.I; AsUse = pTap.As || 0; }
         }
         members.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
           xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, ux: ux, uy: uy, uz: uy,
-          E: E, A: Ause * rzMul, I: Iuse * (mod.eiFactor || 1) * rzMul,
+          E: E, G: G, nu: nu, A: Ause * rzMul, I: Iuse * (mod.eiFactor || 1) * rzMul,
+          As: AsUse > 0 ? AsUse * rzMul : 0,
           isFirst: k === 0, isLast: (k + 1 === ids2.length - 1),
           isRigidZone: isRz, releaseA: (k === 0) && rel.startAny, releaseB: (k + 1 === ids2.length - 1) && rel.endAny
         });
@@ -717,8 +727,14 @@
         L.push("model.equalDOF(" + njTag + ", " + dupB + ", 1, 2)");
         njTag = dupB; hasMp2 = true;
       }
-      L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + niTag + ", " + njTag + "], " +
-        num(mb.A) + ", " + num(mb.E) + ", " + num(mb.I) + ", 1)");
+      mb.nodeI = niTag; mb.nodeJ = njTag;
+      if (mb.As > 0 && mb.G > 0) {
+        L.push("model.element('ElasticTimoshenkoBeam', " + eleTag + ", " + niTag + ", " + njTag + ", " +
+          num(mb.E) + ", " + num(mb.G) + ", " + num(mb.A) + ", " + num(mb.I) + ", " + num(mb.As) + ", 1)");
+      } else {
+        L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + niTag + ", " + njTag + "], " +
+          num(mb.A) + ", " + num(mb.E) + ", " + num(mb.I) + ", 1)");
+      }
     });
     meta.quads.forEach(function (qc) {
       eleTag += 1; qc.eleTag = eleTag;
@@ -747,19 +763,18 @@
       }
     });
     L.push("model.pattern('Plain', 1, 'Linear')");
-    // 杆件荷载：按杆段逐段下 eleLoad，并把端点集中力折算为等效节点力（供下段使用）
+    // 杆件荷载：ElasticTimoshenkoBeam2d 的 eleLoad -beamPoint 未实现（会静默丢荷载），
+    // 故 2D 与 3D 统一转为 Timoshenko 一致等效节点力（施加到 nodeI/nodeJ，精确兼容杆端释放）。
     var byMid = {};
     meta.members.forEach(function (mb) { (byMid[mb.mid] = byMid[mb.mid] || []).push(mb); });
     Object.keys(byMid).forEach(function (k) {
       byMid[k].sort(function (a, b) { return a.xa - b.xa; });
     });
-    function segAt(segs, a, L) {
-      var k;
-      for (k = 0; k < segs.length; k++) {
-        var s0 = segs[k].xa, s1 = s0 + segs[k].Lsub;
-        if (a >= s0 - 1e-9 * L && (a < s1 - 1e-9 * L || k === segs.length - 1)) { return segs[k]; }
-      }
-      return segs[segs.length - 1];
+    var auxLoadByTag = {};
+    function addLoadTag2(tag, fx, fy, mz) {
+      if (!fx && !fy && !mz) { return; }
+      var e = auxLoadByTag[tag] || (auxLoadByTag[tag] = { fx: 0, fy: 0, mz: 0 });
+      e.fx += fx; e.fy += fy; e.mz += mz;
     }
     var eleLines = [];
     Object.keys((state.memLoads || {})).forEach(function (mid) {
@@ -767,40 +782,26 @@
       if (!segs || !segs.length || !(segs[0].L > 1e-12)) { return; }
       var Lfull = segs[0].L;
       (state.memLoads[mid] || []).forEach(function (ld) {
-        if (ld.type === "udl") {
-          if (Math.abs(ld.q) < 1e-12) { return; }
-          segs.forEach(function (sg) {
-            eleLines.push("model.eleLoad('-ele', " + sg.eleTag + ", '-type', '-beamUniform', " + num(ld.q) + ", pattern=1)");
-          });
-        } else if (ld.type === "point") {
+        if (ld.type === "point" && (ld.a <= 1e-9 * Lfull || ld.a >= Lfull * (1 - 1e-9))) {
           if (Math.abs(ld.P) < 1e-12) { return; }
-          if (ld.a <= 1e-9 * Lfull || ld.a >= Lfull * (1 - 1e-9)) {
-            var mm = (model.members || []).find(function (m) { return m.id === +mid; });
-            var nodeModelId = mm ? ((ld.a <= 1e-9 * Lfull) ? mm.a : mm.b) : null;
-            if (nodeModelId != null) {
-              var ee = meta.endNodal[nodeModelId] || (meta.endNodal[nodeModelId] = { fx: 0, fy: 0, fz: 0 });
-              var _uz0 = (segs[0].uz != null ? segs[0].uz : segs[0].uy);
-              ee.fx += -_uz0 * ld.P; ee.fy += segs[0].ux * ld.P; ee.fz += segs[0].ux * ld.P;
-            }
-          } else {
-            var sg = segAt(segs, ld.a, Lfull);
-            var frac = Math.min(1, Math.max(0, (ld.a - sg.xa) / sg.Lsub));
-            eleLines.push("model.eleLoad('-ele', " + sg.eleTag + ", '-type', '-beamPoint', " + num(ld.P) + ", " + num(frac) + ", pattern=1)");
+          var mm = (model.members || []).find(function (m) { return m.id === +mid; });
+          var nodeModelId = mm ? ((ld.a <= 1e-9 * Lfull) ? mm.a : mm.b) : null;
+          if (nodeModelId != null) {
+            var ee = meta.endNodal[nodeModelId] || (meta.endNodal[nodeModelId] = { fx: 0, fy: 0, fz: 0 });
+            var _uz0 = (segs[0].uz != null ? segs[0].uz : segs[0].uy);
+            var sgn0 = loadSign2DX(segs[0].ux, _uz0);
+            ee.fx += -_uz0 * ld.P * sgn0; ee.fy += segs[0].ux * ld.P * sgn0; ee.fz += segs[0].ux * ld.P * sgn0;
           }
-        } else if (ld.type === "trap") {
-          var K = 20, span = Math.max(0, ld.d - ld.c);
-          if (!(span > 1e-12)) { return; }
-          for (var k = 0; k < K; k++) {
-            var xm = ld.c + span * (k + 0.5) / K;
-            var qm = ld.q1 + (ld.q2 - ld.q1) * (xm - ld.c) / span;
-            var Pm = qm * span / K;
-            if (Math.abs(Pm) < 1e-12) { continue; }
-            if (xm <= 1e-9 * Lfull || xm >= Lfull * (1 - 1e-9)) { continue; }
-            var sg2 = segAt(segs, xm, Lfull);
-            var frac2 = Math.min(1, Math.max(0, (xm - sg2.xa) / sg2.Lsub));
-            eleLines.push("model.eleLoad('-ele', " + sg2.eleTag + ", '-type', '-beamPoint', " + num(Pm) + ", " + num(frac2) + ", pattern=1)");
-          }
+          return;
         }
+        segs.forEach(function (sg) {
+          if (ld.type === "point" && !(ld.a > sg.xa - 1e-9 * Lfull && (ld.a < sg.xa + sg.Lsub - 1e-9 * Lfull || sg.xa + sg.Lsub >= Lfull - 1e-9 * Lfull))) { return; }
+          var p = segLoadVector(sg, [ld]);
+          var _uz = (sg.uz != null ? sg.uz : sg.uy);
+          var sgn = loadSign2DX(sg.ux, _uz);
+          addLoadTag2(sg.nodeI != null ? sg.nodeI : (sg.i + 1), -_uz * p[1] * sgn, sg.ux * p[1] * sgn, p[2] * sgn);
+          addLoadTag2(sg.nodeJ != null ? sg.nodeJ : (sg.j + 1), -_uz * p[4] * sgn, sg.ux * p[4] * sgn, p[5] * sgn);
+        });
       });
     });
     // 节点荷载（含面荷载等效节点力与杆端集中力折算）
@@ -809,16 +810,27 @@
       var nl = (state.nodeLoads || {})[mid] || {};
       var ex = (meta.extraNodal[ai] || { fx: 0, fy: 0 });
       var en = (meta.endNodal[mid] || { fx: 0, fy: 0 });
-      var fx = (nl.fx || 0) + ex.fx + en.fx, fy = nlFZx(nl) + ex.fy + en.fy, mz = nlMYx(nl);
+      var eq = auxLoadByTag[xt] || { fx: 0, fy: 0, mz: 0 };
+      delete auxLoadByTag[xt];
+      var fx = (nl.fx || 0) + ex.fx + en.fx + eq.fx, fy = nlFZx(nl) + ex.fy + en.fy + eq.fy, mz = nlMYx(nl) + eq.mz;
       if (Math.abs(fx) < 1e-12 && Math.abs(fy) < 1e-12 && Math.abs(mz) < 1e-12) { return; }
       if (ndf === 3) { L.push("model.load(" + xt + ", " + num(fx) + ", " + num(fy) + ", " + num(mz) + ", pattern=1)"); }
       else { L.push("model.load(" + xt + ", " + num(fx) + ", " + num(fy) + ", pattern=1)"); }
+    });
+    // 内部细分节点与释放副本节点上的等效荷载
+    Object.keys(auxLoadByTag).forEach(function (tagStr) {
+      var eq = auxLoadByTag[tagStr];
+      if (Math.abs(eq.fx) < 1e-12 && Math.abs(eq.fy) < 1e-12 && Math.abs(eq.mz) < 1e-12) { return; }
+      if (ndf === 3) { L.push("model.load(" + tagStr + ", " + num(eq.fx) + ", " + num(eq.fy) + ", " + num(eq.mz) + ", pattern=1)"); }
+      else { L.push("model.load(" + tagStr + ", " + num(eq.fx) + ", " + num(eq.fy) + ", pattern=1)"); }
     });
     // 单元荷载行（节点荷载之后施加，同属 pattern 1）
     eleLines.forEach(function (ln) { L.push(ln); });
     L.push("model.system(" + ((hasMp2 || eng2.pDelta) ? "'BandGeneral'" : "'BandSPD'") + ")");
     L.push("model.numberer('RCM')");
     L.push("model.constraints(" + (hasMp2 ? "'Transformation'" : "'Plain'") + ")");
+    L.push("def _gf_to_lf2(gf, c, s):");
+    L.push("    return [c*gf[0]+s*gf[1], -s*gf[0]+c*gf[1], gf[2], c*gf[3]+s*gf[4], -s*gf[3]+c*gf[4], gf[5]]");
     if (eng2.pDelta) {
       L.push("model.test('NormDispIncr', 1e-8, 12)");
       L.push("model.integrator('LoadControl', 0.5)");
@@ -842,7 +854,7 @@
       L.push("    out['reactions'][" + xt2 + "] = [float(v) for v in model.nodeReaction(" + xt2 + ")]");
     }
     meta.members.forEach(function (mb) {
-      L.push("    out['beams'][" + mb.eleTag + "] = [float(v) for v in model.eleResponse(" + mb.eleTag + ", 'localForces')]");
+      L.push("    out['beams'][" + mb.eleTag + "] = [float(v) for v in _gf_to_lf2(model.eleResponse(" + mb.eleTag + ", 'globalForce'), " + num(mb.ux) + ", " + num(mb.uz != null ? mb.uz : mb.uy) + ")]");
     });
     meta.quads.forEach(function (qc) {
       L.push("    _s" + qc.eleTag + " = [float(v) for v in model.eleResponse(" + qc.eleTag + ", 'stresses')]");
@@ -880,10 +892,25 @@
    */
   var GP4 = [-0.8611363116, -0.3399810436, 0.3399810436, 0.8611363116];
   var GW4 = [0.3478548451, 0.6521451549, 0.6521451549, 0.3478548451];
-  function hermite3(x, L) {
+  function timoShapesX(x, L, phi) {
     var t = x / L, t2 = t * t, t3 = t2 * t;
-    return [1 - 3 * t2 + 2 * t3, L * (t - 2 * t2 + t3), 3 * t2 - 2 * t3, L * (-t2 + t3)];
+    if (!phi || !(phi > 0)) {
+      return [1 - 3 * t2 + 2 * t3, L * (t - 2 * t2 + t3), 3 * t2 - 2 * t3, L * (-t2 + t3)];
+    }
+    var d1 = 1 + phi;
+    return [
+      (1 - 3 * t2 + 2 * t3 + (1 - t) * phi) / d1,
+      L * (t - 2 * t2 + t3 + 0.5 * (t - t2) * phi) / d1,
+      (3 * t2 - 2 * t3 + t * phi) / d1,
+      L * (-t2 + t3 - 0.5 * (t - t2) * phi) / d1
+    ];
   }
+  // 与 solver.js loadSign2D 严格一致：非竖杆 + 始终向上(+Z)，竖杆 + 始终向右(+X)
+  function loadSign2DX(dx, dz) {
+    var L = Math.hypot(dx, dz) || 1, ex = dx / L, ez = dz / L;
+    return Math.abs(ez) <= 0.99 ? (ex >= 0 ? 1 : -1) : (ez >= 0 ? -1 : 1);
+  }
+  function hermite3(x, L) { return timoShapesX(x, L, 0); }
   function sideQ3(ld, x) {
     if (ld.type === "udl") { return ld.q; }
     if (ld.type === "trap") {
@@ -894,11 +921,14 @@
   }
   function segLoadVector(seg, loads) {
     var p = [0, 0, 0, 0, 0, 0], xa = seg.xa, Ls = seg.Lsub, Lm = seg.L;
+    var EI = (seg.E || 0) * (seg.Iz != null ? seg.Iz : (seg.I || 0));
+    var GA = (seg.G || 0) * (seg.Asy != null ? seg.Asy : (seg.As || 0));
+    var phi = (GA > 1e-12 && EI > 1e-12 && Ls > 1e-12) ? (12 * EI / (GA * Ls * Ls)) : 0;
     (loads || []).forEach(function (ld) {
       var k;
       if (ld.type === "point") {
         if ((ld.a >= xa - 1e-9) && (ld.a < xa + Ls - 1e-9 || xa + Ls >= Lm - 1e-9)) {
-          var xx = Math.min(Math.max(ld.a - xa, 0), Ls), N = hermite3(xx, Ls);
+          var xx = Math.min(Math.max(ld.a - xa, 0), Ls), N = timoShapesX(xx, Ls, phi);
           for (k = 0; k < 6; k++) { p[k] += [0, N[0] * ld.P, N[1] * ld.P, 0, N[2] * ld.P, N[3] * ld.P][k]; }
         }
       } else {
@@ -908,7 +938,7 @@
         for (k = 0; k < 4; k++) {
           var x = 0.5 * (s1 - s0) * GP4[k] + 0.5 * (s0 + s1), jac = 0.5 * (s1 - s0), q = sideQ3(ld, x);
           if (q === 0) { continue; }
-          var Nh = hermite3(x - xa, Ls), wj = q * jac * GW4[k];
+          var Nh = timoShapesX(x - xa, Ls, phi), wj = q * jac * GW4[k];
           p[1] += Nh[0] * wj; p[2] += Nh[1] * wj; p[4] += Nh[2] * wj; p[5] += Nh[3] * wj;
         }
       }
@@ -971,13 +1001,13 @@
   function sectionProps3(sec) {
     if (!sec) { return null; }
     if (sec.type === "rect") {
-      var b = sec.b, h = sec.h;
+      var b = sec.b, h = sec.h, Ar = b * h, AsR = 5 / 6 * Ar;
       var mx = Math.max(b, h), mn = Math.min(b, h);
-      return { A: b * h, Iy: h * Math.pow(b, 3) / 12, Iz: b * Math.pow(h, 3) / 12, J: mx * Math.pow(mn, 3) * (1 / 3 - 0.21 * mn / mx) };
+      return { A: Ar, Iy: h * Math.pow(b, 3) / 12, Iz: b * Math.pow(h, 3) / 12, J: mx * Math.pow(mn, 3) * (1 / 3 - 0.21 * mn / mx), Asy: AsR, Asz: AsR };
     }
     if (sec.type === "circle") {
-      var d = sec.d, A2 = Math.PI * d * d / 4, I2 = Math.PI * Math.pow(d, 4) / 64;
-      return { A: A2, Iy: I2, Iz: I2, J: 2 * I2 };
+      var d = sec.d, A2 = Math.PI * d * d / 4, I2 = Math.PI * Math.pow(d, 4) / 64, AsC = 0.9 * A2;
+      return { A: A2, Iy: I2, Iz: I2, J: 2 * I2, Asy: AsC, Asz: AsC };
     }
     if (sec.type === "I") {
       var h2 = sec.h, b2 = sec.b, tw = sec.tw, tf = sec.tf;
@@ -985,7 +1015,9 @@
         A: 2 * b2 * tf + (h2 - 2 * tf) * tw,
         Iy: (2 * tf * Math.pow(b2, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 12,
         Iz: (b2 * Math.pow(h2, 3) - (b2 - tw) * Math.pow(h2 - 2 * tf, 3)) / 12,
-        J: (2 * b2 * Math.pow(tf, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 3
+        J: (2 * b2 * Math.pow(tf, 3) + (h2 - 2 * tf) * Math.pow(tw, 3)) / 3,
+        Asy: h2 * tw,
+        Asz: (5 / 6) * (2 * b2 * tf)
       };
     }
     if (sec.type === "box") {
@@ -996,13 +1028,16 @@
         A: bb2 * hb2 - bi2 * hi2,
         Iy: (hb2 * Math.pow(bb2, 3) - hi2 * Math.pow(bi2, 3)) / 12,
         Iz: (bb2 * Math.pow(hb2, 3) - bi2 * Math.pow(hi2, 3)) / 12,
-        J: (2 * twb2 * tfb2 * bm2 * bm2 * hm2 * hm2) / Math.max(bb2 * twb2 + hb2 * tfb2 - twb2 * twb2 - tfb2 * tfb2, 1e-12)
+        J: (2 * twb2 * tfb2 * bm2 * bm2 * hm2 * hm2) / Math.max(bb2 * twb2 + hb2 * tfb2 - twb2 * twb2 - tfb2 * tfb2, 1e-12),
+        Asy: 2 * hb2 * twb2,
+        Asz: 2 * bb2 * tfb2
       };
     }
     if (sec.type === "pipe") {
       var dp2 = sec.d, tp2 = Math.min(sec.t || 0.008, dp2 * 0.49), di2 = Math.max(0, dp2 - 2 * tp2);
+      var Ap2 = Math.PI * (dp2 * dp2 - di2 * di2) / 4, AsP = 0.5 * Ap2;
       var Ip2 = Math.PI * (Math.pow(dp2, 4) - Math.pow(di2, 4)) / 64;
-      return { A: Math.PI * (dp2 * dp2 - di2 * di2) / 4, Iy: Ip2, Iz: Ip2, J: 2 * Ip2 };
+      return { A: Ap2, Iy: Ip2, Iz: Ip2, J: 2 * Ip2, Asy: AsP, Asz: AsP };
     }
     return null;
   }
@@ -1018,6 +1053,8 @@
       var up = [0, 1, 0];
       if (Math.abs(ex * up[0] + ey * up[1] + ez * up[2]) > 0.99) { up = [1, 0, 0]; }
       yx = up[1] * ez - up[2] * ey; yy = up[2] * ex - up[0] * ez; yz = up[0] * ey - up[1] * ex;
+      // 与 solver.js beamAxes3D 严格一致：竖柱无论下→上或上→下建模，+y 始终指向 +X
+      if (ez < 0) { yx = -yx; yy = -yy; yz = -yz; }
     }
     var yl = Math.hypot(yx, yy, yz) || 1;
     yx /= yl; yy /= yl; yz /= yl;
@@ -1161,15 +1198,18 @@
       var L = Math.hypot(dx, dy, dz);
       if (!(L > 1e-9)) { return; }
       var st = (state.memStiff || {})[m.id], mat = (state.memMat || {})[m.id], sec = (state.memSec || {})[m.id];
-      var E, Asec, Iy, Iz, J, nu;
+      var E, Asec, Iy, Iz, J, nu, AsySec = 0, AszSec = 0;
       if (st) { E = 1.0; Asec = st.EA; Iz = st.EI; Iy = st.EI; J = 0.77 * st.EI; nu = 0.3; }
       else if (mat && sec) {
         var p = sectionProps3(sec);
         if (!p) { return; }
         E = mat.E; Asec = p.A; Iy = p.Iy; Iz = p.Iz; J = p.J; nu = (mat.nu == null ? 0.3 : mat.nu);
+        AsySec = p.Asy || 0; AszSec = p.Asz || 0;
       }
       else { var d0 = DEF3[m.type] || DEF3.user; E = 1.0; Asec = d0.EA; Iz = d0.EI; Iy = d0.EI; J = 0.77 * d0.EI; nu = 0.3; }
       var G = E / (2 * (1 + nu));
+      if (st && st.GA > 0) { AsySec = st.GA / G; AszSec = st.GA / G; }
+      else if (!st && !(mat && sec)) { var d0g = DEF3[m.type] || DEF3.user; if (d0g.GA > 0) { AsySec = d0g.GA / G; AszSec = d0g.GA / G; } }
       var ax = beamAxesX(A.x, nyX(A), nzX(A), B.x, nyX(B), nzX(B));
       var mod = mMods3[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0, isCoupling: false };
       var rel = memberReleaseOf(state, m);
@@ -1216,10 +1256,10 @@
         var isRz = (rA > 1e-4 && xm < rA - 1e-6) || (rB > 1e-4 && xm > L - rB + 1e-6);
         var rzMul = isRz ? 100 : 1;
         var isFirst = (k === 0), isLast = (k + 1 === ids2.length - 1);
-        var Ause3 = Asec, IyUse3 = Iy, IzUse3 = Iz, Juse3 = J;
+        var Ause3 = Asec, IyUse3 = Iy, IzUse3 = Iz, Juse3 = J, AsyUse3 = AsySec, AszUse3 = AszSec;
         if (!st && mat && sec && isTaperedSec(sec)) {
           var pTap3 = sectionProps3(sectionAtT(sec, tMid3));
-          if (pTap3) { Ause3 = pTap3.A; IyUse3 = pTap3.Iy; IzUse3 = pTap3.Iz; Juse3 = pTap3.J; }
+          if (pTap3) { Ause3 = pTap3.A; IyUse3 = pTap3.Iy; IzUse3 = pTap3.Iz; Juse3 = pTap3.J; AsyUse3 = pTap3.Asy || 0; AszUse3 = pTap3.Asz || 0; }
         }
         segs.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
@@ -1228,6 +1268,8 @@
           Iy: IyUse3 * (mod.isCoupling ? (mod.eiFactor || 1) : 1) * rzMul,
           Iz: IzUse3 * (mod.eiFactor || 1) * rzMul,
           G: G, J: Juse3 * (mod.gjFactor || 1) * rzMul, nu: nu, axes: ax,
+          Asy: AsyUse3 > 0 ? AsyUse3 * rzMul : 0,
+          Asz: AszUse3 > 0 ? AszUse3 * rzMul : 0,
           isFirst: isFirst, isLast: isLast, isRigidZone: isRz,
           relA: (isFirst && rel.startAny) ? { my: rel.startMy, mz: rel.startMz } : null,
           relB: (isLast && rel.endAny) ? { my: rel.endMy, mz: rel.endMz } : null,
@@ -1525,8 +1567,15 @@
         lines.push(indent + "model.geomTransf(" + trKind + ", " + sg.trTag + ", " + num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + extraOff + ")");
       });
       activeSegs.forEach(function (sg) {
-        lines.push(indent + "model.element('elasticBeamColumn', " + sg.eleTag + ", [" + sg.nodeI + ", " + sg.nodeJ + "], " +
-          num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + sg.trTag + ")");
+        if (sg.Asy > 0 && sg.Asz > 0 && sg.G > 0) {
+          // OpenSees 定向 vecxz = ax.y => z_OS = ax.y(Iz_fl/Asy_fl), y_OS = -ax.z(Iy_fl/Asz_fl)
+          lines.push(indent + "model.element('ElasticTimoshenkoBeam', " + sg.eleTag + ", " + sg.nodeI + ", " + sg.nodeJ + ", " +
+            num(sg.E) + ", " + num(sg.G) + ", " + num(sg.A) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " +
+            num(sg.Asz) + ", " + num(sg.Asy) + ", " + sg.trTag + ")");
+        } else {
+          lines.push(indent + "model.element('elasticBeamColumn', " + sg.eleTag + ", [" + sg.nodeI + ", " + sg.nodeJ + "], " +
+            num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + sg.trTag + ")");
+        }
       });
       activeQuads.forEach(function (qc) {
         var tags = qc.g.map(function (gi) { return gi + 1; });
@@ -1570,6 +1619,13 @@
       return { activeAi: activeAi, activeSegs: activeSegs, activeQuads: activeQuads, stageMp: stageMp };
     }
 
+    L.push("def _gf_to_lf3(gf, xx, xy, xz, yx, yy, yz, zx, zy, zz):");
+    L.push("    return [");
+    L.push("        gf[0]*xx+gf[1]*xy+gf[2]*xz, -(gf[0]*zx+gf[1]*zy+gf[2]*zz), gf[0]*yx+gf[1]*yy+gf[2]*yz,");
+    L.push("        gf[3]*xx+gf[4]*xy+gf[5]*xz, -(gf[3]*zx+gf[4]*zy+gf[5]*zz), gf[3]*yx+gf[4]*yy+gf[5]*yz,");
+    L.push("        gf[6]*xx+gf[7]*xy+gf[8]*xz, -(gf[6]*zx+gf[7]*zy+gf[8]*zz), gf[6]*yx+gf[7]*yy+gf[8]*yz,");
+    L.push("        gf[9]*xx+gf[10]*xy+gf[11]*xz, -(gf[9]*zx+gf[10]*zy+gf[11]*zz), gf[9]*yx+gf[10]*yy+gf[11]*yz,");
+    L.push("    ]");
     if (!useStaged) {
       var stInfo = emitModelLines(L, "", null);
       L.push("model.pattern('Plain', 1, 'Linear')");
@@ -1601,7 +1657,11 @@
         L.push("    out['reactions'][" + xt2 + "] = [float(v) for v in model.nodeReaction(" + xt2 + ")]");
       }
       meta.members.forEach(function (sg) {
-        L.push("    out['beams'][" + sg.eleTag + "] = [float(v) for v in model.eleResponse(" + sg.eleTag + ", 'localForces')]");
+        var ax = sg.axes;
+        L.push("    out['beams'][" + sg.eleTag + "] = [float(v) for v in _gf_to_lf3(model.eleResponse(" + sg.eleTag + ", 'globalForce'), " +
+          num(ax.x[0]) + ", " + num(ax.x[1]) + ", " + num(ax.x[2]) + ", " +
+          num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + ", " +
+          num(ax.z[0]) + ", " + num(ax.z[1]) + ", " + num(ax.z[2]) + ")]");
       });
       meta.quads.forEach(function (qc) {
         L.push("    out['conts'][" + qc.eleTag + "] = [float(v) for v in model.eleResponse(" + qc.eleTag + ", 'stresses')]");
@@ -1671,7 +1731,11 @@
           L.push("    _acc_vec(out['reactions'], " + xtS + ", model.nodeReaction(" + xtS + "))");
         });
         stS.activeSegs.forEach(function (sg) {
-          L.push("    _acc_vec(out['beams'], " + sg.eleTag + ", model.eleResponse(" + sg.eleTag + ", 'localForces'))");
+          var ax = sg.axes;
+          L.push("    _acc_vec(out['beams'], " + sg.eleTag + ", _gf_to_lf3(model.eleResponse(" + sg.eleTag + ", 'globalForce'), " +
+            num(ax.x[0]) + ", " + num(ax.x[1]) + ", " + num(ax.x[2]) + ", " +
+            num(ax.y[0]) + ", " + num(ax.y[1]) + ", " + num(ax.y[2]) + ", " +
+            num(ax.z[0]) + ", " + num(ax.z[1]) + ", " + num(ax.z[2]) + "))");
         });
         stS.activeQuads.forEach(function (qc) {
           L.push("    _acc_vec(out['conts'], " + qc.eleTag + ", model.eleResponse(" + qc.eleTag + ", 'stresses'))");
@@ -1957,6 +2021,9 @@
         E = mat.E; Asec = p.A; Isec = p.I; nu = (mat.nu == null ? 0.3 : mat.nu);
       }
       else { var d0 = DEF3[m.type] || DEF3.user; E = 1.0; Asec = d0.EA; Isec = d0.EI; nu = 0.3; }
+      var G2m = E / (2 * (1 + nu)), AsSec2m = 0;
+      if (st) { AsSec2m = (st.GA > 0) ? (st.GA / G2m) : 0; }
+      else if (mat && sec) { var pm2 = sectionProps(sec); AsSec2m = (pm2 && pm2.As) || 0; }
       var nDiv = effFrameDiv(state, m.id, L), ts = [], sDiv;
       for (sDiv = 0; sDiv <= nDiv; sDiv++) { ts.push(sDiv / nDiv); }
       var gi;
@@ -1974,15 +2041,15 @@
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
         var tMid2m = 0.5 * (tu[k] + tu[k + 1]);
-        var Am = Asec, Im = Isec;
+        var Am = Asec, Im = Isec, Asm = AsSec2m;
         if (!st && mat && sec && isTaperedSec(sec)) {
           var pTap2m = sectionProps(sectionAtT(sec, tMid2m));
-          if (pTap2m) { Am = pTap2m.A; Im = pTap2m.I; }
+          if (pTap2m) { Am = pTap2m.A; Im = pTap2m.I; Asm = pTap2m.As || 0; }
         }
         segs.push({
           mid: m.id, type: m.type, i: ids2[k], j: ids2[k + 1], L: L,
           xa: tu[k] * L, Lsub: (tu[k + 1] - tu[k]) * L, ux: ux, uy: uy, uz: uy,
-          E: E, A: Am, I: Im, nu: nu
+          E: E, G: G2m, A: Am, I: Im, As: Asm, nu: nu
         });
       }
     });
@@ -2007,11 +2074,12 @@
       (state.memLoads[mid] || []).forEach(function (ld) {
         var isEnd = (ld.type === "point" && (ld.a <= 1e-9 * Lm || ld.a >= Lm * (1 - 1e-9)));
         if (isEnd) {
-          // 端点集中力折为等效节点力（局部+z -> 整体）
+          // 端点集中力折为等效节点力（统一对齐行业坐标：beam +Z，col +X）
           var nm = (ld.a <= 1e-9 * Lm) ? mm.a : mm.b;
           var sg0 = list[0];
           var _uz0 = (sg0.uz != null ? sg0.uz : sg0.uy);
-          if (nm != null && idx[nm] !== undefined) { addN3(idx[nm], -_uz0 * ld.P, sg0.ux * ld.P, 0); }
+          var sgn0 = loadSign2DX(sg0.ux, _uz0);
+          if (nm != null && idx[nm] !== undefined) { addN3(idx[nm], -_uz0 * ld.P * sgn0, sg0.ux * ld.P * sgn0, 0); }
           return;
         }
         list.forEach(function (sg) {
@@ -2019,8 +2087,9 @@
           var p = segLoadVector(sg, [ld]);
           // 局部 (0,Fz1,M1,0,Fz2,M2) -> 整体
           var _uz = (sg.uz != null ? sg.uz : sg.uy);
-          addN3(sg.i, -_uz * p[1], sg.ux * p[1], p[2]);
-          addN3(sg.j, -_uz * p[4], sg.ux * p[4], p[5]);
+          var sgn = loadSign2DX(sg.ux, _uz);
+          addN3(sg.i, -_uz * p[1] * sgn, sg.ux * p[1] * sgn, p[2] * sgn);
+          addN3(sg.j, -_uz * p[4] * sgn, sg.ux * p[4] * sgn, p[5] * sgn);
         });
       });
     });
@@ -2130,9 +2199,14 @@
     L.push("model.geomTransf('Linear', 1, 0.0, -1.0, 0.0)");
     meta.members.forEach(function (sg) {
       eleTag += 1; sg.eleTag = eleTag;
-      var G = sg.E / (2 * (1 + sg.nu));
-      L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + (sg.i + 1) + ", " + (sg.j + 1) + "], " +
-        num(sg.A) + ", " + num(sg.E) + ", " + num(G) + ", " + num(sg.I) + ", " + num(sg.I) + ", " + num(sg.I) + ", 1)");
+      var G = sg.G || (sg.E / (2 * (1 + sg.nu)));
+      if (sg.As > 0 && G > 0) {
+        L.push("model.element('ElasticTimoshenkoBeam', " + eleTag + ", " + (sg.i + 1) + ", " + (sg.j + 1) + ", " +
+          num(sg.E) + ", " + num(G) + ", " + num(sg.A) + ", " + num(sg.I) + ", " + num(sg.I) + ", " + num(sg.I) + ", " + num(sg.As) + ", " + num(sg.As) + ", 1)");
+      } else {
+        L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + (sg.i + 1) + ", " + (sg.j + 1) + "], " +
+          num(sg.A) + ", " + num(sg.E) + ", " + num(G) + ", " + num(sg.I) + ", " + num(sg.I) + ", " + num(sg.I) + ", 1)");
+      }
     });
     meta.quads.forEach(function (qc) {
       eleTag += 1; qc.eleTag = eleTag;
@@ -2157,6 +2231,13 @@
     L.push("model.integrator('LoadControl', 1.0)");
     L.push("model.algorithm('Linear')");
     L.push("model.analysis('Static')");
+    L.push("def _gf_to_lf3(gf, xx, xy, xz, yx, yy, yz, zx, zy, zz):");
+    L.push("    return [");
+    L.push("        gf[0]*xx+gf[1]*xy+gf[2]*xz, -(gf[0]*zx+gf[1]*zy+gf[2]*zz), gf[0]*yx+gf[1]*yy+gf[2]*yz,");
+    L.push("        gf[3]*xx+gf[4]*xy+gf[5]*xz, -(gf[3]*zx+gf[4]*zy+gf[5]*zz), gf[3]*yx+gf[4]*yy+gf[5]*yz,");
+    L.push("        gf[6]*xx+gf[7]*xy+gf[8]*xz, -(gf[6]*zx+gf[7]*zy+gf[8]*zz), gf[6]*yx+gf[7]*yy+gf[8]*yz,");
+    L.push("        gf[9]*xx+gf[10]*xy+gf[11]*xz, -(gf[9]*zx+gf[10]*zy+gf[11]*zz), gf[9]*yx+gf[10]*yy+gf[11]*yz,");
+    L.push("    ]");
     L.push("out = {'analyze': None, 'ok': False, 'error': None, 'disps': {}, 'reactions': {}, 'beams': {}, 'conts': {}}");
     L.push("try:");
     L.push("    out['analyze'] = int(model.analyze(1))");
@@ -2167,7 +2248,10 @@
       L.push("    out['reactions'][" + xt2 + "] = [float(v) for v in model.nodeReaction(" + xt2 + ")]");
     }
     meta.members.forEach(function (sg) {
-      L.push("    out['beams'][" + sg.eleTag + "] = [float(v) for v in model.eleResponse(" + sg.eleTag + ", 'localForces')]");
+      var _uz = (sg.uz != null ? sg.uz : sg.uy);
+      // mixed3d vecxz = (0,-1,0) => x=(ux,0,uz), y=(0,-1,0), z=(uz,0,-ux)
+      L.push("    out['beams'][" + sg.eleTag + "] = [float(v) for v in _gf_to_lf3(model.eleResponse(" + sg.eleTag + ", 'globalForce'), " +
+        num(sg.ux) + ", 0.0, " + num(_uz) + ", 0.0, -1.0, 0.0, " + num(_uz) + ", 0.0, " + num(-sg.ux) + ")]");
     });
     meta.quads.forEach(function (qc) {
       L.push("    out['conts'][" + qc.eleTag + "] = [float(v) for v in model.eleResponse(" + qc.eleTag + ", 'stresses')]");
@@ -2215,16 +2299,19 @@
       };
       maxN = Math.max(maxN, Math.abs(el.axial));
       // 3D 路径杆件荷载以节点力施加（无 eleLoad），单元端力量测 q=k·u 未扣除
-      // 分布荷载固端力 p，故站内力须补扣：S=(V1-p1)+A，M=-((M1-p2)-(V1-p1)*t-J)
+      // 分布荷载固端力 p，故站内力须补扣并统一乘 sgn 对齐行业方向
+      var _uzM = (sg.uz != null ? sg.uz : sg.uy);
+      var sgnM = loadSign2DX(sg.ux, _uzM);
       var pseg = segLoadVector(sg, memLoads[sg.mid] || []);
-      var V1a = V1 - (pseg[1] || 0), M1a = M1 - (pseg[2] || 0);
+      var V1a = V1 - (pseg[1] || 0) * sgnM, M1a = M1 - (pseg[2] || 0) * sgnM;
       var stTsM3 = buildSegStationsX(sg, memLoads, 12);
       for (var k = 0; k < stTsM3.length; k++) {
         var t = stTsM3[k];
         var R2 = segResultants(sg.mid, sg.L, sg.xa, sg.xa + t, memLoads);
-        var S = V1a + R2.A;
-        var J = (sg.xa + t) * R2.A - R2.Bb;
-        var Mo = -(M1a - V1a * t - J);
+        var dA = R2.A * sgnM, dBb = R2.Bb * sgnM;
+        var S = (V1a + dA) * sgnM;
+        var J = (sg.xa + t) * dA - dBb;
+        var Mo = -(M1a - V1a * t - J) * sgnM;
         el.forces.push({ t: t, S: S, M: Mo });
         maxM = Math.max(maxM, Math.abs(Mo)); maxV = Math.max(maxV, Math.abs(S));
       }
@@ -2340,7 +2427,13 @@
       segs.forEach(function (sg) {
         var f = (res.beams || {})[sg.eleTag];
         if (!f || f.length < 6) { return; }
-        var N1 = f[0], V1 = f[1], M1 = f[2];
+        var interiorLoads = loads.filter(function (ld) {
+          return !(ld.type === "point" && (ld.a <= 1e-9 * Lfull || ld.a >= Lfull * (1 - 1e-9)));
+        });
+        var _uzS = (sg.uz != null ? sg.uz : sg.uy);
+        var sgnS = loadSign2DX(sg.ux, _uzS);
+        var pseg = segLoadVector(sg, interiorLoads);
+        var N1 = f[0], V1 = f[1] - (pseg[1] || 0) * sgnS, M1 = f[2] - (pseg[2] || 0) * sgnS;
         var el = {
           key: sg.mid, member: m || { id: sg.mid, L: Lfull }, a: sg.i, b: sg.j,
           xa: sg.xa, Lsub: sg.Lsub, axial: -N1, forces: [], fromXara: true
@@ -2351,12 +2444,12 @@
         for (var k = 0; k < stTs2.length; k++) {
           var t = stTs2[k];
           var R1 = loadAB(loads, Lfull, sg.xa + t);
-          var dA = R1.A - R0.A, dBb = R1.Bb - R0.Bb;
+          var dA = (R1.A - R0.A) * sgnS, dBb = (R1.Bb - R0.Bb) * sgnS;
           // 端点集中力已折为节点力，不再重复计入；
-          // J 取 (xa+t)*dA-dBb（与内置 loadResultants+J 同式，xa=0 时退化为旧式）
-          var S = V1 + dA;
+          // 统一乘 sgnS 对齐 3D/行业方向（beam +Z, col +X, M>0 为 -y 侧受拉）
+          var S = (V1 + dA) * sgnS;
           var J = (sg.xa + t) * dA - dBb;
-          var Mo = -(M1 - V1 * t - J);
+          var Mo = -(M1 - V1 * t - J) * sgnS;
           el.forces.push({ t: t, S: S, M: Mo });
           maxM = Math.max(maxM, Math.abs(Mo)); maxV = Math.max(maxV, Math.abs(S));
         }
@@ -2821,6 +2914,7 @@
     var nextAuxTagRs = (meta.nextAuxTag || (meta.all.length + 1));
     var nextAuxMatRs = 90001;
     var nextAuxEleRs = 50000;
+    var beamAxesRs = {};
     if (use3D) {
       var relDupsRs = meta.releaseDups || [];
       if (relDupsRs.length) {
@@ -2853,9 +2947,16 @@
       meta.members.forEach(function (sg) {
         var niTag = sg.nodeI != null ? sg.nodeI : (sg.i + 1);
         var njTag = sg.nodeJ != null ? sg.nodeJ : (sg.j + 1);
-        L.push("model.element('elasticBeamColumn', " + sg.eleTag + ", [" + niTag + ", " + njTag + "], " +
-          num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + sg.trTag + ")");
+        if (sg.Asy > 0 && sg.Asz > 0 && sg.G > 0) {
+          L.push("model.element('ElasticTimoshenkoBeam', " + sg.eleTag + ", " + niTag + ", " + njTag + ", " +
+            num(sg.E) + ", " + num(sg.G) + ", " + num(sg.A) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " +
+            num(sg.Asz) + ", " + num(sg.Asy) + ", " + sg.trTag + ")");
+        } else {
+          L.push("model.element('elasticBeamColumn', " + sg.eleTag + ", [" + niTag + ", " + njTag + "], " +
+            num(sg.A) + ", " + num(sg.E) + ", " + num(sg.G) + ", " + num(sg.J) + ", " + num(sg.Iz) + ", " + num(sg.Iy) + ", " + sg.trTag + ")");
+        }
         beamTags.push(sg.eleTag);
+        beamAxesRs[sg.eleTag] = [sg.axes.x[0], sg.axes.x[1], sg.axes.x[2], sg.axes.y[0], sg.axes.y[1], sg.axes.y[2], sg.axes.z[0], sg.axes.z[1], sg.axes.z[2]];
       });
       (meta.quads || []).forEach(function (qc) {
         eleTag += 1; qc.eleTag = eleTag;
@@ -2911,9 +3012,15 @@
           L.push("model.equalDOF(" + njTag + ", " + dupB + ", 1, 2)");
           njTag = dupB; hasMpRs = true;
         }
-        L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + niTag + ", " + njTag + "], " +
-          num(mb.A) + ", " + num(mb.E) + ", " + num(mb.I) + ", 1)");
+        if (mb.As > 0 && mb.G > 0) {
+          L.push("model.element('ElasticTimoshenkoBeam', " + eleTag + ", " + niTag + ", " + njTag + ", " +
+            num(mb.E) + ", " + num(mb.G) + ", " + num(mb.A) + ", " + num(mb.I) + ", " + num(mb.As) + ", 1)");
+        } else {
+          L.push("model.element('elasticBeamColumn', " + eleTag + ", [" + niTag + ", " + njTag + "], " +
+            num(mb.A) + ", " + num(mb.E) + ", " + num(mb.I) + ", 1)");
+        }
         beamTags.push(mb.eleTag);
+        beamAxesRs[mb.eleTag] = [mb.ux, mb.uz != null ? mb.uz : mb.uy];
       });
       (meta.quads || []).forEach(function (qc) {
         eleTag += 1; qc.eleTag = eleTag;
@@ -3081,6 +3188,13 @@
     L.push("    if IS_3D: dir_specs.append(('Ey', 2, sah_str))");
     L.push("    if VERT_SEISMIC: dir_specs.append(('Ez', 3 if IS_3D else 2, sav_str))");
     L.push("    directions = {}");
+    L.push("    BEAM_AXES = " + JSON.stringify(beamAxesRs));
+    L.push("    def _gf_to_lf_rs(gf, ax):");
+    L.push("        if IS_3D:");
+    L.push("            xx,xy,xz,yx,yy,yz,zx,zy,zz = ax");
+    L.push("            return [gf[0]*xx+gf[1]*xy+gf[2]*xz, -(gf[0]*zx+gf[1]*zy+gf[2]*zz), gf[0]*yx+gf[1]*yy+gf[2]*yz, gf[3]*xx+gf[4]*xy+gf[5]*xz, -(gf[3]*zx+gf[4]*zy+gf[5]*zz), gf[3]*yx+gf[4]*yy+gf[5]*yz, gf[6]*xx+gf[7]*xy+gf[8]*xz, -(gf[6]*zx+gf[7]*zy+gf[8]*zz), gf[6]*yx+gf[7]*yy+gf[8]*yz, gf[9]*xx+gf[10]*xy+gf[11]*xz, -(gf[9]*zx+gf[10]*zy+gf[11]*zz), gf[9]*yx+gf[10]*yy+gf[11]*yz]");
+    L.push("        c, s = ax");
+    L.push("        return [c*gf[0]+s*gf[1], -s*gf[0]+c*gf[1], gf[2], c*gf[3]+s*gf[4], -s*gf[3]+c*gf[4], gf[5]]");
     L.push("    for (dkey, did, sa_str) in dir_specs:");
     L.push("        m_base = []");
     L.push("        m_disp = {xt: [[] for _ in range(NDF)] for xt in ALL_TAGS}");
@@ -3097,7 +3211,7 @@
     L.push("                dd = model.nodeDisp(xt)");
     L.push("                for c in range(NDF): m_disp[xt][c].append(float(dd[c]) if c < len(dd) else 0.0)");
     L.push("            for et in BEAM_TAGS:");
-    L.push("                lf = model.eleResponse(et, 'localForces')");
+    L.push("                lf = _gf_to_lf_rs(model.eleResponse(et, 'globalForce'), BEAM_AXES[str(et)])");
     L.push("                for c in range(len(m_beam[et])): m_beam[et][c].append(float(lf[c]) if c < len(lf) else 0.0)");
     L.push("        vb_cqc = combine_vals(m_base, True, rho_mat)");
     L.push("        vb_srss = combine_vals(m_base, False, rho_mat)");

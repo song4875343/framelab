@@ -6436,6 +6436,8 @@
         var ux = 0, uy = 1, uz = 0;
         if (Math.abs(ey) > 0.99) { ux = 1; uy = 0; }
         yx = uy * ez - uz * ey; yy = uz * ex - ux * ez; yz = ux * ey - uy * ex;
+        // 行业习惯统一：竖柱无论下→上或上→下建模，局部 +y 始终指向整体 +X
+        if (ez < 0) { yx = -yx; yy = -yy; yz = -yz; }
       }
       var yl = Math.hypot(yx, yy, yz) || 1;
       yx /= yl; yy /= yl; yz /= yl;
@@ -6659,13 +6661,8 @@
         // 若借用会把面外 M3 量级画到面内并压制真正的面内 M2。仅 plan/persp 允许借用显示量级。）
         if (isForce3 && el.forces && el.forces.length && chordLen >= 3) {
           var ax = axes3(AU[0], AU[1], AU[2], BU[0], BU[1], BU[2]);
-          // 2D 求解器 (stride=3) 局部横向轴为 X-Z 平面内逆时针 90° [-ez, 0, ex]，竖柱为 -X（与 3D axes3.y=+X 反向），
-          // 按 st3b 匹配局部横向轴确保 2D/3D 弯矩受拉侧均正确无反转。
+          // 2D/3D/OpenSees 已按行业习惯统一局部 +y（非竖杆始终向上 +Z，竖杆始终向右 +X），M>0 始终为 -y 侧受拉
           var yVec = ax.y;
-          if (st3b === 3) {
-            var y2x = -ax.x[2], y2z = ax.x[0], y2l = Math.hypot(y2x, y2z);
-            if (y2l > 1e-6) { yVec = [y2x / y2l, 0, y2z / y2l]; }
-          }
           var r0 = scr3(AU), rY = scr3([AU[0] + yVec[0], AU[1] + yVec[1], AU[2] + yVec[2]]);
           var dx = rY[0] - r0[0], dy = rY[1] - r0[1];
           var dl = Math.hypot(dx, dy), hasY = dl > 1e-6;
@@ -8035,10 +8032,6 @@
           } else { AU = [A.x, A.y, nz(A)]; BU = [B.x, B.y, nz(B)]; }
           var ax = axes3(AU[0], AU[1], AU[2], BU[0], BU[1], BU[2]);
           var yLd = ax.y;
-          if (st3b === 3) {
-            var yl2x = -ax.x[2], yl2z = ax.x[0], yl2 = Math.hypot(yl2x, yl2z);
-            if (yl2 > 1e-6) { yLd = [yl2x / yl2, 0, yl2z / yl2]; }
-          }
           var r0 = scr3(AU), rY = scr3([AU[0] + yLd[0], AU[1] + yLd[1], AU[2] + yLd[2]]);
           var dx = rY[0] - r0[0], dy = rY[1] - r0[1], dl = Math.hypot(dx, dy);
           if (dl < 1e-6) { return; }
@@ -8176,10 +8169,6 @@
           } else { AU = [A.x, A.y, nz(A)]; BU = [B.x, B.y, nz(B)]; }
           var ax = axes3(AU[0], AU[1], AU[2], BU[0], BU[1], BU[2]);
           var yLd = ax.y;
-          if (st3b === 3) {
-            var yl2x = -ax.x[2], yl2z = ax.x[0], yl2 = Math.hypot(yl2x, yl2z);
-            if (yl2 > 1e-6) { yLd = [yl2x / yl2, 0, yl2z / yl2]; }
-          }
           var r0 = scr3(AU), rY = scr3([AU[0] + yLd[0], AU[1] + yLd[1], AU[2] + yLd[2]]);
           var dx = rY[0] - r0[0], dy = rY[1] - r0[1], dl = Math.hypot(dx, dy);
           if (dl < 1e-6) { return; }
