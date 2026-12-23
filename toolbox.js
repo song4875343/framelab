@@ -2789,6 +2789,30 @@
     return null;
   }
 
+  function getFootingEngine() {
+    if (global.FrameFootingToolbox) { return global.FrameFootingToolbox; }
+    if (typeof require === "function") {
+      try { return require("./footing_toolbox.js"); } catch (e) {}
+    }
+    return null;
+  }
+
+  function getPkpmEngine() {
+    if (global.FramePkpmSteelToolbox) { return global.FramePkpmSteelToolbox; }
+    if (typeof require === "function") {
+      try { return require("./pkpm_steel_toolbox.js"); } catch (e) {}
+    }
+    return null;
+  }
+
+  function getStairEngine() {
+    if (global.FrameStairToolbox) { return global.FrameStairToolbox; }
+    if (typeof require === "function") {
+      try { return require("./stair_toolbox.js"); } catch (e) {}
+    }
+    return null;
+  }
+
   function renderSchematicSVG(type, res, isLight, viewMode, colLeftView) {
     var pal = palette(isLight);
     if (type === "steel") {
@@ -2798,6 +2822,26 @@
     if (type === "steel_col") {
       var stc = getSteelEngine();
       return stc ? stc.renderSteelColSVG(res, pal, viewMode) : "";
+    }
+    if (type === "footing") {
+      var ft = getFootingEngine();
+      return ft ? ft.renderFootingSVG(res, pal, viewMode) : "";
+    }
+    if (type === "purlin") {
+      var pkP = getPkpmEngine();
+      return pkP ? pkP.renderPurlinSVG(res, pal, viewMode) : "";
+    }
+    if (type === "girt") {
+      var pkG = getPkpmEngine();
+      return pkG ? pkG.renderGirtSVG(res, pal, viewMode) : "";
+    }
+    if (type === "crane") {
+      var pkC = getPkpmEngine();
+      return pkC ? pkC.renderCraneSVG(res, pal, viewMode) : "";
+    }
+    if (type === "stair") {
+      var stE = getStairEngine();
+      return stE ? stE.renderStairSVG(res, pal, viewMode) : "";
     }
     var leftSvg, rightSvg;
     if (type === "beam") {
@@ -2866,6 +2910,21 @@
         { sec: "sec-slender",  label: "长细比",   val: fx(ssl.lamMax, 1), sub: "λx=" + fx(ssl.lamX, 0) + " / λy=" + fx(ssl.lamYZ, 0) + " ≤ " + ssl.lamLim, ok: ssl.ok },
         { sec: "sec-strength", label: "综合控制", val: "η=" + fx(res.etaMax, 3), sub: res.ok ? "满足规范" : (res.failCount + "项超限"), ok: res.ok }
       ];
+    } else if (res.memberType === "footing") {
+      var fte = getFootingEngine();
+      items = fte ? fte.renderFootingKpi(res) : [];
+    } else if (res.memberType === "purlin") {
+      var pkPk = getPkpmEngine();
+      items = pkPk ? pkPk.renderPurlinKpi(res) : [];
+    } else if (res.memberType === "girt") {
+      var pkGk = getPkpmEngine();
+      items = pkGk ? pkGk.renderGirtKpi(res) : [];
+    } else if (res.memberType === "crane") {
+      var pkCk = getPkpmEngine();
+      items = pkCk ? pkCk.renderCraneKpi(res) : [];
+    } else if (res.memberType === "stair") {
+      var stK = getStairEngine();
+      items = stK ? stK.renderStairKpi(res) : [];
     } else if (res.memberType === "steel_col") {
       var cst = res.strength, csb = res.stability, cloc = res.local, csl = res.slender, cc2 = res.column, cseis = res.seismic;
       items = [
@@ -3491,6 +3550,26 @@
       var stc = getSteelEngine();
       return stc ? stc.renderSteelColCalcHtml(res, mode) : "";
     }
+    if (type === "footing") {
+      var fte = getFootingEngine();
+      return fte ? fte.renderFootingCalcHtml(res, mode) : "";
+    }
+    if (type === "purlin") {
+      var pkPh = getPkpmEngine();
+      return pkPh ? pkPh.renderPurlinCalcHtml(res, mode) : "";
+    }
+    if (type === "girt") {
+      var pkGh = getPkpmEngine();
+      return pkGh ? pkGh.renderGirtCalcHtml(res, mode) : "";
+    }
+    if (type === "crane") {
+      var pkCh = getPkpmEngine();
+      return pkCh ? pkCh.renderCraneCalcHtml(res, mode) : "";
+    }
+    if (type === "stair") {
+      var stH = getStairEngine();
+      return stH ? stH.renderStairCalcHtml(res, mode) : "";
+    }
     return renderColCalcHtml(res, mode, isLight);
   }
 
@@ -3544,7 +3623,506 @@
       '<select data-k="' + esc(key) + '">' + optList(opts, val) + '</select></label>';
   }
 
+  // PKPM 参数输入表行构造器（标签 | 输入框 | 单位 | 标签 | 输入框 | 单位）
+  function pkCell(key, label, val, unit, typeOrOpts, step, min, max) {
+    var ctrl;
+    if (Array.isArray(typeOrOpts)) {
+      ctrl = '<select data-k="' + esc(key) + '">' + optList(typeOrOpts, val) + '</select>';
+    } else if (typeOrOpts === "chk") {
+      ctrl = '<input type="checkbox" data-k="' + esc(key) + '"' + (val ? ' checked' : '') + ' style="width:auto;height:auto"/>';
+    } else {
+      ctrl = '<input type="number" data-k="' + esc(key) + '" value="' + esc(val) + '"' +
+        (step != null ? ' step="' + step + '"' : '') +
+        (min != null ? ' min="' + min + '"' : '') +
+        (max != null ? ' max="' + max + '"' : '') + '/>';
+    }
+    return '<td class="lbl">' + esc(label) + '</td><td class="val">' + ctrl + '</td><td class="unit">' + esc(unit || "") + '</td>';
+  }
+
   function renderParamsForm(type, p) {
+    if (type === "stair") {
+      var STR = getStairEngine();
+      if (!STR) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 stair_toolbox.js 模块</span></div></div>'; }
+      var stTypeOpts = Object.keys(STR.STAIR_TYPES).map(function (k) { return [k, STR.STAIR_TYPES[k].label]; });
+      var stSupOpts = Object.keys(STR.SUPPORT_MODES).map(function (k) { return [k, STR.SUPPORT_MODES[k].label]; });
+      var stMeta = STR.STAIR_TYPES[p.stairType] || STR.STAIR_TYPES.AT;
+      return (
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>板式楼梯参数表（理正工具箱 / 16G101-2）</span><span class="tbx-mat-chip">' + esc(p.codeConc) + '</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("stairType", "楼梯型式", p.stairType, "", stTypeOpts) +
+                     pkCell("supportMode", "支座条件", p.supportMode, "", stSupOpts) +
+                     pkCell("stairW", "梯段宽", p.stairW, "m", "num", 0.1, 0.6, 4.0) + '</tr>' +
+            '<tr>' + pkCell("nStep", "踏步数", p.nStep, "步", "num", 1, 3, 30) +
+                     pkCell("bs", "踏步宽 bs", p.bs, "mm", "num", 10, 200, 380) +
+                     pkCell("hs", "踏步高 hs", p.hs, "mm", "num", 5, 120, 210) + '</tr>' +
+            '<tr>' + pkCell("h", "梯板厚 h", p.h, "mm", "num", 10, 80, 300) +
+                     pkCell("hPlat", "平台板厚", p.hPlat, "mm", "num", 10, 80, 300) +
+                     '<td colspan="3" class="unit" style="text-align:center">heq=h/cosα+hs/2</td></tr>' +
+            ((stMeta.hasLow || stMeta.hasHigh)
+              ? ('<tr>' + (stMeta.hasLow ? pkCell("Llow", "低端板长", p.Llow, "m", "num", 0.1, 0.4, 5.0) : '<td colspan="3"></td>') +
+                          (stMeta.hasHigh ? pkCell("Lhigh", "高端板长", p.Lhigh, "m", "num", 0.1, 0.4, 5.0) : '<td colspan="3"></td>') +
+                          '<td colspan="3" class="unit"></td></tr>') : '') +
+            '<tr>' + pkCell("aL", "左支座宽", p.aL, "mm", "num", 50, 100, 600) +
+                     pkCell("aR", "右支座宽", p.aR, "mm", "num", 50, 100, 600) +
+                     pkCell("c", "保护层 c", p.c, "mm", "num", 5, 15, 50) + '</tr>' +
+          '</table>' +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>楼梯荷载（水平投影标准值）</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("gFinish", "面层抹灰", p.gFinish, "kN/m²", "num", 0.1, 0, 5) +
+                     pkCell("gRail", "栏杆线荷", p.gRail, "kN/m", "num", 0.1, 0, 3) +
+                     pkCell("qk", "活荷载 qk", p.qk, "kN/m²", "num", 0.5, 0, 10) + '</tr>' +
+            '<tr>' + pkCell("psiQ", "准永久 ψq", p.psiQ, "", "num", 0.05, 0.2, 1.0) +
+                     pkCell("gammaG", "恒载 γG", p.gammaG, "", "num", 0.05, 1.0, 1.6) +
+                     pkCell("gammaQ", "活载 γQ", p.gammaQ, "", "num", 0.05, 1.0, 1.8) + '</tr>' +
+          '</table>' +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>材料、配筋与裂缝挠度限值</span>' +
+            '<div class="tbx-head-right">' +
+              '<label class="tbx-inline-chk"><input type="checkbox" data-k="autoBar"' + (p.autoBar ? ' checked' : '') + '/>自动选筋</label>' +
+              (p.autoBar ? (
+                '<label class="tbx-inline-chk"><input type="checkbox" data-k="satisfyDefl"' + (p.satisfyDefl ? ' checked' : '') + '/>满足挠度</label>' +
+                '<label class="tbx-inline-chk"><input type="checkbox" data-k="satisfyCrack"' + (p.satisfyCrack ? ' checked' : '') + '/>满足裂缝</label>'
+              ) : '') +
+            '</div></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("conc", "混凝土", p.conc, "", Object.keys(STR.CONC)) +
+                     pkCell("rebar", "受力钢筋", p.rebar, "", Object.keys(STR.REBAR)) +
+                     pkCell("distRebar", "分布筋", p.distRebar, "", ["HPB300", "HRB400"]) + '</tr>' +
+            '<tr>' + pkCell("deflDenom", "挠度限值", p.deflDenom, "", [[200, "l₀/200"], [250, "l₀/250"], [300, "l₀/300"]]) +
+                     pkCell("wLim", "裂缝限值", p.wLim, "", [[0.20, "0.20mm"], [0.30, "0.30mm"]]) +
+                     '<td colspan="3" class="unit" style="text-align:center">自动优选满足双控</td></tr>' +
+            (!p.autoBar
+              ? ('<tr>' + pkCell("barD", "底筋直径", p.barD, "", diaOpts([8, 10, 12, 14, 16, 18])) +
+                          pkCell("barS", "底筋间距", p.barS, "", [80, 100, 120, 140, 150, 180, 200].map(function (s) { return [s, "@" + s]; })) +
+                          '<td colspan="3" class="unit"></td></tr>') : '') +
+          '</table>' +
+        '</div>'
+      );
+    }
+
+    if (type === "crane") {
+      var PKC = getPkpmEngine();
+      if (!PKC) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 pkpm_steel_toolbox.js 模块</span></div></div>'; }
+      var dutyOpts = Object.keys(PKC.CRANE_DUTY).map(function (k) { return [k, PKC.CRANE_DUTY[k].label]; });
+      return (
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>PKPM 吊车梁参数表（吊车资料与荷载）</span><span class="tbx-mat-chip">GB 50017-2017</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("duty", "工作制", p.duty, "", dutyOpts) +
+                     pkCell("Q", "起重量 Q", p.Q, "t", "num", 1, 1, 500) +
+                     pkCell("nCranes", "吊车台数", p.nCranes, "台", [[1, "1台"], [2, "2台"]]) + '</tr>' +
+            '<tr>' + pkCell("L", "梁跨度 L", p.L, "m", "num", 0.5, 2, 24) +
+                     pkCell("Pmax", "最大轮压", p.Pmax, "kN", "num", 5, 10, 1000) +
+                     pkCell("Pmin", "最小轮压", p.Pmin, "kN", "num", 5, 0, 500) + '</tr>' +
+            '<tr>' + pkCell("Bw", "同车轮距", p.Bw, "m", "num", 0.1, 0.8, 10) +
+                     pkCell("Bd", "相邻轮距", p.Bd, "m", "num", 0.1, 0.4, 8) +
+                     pkCell("gTrolley", "小车重", p.gTrolley || 0, "t", "num", 0.5, 0, 120) + '</tr>' +
+            '<tr>' + pkCell("phiDyn", "动力系数", p.phiDyn, "", "num", 0.05, 1.0, 1.5) +
+                     pkCell("alphaH", "制动系数", p.alphaH, "", "num", 0.02, 0.05, 0.25) +
+                     pkCell("gTrack", "轨道附件重", p.gTrack, "kN/m", "num", 0.1, 0, 5) + '</tr>' +
+            '<tr>' + pkCell("isHardHook", "硬钩吊车", p.isHardHook, "", "chk") +
+                     '<td colspan="6" class="unit" style="text-align:center">相邻轮距 Bd = B桥宽 - K轮距；小车重 0=自动估算</td></tr>' +
+          '</table>' +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>主梁截面与制动结构（焊接不等宽H型钢）</span>' +
+            '<div class="tbx-head-right">' +
+              '<button type="button" class="tbx-tbtn" data-crane-opt="1" title="按 GB 50017 全项验算 + 常用钢板序列自动搜寻最轻截面">⚡ 自动优选</button>' +
+              '<span class="tbx-mat-chip">' + esc(p.grade) + '</span>' +
+            '</div></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr><td class="lbl">标准图集库</td><td class="val" colspan="5"><select data-crane-atlas="1">' +
+              optList([["", "按跨度/吨位调取参考截面（20G520 / 05G514）"]].concat((PKC.CRANE_ATLAS_PRESETS || []).map(function (it) { return [it.id, it.label]; })), p._atlasId || "") +
+            '</select></td>' +
+            pkCell("grade", "钢材牌号", p.grade, "", ["Q235", "Q355", "Q390"]) + '</tr>' +
+            '<tr>' + pkCell("hRail", "轨道高度", p.hRail, "mm", "num", 5, 50, 220) +
+                     pkCell("aStiff", "加劲肋距", p.aStiff, "mm", "num", 50, 400, 4000) +
+                     pkCell("hw", "腹板高 hw", p.hw, "mm", "num", 20, 250, 2200) + '</tr>' +
+            '<tr>' + pkCell("tw", "腹板厚 tw", p.tw, "mm", "num", 1, 6, 36) +
+                     pkCell("bt", "上翼缘 bt", p.bt, "mm", "num", 10, 120, 800) +
+                     pkCell("tt", "上翼缘 tt", p.tt, "mm", "num", 1, 8, 50) + '</tr>' +
+            '<tr>' + pkCell("bb", "下翼缘 bb", p.bb, "mm", "num", 10, 120, 800) +
+                     pkCell("tb", "下翼缘 tb", p.tb, "mm", "num", 1, 8, 50) +
+                     pkCell("brakeType", "制动结构", p.brakeType, "", [["none", "无"], ["plate", "制动板"], ["truss", "制动桁架"]]) + '</tr>' +
+            '<tr>' + pkCell("Bbr", "制动宽", p.Bbr, "mm", "num", 50, 200, 2000) +
+                     (p.brakeType === "truss" ? pkCell("Abr", "弦杆面积", p.Abr, "cm²", "num", 2, 5, 100) : pkCell("tbr", "制动板厚", p.tbr, "mm", "num", 1, 6, 20)) +
+                     '<td colspan="3" class="unit" style="text-align:center">用钢 ' + fx(0.785 * (p.bt * p.tt + p.hw * p.tw + p.bb * p.tb) / 100, 1) + ' kg/m</td></tr>' +
+          '</table>' +
+          (p._optNote ? '<div class="tbx-note-bar" style="padding:3px 6px">' + esc(p._optNote) + '</div>' : '') +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>疲劳、挠度与分项系数（第16章 / 附录B）</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("fatigueMode", "疲劳验算", p.fatigueMode, "", [["auto", "自动"], ["on", "强制"], ["off", "关闭"]]) +
+                     pkCell("fatigueAllow", "容许应力幅", p.fatigueAllow, "MPa", "num", 5, 40, 180) +
+                     pkCell("deflDenom", "挠度 L/", p.deflDenom, "", [[500, "500"], [800, "800(轻)"], [1000, "1000(中)"], [1200, "1200(重)"]]) + '</tr>' +
+            '<tr>' + pkCell("gammaQ", "活载 γQ", p.gammaQ, "", "num", 0.05, 1.0, 1.8) +
+                     pkCell("gammaG", "恒载 γG", p.gammaG, "", "num", 0.05, 1.0, 1.6) +
+                     '<td colspan="3" class="unit" style="text-align:center">L>12m挠度×0.9</td></tr>' +
+          '</table>' +
+        '</div>'
+      );
+    }
+
+    if (type === "purlin") {
+      var PK = getPkpmEngine();
+      if (!PK) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 pkpm_steel_toolbox.js 模块</span></div></div>'; }
+      var prList = PK.PURLIN_PRESETS[p.secType] || [];
+      var curPr = "";
+      for (var ip = 0; ip < prList.length; ip++) {
+        var it = prList[ip];
+        var match = (p.secType === "c_cold" || p.secType === "z_cold" || p.secType === "double_c")
+          ? (it.H === p.H && it.B === p.B && it.c === p.c && it.t === p.t)
+          : (it.H === p.H && it.B === p.B && it.tw === p.tw && it.tf === p.tf);
+        if (match) { curPr = it.id; break; }
+      }
+      var prOpts = [["", "自定义"]].concat(prList.map(function (x) { return [x.id, x.label]; }));
+      var isColdP = p.secType === "c_cold" || p.secType === "z_cold" || p.secType === "double_c";
+      var isContP = p.supportType === "continuous";
+      var nSpP = isContP ? clamp(Math.round(num(p.nSpan, 3)), 2, 5) : 1;
+      var spArr = Array.isArray(p.spanLengths) ? p.spanLengths : [];
+      var llArr = Array.isArray(p.lapLefts) ? p.lapLefts : [];
+      var lrArr = Array.isArray(p.lapRights) ? p.lapRights : [];
+
+      var spanTblHtml = "";
+      if (isContP) {
+        var spCells = [];
+        for (var si = 0; si < nSpP; si++) {
+          var sv = spArr[si] != null ? spArr[si] : (p.L || 6.0);
+          spCells.push('<td><input type="number" step="0.1" min="1.5" max="18" data-pspan-idx="' + si + '" value="' + esc(sv) + '"/></td>');
+        }
+        spanTblHtml +=
+          '<div class="tbx-in-tbl-wrap"><table class="tbx-in-tbl"><thead><tr>' +
+          '<th style="width:66px">各跨跨长</th>' +
+          Array.from({ length: nSpP }, function (_, k) { return '<th>第' + (k + 1) + '跨 (m)</th>'; }).join("") +
+          '</tr></thead><tbody><tr><td class="tbx-idx">L</td>' + spCells.join("") + '</tr></tbody></table></div>';
+
+        var lapRows = [];
+        for (var li = 0; li < nSpP - 1; li++) {
+          var lLv = p.autoLap ? Number((Math.ceil((num(spArr[li], p.L || 6) * 0.12) / 0.05) * 0.05).toFixed(2)) : (llArr[li] != null ? llArr[li] : 0.6);
+          var lRv = p.autoLap ? Number((Math.ceil((num(spArr[li + 1], p.L || 6) * 0.12) / 0.05) * 0.05).toFixed(2)) : (lrArr[li] != null ? lrArr[li] : 0.6);
+          lapRows.push('<tr><td class="tbx-idx">支座' + (li + 2) + '</td>' +
+            '<td><input type="number" step="0.05" min="0" max="3" data-plapl-idx="' + li + '" value="' + esc(lLv) + '"' + (p.autoLap ? ' disabled' : '') + '/></td>' +
+            '<td><input type="number" step="0.05" min="0" max="3" data-plapr-idx="' + li + '" value="' + esc(lRv) + '"' + (p.autoLap ? ' disabled' : '') + '/></td>' +
+            '<td class="tbx-idx">' + fx(num(lLv, 0) + num(lRv, 0), 2) + ' m</td></tr>');
+        }
+        spanTblHtml +=
+          '<div class="tbx-in-tbl-wrap"><table class="tbx-in-tbl"><thead><tr>' +
+          '<th>中间支座</th><th>左搭接 (m)</th><th>右搭接 (m)</th><th>总搭接</th>' +
+          '</tr></thead><tbody>' + lapRows.join("") + '</tbody></table></div>';
+      }
+
+      return (
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>PKPM 檩条参数表（布置、连续跨与搭接）</span>' +
+            '<div class="tbx-head-right">' +
+              (isContP ? '<label class="tbx-inline-chk" title="按跨长的 12% 自动优选左右搭接长度"><input type="checkbox" data-k="autoLap"' + (p.autoLap ? ' checked' : '') + '/>优选搭接</label>' : '') +
+              '<span class="tbx-mat-chip">' + esc(p.code) + '</span>' +
+            '</div></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("code", "设计规范", p.code, "", [["GB51022-2015", "GB51022"], ["GB50018-2002", "GB50018"]]) +
+                     pkCell("supportType", "布置形式", p.supportType, "", [["continuous", "连续檩条"], ["simply", "简支檩条"]]) +
+                     (isContP ? pkCell("nSpan", "连续跨数", p.nSpan, "跨", [[2, "2跨"], [3, "3跨"], [4, "4跨"], [5, "5跨"]])
+                              : pkCell("L", "简支跨度", p.L, "m", "num", 0.1, 1.5, 18)) + '</tr>' +
+            '<tr>' + pkCell("spacing", "檩条间距", p.spacing, "m", "num", 0.05, 0.5, 4.0) +
+                     pkCell("slopeDenom", "坡度 1/", p.slopeDenom, "", "num", 1, 2, 30) +
+                     pkCell("nTie", "拉条道数", p.nTie, "道", [[0, "无"], [1, "1道"], [2, "2道"], [3, "3道"]]) + '</tr>' +
+            '<tr>' + pkCell("cantL", "左挑檐", p.cantL, "m", "num", 0.1, 0, 3.0) +
+                     pkCell("cantR", "右挑檐", p.cantR, "m", "num", 0.1, 0, 3.0) +
+                     pkCell("deflDenom", "挠度 L/", p.deflDenom, "", [[150, "150"], [180, "180"], [200, "200"], [240, "240"], [250, "250"]]) + '</tr>' +
+          '</table>' +
+          spanTblHtml +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>稳定约束、折减与构造控制</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("topRestrained", "屋板约束上翼", p.topRestrained, "", "chk") +
+                     pkCell("botTieRestraint", "风吸下翼拉条", p.botTieRestraint, "", "chk") +
+                     pkCell("coldFormedEffect", "计冷弯效应", p.coldFormedEffect, "", "chk") + '</tr>' +
+            '<tr>' + pkCell("netAreaRatio", "净截面系数", p.netAreaRatio, "", "num", 0.01, 0.75, 1.0) +
+                     pkCell("stiffReduce", "刚度折减", p.stiffReduce, "", "num", 0.02, 0.65, 1.0) +
+                     pkCell("momentRedist", "弯矩调幅", p.momentRedist, "", "num", 0.02, 0.80, 1.0) + '</tr>' +
+          '</table>' +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>屋面荷载参数表（标准值 · 含积灰/检修/风压风吸）</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("gk", "恒载(无自重)", p.gk, "kN/m²", "num", 0.05, 0, 5) +
+                     pkCell("qk", "活荷载", p.qk, "kN/m²", "num", 0.05, 0, 5) +
+                     pkCell("sk", "雪荷载", p.sk, "kN/m²", "num", 0.05, 0, 5) + '</tr>' +
+            '<tr>' + pkCell("dk", "积灰荷载", p.dk, "kN/m²", "num", 0.05, 0, 5) +
+                     pkCell("Pk", "检修集中力", p.Pk, "kN", "num", 0.2, 0, 20) +
+                     pkCell("w0", "基本风压", p.w0, "kN/m²", "num", 0.05, 0.2, 2.0) + '</tr>' +
+            '<tr>' + pkCell("roughness", "粗糙度", p.roughness, "类", ["A", "B", "C", "D"]) +
+                     pkCell("zElev", "计算高度", p.zElev, "m", "num", 0.5, 3, 60) +
+                     pkCell("betaZ", "阵风 βgz", p.betaZ, "", "num", 0.05, 1.0, 2.5) + '</tr>' +
+            '<tr>' + pkCell("musPos", "正压 μs+", p.musPos, "", "num", 0.1, 0, 2.0) +
+                     pkCell("musNeg", "风吸 μs-", p.musNeg, "", "num", 0.1, -3.0, 0) +
+                     pkCell("gammaG", "恒载 γG", p.gammaG, "", "num", 0.05, 1.0, 1.6) + '</tr>' +
+            '<tr>' + pkCell("gammaQ", "活雪 γQ", p.gammaQ, "", "num", 0.05, 1.0, 1.8) +
+                     pkCell("gammaW", "风载 γW", p.gammaW, "", "num", 0.05, 1.0, 1.8) +
+                     '<td colspan="3" class="unit" style="text-align:center">风吸按 1.0G+γW·W 控</td></tr>' +
+          '</table>' +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>截面与钢材规格（含斜卷边Z、双C组合）</span><span class="tbx-mat-chip">' + esc(p.grade) + '</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("secType", "截面类型", p.secType, "", [["z_cold", "Z型钢"], ["c_cold", "C型钢"], ["double_c", "双C组合"], ["H", "H型钢"], ["channel", "槽钢"]]) +
+                     pkCell("grade", "钢材牌号", p.grade, "", ["Q235", "Q355", "Q390"]) +
+                     pkCell("preset", "常用预设", curPr, "", prOpts) + '</tr>' +
+            (isColdP
+              ? ('<tr>' + pkCell("H", "高度 H", p.H, "mm", "num", 10, 80, 500) +
+                          pkCell("B", "翼缘 B", p.B, "mm", "num", 5, 30, 200) +
+                          pkCell("c", "卷边 c", p.c, "mm", "num", 2, 0, 60) + '</tr>' +
+                 '<tr>' + pkCell("t", "壁厚 t", p.t, "mm", "num", 0.2, 1.2, 6.0) +
+                          pkCell("lipAngle", "卷边角", p.lipAngle, "°", [[90, "90°直"], [60, "60°斜"], [45, "45°斜"]]) +
+                          '<td colspan="3" class="unit" style="text-align:center">有效宽度法自动折减</td></tr>')
+              : ('<tr>' + pkCell("H", "高度 H", p.H, "mm", "num", 10, 80, 500) +
+                          pkCell("B", "翼缘 B", p.B, "mm", "num", 5, 40, 300) +
+                          pkCell("tw", "腹板 tw", p.tw, "mm", "num", 0.5, 3, 25) + '</tr>' +
+                 '<tr>' + pkCell("tf", "翼缘 tf", p.tf, "mm", "num", 0.5, 4, 30) +
+                          '<td colspan="6" class="unit"></td></tr>')) +
+          '</table>' +
+        '</div>'
+      );
+    }
+
+    if (type === "girt") {
+      var PKG = getPkpmEngine();
+      if (!PKG) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 pkpm_steel_toolbox.js 模块</span></div></div>'; }
+      var gPrList = PKG.PURLIN_PRESETS[p.secType] || [];
+      var gCurPr = "";
+      for (var igp = 0; igp < gPrList.length; igp++) {
+        var git = gPrList[igp];
+        var gmatch = (p.secType === "c_cold" || p.secType === "z_cold" || p.secType === "double_c")
+          ? (git.H === p.H && git.B === p.B && git.c === p.c && git.t === p.t)
+          : (git.H === p.H && git.B === p.B && git.tw === p.tw && git.tf === p.tf);
+        if (gmatch) { gCurPr = git.id; break; }
+      }
+      var gPrOpts = [["", "自定义"]].concat(gPrList.map(function (x) { return [x.id, x.label]; }));
+      var isColdG = p.secType === "c_cold" || p.secType === "z_cold" || p.secType === "double_c";
+      var isContG = p.supportType === "continuous";
+      var nSpG = isContG ? clamp(Math.round(num(p.nSpan, 3)), 2, 5) : 1;
+      var spArrG = Array.isArray(p.spanLengths) ? p.spanLengths : [];
+      var llArrG = Array.isArray(p.lapLefts) ? p.lapLefts : [];
+      var lrArrG = Array.isArray(p.lapRights) ? p.lapRights : [];
+      var gSpanHtml = "";
+      if (isContG) {
+        var gSpCells = [];
+        for (var gsi = 0; gsi < nSpG; gsi++) {
+          var gsv = spArrG[gsi] != null ? spArrG[gsi] : (p.L || 6.0);
+          gSpCells.push('<td><input type="number" step="0.1" min="1.5" max="18" data-pspan-idx="' + gsi + '" value="' + esc(gsv) + '"/></td>');
+        }
+        gSpanHtml += '<div class="tbx-in-tbl-wrap"><table class="tbx-in-tbl"><thead><tr><th style="width:66px">各跨跨长</th>' +
+          Array.from({ length: nSpG }, function (_, k) { return '<th>第' + (k + 1) + '跨(m)</th>'; }).join("") +
+          '</tr></thead><tbody><tr><td class="tbx-idx">L</td>' + gSpCells.join("") + '</tr></tbody></table></div>';
+        var gLapRows = [];
+        for (var gli = 0; gli < nSpG - 1; gli++) {
+          var glL = p.autoLap ? Number((Math.ceil((num(spArrG[gli], p.L || 6) * 0.12) / 0.05) * 0.05).toFixed(2)) : (llArrG[gli] != null ? llArrG[gli] : 0.6);
+          var glR = p.autoLap ? Number((Math.ceil((num(spArrG[gli + 1], p.L || 6) * 0.12) / 0.05) * 0.05).toFixed(2)) : (lrArrG[gli] != null ? lrArrG[gli] : 0.6);
+          gLapRows.push('<tr><td class="tbx-idx">支座' + (gli + 2) + '</td>' +
+            '<td><input type="number" step="0.05" min="0" max="3" data-plapl-idx="' + gli + '" value="' + esc(glL) + '"' + (p.autoLap ? ' disabled' : '') + '/></td>' +
+            '<td><input type="number" step="0.05" min="0" max="3" data-plapr-idx="' + gli + '" value="' + esc(glR) + '"' + (p.autoLap ? ' disabled' : '') + '/></td>' +
+            '<td class="tbx-idx">' + fx(num(glL, 0) + num(glR, 0), 2) + ' m</td></tr>');
+        }
+        gSpanHtml += '<div class="tbx-in-tbl-wrap"><table class="tbx-in-tbl"><thead><tr><th>中间支座</th><th>左搭接(m)</th><th>右搭接(m)</th><th>总搭接</th></tr></thead><tbody>' + gLapRows.join("") + '</tbody></table></div>';
+      }
+      return (
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>PKPM 墙梁参数表（布置、连续跨与搭接）</span>' +
+            '<div class="tbx-head-right">' + (isContG ? '<label class="tbx-inline-chk"><input type="checkbox" data-k="autoLap"' + (p.autoLap ? ' checked' : '') + '/>优选搭接</label>' : '') +
+            '<span class="tbx-mat-chip">' + esc(p.code) + '</span></div></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("code", "设计规范", p.code, "", [["GB51022-2015", "GB51022"], ["GB50018-2002", "GB50018"]]) +
+                     pkCell("supportType", "布置形式", p.supportType, "", [["simply", "简支墙梁"], ["continuous", "连续搭接"]]) +
+                     (isContG ? pkCell("nSpan", "连续跨数", p.nSpan, "跨", [[2, "2跨"], [3, "3跨"], [4, "4跨"], [5, "5跨"]])
+                              : pkCell("L", "墙梁跨度", p.L, "m", "num", 0.1, 1.5, 18)) + '</tr>' +
+            '<tr>' + pkCell("spacing", "竖向间距", p.spacing, "m", "num", 0.05, 0.5, 4.0) +
+                     pkCell("zElev", "离地高度", p.zElev, "m", "num", 0.5, 2, 60) +
+                     pkCell("nTie", "拉条道数", p.nTie, "道", [[0, "无"], [1, "1道"], [2, "2道"], [3, "3道"]]) + '</tr>' +
+            '<tr>' + pkCell("deflDenomH", "水平 L/", p.deflDenomH, "", [[150, "150"], [180, "180"], [200, "200"]]) +
+                     pkCell("deflDenomV", "竖向 Ly/", p.deflDenomV, "", [[200, "200"], [250, "250"], [300, "300"]]) +
+                     pkCell("extraGk", "洞口附加", p.extraGk, "kN/m", "num", 0.1, 0, 10) + '</tr>' +
+          '</table>' + gSpanHtml +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>稳定约束、折减与荷载参数表（标准值）</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("outerRestrained", "墙板约束外翼", p.outerRestrained, "", "chk") +
+                     pkCell("innerTieRestraint", "风吸内翼拉条", p.innerTieRestraint, "", "chk") +
+                     pkCell("coldFormedEffect", "计冷弯效应", p.coldFormedEffect, "", "chk") + '</tr>' +
+            '<tr>' + pkCell("netAreaRatio", "净截面系数", p.netAreaRatio, "", "num", 0.01, 0.75, 1.0) +
+                     pkCell("stiffReduce", "刚度折减", p.stiffReduce, "", "num", 0.02, 0.65, 1.0) +
+                     pkCell("momentRedist", "弯矩调幅", p.momentRedist, "", "num", 0.02, 0.80, 1.0) + '</tr>' +
+            '<tr>' + pkCell("gk", "墙面自重", p.gk, "kN/m²", "num", 0.05, 0, 5) +
+                     pkCell("w0", "基本风压", p.w0, "kN/m²", "num", 0.05, 0.2, 2.0) +
+                     pkCell("roughness", "粗糙度", p.roughness, "类", ["A", "B", "C", "D"]) + '</tr>' +
+            '<tr>' + pkCell("musPos", "迎风 μs+", p.musPos, "", "num", 0.1, 0, 2.0) +
+                     pkCell("musNeg", "风吸 μs-", p.musNeg, "", "num", 0.1, -3.0, 0) +
+                     pkCell("betaZ", "阵风 βgz", p.betaZ, "", "num", 0.05, 1.0, 2.5) + '</tr>' +
+            '<tr>' + pkCell("gammaG", "恒载 γG", p.gammaG, "", "num", 0.05, 1.0, 1.6) +
+                     pkCell("gammaW", "风载 γW", p.gammaW, "", "num", 0.05, 1.0, 1.8) +
+                     '<td colspan="3" class="unit" style="text-align:center">水平风强轴·自重弱轴</td></tr>' +
+          '</table>' +
+        '</div>' +
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>截面与钢材规格</span><span class="tbx-mat-chip">' + esc(p.grade) + '</span></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("secType", "截面类型", p.secType, "", [["c_cold", "C型钢"], ["z_cold", "Z型钢"], ["double_c", "双C组合"], ["H", "H型钢"], ["channel", "槽钢"]]) +
+                     pkCell("grade", "钢材牌号", p.grade, "", ["Q235", "Q355", "Q390"]) +
+                     pkCell("preset", "常用预设", gCurPr, "", gPrOpts) + '</tr>' +
+            (isColdG
+              ? ('<tr>' + pkCell("H", "高度 H", p.H, "mm", "num", 10, 80, 500) +
+                          pkCell("B", "翼缘 B", p.B, "mm", "num", 5, 30, 200) +
+                          pkCell("c", "卷边 c", p.c, "mm", "num", 2, 0, 60) + '</tr>' +
+                 '<tr>' + pkCell("t", "壁厚 t", p.t, "mm", "num", 0.2, 1.2, 6.0) +
+                          pkCell("lipAngle", "卷边角", p.lipAngle, "°", [[90, "90°直"], [60, "60°斜"], [45, "45°斜"]]) +
+                          '<td colspan="3" class="unit" style="text-align:center">有效宽度法自动折减</td></tr>')
+              : ('<tr>' + pkCell("H", "高度 H", p.H, "mm", "num", 10, 80, 500) +
+                          pkCell("B", "翼缘 B", p.B, "mm", "num", 5, 40, 300) +
+                          pkCell("tw", "腹板 tw", p.tw, "mm", "num", 0.5, 3, 25) + '</tr>' +
+                 '<tr>' + pkCell("tf", "翼缘 tf", p.tf, "mm", "num", 0.5, 4, 30) +
+                          '<td colspan="6" class="unit"></td></tr>')) +
+          '</table>' +
+        '</div>'
+      );
+    }
+
+    if (type === "footing") {
+      var FT = getFootingEngine();
+      if (!FT) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 footing_toolbox.js 模块</span></div></div>'; }
+      var fConcOpts = Object.keys(FT.CONC);
+      var fRebarOpts = Object.keys(FT.REBAR);
+      var fSoilTypeOpts = Object.keys(FT.SOIL_TYPES).map(function (k) { return [k, FT.SOIL_TYPES[k].label]; });
+      var fIsBoth = p.loadInputMode === "both";
+      var fLayers = Array.isArray(p.soilLayers) ? p.soilLayers : FT.defaultSoilLayers();
+      var fIsBotMode = p.soilInputMode === "bottomDepth";
+      var fNorm = FT.normalizeSoilLayers(fLayers, p.soilInputMode);
+      var fSoilRowsHtml = fLayers.map(function (lay, idx) {
+        var normL = fNorm[idx];
+        var depthVal = fIsBotMode ? Number(normL.bot.toFixed(2)) : Number(num(lay.h, normL.h).toFixed(2));
+        return '<tr data-soil-row="' + idx + '">' +
+          '<td class="tbx-idx">' + (idx + 1) + '</td>' +
+          '<td><input type="text" class="txt-l" data-soil-k="name" data-soil-i="' + idx + '" value="' + esc(lay.name) + '"/></td>' +
+          '<td><select data-soil-k="type" data-soil-i="' + idx + '">' + optList(fSoilTypeOpts, lay.type || "clay") + '</select></td>' +
+          '<td><input type="number" step="0.1" min="0.1" max="80" data-soil-k="' + (fIsBotMode ? "bot" : "h") + '" data-soil-i="' + idx + '" value="' + esc(depthVal) + '"/></td>' +
+          '<td><input type="number" step="0.1" min="10" max="30" data-soil-k="gamma" data-soil-i="' + idx + '" value="' + esc(lay.gamma) + '"/></td>' +
+          '<td><input type="number" step="0.1" min="10" max="32" data-soil-k="gammaSat" data-soil-i="' + idx + '" value="' + esc(lay.gammaSat) + '"/></td>' +
+          '<td><input type="number" step="0.5" min="0.5" max="200" data-soil-k="Es" data-soil-i="' + idx + '" value="' + esc(lay.Es) + '"/></td>' +
+          '<td><button type="button" class="tbx-row-del" data-soil-del="' + idx + '" title="删除该土层">×</button></td>' +
+        '</tr>';
+      }).join("");
+
+      return (
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>柱脚荷载与组合（门刚独立基础参数表）</span>' +
+            '<div class="tbx-head-right">' +
+              '<label class="tbx-inline-chk" title="抗震组合启用承载力调整系数 ζa (GB 50011 §4.2.3)"><input type="checkbox" data-k="isSeismic"' + (p.isSeismic ? ' checked' : '') + '/>抗震ζa</label>' +
+              '<div class="tbx-mini-seg">' +
+                '<button type="button" data-set-k="loadInputMode" data-set-v="sls" class="' + (!fIsBoth ? "active" : "") + '">标准放大</button>' +
+                '<button type="button" data-set-k="loadInputMode" data-set-v="both" class="' + (fIsBoth ? "active" : "") + '">SLS+ULS</button>' +
+              '</div></div></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("Nk", "轴力 Nk", p.Nk, "kN", "num", 20, -2000, 30000) +
+                     pkCell("Mxk", "弯矩 Mxk", p.Mxk, "kN·m", "num", 5, -5000, 5000) +
+                     pkCell("Myk", "弯矩 Myk", p.Myk, "kN·m", "num", 5, -5000, 5000) + '</tr>' +
+            '<tr>' + pkCell("Vxk", "剪力 Vxk", p.Vxk, "kN", "num", 2, -2000, 2000) +
+                     pkCell("Vyk", "剪力 Vyk", p.Vyk, "kN", "num", 2, -2000, 2000) +
+                     pkCell("loadFactor", "放大系数", p.loadFactor, "", "num", 0.05, 1.0, 2.0) + '</tr>' +
+            '<tr>' + pkCell("psiQ", "准永 ψq", p.psiQ, "", "num", 0.05, 0.2, 1.0) +
+                     pkCell("Nq", "直输 Nq", p.Nq, "kN", "num", 20, 0, 30000) +
+                     pkCell("zetaA", "抗震 ζa", p.zetaA, "", "num", 0.05, 1.0, 1.5) + '</tr>' +
+            (fIsBoth
+              ? ('<tr>' + pkCell("Nd", "ULS Nd", p.Nd, "kN", "num", 20, -2000, 40000) +
+                          pkCell("Mxd", "ULS Mxd", p.Mxd, "kN·m", "num", 5, -8000, 8000) +
+                          pkCell("Myd", "ULS Myd", p.Myd, "kN·m", "num", 5, -8000, 8000) + '</tr>' +
+                 '<tr>' + pkCell("Vxd", "ULS Vxd", p.Vxd, "kN", "num", 2, -3000, 3000) +
+                          pkCell("Vyd", "ULS Vyd", p.Vyd, "kN", "num", 2, -3000, 3000) +
+                          '<td colspan="3" class="unit"></td></tr>') : '') +
+            '<tr>' + pkCell("extraNk", "附加 Nk", p.extraNk, "kN", "num", 5, 0, 2000) +
+                     pkCell("extraMxk", "附加 Mxk", p.extraMxk, "kN·m", "num", 2, -500, 500) +
+                     pkCell("extraMyk", "附加 Myk", p.extraMyk, "kN·m", "num", 2, -500, 500) + '</tr>' +
+          '</table>' +
+        '</div>' +
+
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>基础几何、埋深与材料</span>' +
+            '<div class="tbx-head-right">' +
+              '<label class="tbx-inline-chk"><input type="checkbox" data-k="autoSize"' + (p.autoSize ? ' checked' : '') + '/>自动优选</label>' +
+              '<label class="tbx-inline-chk"><input type="checkbox" data-k="autoBar"' + (p.autoBar ? ' checked' : '') + '/>自动配筋</label>' +
+            '</div></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("footingType", "基础型式", p.footingType, "", [["stepped", "阶梯型"], ["sloped", "锥型"]]) +
+                     pkCell("depth", "埋深 d", p.depth, "m", "num", 0.1, 0.4, 12) +
+                     pkCell("groundElev", "地坪标高", p.groundElev, "m", "num", 0.1, -10, 10) + '</tr>' +
+            '<tr>' + pkCell("pedTopElev", "短柱顶", p.pedTopElev, "m", "num", 0.05, -5, 5) +
+                     pkCell("pedB", "短柱宽 b", p.pedB, "m", "num", 0.05, 0.25, 3.0) +
+                     pkCell("pedH", "短柱高 h", p.pedH, "m", "num", 0.05, 0.25, 3.0) + '</tr>' +
+            '<tr>' + pkCell("cushionT", "垫层厚", p.cushionT, "mm", "num", 10, 0, 300) +
+                     pkCell("gammaG", "平均重度", p.gammaG, "kN/m³", "num", 0.5, 15, 25) +
+                     pkCell("allowZeroStress", "零应力区", p.allowZeroStress, "", [["none", "禁脱空"], ["25pct", "≤25%"]]) + '</tr>' +
+            (!p.autoSize
+              ? ('<tr>' + pkCell("B", "底宽 B", p.B, "m", "num", 0.1, 0.6, 15) +
+                          pkCell("L", "底长 L", p.L, "m", "num", 0.1, 0.6, 15) +
+                          pkCell("H", "总高 H", p.H, "m", "num", 0.05, 0.3, 4.0) + '</tr>' +
+                 '<tr>' + (p.footingType === "sloped" ? pkCell("hEdge", "边缘高", p.hEdge, "m", "num", 0.05, 0.2, 2.0) : pkCell("stepH", "底阶高", p.stepH, "m", "num", 0.05, 0.2, 2.0)) +
+                          '<td colspan="6" class="unit"></td></tr>')
+              : ('<tr>' + pkCell("minH", "最小高度", p.minH, "m", "num", 0.05, 0.3, 2.0) +
+                          pkCell("stepSize", "尺寸模数", p.stepSize, "m", "num", 0.05, 0.05, 0.5) +
+                          pkCell("maxAspect", "长宽比≤", p.maxAspect, "", "num", 0.1, 1.0, 5.0) + '</tr>')) +
+            '<tr>' + pkCell("conc", "混凝土", p.conc, "", fConcOpts) +
+                     pkCell("rebar", "受力钢筋", p.rebar, "", fRebarOpts) +
+                     pkCell("cover", "保护层 c", p.cover, "mm", "num", 5, 35, 100) + '</tr>' +
+            '<tr>' + pkCell("fak", "fak", p.fak, "kPa", "num", 10, 40, 1500) +
+                     pkCell("useBearingCorr", "深宽修正", p.useBearingCorr, "", "chk") +
+                     pkCell("etaB", "ηb", p.etaB, "", "num", 0.1, 0, 3.0) + '</tr>' +
+            (p.useBearingCorr
+              ? ('<tr>' + pkCell("etaD", "ηd", p.etaD, "", "num", 0.1, 0, 5.0) +
+                          pkCell("gammaM", "上重度γm", p.gammaM, "kN/m³", "num", 0.2, 10, 26) +
+                          pkCell("gammaW", "下重度γ", p.gammaW, "kN/m³", "num", 0.2, 10, 26) + '</tr>') : '') +
+            (!p.autoBar
+              ? ('<tr>' + pkCell("barDX", "B向筋径", p.barDX, "", diaOpts([10, 12, 14, 16, 18, 20, 22, 25])) +
+                          pkCell("barSX", "B向间距", p.barSX, "", [100, 120, 140, 150, 180, 200].map(function (s) { return [s, "@" + s]; })) +
+                          pkCell("barDY", "L向筋径", p.barDY, "", diaOpts([10, 12, 14, 16, 18, 20, 22, 25])) + '</tr>' +
+                 '<tr>' + pkCell("barSY", "L向间距", p.barSY, "", [100, 120, 140, 150, 180, 200].map(function (s) { return [s, "@" + s]; })) +
+                          '<td colspan="6" class="unit"></td></tr>') : '') +
+          '</table>' +
+        '</div>' +
+
+        '<div class="tbx-group">' +
+          '<div class="tbx-group-head"><span>沉降计算与土层参数（理正工具箱 · GB 50007 §5.3）</span>' +
+            '<div class="tbx-head-right">' +
+              '<label class="tbx-inline-chk"><input type="checkbox" data-k="enableSettlement"' + (p.enableSettlement !== false ? ' checked' : '') + '/>启用沉降计算</label>' +
+            '</div></div>' +
+          '<table class="tbx-pkpm-grid cols3">' +
+            '<tr>' + pkCell("waterDepth", "地下水位", p.waterDepth, "m", "num", 0.2, 0, 50) +
+                     pkCell("znMode", "计算深度", p.znMode, "", [["norm", "§5.3.7迭代"], ["simple", "§5.3.8简化"], ["manual", "手动"]]) +
+                     pkCell("sAllow", "允许沉降", p.sAllow, "mm", "num", 10, 20, 500) + '</tr>' +
+            '<tr>' + pkCell("psiSMode", "经验系数", p.psiSMode, "", [["auto", "表5.3.5"], ["manual", "手动"]]) +
+                     (p.znMode === "manual" ? pkCell("znManual", "指定 zn", p.znManual, "m", "num", 0.5, 0.5, 40) : pkCell("adjFactor", "邻基系数", p.adjFactor, "倍", "num", 0.05, 0.8, 2.5)) +
+                     (p.psiSMode === "manual" ? pkCell("psiSManual", "手动 ψs", p.psiSManual, "", "num", 0.05, 0.1, 3.0) : pkCell("soilInputMode", "分层录入", p.soilInputMode, "", [["thickness", "按层厚"], ["bottomDepth", "按层底"]])) + '</tr>' +
+            (p.psiSMode === "manual"
+              ? ('<tr>' + pkCell("soilInputMode", "分层录入", p.soilInputMode, "", [["thickness", "按层厚"], ["bottomDepth", "按层底"]]) +
+                          '<td colspan="6" class="unit" style="text-align:center">水位以下按浮重度 γ\'=γsat-10</td></tr>') : '') +
+          '</table>' +
+          '<div class="tbx-in-tbl-wrap"><table class="tbx-in-tbl"><thead><tr>' +
+            '<th>#</th><th>土层名称</th><th>土类</th><th>' + (fIsBotMode ? '层底(m)' : '层厚(m)') + '</th><th>γ</th><th>γsat</th><th>Es(MPa)</th><th></th>' +
+          '</tr></thead><tbody>' + fSoilRowsHtml + '</tbody></table></div>' +
+          '<div class="tbx-tbl-toolbar">' +
+            '<span class="tbx-note-bar" style="padding:0">基岩/Es≥50MPa 自动作为压缩层底界</span>' +
+            '<div style="display:flex;gap:5px">' +
+              '<button type="button" class="tbx-tbtn" data-soil-add="1">+ 添加土层</button>' +
+              '<button type="button" class="tbx-tbtn" data-soil-reset="1">默认地质剖面</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
     if (type === "steel_col") {
       var STC = getSteelEngine();
       if (!STC) { return '<div class="tbx-group"><div class="tbx-group-head"><span>缺少 steel_toolbox.js 模块</span></div></div>'; }
@@ -4059,8 +4637,11 @@
     hooks = hooks || {};
     var code0 = (hooks.getCodeConc && hooks.getCodeConc()) || "GB50010-2010";
     var ST = getSteelEngine();
+    var FT0 = getFootingEngine();
+    var PK0 = getPkpmEngine();
+    var STR0 = getStairEngine();
     var state = {
-      type: "beam",         // 'beam' | 'slab' | 'column' | 'steel'
+      type: "beam",
       calcMode: "simple",   // 'simple' | 'detail'
       svgView: "both",      // 'both' | 'elev' | 'sec'
       colLeftView: "pm",    // 'pm' | 'mxmy' | 'elev'
@@ -4070,7 +4651,12 @@
         slab: defaultSlabParams(code0),
         column: defaultColParams(code0),
         steel: ST ? ST.defaultSteelParams("GB50017-2017") : null,
-        steel_col: ST ? ST.defaultSteelColParams("GB50017-2017") : null
+        steel_col: ST ? ST.defaultSteelColParams("GB50017-2017") : null,
+        footing: FT0 ? FT0.defaultFootingParams(code0) : null,
+        purlin: PK0 ? PK0.defaultPurlinParams() : null,
+        girt: PK0 ? PK0.defaultGirtParams() : null,
+        crane: PK0 ? PK0.defaultCraneParams() : null,
+        stair: STR0 ? STR0.defaultStairParams(code0) : null
       },
       lastRes: null
     };
@@ -4078,12 +4664,23 @@
     container.innerHTML =
       '<div class="tbx-shell">' +
         '<div class="tbx-topbar">' +
-          '<div class="tbx-member-tabs" id="tbx-mtabs">' +
-            '<button type="button" data-mtype="beam" class="active"><svg viewBox="0 0 20 20"><rect x="2" y="7" width="16" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 13 L2 17 M6 13 L8 17 M14 13 L12 17 M16 13 L18 17" stroke="currentColor" stroke-width="1.4"/></svg>梁 · 受弯</button>' +
-            '<button type="button" data-mtype="slab"><svg viewBox="0 0 20 20"><polygon points="2,11 10,5 18,11 10,16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 11 L2 14 L10 19 L18 14 L18 11" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>板 · 楼板</button>' +
-            '<button type="button" data-mtype="column"><svg viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="15" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><line x1="3" y1="17" x2="17" y2="17" stroke="currentColor" stroke-width="1.8"/></svg>柱 · 偏压</button>' +
-            '<button type="button" data-mtype="steel"><svg viewBox="0 0 20 20"><path d="M4 3.5 H16 M4 16.5 H16 M10 3.5 V16.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square"/></svg>钢梁 · 受弯</button>' +
-            '<button type="button" data-mtype="steel_col"><svg viewBox="0 0 20 20"><path d="M6.5 2.5 V16.5 M13.5 2.5 V16.5 M6.5 9.5 H13.5 M3 16.5 H17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square"/></svg>钢柱 · 压弯</button>' +
+          '<div class="tbx-tabs-wrap" id="tbx-tabs-wrap">' +
+            '<div class="tbx-member-tabs" id="tbx-mtabs" title="按住左键左右拖动或滚动滚轮浏览全部工具">' +
+              '<button type="button" data-mtype="beam" class="active"><svg viewBox="0 0 20 20"><rect x="2" y="7" width="16" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4 13 L2 17 M6 13 L8 17 M14 13 L12 17 M16 13 L18 17" stroke="currentColor" stroke-width="1.4"/></svg>梁 · 受弯</button>' +
+              '<button type="button" data-mtype="slab"><svg viewBox="0 0 20 20"><polygon points="2,11 10,5 18,11 10,16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 11 L2 14 L10 19 L18 14 L18 11" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>板 · 楼板</button>' +
+              '<button type="button" data-mtype="column"><svg viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="15" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><line x1="3" y1="17" x2="17" y2="17" stroke="currentColor" stroke-width="1.8"/></svg>柱 · 偏压</button>' +
+              '<span class="tbx-tab-sep"></span>' +
+              '<button type="button" data-mtype="steel"><svg viewBox="0 0 20 20"><path d="M4 3.5 H16 M4 16.5 H16 M10 3.5 V16.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="square"/></svg>钢梁 · 受弯</button>' +
+              '<button type="button" data-mtype="steel_col"><svg viewBox="0 0 20 20"><path d="M6.5 2.5 V16.5 M13.5 2.5 V16.5 M6.5 9.5 H13.5 M3 16.5 H17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square"/></svg>钢柱 · 压弯</button>' +
+              '<span class="tbx-tab-sep"></span>' +
+              '<button type="button" data-mtype="footing"><svg viewBox="0 0 20 20"><rect x="7.5" y="2.5" width="5" height="7" fill="none" stroke="currentColor" stroke-width="1.6"/><polygon points="2,16.5 18,16.5 18,13 13.5,9.5 6.5,9.5 2,13" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>独立基础</button>' +
+              '<span class="tbx-tab-sep"></span>' +
+              '<button type="button" data-mtype="purlin"><svg viewBox="0 0 20 20"><path d="M2 13 L18 6" stroke="currentColor" stroke-width="1.8"/><path d="M5 11.7 V16 M10 9.5 V14 M15 7.3 V12" stroke="currentColor" stroke-width="1.4"/></svg>檩条</button>' +
+              '<button type="button" data-mtype="girt"><svg viewBox="0 0 20 20"><path d="M4 2 V18 M16 2 V18" stroke="currentColor" stroke-width="1.6"/><path d="M4 6 H16 M4 10.5 H16 M4 15 H16" stroke="currentColor" stroke-width="1.5"/></svg>墙梁</button>' +
+              '<button type="button" data-mtype="crane"><svg viewBox="0 0 20 20"><rect x="2" y="10" width="16" height="5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="6" cy="7.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14" cy="7.5" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3 V5.5 M14 3 V5.5" stroke="currentColor" stroke-width="1.4"/></svg>吊车梁</button>' +
+              '<span class="tbx-tab-sep"></span>' +
+              '<button type="button" data-mtype="stair"><svg viewBox="0 0 20 20"><path d="M2 16 H6 V12 H10 V8 H14 V4 H18" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M2 18 L18 7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>板式楼梯</button>' +
+            '</div>' +
           '</div>' +
           '<div class="tbx-top-actions">' +
             '<select id="tbx-code" title="混凝土设计规范">' +
@@ -4155,6 +4752,33 @@
         state.lastRes = stc ? stc.calcSteelColumn(p) : null;
         return state.lastRes;
       }
+      if (state.type === "footing") {
+        var ft = getFootingEngine();
+        if (p) { p.codeConc = elCode.value; }
+        state.lastRes = ft ? ft.calcFooting(p) : null;
+        return state.lastRes;
+      }
+      if (state.type === "purlin") {
+        var pk = getPkpmEngine();
+        state.lastRes = pk ? pk.calcPurlin(p) : null;
+        return state.lastRes;
+      }
+      if (state.type === "girt") {
+        var pkg = getPkpmEngine();
+        state.lastRes = pkg ? pkg.calcGirt(p) : null;
+        return state.lastRes;
+      }
+      if (state.type === "crane") {
+        var pkc = getPkpmEngine();
+        state.lastRes = pkc ? pkc.calcCrane(p) : null;
+        return state.lastRes;
+      }
+      if (state.type === "stair") {
+        var stre = getStairEngine();
+        if (p) { p.codeConc = elCode.value; }
+        state.lastRes = stre ? stre.calcStair(p) : null;
+        return state.lastRes;
+      }
       p.codeConc = elCode.value;
       if (state.type === "beam") { state.lastRes = calcBeam(p); }
       else if (state.type === "slab") { state.lastRes = calcSlab(p); }
@@ -4165,7 +4789,7 @@
     function renderOutputsOnly() {
       var res = compute();
       if (!res) { return; }
-      elCode.style.display = (state.type === "steel" || state.type === "steel_col") ? "none" : "";
+      elCode.style.display = (state.type === "steel" || state.type === "steel_col" || state.type === "purlin" || state.type === "girt" || state.type === "crane") ? "none" : "";
       var elColView = q("#tbx-colview");
       if (elColView) { elColView.style.display = (state.type === "column") ? "" : "none"; }
       var isLight = document.body.classList.contains("light");
@@ -4178,7 +4802,17 @@
             ? (res.sec.name + " · " + res.mat.grade + " · " + res.codeInfo.name + " (" + res.local.secClass + "级)")
             : (state.type === "steel_col"
               ? ("钢柱 " + res.sec.name + " · " + res.mat.grade + " · " + res.seismic.label + " (μ=" + fx(res.column.muX, 2) + "/" + fx(res.column.muY, 2) + ")")
-              : ("双向柱 " + res.geom.b + "×" + res.geom.h + " · " + res.params.conc + " / " + res.seis.label))));
+              : (state.type === "footing"
+                ? ("独立基础 " + fx(res.geom.B, 2) + "×" + fx(res.geom.L, 2) + "×" + fx(res.geom.H * 1000, 0) + " · 沉降 " + fx(res.settlement.sFinal, 1) + "mm")
+                : (state.type === "purlin"
+                  ? ("屋面檩条 " + res.sec.name + " · L=" + fx(res.geom.L, 1) + "m · " + res.params.grade)
+                  : (state.type === "girt"
+                    ? ("墙面墙梁 " + res.sec.name + " · L=" + fx(res.geom.L, 1) + "m · " + res.params.grade)
+                    : (state.type === "crane"
+                      ? ("吊车梁 H" + fx(res.sec.H, 0) + " · " + res.duty.label + " · L=" + fx(res.geom.L, 1) + "m")
+                      : (state.type === "stair"
+                        ? ("板式楼梯 " + res.params.stairType + "型 · l₀=" + fx(res.geom.l0, 2) + "m · h=" + res.geom.h + "mm")
+                        : ("双向柱 " + res.geom.b + "×" + res.geom.h + " · " + res.params.conc + " / " + res.seis.label)))))))));
       q("#tbx-diag-title").textContent = diagTitle;
 
       var pill = q("#tbx-overall");
@@ -4205,7 +4839,78 @@
       renderAll();
     });
 
-    // 示意图交互点击：梁支座（铰接/固结/自由）与双向板四边（固结/铰接/自由）
+    function openSvgZoomModal(clickedSvg) {
+      if (!clickedSvg) { return; }
+      var oldZoom = document.getElementById("tbx-svg-zoom-modal");
+      if (oldZoom) { oldZoom.remove(); }
+      var zoomScale = 1.0;
+      var showAll = false;
+      var isLight = document.body.classList.contains("light");
+      var allSvgs = Array.prototype.slice.call(q("#tbx-diagram").querySelectorAll("svg.tbx-svg"));
+      var canToggleAll = allSvgs.length > 1;
+      var singleHtml = clickedSvg.outerHTML;
+      var allHtml = state.lastRes ? renderSchematicSVG(state.type, state.lastRes, isLight, "both", state.colLeftView) : singleHtml;
+
+      var mask = document.createElement("div");
+      mask.id = "tbx-svg-zoom-modal";
+      mask.className = "tbx-modal-mask";
+      mask.innerHTML =
+        '<div class="tbx-zoom-card">' +
+          '<div class="tbx-modal-hd">' +
+            '<span><b>简图放大查看</b> · ' + esc(q("#tbx-diag-title").textContent) + '</span>' +
+            '<div style="display:flex;align-items:center;gap:6px">' +
+              (canToggleAll ? '<button type="button" class="tbx-tbtn" data-zact="toggle">' + (showAll ? "仅当前图" : "双图并排") + '</button>' : '') +
+              '<button type="button" class="tbx-tbtn" data-zact="out">−</button>' +
+              '<span class="tbx-mat-chip" id="tbx-zoom-pct">100%</span>' +
+              '<button type="button" class="tbx-tbtn" data-zact="in">+</button>' +
+              '<button type="button" class="tbx-tbtn" data-zact="reset">还原</button>' +
+              '<button type="button" class="tbx-tbtn close" data-zact="close">关闭 ✕</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="tbx-zoom-stage"><div class="tbx-zoom-inner" id="tbx-zoom-inner">' + singleHtml + '</div></div>' +
+        '</div>';
+      document.body.appendChild(mask);
+
+      var inner = mask.querySelector("#tbx-zoom-inner");
+      var pctEl = mask.querySelector("#tbx-zoom-pct");
+      function applyZoom() {
+        inner.style.transform = "scale(" + zoomScale.toFixed(2) + ")";
+        pctEl.textContent = Math.round(zoomScale * 100) + "%";
+      }
+      function closeZoom() {
+        document.removeEventListener("keydown", onKey);
+        mask.remove();
+      }
+      function onKey(kev) {
+        if (kev.key === "Escape") { closeZoom(); }
+      }
+      document.addEventListener("keydown", onKey);
+      mask.addEventListener("click", function (cev) {
+        if (cev.target === mask) { closeZoom(); return; }
+        var btn = cev.target.closest && cev.target.closest("button[data-zact]");
+        if (!btn) { return; }
+        var act = btn.getAttribute("data-zact");
+        if (act === "close") { closeZoom(); }
+        else if (act === "in") { zoomScale = clamp(zoomScale + 0.25, 0.5, 3.0); applyZoom(); }
+        else if (act === "out") { zoomScale = clamp(zoomScale - 0.25, 0.5, 3.0); applyZoom(); }
+        else if (act === "reset") { zoomScale = 1.0; applyZoom(); }
+        else if (act === "toggle") {
+          showAll = !showAll;
+          inner.innerHTML = showAll ? allHtml : singleHtml;
+          btn.textContent = showAll ? "仅当前图" : "双图并排";
+          zoomScale = 1.0;
+          applyZoom();
+        }
+      });
+      mask.querySelector(".tbx-zoom-stage").addEventListener("wheel", function (wev) {
+        if (!wev.ctrlKey) { return; }
+        wev.preventDefault();
+        zoomScale = clamp(zoomScale + (wev.deltaY < 0 ? 0.15 : -0.15), 0.5, 3.0);
+        applyZoom();
+      }, { passive: false });
+    }
+
+    // 示意图交互点击：梁支座（铰接/固结/自由）与双向板四边（固结/铰接/自由）+ 任意简图点击放大
     q("#tbx-diagram").addEventListener("click", function (ev) {
       var beamEnd = ev.target.closest && ev.target.closest("[data-beam-end]");
       if (beamEnd && state.type === "beam" && state.params.beam.inputMode === "load") {
@@ -4219,7 +4924,10 @@
         sp.edges = cycleEdgeState(sp.edges || edgesFromPreset(sp.bcTwoWay), slabEdge.getAttribute("data-slab-edge"));
         sp.bcTwoWay = presetFromEdges(sp.edges);
         renderAll();
+        return;
       }
+      var svgHit = ev.target.closest && ev.target.closest("svg.tbx-svg");
+      if (svgHit) { openSvgZoomModal(svgHit); }
     });
 
     // 示意图视图切换
@@ -4266,7 +4974,8 @@
     elCode.addEventListener("change", function () {
       var c = elCode.value;
       var strict = (c === "GB50010-2020");
-      ["beam", "slab", "column"].forEach(function (k) {
+      ["beam", "slab", "column", "footing", "stair"].forEach(function (k) {
+        if (!state.params[k]) { return; }
         state.params[k].codeConc = c;
         state.params[k].gammaG = strict ? 1.3 : 1.2;
         state.params[k].gammaQ = strict ? 1.5 : 1.4;
@@ -4279,6 +4988,21 @@
     var paramsHost = q("#tbx-params");
     paramsHost.addEventListener("input", function (ev) {
       var el = ev.target;
+      var soilK = el.getAttribute && el.getAttribute("data-soil-k");
+      if (soilK && state.type === "footing") {
+        var si = +el.getAttribute("data-soil-i");
+        var fp = state.params.footing;
+        if (fp && Array.isArray(fp.soilLayers) && fp.soilLayers[si]) {
+          if (soilK === "name") {
+            fp.soilLayers[si].name = el.value;
+          } else if (el.type === "number") {
+            var sv0 = parseFloat(el.value);
+            if (isFinite(sv0)) { fp.soilLayers[si][soilK] = sv0; }
+          }
+          renderOutputsOnly();
+        }
+        return;
+      }
       if (el.type !== "number") { return; }
       var spIdx = el.getAttribute && el.getAttribute("data-span-idx");
       if (spIdx !== null && spIdx !== "" && state.type === "beam") {
@@ -4287,6 +5011,46 @@
         var bp = state.params.beam;
         if (!Array.isArray(bp.spanLengths)) { bp.spanLengths = []; }
         bp.spanLengths[+spIdx] = sv;
+        renderOutputsOnly();
+        return;
+      }
+      var pSpIdx = el.getAttribute && el.getAttribute("data-pspan-idx");
+      if (pSpIdx !== null && pSpIdx !== "" && (state.type === "purlin" || state.type === "girt")) {
+        var psv = parseFloat(el.value);
+        if (!isFinite(psv) || psv <= 0) { return; }
+        var pp = state.params[state.type];
+        if (!Array.isArray(pp.spanLengths)) { pp.spanLengths = []; }
+        pp.spanLengths[+pSpIdx] = psv;
+        renderOutputsOnly();
+        return;
+      }
+      var pllIdx = el.getAttribute && el.getAttribute("data-plapl-idx");
+      if (pllIdx !== null && pllIdx !== "" && (state.type === "purlin" || state.type === "girt")) {
+        var pllv = parseFloat(el.value);
+        if (!isFinite(pllv) || pllv < 0) { return; }
+        var ppL = state.params[state.type];
+        if (!Array.isArray(ppL.lapLefts)) { ppL.lapLefts = []; }
+        ppL.lapLefts[+pllIdx] = pllv;
+        var rowL = el.closest("tr");
+        if (rowL && rowL.lastElementChild) {
+          var rVal0 = (ppL.lapRights && ppL.lapRights[+pllIdx] != null) ? ppL.lapRights[+pllIdx] : 0.6;
+          rowL.lastElementChild.textContent = fx(pllv + num(rVal0, 0), 2) + " m";
+        }
+        renderOutputsOnly();
+        return;
+      }
+      var plrIdx = el.getAttribute && el.getAttribute("data-plapr-idx");
+      if (plrIdx !== null && plrIdx !== "" && (state.type === "purlin" || state.type === "girt")) {
+        var plrv = parseFloat(el.value);
+        if (!isFinite(plrv) || plrv < 0) { return; }
+        var ppR = state.params[state.type];
+        if (!Array.isArray(ppR.lapRights)) { ppR.lapRights = []; }
+        ppR.lapRights[+plrIdx] = plrv;
+        var rowR = el.closest("tr");
+        if (rowR && rowR.lastElementChild) {
+          var lVal0 = (ppR.lapLefts && ppR.lapLefts[+plrIdx] != null) ? ppR.lapLefts[+plrIdx] : 0.6;
+          rowR.lastElementChild.textContent = fx(num(lVal0, 0) + plrv, 2) + " m";
+        }
         renderOutputsOnly();
         return;
       }
@@ -4303,6 +5067,40 @@
     });
     paramsHost.addEventListener("change", function (ev) {
       var el = ev.target;
+      var soilK = el.getAttribute && el.getAttribute("data-soil-k");
+      if (el.getAttribute && el.getAttribute("data-crane-atlas") && state.type === "crane") {
+        var PKat = getPkpmEngine();
+        var aid = el.value;
+        var cpA = state.params.crane;
+        if (PKat && cpA) {
+          cpA._atlasId = aid;
+          var hit = (PKat.CRANE_ATLAS_PRESETS || []).find(function (x) { return x.id === aid; });
+          if (hit) {
+            ["hw", "tw", "bt", "tt", "bb", "tb", "hRail", "aStiff", "brakeType", "Bbr", "tbr", "Abr"].forEach(function (dk) {
+              if (hit[dk] != null) { cpA[dk] = hit[dk]; }
+            });
+            cpA._optNote = "已调取 " + hit.label + "（可点击⚡自动优选继续减重）";
+          }
+          renderAll();
+        }
+        return;
+      }
+      if (soilK === "type" && state.type === "footing") {
+        var si = +el.getAttribute("data-soil-i");
+        var fp = state.params.footing;
+        var FTc = getFootingEngine();
+        if (fp && FTc && fp.soilLayers[si]) {
+          var meta = FTc.SOIL_TYPES[el.value];
+          fp.soilLayers[si].type = el.value;
+          if (meta) {
+            fp.soilLayers[si].gamma = meta.gamma;
+            fp.soilLayers[si].gammaSat = meta.gammaSat;
+            fp.soilLayers[si].Es = meta.Es;
+          }
+          renderAll();
+        }
+        return;
+      }
       var k = el.getAttribute && el.getAttribute("data-k");
       if (!k) { return; }
       var p = state.params[state.type];
@@ -4348,8 +5146,54 @@
           renderAll();
           return;
         }
-        var numKeys = ["barDia", "compDia", "cornerDia", "sideDia", "barSp", "deflDenom", "wLim", "minDia", "maxDia", "spans", "betaMx", "betaMy", "betaB", "lamLim"];
+        if ((state.type === "purlin" || state.type === "girt") && k === "preset") {
+          var pkPr = getPkpmEngine();
+          if (pkPr && val) {
+            var plistP = pkPr.PURLIN_PRESETS[p.secType] || [];
+            for (var ppi = 0; ppi < plistP.length; ppi++) {
+              if (plistP[ppi].id === val) {
+                var ppr = plistP[ppi];
+                ["H", "B", "c", "t", "tw", "tf"].forEach(function (dk) { if (ppr[dk] != null) { p[dk] = ppr[dk]; } });
+                break;
+              }
+            }
+          }
+          renderAll();
+          return;
+        }
+        if ((state.type === "purlin" || state.type === "girt") && k === "secType") {
+          var pkSc = getPkpmEngine();
+          p.secType = val;
+          var listSc = pkSc && pkSc.PURLIN_PRESETS[val];
+          if (listSc && listSc[1]) {
+            ["H", "B", "c", "t", "tw", "tf"].forEach(function (dk) { if (listSc[1][dk] != null) { p[dk] = listSc[1][dk]; } });
+          }
+          renderAll();
+          return;
+        }
+        if (state.type === "crane" && k === "duty") {
+          var pkD = getPkpmEngine();
+          var dm = pkD && pkD.CRANE_DUTY[val];
+          p.duty = val;
+          if (dm) { p.deflDenom = dm.deflDenom; p.phiDyn = dm.phiDyn; }
+          renderAll();
+          return;
+        }
+        var numKeys = ["barDia", "barD", "barS", "compDia", "cornerDia", "sideDia", "barSp", "deflDenom", "deflDenomH", "deflDenomV", "wLim", "minDia", "maxDia", "spans", "nSpan", "lipAngle", "betaMx", "betaMy", "betaB", "lamLim", "nTie", "nCranes"];
         p[k] = numKeys.indexOf(k) >= 0 ? parseFloat(val) : val;
+        if ((state.type === "purlin" || state.type === "girt") && k === "nSpan") {
+          var nSpN = clamp(Math.round(num(p.nSpan, 3)), 2, 5);
+          p.nSpan = nSpN;
+          p.spanLengths = Array.isArray(p.spanLengths) ? p.spanLengths.slice(0, nSpN) : [];
+          while (p.spanLengths.length < nSpN) { p.spanLengths.push(p.spanLengths.length ? p.spanLengths[p.spanLengths.length - 1] : (p.L || 6.0)); }
+          var nIntN = nSpN - 1;
+          p.lapLefts = Array.isArray(p.lapLefts) ? p.lapLefts.slice(0, nIntN) : [];
+          p.lapRights = Array.isArray(p.lapRights) ? p.lapRights.slice(0, nIntN) : [];
+          while (p.lapLefts.length < nIntN) { p.lapLefts.push(0.6); }
+          while (p.lapRights.length < nIntN) { p.lapRights.push(0.6); }
+          renderAll();
+          return;
+        }
         if (state.type === "steel" || state.type === "steel_col") {
           var stE = getSteelEngine();
           if (stE && k === "code" && stE.STEEL_CODES[val]) {
@@ -4664,6 +5508,57 @@
     }
 
     paramsHost.addEventListener("click", function (ev) {
+      var sDel = ev.target.closest("button[data-soil-del]");
+      if (sDel && state.type === "footing") {
+        var fpD = state.params.footing;
+        if (fpD && Array.isArray(fpD.soilLayers) && fpD.soilLayers.length > 1) {
+          fpD.soilLayers.splice(+sDel.getAttribute("data-soil-del"), 1);
+          renderAll();
+        }
+        return;
+      }
+      var cOptBtn = ev.target.closest("button[data-crane-opt]");
+      if (cOptBtn && state.type === "crane") {
+        var PKopt = getPkpmEngine();
+        var cpO = state.params.crane;
+        if (PKopt && typeof PKopt.optimizeCraneSection === "function" && cpO) {
+          var opt = PKopt.optimizeCraneSection(cpO);
+          if (opt.found && opt.bestParams) {
+            ["hw", "tw", "bt", "tt", "bb", "tb", "aStiff"].forEach(function (dk) {
+              cpO[dk] = opt.bestParams[dk];
+            });
+            cpO._atlasId = "";
+            var dlt = opt.savingPct >= 0.1 ? ("（较原截面省钢 " + fx(opt.savingPct, 1) + "%）") : (opt.savingPct <= -0.1 ? ("（原截面超限，增重 " + fx(-opt.savingPct, 1) + "%）") : "（已接近最轻）");
+            cpO._optNote = "✔ 已优选：上" + cpO.bt + "×" + cpO.tt + " · 腹" + cpO.hw + "×" + cpO.tw + " · 下" + cpO.bb + "×" + cpO.tb + " · " + fx(opt.optKgPerM, 1) + " kg/m " + dlt + " · 试算 " + opt.testedCount + " 组";
+          } else {
+            cpO._optNote = "✘ 在常用板厚范围内未找到全项通过截面，请增设制动结构或提高钢材等级后重试。";
+          }
+          renderAll();
+        }
+        return;
+      }
+      var sAdd = ev.target.closest("button[data-soil-add]");
+      if (sAdd && state.type === "footing") {
+        var fpA = state.params.footing;
+        if (fpA) {
+          if (!Array.isArray(fpA.soilLayers)) { fpA.soilLayers = []; }
+          var nextIdx = fpA.soilLayers.length + 1;
+          var prevBot = fpA.soilLayers.reduce(function (s, l) { return s + (parseFloat(l.h) || 2); }, 0);
+          fpA.soilLayers.push({ name: nextIdx + "层 粉质粘土", type: "clay", h: 3.0, bot: Number((prevBot + 3.0).toFixed(2)), gamma: 19.0, gammaSat: 20.0, Es: 8.0, fak: 180, e0: 0.75 });
+          renderAll();
+        }
+        return;
+      }
+      var sRst = ev.target.closest("button[data-soil-reset]");
+      if (sRst && state.type === "footing") {
+        var FTr = getFootingEngine();
+        if (FTr && state.params.footing) {
+          state.params.footing.soilLayers = FTr.defaultSoilLayers();
+          state.params.footing.soilInputMode = "thickness";
+          renderAll();
+        }
+        return;
+      }
       var muBtn = ev.target.closest("button[data-open-mu]");
       if (muBtn && state.type === "steel_col") {
         openMuCalcModal(muBtn.getAttribute("data-open-mu"));
@@ -4688,6 +5583,26 @@
       else if (state.type === "steel_col") {
         var stRC = getSteelEngine();
         if (stRC) { state.params.steel_col = stRC.defaultSteelColParams(state.params.steel_col ? state.params.steel_col.code : "GB50017-2017"); }
+      }
+      else if (state.type === "footing") {
+        var ftR = getFootingEngine();
+        if (ftR) { state.params.footing = ftR.defaultFootingParams(c); }
+      }
+      else if (state.type === "purlin") {
+        var pkR = getPkpmEngine();
+        if (pkR) { state.params.purlin = pkR.defaultPurlinParams(); }
+      }
+      else if (state.type === "girt") {
+        var pkGR = getPkpmEngine();
+        if (pkGR) { state.params.girt = pkGR.defaultGirtParams(); }
+      }
+      else if (state.type === "crane") {
+        var pkCR = getPkpmEngine();
+        if (pkCR) { state.params.crane = pkCR.defaultCraneParams(); }
+      }
+      else if (state.type === "stair") {
+        var strR = getStairEngine();
+        if (strR) { state.params.stair = strR.defaultStairParams(c); }
       }
       else { state.params.column = defaultColParams(c); }
       renderAll();
@@ -4826,6 +5741,68 @@
       if (hooks.onClose) { hooks.onClose(); }
     });
 
+    // 工具箱标签条手拖动横向滚动 + 滚轮横向滚动 + 边缘渐隐提示
+    (function initTabsDragScroll() {
+      var tabs = q("#tbx-mtabs");
+      var wrap = q("#tbx-tabs-wrap");
+      if (!tabs || !wrap) { return; }
+      function syncFade() {
+        var maxS = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+        wrap.classList.toggle("can-left", tabs.scrollLeft > 4);
+        wrap.classList.toggle("can-right", maxS - tabs.scrollLeft > 4);
+      }
+      var down = false, moved = false, startX = 0, startSL = 0;
+      tabs.addEventListener("mousedown", function (ev) {
+        if (ev.button !== 0) { return; }
+        down = true; moved = false;
+        startX = ev.clientX; startSL = tabs.scrollLeft;
+      });
+      window.addEventListener("mousemove", function (ev) {
+        if (!down) { return; }
+        var dx = ev.clientX - startX;
+        if (!moved && Math.abs(dx) > 5) {
+          moved = true;
+          tabs.classList.add("is-dragging");
+        }
+        if (moved) {
+          tabs.scrollLeft = startSL - dx;
+          syncFade();
+          ev.preventDefault();
+        }
+      });
+      window.addEventListener("mouseup", function () {
+        if (!down) { return; }
+        down = false;
+        tabs.classList.remove("is-dragging");
+        if (moved) {
+          // 阻止本次松开鼠标触发误切换标签
+          var suppress = function (cev) { cev.stopPropagation(); cev.preventDefault(); };
+          tabs.addEventListener("click", suppress, { capture: true, once: true });
+          setTimeout(function () { tabs.removeEventListener("click", suppress, { capture: true }); }, 60);
+        }
+      });
+      // 滚轮垂直滚动自动映射为标签条横向滚动
+      tabs.addEventListener("wheel", function (ev) {
+        if (tabs.scrollWidth <= tabs.clientWidth + 1) { return; }
+        if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+          tabs.scrollLeft += ev.deltaY;
+          syncFade();
+          ev.preventDefault();
+        }
+      }, { passive: false });
+      tabs.addEventListener("scroll", syncFade);
+      window.addEventListener("resize", syncFade);
+      // 切换激活项时自动滚入视野
+      var origTabsClick = tabs.addEventListener.bind(tabs);
+      origTabsClick("click", function (ev) {
+        var b = ev.target.closest && ev.target.closest("button[data-mtype]");
+        if (b && typeof b.scrollIntoView === "function") {
+          setTimeout(function () { b.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" }); syncFade(); }, 0);
+        }
+      });
+      setTimeout(syncFade, 60);
+    })();
+
     // 拖拽调整左右分栏比例
     (function initResizer() {
       var resizer = q("#tbx-resizer"), split = q("#tbx-split"), left = q("#tbx-left");
@@ -4857,7 +5834,7 @@
       setCodeConc: function (c) {
         if (elCode.value === c) { return; }
         elCode.value = c;
-        ["beam", "slab", "column"].forEach(function (k) { state.params[k].codeConc = c; });
+        ["beam", "slab", "column", "footing", "stair"].forEach(function (k) { if (state.params[k]) { state.params[k].codeConc = c; } });
         renderOutputsOnly();
       },
       setMemberType: function (t) {
@@ -4897,6 +5874,11 @@
     calcColumn: calcColumn,
     calcSteel: function (raw) { var st = getSteelEngine(); return st ? st.calcSteel(raw) : null; },
     calcSteelColumn: function (raw) { var st = getSteelEngine(); return st ? st.calcSteelColumn(raw) : null; },
+    calcFooting: function (raw) { var ft = getFootingEngine(); return ft ? ft.calcFooting(raw) : null; },
+    calcPurlin: function (raw) { var pk = getPkpmEngine(); return pk ? pk.calcPurlin(raw) : null; },
+    calcGirt: function (raw) { var pk = getPkpmEngine(); return pk ? pk.calcGirt(raw) : null; },
+    calcCrane: function (raw) { var pk = getPkpmEngine(); return pk ? pk.calcCrane(raw) : null; },
+    calcStair: function (raw) { var st = getStairEngine(); return st ? st.calcStair(raw) : null; },
     renderSchematicSVG: renderSchematicSVG,
     renderCalcHtml: renderCalcHtml,
     renderCalcText: renderCalcText,

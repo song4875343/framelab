@@ -505,4 +505,151 @@ function assertCleanOutput(type, res) {
   assert.ok(symTbHtml.includes("GB 50010 §6.2.10-4"), "Toolbox detail calcbook must cite GB 50010 §6.2.10-4 when x < 2as'");
 }
 
+// 9. 新增五大工具箱模块验证（独立基础+沉降、檩条、墙梁、吊车梁、板式楼梯）与工具条拖动接线
+{
+  const ft = require(path.join(root, "footing_toolbox.js"));
+  const pk = require(path.join(root, "pkpm_steel_toolbox.js"));
+  const st = require(path.join(root, "stair_toolbox.js"));
+
+  // 9.1 独立基础 + GB 50007 附录K角点应力系数与表5.3.5经验系数校验
+  assert.ok(Math.abs(ft.boussinesqCornerAlpha(1, 1, 0) - 0.25) < 1e-4, "α(1,1,0) must be 0.25");
+  assert.ok(Math.abs(ft.boussinesqCornerAlpha(1, 1, 1) - 0.1752) < 5e-4, "GB50007 K.0.1-1 α(1,1,1)≈0.1752");
+  assert.ok(Math.abs(ft.boussinesqCornerAlpha(1, 1, 2) - 0.0840) < 5e-4, "GB50007 K.0.1-1 α(1,1,2)≈0.0840");
+  assert.equal(ft.lookupPsiS(4.0, 150, 150), 1.3);
+  assert.equal(ft.lookupPsiS(4.0, 112.5, 150), 1.0);
+  const rFnd = tb.calcFooting({});
+  assert.equal(rFnd.ok, true, "default isolated footing should pass");
+  assert.ok(rFnd.settlement.enabled && rFnd.settlement.sFinal > 0 && rFnd.settlement.sFinal < rFnd.settlement.sAllow);
+  assertCleanOutput("footing", rFnd);
+  const rFndSloped = tb.calcFooting({ footingType: "sloped", soilInputMode: "bottomDepth", znMode: "simple" });
+  assertCleanOutput("footing", rFndSloped);
+
+  // 9.2 檩条（5类截面 × 简支/连续 + 多跨不等跨矩阵位移法精确校验 + 逐支座左右搭接）
+  const s2p = pk.solveMultiSpanPurlin([6, 6], [0], [0], 0, 0, 10, 1.0);
+  assert.ok(Math.abs(s2p.maxMSingle - 45.0) < 0.25, `2-span equal purlin max M expected ~45, got ${s2p.maxMSingle}`);
+  const s3p = pk.solveMultiSpanPurlin([6, 6, 6], [0, 0], [0, 0], 0, 0, 10, 1.0);
+  assert.ok(Math.abs(s3p.maxMSingle - 36.0) < 0.25, `3-span equal purlin max M expected ~36, got ${s3p.maxMSingle}`);
+
+  const rPurDef = tb.calcPurlin({});
+  assert.equal(rPurDef.ok, true, "default continuous Z purlin should pass");
+  assert.equal(rPurDef.geom.nSpan, 3);
+  for (const secType of ["c_cold", "z_cold", "double_c", "H", "channel"]) {
+    for (const supportType of ["simply", "continuous"]) {
+      const rp = tb.calcPurlin({ secType, supportType });
+      assertCleanOutput("purlin", rp);
+    }
+  }
+  const rPurUnequal = tb.calcPurlin({
+    supportType: "continuous", nSpan: 4, spanLengths: [5.5, 6.5, 7.0, 5.5],
+    lapLefts: [0.55, 0.75, 0.80], lapRights: [0.65, 0.85, 0.60],
+    cantL: 0.6, cantR: 0.5, dk: 0.4, Pk: 1.0, lipAngle: 45, coldFormedEffect: true, secType: "z_cold"
+  });
+  assert.equal(rPurUnequal.geom.spanLengths.length, 4);
+  assert.equal(rPurUnequal.geom.lapLefts.length, 3);
+  assert.ok(rPurUnequal.geom.totalL > 25, "totalL must include cantilevers");
+  assertCleanOutput("purlin", rPurUnequal);
+  // 校验简洁版足够精炼、详细版含完整 8 章可手工复核推导与规范条文
+  const pSimHtml = tb.renderCalcHtml("purlin", rPurUnequal, "simple");
+  const pDetHtml = tb.renderCalcHtml("purlin", rPurUnequal, "detail");
+  assert.ok(pSimHtml.includes("全部验算项目汇总") && pSimHtml.includes("tbx-meter"), "simple purlin report must include summary table with utilization meters");
+  assert.ok(pSimHtml.length < pDetHtml.length * 0.55, `simple report (${pSimHtml.length}) should be significantly shorter than detail (${pDetHtml.length})`);
+  for (const marker of ["一、设计依据、材料强度与截面毛/有效特性", "二、几何布置、坡度分解与荷载组合计算", "三、内力分析明细", "四、截面强度与腹板抗剪验算", "五、整体稳定验算", "六、构造要求与搭接连续性核查", "七、正常使用极限状态 — 挠度验算", "八、全部验算结论汇总", "Wex,net", "λp,f", "GB 50009-2012", "tbx-sign-bar", "支座2"]) {
+    assert.ok(pDetHtml.includes(marker), `detail purlin report missing required section/token: ${marker}`);
+  }
+  assert.equal(rPurUnequal.checks.length, 10, "continuous purlin should report all 10 verification items");
+  assert.ok(pk.windMuZ("A", 10) > pk.windMuZ("B", 10) && pk.windMuZ("B", 10) > pk.windMuZ("C", 10));
+
+  // 9.3 墙梁（4类截面 × 简支/连续）
+  const rGirtDef = tb.calcGirt({});
+  assert.equal(rGirtDef.ok, true, "default girt C200x70x20x2.5 should pass");
+  for (const secType of ["c_cold", "z_cold", "H", "channel"]) {
+    for (const supportType of ["simply", "continuous"]) {
+      const rg = tb.calcGirt({ secType, supportType });
+      assertCleanOutput("girt", rg);
+    }
+  }
+
+  // 9.4 吊车梁（4级工作制 × 3种制动结构 + 1台/2台影响线解析精度校验）
+  const ev1 = pk.solveCraneEnvelope(6.0, 1, 3.4, 1.1);
+  assert.ok(Math.abs(ev1.mUnit - 1.5408333333) < 1e-6, `1-crane L=6 Bw=3.4 exact mUnit expected 1.540833, got ${ev1.mUnit}`);
+  assert.ok(Math.abs(ev1.mWheels.reduce((s, w) => s + w.etaM, 0) - ev1.mUnit) < 1e-9, "sum of wheel ηM must equal mUnit");
+  assert.ok(Math.abs(ev1.vWheels.reduce((s, w) => s + w.etaV, 0) - ev1.vUnit) < 1e-9, "sum of wheel ηV must equal vUnit");
+  const ev2 = pk.solveCraneEnvelope(9.0, 2, 3.4, 1.1); // offsets=[0, 3.4, 4.5, 7.9] -> 3 wheels [0,3.4,4.5] govern!
+  assert.ok(ev2.R === 3 && Math.abs(ev2.mUnit - 4.54898148) < 1e-6, `2-crane L=9 K=3.4 Bd=1.1 expected 3 active wheels mUnit=4.54898148, got R=${ev2.R}, mUnit=${ev2.mUnit}`);
+  assert.ok(Math.abs(ev2.mWheels.reduce((s, w) => s + w.etaM, 0) - ev2.mUnit) < 1e-9, "2-crane sum of wheel ηM must equal mUnit");
+  const ev2s6 = pk.solveCraneEnvelope(6.0, 2, 3.4, 1.1); // middle support: 1# on left [-3.4,0], 2# on right [1.1,4.5] -> ΣηR=2.5
+  assert.ok(Math.abs(ev2s6.rUnit - 2.5) < 1e-6, `2-crane L=6 middle support rUnit expected 2.5, got ${ev2s6.rUnit}`);
+  assert.ok(ev2s6.rWheels.some(w => w.crane === 1 && w.x < 0) && ev2s6.rWheels.some(w => w.crane === 2 && w.x > 0), "2-crane support influence line must place 1# and 2# on opposite sides of support");
+
+  const rCraneDef = tb.calcCrane({});
+  assert.equal(rCraneDef.ok, true, "default A4_A5 crane beam should pass");
+  assert.equal(tb.calcCrane({ duty: "A6_A7", brakeType: "none" }).ok, false, "heavy duty without brake structure should fail lateral check");
+  for (const duty of ["A1_A3", "A4_A5", "A6_A7", "A8"]) {
+    const rc = tb.calcCrane({ duty, brakeType: "plate" });
+    assertCleanOutput("crane", rc);
+  }
+  const rc2 = tb.calcCrane({ nCranes: 2, L: 9.0, Bw: 3.4, Bd: 1.1, hw: 1050, bt: 340, bb: 280 });
+  assert.ok(rc2.forces.MmaxD > rCraneDef.forces.MmaxD);
+  assert.ok(rc2.forces.MyD > rCraneDef.forces.MyD, "2 cranes should increase lateral braking moment MyD");
+  assertCleanOutput("crane", rc2);
+  const rc2Svg = tb.renderSchematicSVG("crane", rc2, false, "both");
+  assert.ok(rc2Svg.includes("ηM") && rc2Svg.includes("ηR") && rc2Svg.includes("ΣηM=") && rc2Svg.includes("ΣηR=") && rc2Svg.includes("ΣηV="), "crane SVG must draw ηM and two-span ηR influence lines");
+  const rc2Det = tb.renderCalcHtml("crane", rc2, "detail");
+  assert.ok(rc2Det.includes("弯矩影响线逐轮核查表") && rc2Det.includes("剪力影响线逐轮核查表") && rc2Det.includes("相邻两跨中间支座反力影响线逐轮核查表") && rc2Det.includes("GB 50009-2012 §6.2.2"), "crane detail must include wheel-by-wheel influence line tables and §6.2.2 note");
+  assert.ok(Array.isArray(pk.CRANE_ATLAS_PRESETS) && pk.CRANE_ATLAS_PRESETS.length >= 20, "crane atlas presets should cover 6/7.5/9/12m");
+  const opt1 = pk.optimizeCraneSection({ L: 6.0, Q: 16, Pmax: 145, Bw: 3.4, nCranes: 1 });
+  assert.ok(opt1.found && opt1.bestRes.ok, "crane optimizer should find compliant section for 6m 16t");
+  assert.ok(opt1.optArea <= opt1.currentArea + 1e-6, "optimized crane section should not be heavier than default feasible section");
+  const opt2 = pk.optimizeCraneSection({ L: 9.0, Q: 16, Pmax: 145, Bw: 3.4, Bd: 1.1, nCranes: 2, brakeType: "plate" });
+  assert.ok(opt2.found && opt2.bestRes.ok, "crane optimizer should find compliant section for 2-crane 9m");
+
+  // 9.5 板式楼梯（AT/BT/CT/DT × 3种支座条件）
+  const rStairDef = tb.calcStair({});
+  assert.equal(rStairDef.ok, true, "default AT stair h=120 should pass");
+  for (const stairType of ["AT", "BT", "CT", "DT"]) {
+    for (const supportMode of ["pin_pin", "elastic", "fix_fix"]) {
+      const rs = tb.calcStair({ stairType, supportMode });
+      assertCleanOutput("stair", rs);
+    }
+  }
+  assert.ok(st.STAIR_TYPES.DT.hasLow && st.STAIR_TYPES.DT.hasHigh);
+
+  // 9.6 index.html 与 toolbox.js 接线检查（脚本引入 + 标签条手拖动功能）
+  const idxHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  for (const f of ["footing_toolbox.js", "pkpm_steel_toolbox.js", "stair_toolbox.js"]) {
+    assert.ok(idxHtml.includes(`src="${f}"`), `index.html missing script ${f}`);
+  }
+  const tbxJs = fs.readFileSync(path.join(root, "toolbox.js"), "utf8");
+  assert.ok(tbxJs.includes("initTabsDragScroll") && tbxJs.includes("is-dragging"), "toolbox.js missing hand-drag tab scrolling");
+  assert.ok(tbxJs.includes("openSvgZoomModal") && tbxJs.includes("tbx-svg-zoom-modal"), "toolbox.js missing SVG click-to-zoom lightbox");
+  assert.ok(tbxJs.includes("tbx-pkpm-grid cols3") && tbxJs.includes("data-plapl-idx") && tbxJs.includes("data-pspan-idx"), "toolbox.js missing 3-col PKPM purlin table");
+  for (const tab of ["footing", "purlin", "girt", "crane", "stair"]) {
+    assert.ok(tbxJs.includes(`data-mtype="${tab}"`), `toolbox.js missing tab ${tab}`);
+  }
+  const tbxCss = fs.readFileSync(path.join(root, "toolbox.css"), "utf8");
+  assert.ok(tbxCss.includes("cursor: grab") && tbxCss.includes("cursor: grabbing"), "toolbox.css missing grab/grabbing cursors");
+  assert.ok(tbxCss.includes("cursor: zoom-in") && tbxCss.includes(".tbx-zoom-card"), "toolbox.css missing SVG zoom lightbox styles");
+  assert.ok(/\.tbx-left\s*\{[^}]*overflow-y:\s*auto/.test(tbxCss), ".tbx-left must scroll vertically so diagram scrolls with params");
+  assert.ok(/\.tbx-params-scroll\s*\{[^}]*overflow:\s*visible/.test(tbxCss), ".tbx-params-scroll must use overflow: visible");
+
+  for (const [mtype, res, markers] of [
+    ["footing", rFnd, ["GB 50007-2011 §5.2.4", "GB 50007-2011 §8.2.8", "GB 50007-2011 §8.2.11", "表5.3.5", "分层", "tbx-sign-bar"]],
+    ["girt", rGirtDef, ["一、材料强度与截面毛/有效特性推导", "二、布置几何、风荷载与竖向自重荷载推导", "三、内力分析明细", "四、截面强度与腹板抗剪验算", "五、整体稳定验算", "六、正常使用极限状态", "七、全部验算结论汇总", "Wex,net", "tbx-sign-bar"]],
+    ["crane", rCraneDef, ["一、设计依据与材料强度参数", "二、焊接不等宽H型钢截面与制动结构特性推导", "三、移动轮压影响线包络与内力计算明细", "四、截面强度、局部承压与折算应力验算", "五、整体稳定与腹板局部稳定", "六、疲劳应力幅验算", "七、正常使用极限状态", "八、全部验算结论汇总", "tbx-sign-bar"]],
+    ["stair", rStairDef, ["一、材料强度、几何尺寸与折算厚度", "二、非均布三段荷载与组合推导", "三、静力内力分析与支座弯矩分配", "四、正截面受弯配筋计算", "五、斜截面受剪验算", "六、短期/长期刚度与挠度验算", "七、最大裂缝宽度验算", "八、全部验算结论汇总", "tbx-sign-bar"]]
+  ]) {
+    const sHtml = tb.renderCalcHtml(mtype, res, "simple");
+    const dHtml = tb.renderCalcHtml(mtype, res, "detail");
+    assert.ok(sHtml.includes("全部验算项目汇总") && sHtml.includes("tbx-meter"), `${mtype} simple report must include summary table with meters`);
+    assert.ok(!sHtml.includes("tbx-sign-bar"), `${mtype} simple report should stay concise without sign-off bar`);
+    assert.ok(sHtml.length < dHtml.length * 0.65, `${mtype} simple (${sHtml.length}) must be significantly shorter than detail (${dHtml.length})`);
+    for (const mk of markers) {
+      assert.ok(dHtml.includes(mk), `${mtype} detail report missing marker: ${mk}`);
+    }
+    assert.ok(!/NaN|Infinity|undefined/.test(sHtml) && !/NaN|Infinity|undefined/.test(dHtml), `${mtype} reports free of NaN/Infinity/undefined`);
+    const svg = tb.renderSchematicSVG(mtype, res, false, "both");
+    assert.ok(!/font-size="(?:[1-9](?:\.\d+)?)"/.test(svg), `${mtype} SVG should not use tiny <10px fonts`);
+  }
+}
+
 console.log("ALL TOOLBOX VERIFICATION TESTS PASSED ✔");

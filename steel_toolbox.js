@@ -1085,7 +1085,7 @@
         '</div></div>');
 
       h.push('<div class="tbx-card" id="sec-strength"><h3>2. 强度、整体稳定、局部稳定与长细比验算汇总</h3>');
-      h.push('<table class="tbx-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>' +
+      h.push('<table class="tbx-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>应力比</th><th>判定</th></tr></thead><tbody>' +
         '<tr><td>正应力（含翘曲 σω）</td><td><b>' + fx(st.sigTotal, 1) + ' MPa</b>' + (st.sigW > 0.1 ? (' (σω=' + fx(st.sigW, 1) + ')') : '') + '</td><td>f = ' + m.f + ' MPa（γx=' + fx(r.plastic.gammaX, 2) + '）</td><td>' + barMeter(st.etaNormal, st.okNormal) + ' ' + fx(st.etaNormal, 2) + '</td><td>' + badge(st.okNormal) + '</td></tr>' +
         '<tr><td>剪扭合剪应力 τv+τt</td><td><b>' + fx(st.tauMax, 1) + ' MPa</b>' + (st.tauT > 0.1 ? (' (τt=' + fx(st.tauT, 1) + ')') : '') + '</td><td>fv = ' + fx(st.fvEff, 1) + ' MPa</td><td>' + barMeter(st.etaShear, st.okShear) + ' ' + fx(st.etaShear, 2) + '</td><td>' + badge(st.okShear) + '</td></tr>' +
         '<tr><td>折算应力 σeq</td><td><b>' + fx(st.sigEq, 1) + ' MPa</b></td><td>1.1f = ' + fx(st.sigEqAllow, 1) + ' MPa</td><td>' + barMeter(st.etaEq, st.okEq) + ' ' + fx(st.etaEq, 2) + '</td><td>' + badge(st.okEq) + '</td></tr>' +
@@ -1166,7 +1166,7 @@
         ]) +
         eqStep("2. 面外长细比 λy / 弯扭换算 λyz 与稳定系数 φy", "GB 50017 §7.2.2 & 附录D", slendLinesY) +
         eqStep("3. 容许长细比判定", r.codeInfo.name, [
-          '<code>λmax = max(λx, λyz)</code> = max(' + fx(sl.lamX, 1) + ', ' + fx(sl.lamYZ, 1) + ') = <b>' + fx(sl.lamMax, 2) + '</b> ' + (sl.ok ? "≤" : "＞") + ' [λ] = <b>' + sl.lamLim + '</b>（利用比 ' + fx(sl.ratio, 3) + '）' + badge(sl.ok)
+          '<code>λmax = max(λx, λyz)</code> = max(' + fx(sl.lamX, 1) + ', ' + fx(sl.lamYZ, 1) + ') = <b>' + fx(sl.lamMax, 2) + '</b> ' + (sl.ok ? "≤" : "＞") + ' [λ] = <b>' + sl.lamLim + '</b>（应力比 ' + fx(sl.ratio, 3) + '）' + badge(sl.ok)
         ]) +
         '</div></div>');
 
@@ -1840,7 +1840,7 @@
         '</tbody></table></div>');
 
       h.push('<div class="tbx-sec" id="sec-stab"><h3>二、钢柱核心验算汇总</h3>' +
-        '<table class="tbx-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>利用率</th><th>结论</th></tr></thead><tbody>' +
+        '<table class="tbx-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>应力比</th><th>结论</th></tr></thead><tbody>' +
         r.checks.map(function (ck) {
           return '<tr><td>' + esc(ck.name) + '</td><td><b>' + esc(ck.val) + '</b></td><td>' + esc(ck.lim) + '</td><td>' + barMeter(ck.ratio, ck.ok) + '</td><td>' + badge(ck.ok) + '</td></tr>';
         }).join("") +

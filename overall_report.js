@@ -3000,12 +3000,12 @@
         "≤ 1.000", portalData.cols.length ? fx(portalData.colStrMax.val, 3) : "—",
         portalData.cols.length ? (portalData.colStrMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
         "取柱身各控制截面（上/中/下）强度最大值");
-      pushP("钢柱验算", "钢柱平面内稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+      pushP("钢柱验算", "钢柱平面内稳定应力比", "GB 51022-2015 §7.1.2 / §8.2.5",
         portalData.cols.length ? (fx(portalData.colInMax.val, 3) + "（M" + portalData.colInMax.mid + "）") : "—",
         "≤ 1.000", portalData.cols.length ? fx(portalData.colInMax.val, 3) : "—",
         portalData.cols.length ? (portalData.colInMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
         "按大端截面整杆稳定核验");
-      pushP("钢柱验算", "钢柱平面外稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+      pushP("钢柱验算", "钢柱平面外稳定应力比", "GB 51022-2015 §7.1.2 / §8.2.5",
         portalData.cols.length ? (fx(portalData.colOutMax.val, 3) + "（M" + portalData.colOutMax.mid + "）") : "—",
         "≤ 1.000", portalData.cols.length ? fx(portalData.colOutMax.val, 3) : "—",
         portalData.cols.length ? (portalData.colOutMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
@@ -3020,12 +3020,12 @@
         "≤ 1.000", portalData.beams.length ? fx(portalData.beamStrMax.val, 3) : "—",
         portalData.beams.length ? (portalData.beamStrMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
         "三段截面正/剪/折算应力包络");
-      pushP("钢梁验算", "钢梁平面内稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+      pushP("钢梁验算", "钢梁平面内稳定应力比", "GB 51022-2015 §7.1.2 / §8.2.5",
         portalData.beams.length ? (fx(portalData.beamInMax.val, 3) + "（M" + portalData.beamInMax.mid + "）") : "—",
         "≤ 1.000", portalData.beams.length ? fx(portalData.beamInMax.val, 3) : "—",
         portalData.beams.length ? (portalData.beamInMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",
         "斜梁平面内压弯稳定");
-      pushP("钢梁验算", "钢梁平面外稳定利用比", "GB 51022-2015 §7.1.2 / §8.2.5",
+      pushP("钢梁验算", "钢梁平面外稳定应力比", "GB 51022-2015 §7.1.2 / §8.2.5",
         portalData.beams.length ? (fx(portalData.beamOutMax.val, 3) + "（M" + portalData.beamOutMax.mid + "）") : "—",
         "≤ 1.000", portalData.beams.length ? fx(portalData.beamOutMax.val, 3) : "—",
         portalData.beams.length ? (portalData.beamOutMax.val <= 1.0 + 1e-6 ? "pass" : "fail") : "info",

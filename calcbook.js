@@ -1230,7 +1230,7 @@
           + (slRes.lamW > 0.01 ? ('；单轴对称开口截面计入弯扭换算长细比：<code>Ncr,ω = ' + fx(slRes.NcrW, 1) + ' kN, λω = ' + fx(slRes.lamW, 2) + ', β0 = ' + fx(slRes.beta0, 3) + ' → λyz = <b>' + fx(lamYVal, 2) + '</b></code>') : '')
           + ' <code>' + cmpOp(lamYOk) + ' [λ] = ' + slRes.lamLim + '</code> ' + badge(lamYOk),
         '控制长细比：<code>λmax = max(λx, λy(yz)) = <b>' + fx(slRes.lamMax, 1) + '</b> ' + cmpOp(lamOkAll) + ' [λ] = ' + slRes.lamLim + '</code> ' + badge(lamOkAll)
-          + '（利用比 <code>' + fx(slRes.lamMax / Math.max(slRes.lamLim, 1), 3) + '</code>）'
+          + '（应力比 <code>' + fx(slRes.lamMax / Math.max(slRes.lamLim, 1), 3) + '</code>）'
       ];
       return '<div class="cb-zone-card ' + (lamOkAll ? "ok" : "fail cb-fail-target") + '"><div class="cb-zc-head"><div class="cb-zc-title">整柱长细比验算（GB 51022-2015 §7.1.5 · 按大端截面整柱唯一）</div><div>' + badge(lamOkAll) + '</div></div><div class="cb-steps">'
         + eqStep("长细比计算与限值复核", r.codeSteel + " §7.4 / §7.1.5", lines) + '</div></div>';
@@ -1372,7 +1372,7 @@
       h.push('</div>');
 
       h.push('<div class="cb-sec"><h3>' + (el ? "4" : "3") + '. 强度、整体稳定、局部稳定与长细比验算汇总</h3>');
-      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>利用比</th><th>判定</th></tr></thead><tbody>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th>应力比</th><th>判定</th></tr></thead><tbody>');
       if (wz && wz.tbRes) {
         var tb = wz.tbRes, st = tb.strength, sb = (msRes && msRes.stability) || tb.stability, loc = tb.local, sl = slRes || tb.slender;
         h.push('<tr><td>正应力（含翘曲 σω，三区段最大）</td><td><b>' + fx(eStrAll * tb.mat.f, 1) + ' MPa</b></td><td>f = ' + tb.mat.f + ' MPa</td><td>' + barMeter(eStrAll, strOkAll) + ' ' + fx(eStrAll, 2) + '</td><td style="text-align:center">' + badge(strOkAll) + '</td></tr>');
