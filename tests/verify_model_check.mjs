@@ -227,10 +227,10 @@ globalThis.document = {
 };
 
 console.log("## 1. 界面结构、脚本引入与 i18n 静态校验");
-check("主菜单包含 data-menu=\"check\" 位于荷载与分析之间",
+check("主菜单包含 data-menu=\"check\" 位于荷载与分析之间且无多余角标",
   html.indexOf('data-menu="load"') < html.indexOf('data-menu="check"') &&
   html.indexOf('data-menu="check"') < html.indexOf('data-menu="analyze"') &&
-  html.includes('id="menu-check-badge"'));
+  !html.includes('id="menu-check-badge"'));
 check("Ribbon 包含 data-rib=\"check\" 工具条、6 种核查视图与 #chk-lc-rib",
   html.includes('data-rib="check"') &&
   html.includes('id="rib-chk-run"') &&
@@ -454,9 +454,9 @@ console.log("\n## 4. 界面联动、静力平衡校核、宽松守门与「⚡ �
   st.model.members.push({ id: 90, a: 3, b: 4, type: "beam" }, { id: 91, a: 3, b: 3, type: "beam" });
   FL.runModelCheck({ silent: true });
   FL.setMenu("design");
-  check("存在阻断错误进入设计页时，宽松守门条 #checkGateBanner 自动弹出",
+  check("存在阻断错误进入设计页时，宽松守门条 #checkGateBanner 自动弹出且底部状态栏提示更新",
     !getEl("checkGateBanner").classList.contains("hidden") &&
-    getEl("menu-check-badge").classList.contains("err"));
+    getEl("sb-notice-btn").classList.contains("has-warn"));
 
   const dRes = await FL.runFullDesignProcess({ silent: true, sync: true });
   const ds1 = FL.getDesignStatus();

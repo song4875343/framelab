@@ -1402,17 +1402,6 @@
   .bc-dof-grid .chk { margin-bottom: 0; font-size: 11px; }
 
   /* ============ 模型与荷载检查模块（YJK/PKPM 数检与核查） ============ */
-  .menu-badge {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-width: 15px; height: 15px; padding: 0 4px; margin-left: 4px;
-    border-radius: 99px; font-size: 9.5px; font-weight: 700; line-height: 1;
-    vertical-align: middle; font-variant-numeric: tabular-nums;
-  }
-  .menu-badge.err { background: #ef4444; color: #fff; }
-  .menu-badge.warn { background: #f59e0b; color: #111827; }
-  .menu-badge.ok { background: #22c55e; color: #052e16; }
-  .menu-badge.hidden { display: none; }
-
   .chk-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 6px; }
   .chk-kpi {
     padding: 6px 5px; border-radius: 5px; border: 1px solid var(--bd-hair);
@@ -1792,7 +1781,7 @@
         <nav class="main-menu" id="mainMenu">
           <button type="button" data-menu="model" class="active" data-i18n="menu.model">建模</button>
           <button type="button" data-menu="load" data-i18n="menu.load">荷载</button>
-          <button type="button" data-menu="check" title="模型与荷载手动核查及自动数检体检"><span data-i18n="menu.check">检查</span><span class="menu-badge hidden" id="menu-check-badge"></span></button>
+          <button type="button" data-menu="check" data-i18n="menu.check" title="模型与荷载手动核查及自动数检体检">检查</button>
           <button type="button" data-menu="analyze" data-i18n="menu.analyze">分析</button>
           <button type="button" data-menu="result" data-i18n="menu.result">结果</button>
           <button type="button" data-menu="design" data-i18n="menu.design">设计</button>
@@ -12768,7 +12757,6 @@
     }
     currentModelNotices = list;
     updateNoticeBadgeUI();
-    updateCheckMenuBadge();
     var pop = $("noticePopover");
     if (pop && !pop.classList.contains("hidden")) { renderNoticePopover(); }
     return currentModelNotices;
@@ -13264,38 +13252,10 @@
     };
   }
 
-  function updateCheckMenuBadge() {
-    var b = $("menu-check-badge");
-    if (!b) { return; }
-    var isEmptyM = !model || (!(model.nodes && model.nodes.length) && !(model.members && model.members.length) && !(model.areas && model.areas.length));
-    if (!lastCheckReport || isEmptyM || lastCheckReport.isEmptyModel) {
-      b.classList.add("hidden");
-      b.classList.remove("err", "warn", "ok");
-      return;
-    }
-    var errCnt = 0, warnCnt = 0;
-    (lastCheckReport.issues || []).forEach(function (it) {
-      if (it.severity === "error") { errCnt++; }
-      else if (it.severity === "warning" && !isNoticeAcknowledged(it)) { warnCnt++; }
-    });
-    b.classList.remove("hidden", "err", "warn", "ok");
-    if (errCnt > 0) {
-      b.textContent = String(errCnt);
-      b.classList.add("err");
-    } else if (warnCnt > 0) {
-      b.textContent = String(warnCnt);
-      b.classList.add("warn");
-    } else {
-      b.textContent = "✓";
-      b.classList.add("ok");
-    }
-  }
-
   function runModelCheck(opts) {
     opts = opts || {};
     if (!window.FrameModelCheck || !model) { return null; }
     lastCheckReport = FrameModelCheck.checkAll(buildCheckCtx());
-    updateCheckMenuBadge();
     if (!opts.skipNoticeRefresh) {
       refreshModelNotices();
     }
@@ -13737,7 +13697,6 @@
         btnAck.textContent = acked ? "取消知晓" : "✓ 已知晓";
         btnAck.addEventListener("click", function () {
           setNoticeAcknowledged(it.id, it.fingerprint, !acked);
-          updateCheckMenuBadge();
           renderCheckAutoTab();
         });
         acts.appendChild(btnAck);
