@@ -1551,44 +1551,6 @@
       arr.splice(lo, 0, val);
       return true;
     }
-    function buildAxisParams(breaks, Laxis, nTarget, hmaxUsed) {
-      if (breaks.length <= 2) {
-        var out0 = new Array(nTarget + 1);
-        for (var i0 = 0; i0 <= nTarget; i0++) { out0[i0] = i0 / nTarget; }
-        return out0;
-      }
-      var nInt = breaks.length - 1;
-      var cnts = new Array(nInt), tot = 0, k;
-      for (k = 0; k < nInt; k++) {
-        var frac = breaks[k + 1] - breaks[k];
-        var dL = frac * Laxis;
-        var c = (hmaxUsed > 0 && dL > 1e-9)
-          ? Math.max(1, Math.ceil(dL / hmaxUsed - 1e-9))
-          : Math.max(1, Math.round(frac * nTarget));
-        cnts[k] = c;
-        tot += c;
-      }
-      while (tot < nTarget && tot < 50) {
-        var bestK = 0, bestCell = -1;
-        for (k = 0; k < nInt; k++) {
-          var cellLen = (breaks[k + 1] - breaks[k]) * Laxis / cnts[k];
-          if (cellLen > bestCell) { bestCell = cellLen; bestK = k; }
-        }
-        cnts[bestK]++;
-        tot++;
-      }
-      var out = [0];
-      for (k = 0; k < nInt; k++) {
-        var b0 = breaks[k], b1 = breaks[k + 1], ck = cnts[k];
-        for (var j = 1; j <= ck; j++) {
-          var p = (k === nInt - 1 && j === ck) ? 1 : (b0 + (b1 - b0) * (j / ck));
-          if (out.length < 51 || p === 1) { out.push(p); }
-        }
-      }
-      if (out[out.length - 1] !== 1) { out[out.length - 1] = 1; }
-      return out;
-    }
-
     // 预构建节点 3D 坐标表
     var nodeCoords = new Array(nodes.length);
     for (var ni = 0; ni < nodes.length; ni++) {
@@ -1634,7 +1596,58 @@
     }
 
     var interiorNodeConforms = [];
-    // 1) 构建各面与各杆的初始几何与参数网格（含面边与面内部空间节点共节点硬断点）
+    function initAxisCounts(breaks, Laxis, nTarget, hmaxUsed) {
+      var nInt = Math.max(1, breaks.length - 1);
+      var cnts = new Array(nInt), tot = 0, k;
+      if (breaks.length <= 2) {
+        return [clampInt(nTarget, 1, 50)];
+      }
+      for (k = 0; k < nInt; k++) {
+        var frac = breaks[k + 1] - breaks[k];
+        var dL = frac * Laxis;
+        var c = (hmaxUsed > 0 && dL > 1e-9)
+          ? Math.max(1, Math.ceil(dL / hmaxUsed - 1e-9))
+          : Math.max(1, Math.round(frac * nTarget));
+        cnts[k] = c;
+        tot += c;
+      }
+      while (tot < nTarget && tot < 50) {
+        var bestK = 0, bestCell = -1;
+        for (k = 0; k < nInt; k++) {
+          var cellLen = (breaks[k + 1] - breaks[k]) * Laxis / cnts[k];
+          if (cellLen > bestCell) { bestCell = cellLen; bestK = k; }
+        }
+        cnts[bestK]++;
+        tot++;
+      }
+      // 防止硬断点过多导致总段数超过 50
+      while (tot > 50) {
+        var maxK = -1, maxC = 1;
+        for (k = 0; k < nInt; k++) {
+          if (cnts[k] > maxC) { maxC = cnts[k]; maxK = k; }
+        }
+        if (maxK < 0) { break; }
+        cnts[maxK]--;
+        tot--;
+      }
+      return cnts;
+    }
+
+    function expandAxisParams(breaks, cnts) {
+      var nInt = Math.max(1, breaks.length - 1);
+      var out = [0];
+      for (var k = 0; k < nInt; k++) {
+        var b0 = breaks[k], b1 = breaks[k + 1], ck = Math.max(1, cnts[k] || 1);
+        for (var j = 1; j <= ck; j++) {
+          var p = (k === nInt - 1 && j === ck) ? 1 : (b0 + (b1 - b0) * (j / ck));
+          if (out.length < 51 || p === 1) { out.push(p); }
+        }
+      }
+      if (out[out.length - 1] !== 1) { out[out.length - 1] = 1; }
+      return out;
+    }
+
+    // 1) 构建各面与各杆的初始几何与「硬断点」（仅收集模型节点/内落点，先不离散化均匀网格）
     var quadRecs = [], quadById = {}, triRecs = {}, memRecs = [], memById = {};
     for (var ai = 0; ai < areas.length; ai++) {
       var a = areas[ai];
@@ -1671,7 +1684,7 @@
             }
           }
           if (!hitEdge) {
-            // 高级次级影响①：空间节点/斜撑/柱落入四边形壳面内部时，按双线性逆映射插入 (u, v) 共节点网格线
+            // 高级次级影响①：空间节点/斜撑/柱落入四边形壳面内部时，按双线性逆映射插入 (u, v) 共节点硬断点
             var inQ = projectPointInQuad(nc.p, P3, 1e-4);
             if (inQ) {
               insertParam(uBrk, inQ.u);
@@ -1682,8 +1695,10 @@
         }
         var rec = {
           id: a.id, a: a, P3: P3, edges: edges, box: boxA,
-          us: buildAxisParams(uBrk, Lu, spec.nx, spec.hmaxUsed),
-          vs: buildAxisParams(vBrk, Lv, spec.ny, spec.hmaxUsed)
+          Lu: Lu, Lv: Lv, spec: spec,
+          uBrk: uBrk, vBrk: vBrk,
+          uCnts: null, vCnts: null,
+          us: null, vs: null
         };
         quadRecs.push(rec);
         quadById[a.id] = rec;
@@ -1706,26 +1721,25 @@
       var nM = clampInt(memDivFn(m), 1, 50);
       var tsM = new Array(nM + 1);
       for (var sm = 0; sm <= nM; sm++) { tsM[sm] = sm / nM; }
-      var mRec = { id: m.id, edge: edgeM, ts: tsM };
+      var mRec = { id: m.id, edge: edgeM, nTarget: nM, ts: tsM };
       memRecs.push(mRec);
       memById[m.id] = mRec;
     }
 
-    // 2) 建立共线重叠边邻接表（含外边共边 + 3D T型正交墙交于另一面内部网格线，先 AABB 快速过滤）
+    // 2) 建立共线重叠边邻接表（含外边共边 + 3D T型正交墙交于另一面内部硬断点，先 AABB 快速过滤）
     var aaPairs = [];
     function tryAddInteriorTLine(qHost, qEdgeOwner, ed) {
-      // 检查 ed 是否横跨 qHost 的两条对边（例如 3D T型正交剪力墙的竖向交线）
       var t0a = projOnSeg(ed.A, qHost.edges[0].A, qHost.edges[0].B);
       var t2b = projOnSeg(ed.B, qHost.edges[2].A, qHost.edges[2].B);
       var t0b = projOnSeg(ed.B, qHost.edges[0].A, qHost.edges[0].B);
       var t2a = projOnSeg(ed.A, qHost.edges[2].A, qHost.edges[2].B);
       if (t0a !== null && t2b !== null && t0a > 1e-4 && t0a < 1 - 1e-4 && Math.abs(t0a - (1 - t2b)) < 1e-3) {
-        insertParam(qHost.us, t0a);
+        insertParam(qHost.uBrk, t0a);
         aaPairs.push({ q1: qHost, e1: makeEdge(ed.A, ed.B, "v", false), q2: qEdgeOwner, e2: ed });
         return;
       }
       if (t0b !== null && t2a !== null && t0b > 1e-4 && t0b < 1 - 1e-4 && Math.abs(t0b - (1 - t2a)) < 1e-3) {
-        insertParam(qHost.us, t0b);
+        insertParam(qHost.uBrk, t0b);
         aaPairs.push({ q1: qHost, e1: makeEdge(ed.B, ed.A, "v", false), q2: qEdgeOwner, e2: ed });
         return;
       }
@@ -1734,12 +1748,12 @@
       var t3b = projOnSeg(ed.B, qHost.edges[3].A, qHost.edges[3].B);
       var t1a = projOnSeg(ed.A, qHost.edges[1].A, qHost.edges[1].B);
       if (t3a !== null && t1b !== null && t1b > 1e-4 && t1b < 1 - 1e-4 && Math.abs((1 - t3a) - t1b) < 1e-3) {
-        insertParam(qHost.vs, t1b);
+        insertParam(qHost.vBrk, t1b);
         aaPairs.push({ q1: qHost, e1: makeEdge(ed.A, ed.B, "u", false), q2: qEdgeOwner, e2: ed });
         return;
       }
       if (t3b !== null && t1a !== null && t1a > 1e-4 && t1a < 1 - 1e-4 && Math.abs((1 - t3b) - t1a) < 1e-3) {
-        insertParam(qHost.vs, t1a);
+        insertParam(qHost.vBrk, t1a);
         aaPairs.push({ q1: qHost, e1: makeEdge(ed.B, ed.A, "u", false), q2: qEdgeOwner, e2: ed });
       }
     }
@@ -1800,24 +1814,161 @@
       return changed;
     }
 
-    // 3) 迭代传播边界网格点，直到全楼所有面-面与杆-面共边完全协调（通常 1~2 轮收敛）
-    for (var pass = 0; pass < 6; pass++) {
-      var anyChg = false;
-      for (var pi = 0; pi < aaPairs.length; pi++) {
-        var ap = aaPairs[pi];
-        var arr1 = ap.e1.axis === "u" ? ap.q1.us : ap.q1.vs;
-        var arr2 = ap.e2.axis === "u" ? ap.q2.us : ap.q2.vs;
-        if (syncEdgeParams(arr1, ap.e1, arr2, ap.e2)) { anyChg = true; }
-        if (syncEdgeParams(arr2, ap.e2, arr1, ap.e1)) { anyChg = true; }
-      }
-      for (var pj = 0; pj < amPairs.length; pj++) {
-        var mp = amPairs[pj];
-        var arrQ = mp.e.axis === "u" ? mp.q.us : mp.q.vs;
-        if (syncEdgeParams(mp.m.ts, mp.m.edge, arrQ, mp.e)) { anyChg = true; }
-        if (syncEdgeParams(arrQ, mp.e, mp.m.ts, mp.m.edge)) { anyChg = true; }
-      }
-      if (!anyChg) { break; }
+    // 3A) 阶段一：仅在共边面之间传播「拓扑硬断点」（含部分重叠边端点与共边杆端点），不传播等分网格点
+    for (var pj0 = 0; pj0 < amPairs.length; pj0++) {
+      var mp0 = amPairs[pj0];
+      var brkQ0 = mp0.e.axis === "u" ? mp0.q.uBrk : mp0.q.vBrk;
+      syncEdgeParams([0, 1], mp0.m.edge, brkQ0, mp0.e);
     }
+    for (var bPass = 0; bPass < 6; bPass++) {
+      var bChg = false;
+      for (var pi0 = 0; pi0 < aaPairs.length; pi0++) {
+        var ap0 = aaPairs[pi0];
+        var b1 = ap0.e1.axis === "u" ? ap0.q1.uBrk : ap0.q1.vBrk;
+        var b2 = ap0.e2.axis === "u" ? ap0.q2.uBrk : ap0.q2.vBrk;
+        if (syncEdgeParams(b1, ap0.e1, b2, ap0.e2)) { bChg = true; }
+        if (syncEdgeParams(b2, ap0.e2, b1, ap0.e1)) { bChg = true; }
+      }
+      if (!bChg) { break; }
+    }
+
+    // 3B) 阶段二：按收敛后的硬断点区间初始化每段等分数，并通过区间取大 (max) 协调共边密度，彻底消除异分母并集产生的狭长碎条单元
+    for (var qk = 0; qk < quadRecs.length; qk++) {
+      var qRec = quadRecs[qk];
+      qRec.uCnts = initAxisCounts(qRec.uBrk, qRec.Lu, qRec.spec.nx, qRec.spec.hmaxUsed);
+      qRec.vCnts = initAxisCounts(qRec.vBrk, qRec.Lv, qRec.spec.ny, qRec.spec.hmaxUsed);
+    }
+
+    // 共边杆件的最小等分数约束（只提升对应区间等分数，绝不向壳面注入不兼容分数点）
+    for (var pjm = 0; pjm < amPairs.length; pjm++) {
+      var mpm = amPairs[pjm];
+      if (!(mpm.m.nTarget > 1)) { continue; }
+      var qm = mpm.q, em = mpm.e;
+      var brkM = em.axis === "u" ? qm.uBrk : qm.vBrk;
+      var cntM = em.axis === "u" ? qm.uCnts : qm.vCnts;
+      var Lm = em.axis === "u" ? qm.Lu : qm.Lv;
+      var covIdx = [], covSum = 0, totM = 0;
+      for (var km = 0; km < cntM.length; km++) {
+        totM += cntM[km];
+        var pmMid = 0.5 * (brkM[km] + brkM[km + 1]);
+        var smMid = em.flip ? (1 - pmMid) : pmMid;
+        var ptMid = [
+          em.A[0] + (em.B[0] - em.A[0]) * smMid,
+          em.A[1] + (em.B[1] - em.A[1]) * smMid,
+          em.A[2] + (em.B[2] - em.A[2]) * smMid
+        ];
+        var tOnM = projOnSeg(ptMid, mpm.m.edge.A, mpm.m.edge.B);
+        if (tOnM !== null && tOnM > 1e-4 && tOnM < 1 - 1e-4) {
+          covIdx.push(km);
+          covSum += cntM[km];
+        }
+      }
+      while (covIdx.length && covSum < mpm.m.nTarget && totM < 50) {
+        var bestCi = covIdx[0], bestCL = -1;
+        for (var ci2 = 0; ci2 < covIdx.length; ci2++) {
+          var idxK = covIdx[ci2];
+          var cLen = (brkM[idxK + 1] - brkM[idxK]) * Lm / cntM[idxK];
+          if (cLen > bestCL) { bestCL = cLen; bestCi = idxK; }
+        }
+        cntM[bestCi]++;
+        covSum++;
+        totM++;
+      }
+    }
+
+    function findIntervalIdx(brk, pVal) {
+      for (var k = 0; k < brk.length - 1; k++) {
+        if (pVal >= brk[k] - 1e-5 && pVal <= brk[k + 1] + 1e-5) { return k; }
+      }
+      return -1;
+    }
+    function syncEdgeCounts(brk1, cnt1, e1, brk2, cnt2, e2) {
+      var changed = false;
+      var tot1 = 0, tot2 = 0, ti0;
+      for (ti0 = 0; ti0 < cnt1.length; ti0++) { tot1 += cnt1[ti0]; }
+      for (ti0 = 0; ti0 < cnt2.length; ti0++) { tot2 += cnt2[ti0]; }
+      for (var k1 = 0; k1 < cnt1.length; k1++) {
+        var pMid1 = 0.5 * (brk1[k1] + brk1[k1 + 1]);
+        var s1 = e1.flip ? (1 - pMid1) : pMid1;
+        var pt1 = [
+          e1.A[0] + (e1.B[0] - e1.A[0]) * s1,
+          e1.A[1] + (e1.B[1] - e1.A[1]) * s1,
+          e1.A[2] + (e1.B[2] - e1.A[2]) * s1
+        ];
+        var t2 = projOnSeg(pt1, e2.A, e2.B);
+        if (t2 === null || t2 <= 1e-4 || t2 >= 1 - 1e-4) { continue; }
+        var p2 = e2.flip ? (1 - t2) : t2;
+        var k2 = findIntervalIdx(brk2, p2);
+        if (k2 < 0) { continue; }
+        var targetC = Math.max(cnt1[k1], cnt2[k2]);
+        if (cnt1[k1] < targetC && tot1 + (targetC - cnt1[k1]) <= 50) {
+          tot1 += (targetC - cnt1[k1]);
+          cnt1[k1] = targetC;
+          changed = true;
+        }
+        if (cnt2[k2] < targetC && tot2 + (targetC - cnt2[k2]) <= 50) {
+          tot2 += (targetC - cnt2[k2]);
+          cnt2[k2] = targetC;
+          changed = true;
+        }
+      }
+      return changed;
+    }
+
+    for (var cPass = 0; cPass < 6; cPass++) {
+      var cChg = false;
+      for (var pi1 = 0; pi1 < aaPairs.length; pi1++) {
+        var ap1 = aaPairs[pi1];
+        var br1 = ap1.e1.axis === "u" ? ap1.q1.uBrk : ap1.q1.vBrk;
+        var cn1 = ap1.e1.axis === "u" ? ap1.q1.uCnts : ap1.q1.vCnts;
+        var br2 = ap1.e2.axis === "u" ? ap1.q2.uBrk : ap1.q2.vBrk;
+        var cn2 = ap1.e2.axis === "u" ? ap1.q2.uCnts : ap1.q2.vCnts;
+        if (syncEdgeCounts(br1, cn1, ap1.e1, br2, cn2, ap1.e2)) { cChg = true; }
+        if (syncEdgeCounts(br2, cn2, ap1.e2, br1, cn1, ap1.e1)) { cChg = true; }
+      }
+      if (!cChg) { break; }
+    }
+
+    // 3C) 阶段三：在每个硬断点区间内均匀展开最终参数网格
+    for (var qg = 0; qg < quadRecs.length; qg++) {
+      quadRecs[qg].us = expandAxisParams(quadRecs[qg].uBrk, quadRecs[qg].uCnts);
+      quadRecs[qg].vs = expandAxisParams(quadRecs[qg].vBrk, quadRecs[qg].vCnts);
+    }
+
+    // 3D) 阶段四：共边杆件直接采用相邻壳边的干净均匀节点（非重叠自由段仍保留自身均匀细分）
+    var memAttached = {};
+    for (var pj2 = 0; pj2 < amPairs.length; pj2++) {
+      var mp2 = amPairs[pj2];
+      var mid2 = mp2.m.id;
+      if (!memAttached[mid2]) { memAttached[mid2] = { m: mp2.m, pts: [0, 1], covs: [] }; }
+      var arrQ2 = mp2.e.axis === "u" ? mp2.q.us : mp2.q.vs;
+      syncEdgeParams(arrQ2, mp2.e, memAttached[mid2].pts, mp2.m.edge);
+      var mEd = mp2.m.edge;
+      var tQA = ((mp2.e.A[0] - mEd.A[0]) * mEd.ux + (mp2.e.A[1] - mEd.A[1]) * mEd.uy + (mp2.e.A[2] - mEd.A[2]) * mEd.uz) / mEd.L;
+      var tQB = ((mp2.e.B[0] - mEd.A[0]) * mEd.ux + (mp2.e.B[1] - mEd.A[1]) * mEd.uy + (mp2.e.B[2] - mEd.A[2]) * mEd.uz) / mEd.L;
+      var loC = Math.max(0, Math.min(tQA, tQB));
+      var hiC = Math.min(1, Math.max(tQA, tQB));
+      if (hiC - loC > 1e-4) { memAttached[mid2].covs.push([loC, hiC]); }
+    }
+    Object.keys(memAttached).forEach(function (midK) {
+      var infoM = memAttached[midK];
+      var ptsM = infoM.pts;
+      // 对未被任何壳边覆盖的自由段补齐均匀杆件细分
+      if (infoM.m.nTarget > 1) {
+        var basePts = ptsM.slice();
+        for (var bi = 0; bi < basePts.length - 1; bi++) {
+          var a0 = basePts[bi], b0 = basePts[bi + 1], mid0 = 0.5 * (a0 + b0);
+          var isCovered = infoM.covs.some(function (iv) { return mid0 >= iv[0] - 1e-4 && mid0 <= iv[1] + 1e-4; });
+          if (!isCovered) {
+            var nSeg = Math.max(1, Math.round((b0 - a0) * infoM.m.nTarget));
+            for (var sj = 1; sj < nSeg; sj++) {
+              insertParam(ptsM, a0 + (b0 - a0) * (sj / nSeg));
+            }
+          }
+        }
+      }
+      infoM.m.ts = ptsM;
+    });
 
     // 三角形面与共边杆件协调（取最大等分数）
     var triKeys = Object.keys(triRecs);
@@ -1832,8 +1983,10 @@
               (_dist3Arr(ted.A, mt.edge.B) < 1e-5 && _dist3Arr(ted.B, mt.edge.A) < 1e-5)) {
             var nT = Math.max(tr.n, mt.ts.length - 1);
             tr.n = nT;
-            if (mt.ts.length - 1 < nT) {
-              for (var st2 = 1; st2 < nT; st2++) { insertParam(mt.ts, st2 / nT); }
+            if (!memAttached[mt.id] && mt.ts.length - 1 < nT) {
+              var uniTs = new Array(nT + 1);
+              for (var st2 = 0; st2 <= nT; st2++) { uniTs[st2] = st2 / nT; }
+              mt.ts = uniTs;
             }
           }
         }

@@ -90,7 +90,8 @@ console.log("=== 2. 上下相邻墙异细分共边传递协调 (3D 壳) ===");
     });
   });
   const diff = [...nodes10].filter((x) => !nodes11.has(x)).concat([...nodes11].filter((x) => !nodes10.has(x)));
-  check("z=3.6 共边无任何悬空节点", diff.length === 0 && nodes10.size >= 10, `shared=${nodes10.size}, hanging=${diff.length}`);
+  // 5 段与 6 段共边取大协调为均匀 6 段（7 个共边节点），不再通过异分母并集产生 10 段狭长碎条
+  check("z=3.6 共边无任何悬空节点且取大均匀协调", diff.length === 0 && nodes10.size === 7, `shared=${nodes10.size}, hanging=${diff.length}`);
   check("支座水平反力精确平衡", Math.abs(ana.reactions.rx + 100) < 1e-4, `rx=${ana.reactions.rx.toFixed(4)}`);
 }
 

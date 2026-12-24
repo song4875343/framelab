@@ -137,5 +137,50 @@ check("YJK Layer 3 单层壳板覆写 meshHmax=0.5 不影响其他楼层 (2F=0.7
   c3.areaDiv[sSt1]?.hmax === 0.5 && c3.areaDiv[sSt2]?.hmax === 0.7,
   `1F=${c3.areaDiv[sSt1]?.hmax}, 2F=${c3.areaDiv[sSt2]?.hmax}`);
 
+
+console.log("=== 5. L 型剪力墙 @ HMAX=0.5m 与共边框架柱 (NSUB=5) 协调无碎条 ===");
+{
+  // 复现 4.2m 层高 L 型墙 (3m + 6m) 搭配 NSUB=5 的边界柱：
+  // 0.5m 细分 -> ny = ceil(4.2/0.5) = 9；旧算法 {k/9} ∪ {j/5} 会产生 13 段狭长碎条，新算法应严格均匀 9 段
+  const modelL = {
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+      { id: 2, x: 3, y: 0, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+      { id: 3, x: 3, y: 6, z: 0, bc: { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true } },
+      { id: 4, x: 0, y: 0, z: 4.2, bc: {} },
+      { id: 5, x: 3, y: 0, z: 4.2, bc: {} },
+      { id: 6, x: 3, y: 6, z: 4.2, bc: {} }
+    ],
+    members: [
+      { id: 1, a: 1, b: 4 },
+      { id: 2, a: 2, b: 5 },
+      { id: 3, a: 3, b: 6 }
+    ],
+    areas: [
+      { id: 10, etype: "shell", nodes: [1, 2, 5, 4] },
+      { id: 11, etype: "shell", nodes: [2, 3, 6, 5] }
+    ],
+    cuts: []
+  };
+  const prev = FrameSolver.buildAreaMeshPreview({ model: modelL, HMAX: 0.5, NSUB: 5 });
+  check("L 型墙 0.5m 预览网格生成成功", prev && prev.areaElems.length === (6 * 9 + 12 * 9), `elems=${prev && prev.areaElems.length}`);
+  const zs = [...new Set(prev.all.map((p) => Number((Array.isArray(p) ? p[2] : (p.z !== undefined ? p.z : p.y)).toFixed(6))))].sort((a, b) => a - b);
+  const dzs = [];
+  for (let i = 1; i < zs.length; i++) { dzs.push(zs[i] - zs[i - 1]); }
+  const maxDz = Math.max(...dzs), minDz = Math.min(...dzs);
+  check("竖向严格均匀 9 段（10 个标高），无 {k/9}∪{j/5} 碎条", zs.length === 10 && (maxDz / minDz) < 1.01, `levels=${zs.length}, ratio=${(maxDz / minDz).toFixed(4)}`);
+  const sol = FrameSolver.solve({
+    model: modelL, HMAX: 0.5, NSUB: 5,
+    matById: { 1: { E: 3e7, G: 1.25e7 }, 2: { E: 3e7, G: 1.25e7 }, 3: { E: 3e7, G: 1.25e7 } },
+    secById: { 1: { A: 0.25, Iy: 5.2e-3, Iz: 5.2e-3, J: 8.8e-3 }, 2: { A: 0.25, Iy: 5.2e-3, Iz: 5.2e-3, J: 8.8e-3 }, 3: { A: 0.25, Iy: 5.2e-3, Iz: 5.2e-3, J: 8.8e-3 } },
+    areaMat: { 10: { label: "C30", E: 3e7, nu: 0.2 }, 11: { label: "C30", E: 3e7, nu: 0.2 } },
+    areaSec: { 10: { kind: "shell-thin", t: 0.25 }, 11: { kind: "shell-thin", t: 0.25 } },
+    nodeLoads: { 5: { fx: 100 } }
+  });
+  check("L 型墙+柱 0.5m 求解成功且柱与墙共 9 段无悬空节点", sol.ok === true && sol.areaElems.length === prev.areaElems.length, `ok=${sol.ok}, solElems=${sol.areaElems && sol.areaElems.length}`);
+  const col2Segs = sol.elems.filter((e) => e.key === 2).length;
+  check("角柱自动采用墙边 9 段细分（非 5 段也非 13 段）", col2Segs === 9, `col2Segs=${col2Segs}`);
+}
+
 console.log(`\n汇总：${pass} PASS / ${fail} FAIL`);
 if (fail > 0) process.exit(1);
