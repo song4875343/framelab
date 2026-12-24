@@ -1940,17 +1940,24 @@
       return secMap[k];
     }
 
-    // 连续体剖分（与 2D 路径同规则；节点逆时针化）
+    // 连续体剖分（与 2D/3D 统一遵循 computeAreaDivSpec：单面覆写 > 全局 HMAX > 全局 AMESH）
+    var smM3 = _getSolverMeshMod();
+    var gHM3 = _resolveHmaxX(D), amM3 = clampInt(D.AMESH != null ? D.AMESH : 2, 1, 50);
     function effAreaDiv3(a) {
-      var nx = clampInt(D.AMESH != null ? D.AMESH : 2, 1, 50), ny = nx, o = (state.areaDiv || {})[a.id];
+      var pts = (a.nodes || []).map(nodeById).filter(Boolean).map(function (n) { return [n.x, 0, nvX(n)]; });
+      if (smM3 && smM3.computeAreaDivSpec) {
+        return smM3.computeAreaDivSpec(pts, (state.areaDiv || {})[a.id], gHM3, amM3);
+      }
+      var nx = amM3, ny = amM3, o = (state.areaDiv || {})[a.id];
       if (o) { nx = clampInt(o.nx || nx, 1, 50); ny = clampInt(o.ny || ny, 1, 50); }
-      if (o && o.hmax > 0) {
-        var pts = a.nodes.map(nodeById).filter(Boolean), Lmax = 0, i;
+      var hUse = (o && o.hmax > 0) ? o.hmax : ((!o || !(o.nx > 0 || o.ny > 0)) && gHM3 > 0 ? gHM3 : 0);
+      if (hUse > 0 && pts.length >= 2) {
+        var Lmax = 0, i;
         for (i = 0; i < pts.length; i++) {
           var p = pts[i], q = pts[(i + 1) % pts.length];
-          Lmax = Math.max(Lmax, Math.hypot(q.x - p.x, nvX(q) - nvX(p)));
+          Lmax = Math.max(Lmax, Math.hypot(q[0] - p[0], q[2] - p[2]));
         }
-        if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / o.hmax)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
+        if (Lmax > 0) { var k = Math.min(50, Math.ceil(Lmax / hUse)); nx = Math.max(nx, k); ny = Math.max(ny, k); }
       }
       return { nx: nx, ny: ny };
     }

@@ -1880,6 +1880,14 @@
         else { cur.loadMode = nm; }
       }
     }
+    if (Object.prototype.hasOwnProperty.call(patch, "meshHmax")) {
+      if (patch.meshHmax === null || patch.meshHmax === undefined || patch.meshHmax === "") { delete cur.meshHmax; }
+      else {
+        var nsh = Math.max(0, Math.min(20, num(patch.meshHmax, 0)));
+        if (origS && Math.abs(nsh - num(origS.meshHmax, 0)) <= 1e-4) { delete cur.meshHmax; }
+        else { cur.meshHmax = nsh; }
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(patch, "loads")) {
       if (patch.loads === null || patch.loads === undefined) {
         delete cur.loads;
@@ -1941,6 +1949,14 @@
       if (patch.mat === null || patch.mat === undefined) { delete cur.mat; }
       else if (origW && origW.mat && l3MatEquals(patch.mat, origW.mat)) { delete cur.mat; }
       else { cur.mat = clone(patch.mat); }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, "meshHmax")) {
+      if (patch.meshHmax === null || patch.meshHmax === undefined || patch.meshHmax === "") { delete cur.meshHmax; }
+      else {
+        var nwh = Math.max(0, Math.min(20, num(patch.meshHmax, 0)));
+        if (origW && Math.abs(nwh - num(origW.meshHmax, 0)) <= 1e-4) { delete cur.meshHmax; }
+        else { cur.meshHmax = nwh; }
+      }
     }
     if (Object.prototype.hasOwnProperty.call(patch, "loads")) {
       if (patch.loads === null || patch.loads === undefined) { delete cur.loads; }
@@ -4859,6 +4875,8 @@
     var proj = normalizeProject(rawProj);
     computeStoryElevations(proj);
     var tol = Math.max(1e-4, num(opts.tol, 1e-3));
+    var globalWallHmax = (opts.wallMeshHmax != null && isFiniteNum(opts.wallMeshHmax)) ? Math.max(0, Number(opts.wallMeshHmax)) : null;
+    var globalSlabHmax = (opts.slabMeshHmax != null && isFiniteNum(opts.slabMeshHmax)) ? Math.max(0, Number(opts.slabMeshHmax)) : null;
 
     var nodes = [], members = [], areas = [];
     var nextNodeId = 1, nextMemberId = 1, nextAreaId = 1;
@@ -5457,6 +5475,11 @@
             wMDiffs.push("材质 " + ((rec.mat && rec.mat.label) || "-") + "→" + (wOv.mat.label || "自定"));
             rec.mat = wOv.mat; wMF.push("mat");
           }
+          if (isFiniteNum(wOv.meshHmax) && Math.abs(Number(wOv.meshHmax) - num(rec.raw && rec.raw.meshHmax, 0)) > 1e-4) {
+            var newWH = Math.max(0, Math.min(20, Number(wOv.meshHmax)));
+            wMDiffs.push("细分 " + (num(rec.raw && rec.raw.meshHmax, 0) > 0 ? (num(rec.raw.meshHmax, 0) + "m") : "总信息") + "→" + (newWH > 0 ? (newWH + "m") : "总信息"));
+            rec.meshHmax = newWH; wMF.push("meshHmax");
+          }
           if (wOv.loads && Object.keys(wOv.loads).length) { rec.loads = clone(wOv.loads); wLF.push("loads"); }
           var wAll = wMF.concat(wLF);
           if (wAll.length) {
@@ -5522,6 +5545,11 @@
           if (slOv.loadMode && String(slOv.loadMode) !== String(rec.loadMode || "twoWay")) {
             sMDiffs.push("模式 " + fmtL3SlabMode(rec.loadMode) + "→" + fmtL3SlabMode(slOv.loadMode));
             rec.loadMode = String(slOv.loadMode); sMF.push("loadMode");
+          }
+          if (isFiniteNum(slOv.meshHmax) && Math.abs(Number(slOv.meshHmax) - num(rec.raw && rec.raw.meshHmax, 0)) > 1e-4) {
+            var newSH = Math.max(0, Math.min(20, Number(slOv.meshHmax)));
+            sMDiffs.push("细分 " + (num(rec.raw && rec.raw.meshHmax, 0) > 0 ? (num(rec.raw.meshHmax, 0) + "m") : "总信息") + "→" + (newSH > 0 ? (newSH + "m") : "总信息"));
+            rec.meshHmax = newSH; sMF.push("meshHmax");
           }
           if (slOv.loads && typeof slOv.loads === "object") {
             var anySlLd = false;
@@ -5650,6 +5678,8 @@
         var Hw = Math.max(0.5, tA.z - bA.z);
         var isGroundW = (stIdx === 0 || Math.abs(bA.z - minBaseElev) <= tol);
         var wMat = rec.mat, wT = rec.t, wLoads = rec.loads;
+        var wLocH = isFiniteNum(rec.meshHmax) ? Math.max(0, Number(rec.meshHmax)) : Math.max(0, num(wl.meshHmax, 0));
+        var wEffH = wLocH > 0 ? wLocH : (globalWallHmax != null && globalWallHmax > 0 ? globalWallHmax : 0);
 
         if (!validOps.length || Lw < 1.0) {
           var wMeta = { source: "stdWall", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: wl.id };
@@ -5660,7 +5690,10 @@
             wMeta,
             { storyNo: st.storyNo, storyId: st.id, isSpace: false, kind: "wall" }
           );
-          if (a) { storyAreaIds.push(a.id); }
+          if (a) {
+            if (wEffH > 0) { areaDiv[a.id] = { nx: 0, ny: 0, hmax: wEffH }; }
+            storyAreaIds.push(a.id);
+          }
           return;
         }
         var uxW = (bB.x - bA.x) / Lw, uyW = (bB.y - bA.y) / Lw;
@@ -5692,7 +5725,10 @@
             wpMeta,
             { storyNo: st.storyNo, storyId: st.id, isSpace: false, kind: "wall" }
           );
-          if (ap) { storyAreaIds.push(ap.id); }
+          if (ap) {
+            if (wEffH > 0) { areaDiv[ap.id] = { nx: 0, ny: 0, hmax: wEffH }; }
+            storyAreaIds.push(ap.id);
+          }
           if (subKind === "pier" && Math.abs(z1 - Hw) <= tol) {
             var mEmb = addCompiledMember(
               p01.id, p11.id, "beam", null,
@@ -5802,6 +5838,8 @@
           });
           var slMeta = { source: "stdSlab", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: slab.id };
           if (rec.l3Override) { slMeta.l3Override = clone(rec.l3Override); }
+          var slLocH = isFiniteNum(rec.meshHmax) ? Math.max(0, Number(rec.meshHmax)) : Math.max(0, num(slab.meshHmax, 0));
+          var slEffH = slLocH > 0 ? slLocH : (globalSlabHmax != null && globalSlabHmax > 0 ? globalSlabHmax : 0);
           var a = addCompiledArea(
             cornerNodes.map(function (cn) { return cn.id; }), isMatTransfer ? "slab" : "shell",
             effMat, { kind: isMatTransfer ? "slab-transfer" : "shell-thin", t: effT }, null, shellLoads,
@@ -5810,6 +5848,7 @@
           );
           if (a) {
             if (isMatTransfer) { a.loadMode = mode; }
+            else if (slEffH > 0) { areaDiv[a.id] = { nx: 0, ny: 0, hmax: slEffH }; }
             storyAreaIds.push(a.id);
           }
           return;

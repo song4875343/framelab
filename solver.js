@@ -4039,6 +4039,165 @@
     return res;
   }
 
+
+  /**
+   * 纯几何壳/面单元共节点网格预览（与 solve2D/solve3D 共用同一 buildConformingMeshPlan，
+   * 不做刚度组装与求解，毫秒级完成；用于建模/延迟求解状态下实时显示真实细分网格）。
+   */
+  function buildAreaMeshPreview(ctx) {
+    ctx = ctx || {};
+    var C = {
+      model: ctx.model || { nodes: [], members: [], areas: [] },
+      NSUB: ctx.NSUB != null ? ctx.NSUB : ((ctx.D && ctx.D.NSUB != null) ? ctx.D.NSUB : 1),
+      AMESH: ctx.AMESH != null ? ctx.AMESH : ((ctx.D && ctx.D.AMESH != null) ? ctx.D.AMESH : 2),
+      HMAX: ctx.HMAX != null ? Number(ctx.HMAX)
+        : ((ctx.D && ctx.D.HMAX != null) ? Number(ctx.D.HMAX)
+        : ((ctx.AMESH != null || (ctx.D && ctx.D.AMESH != null)) ? 0 : 1.0)),
+      memDiv: ctx.memDiv || {},
+      areaDiv: ctx.areaDiv || {},
+      areaSec: ctx.areaSec || {}
+    };
+    var model = C.model;
+    var nodes = model.nodes || [];
+    var areas = (model.areas || []).filter(function (a) { return a && a.etype !== "slab"; });
+    var is3D = (ctx.dim === "3d") || (ctx.D && ctx.D.dim === "3d") ||
+      nodes.some(function (n) { return Math.abs(n.y || 0) > 1e-9; }) ||
+      areas.some(function (a) { return a.etype === "shell"; });
+    var nodeById = {};
+    nodes.forEach(function (n) { nodeById[n.id] = n; });
+    function getNode(id) { return nodeById[id] || null; }
+    function nzP(n) { return (n && isFinite(n.z)) ? n.z : ((n && isFinite(n.y)) ? n.y : 0); }
+    function nyP(n) { return (n && isFinite(n.z)) ? (n.y || 0) : 0; }
+
+    var all = [], all3 = [], idx = {}, keyMap = {};
+    var tol = 1e-4;
+    function nKey3(x, y, z) {
+      return Math.round(x / tol) + "," + Math.round(y / tol) + "," + Math.round(z / tol);
+    }
+    function ensureNode3(x, y, z) {
+      var k = nKey3(x, y, z);
+      if (keyMap[k] !== undefined) { return keyMap[k]; }
+      var gi = all3.length;
+      keyMap[k] = gi;
+      all3.push([x, y, z]);
+      all.push(is3D ? [x, y, z] : [x, z]);
+      return gi;
+    }
+    nodes.forEach(function (n) {
+      var x = n.x || 0, y = is3D ? nyP(n) : 0, z = nzP(n);
+      var gi = all3.length;
+      idx[n.id] = gi;
+      keyMap[nKey3(x, y, z)] = gi;
+      all3.push([x, y, z]);
+      all.push(is3D ? [x, y, z] : [x, z]);
+    });
+
+    if (!areas.length) {
+      return { all: all, all3: all3, idx: idx, areaElems: [], areaGrid: {}, is3D: is3D };
+    }
+
+    function coord3(n) { return [n.x || 0, is3D ? nyP(n) : 0, nzP(n)]; }
+    function effFrameDivP(m) {
+      var n = clampInt(C.NSUB, 1, 50), o = C.memDiv[m.id];
+      if (o) {
+        n = clampInt(o.n || n, 1, 50);
+        if (o.lmax > 0) {
+          var nA = getNode(m.a), nB = getNode(m.b);
+          var L = (nA && nB) ? _dist3Arr(coord3(nA), coord3(nB)) : (m.L || 0);
+          if (L > 0) { n = Math.max(n, Math.ceil(L / o.lmax)); }
+        }
+        n = clampInt(n, 1, 50);
+      }
+      return n;
+    }
+
+    var meshPlan = buildConformingMeshPlan(
+      model, getNode, coord3,
+      function (a, P3) { return computeAreaDivSpec(P3, C.areaDiv[a.id], C.HMAX, C.AMESH); },
+      effFrameDivP
+    );
+    var areaDivUse = meshPlan.areaPlan || {};
+    var areaElems = [], areaGrid = {};
+
+    areas.forEach(function (a) {
+      var corners = (a.nodes || []).map(getNode).filter(Boolean);
+      if (corners.length < 3) { return; }
+      var P3d = corners.map(coord3);
+      var dv = areaDivUse[a.id] || computeAreaDivSpec(P3d, C.areaDiv[a.id], C.HMAX, C.AMESH);
+      var nx = dv.nx, ny = dv.ny;
+      var sec = (C.areaSec && C.areaSec[a.id]) || {};
+      var t = Math.max(1e-6, sec.t || 0.2);
+
+      if (corners.length >= 4) {
+        var us = dv.us, vs = dv.vs;
+        if (!us || us.length < 2) { us = []; for (var ui = 0; ui <= nx; ui++) { us.push(ui / nx); } }
+        if (!vs || vs.length < 2) { vs = []; for (var vi = 0; vi <= ny; vi++) { vs.push(vi / ny); } }
+        nx = us.length - 1; ny = vs.length - 1;
+        var gid = [], r, c;
+        for (r = 0; r <= ny; r++) {
+          gid[r] = [];
+          var tt = vs[r];
+          for (c = 0; c <= nx; c++) {
+            var onC = (r === 0 && c === 0) ? 0 : (r === 0 && c === nx) ? 1 : (r === ny && c === nx) ? 2 : (r === ny && c === 0) ? 3 : -1;
+            if (onC >= 0) {
+              gid[r][c] = idx[a.nodes[onC]];
+            } else {
+              var sv = us[c];
+              var wx = (1 - sv) * (1 - tt) * P3d[0][0] + sv * (1 - tt) * P3d[1][0] + sv * tt * P3d[2][0] + (1 - sv) * tt * P3d[3][0];
+              var wy = (1 - sv) * (1 - tt) * P3d[0][1] + sv * (1 - tt) * P3d[1][1] + sv * tt * P3d[2][1] + (1 - sv) * tt * P3d[3][1];
+              var wz = (1 - sv) * (1 - tt) * P3d[0][2] + sv * (1 - tt) * P3d[1][2] + sv * tt * P3d[2][2] + (1 - sv) * tt * P3d[3][2];
+              gid[r][c] = ensureNode3(wx, wy, wz);
+            }
+          }
+        }
+        var outerG = [];
+        for (c = 0; c <= nx; c++) { outerG.push(gid[0][c]); }
+        for (r = 1; r <= ny; r++) { outerG.push(gid[r][nx]); }
+        for (c = nx - 1; c >= 0; c--) { outerG.push(gid[ny][c]); }
+        for (r = ny - 1; r >= 1; r--) { outerG.push(gid[r][0]); }
+        areaGrid[a.id] = { nx: nx, ny: ny, us: us, vs: vs, outerG: outerG, t: t, preview: true };
+        for (r = 0; r < ny; r++) {
+          for (c = 0; c < nx; c++) {
+            areaElems.push({
+              aid: a.id, etype: a.etype, kind: "q4",
+              g: [gid[r][c], gid[r][c + 1], gid[r + 1][c + 1], gid[r + 1][c]],
+              t: t, preview: true
+            });
+          }
+        }
+      } else {
+        var ntri = clampInt(nx, 1, 50);
+        var topo = triSubCells([[0, 0], [1, 0], [0, 1]], ntri).tris;
+        var gmap = [], kk, jj, ii;
+        for (kk = 0; kk <= ntri; kk++) {
+          for (jj = 0; jj <= ntri - kk; jj++) {
+            ii = ntri - jj - kk;
+            if (ii === ntri) { gmap.push(idx[a.nodes[0]]); }
+            else if (jj === ntri) { gmap.push(idx[a.nodes[1]]); }
+            else if (kk === ntri) { gmap.push(idx[a.nodes[2]]); }
+            else {
+              gmap.push(ensureNode3(
+                (P3d[0][0] * ii + P3d[1][0] * jj + P3d[2][0] * kk) / ntri,
+                (P3d[0][1] * ii + P3d[1][1] * jj + P3d[2][1] * kk) / ntri,
+                (P3d[0][2] * ii + P3d[1][2] * jj + P3d[2][2] * kk) / ntri
+              ));
+            }
+          }
+        }
+        areaGrid[a.id] = { nx: ntri, ny: ntri, t: t, preview: true };
+        topo.forEach(function (tr) {
+          areaElems.push({
+            aid: a.id, etype: a.etype, kind: "cst",
+            g: [gmap[tr[0]], gmap[tr[1]], gmap[tr[2]]],
+            t: t, preview: true
+          });
+        });
+      }
+    });
+
+    return { all: all, all3: all3, idx: idx, areaElems: areaElems, areaGrid: areaGrid, is3D: is3D };
+  }
+
   var api = {
     version: VERSION, solve: solve, prepare: prepare, solvePrepared: solvePrepared,
     assemble: assemble, recover: recover, recoverFast: recoverFast,
@@ -4047,6 +4206,7 @@
     quadSubCellsUV: quadSubCellsUV,
     computeAreaDivSpec: computeAreaDivSpec,
     buildConformingMeshPlan: buildConformingMeshPlan,
+    buildAreaMeshPreview: buildAreaMeshPreview,
     info: info,
     utils: {
       sectionProps: sectionProps, sectionProps3D: sectionProps3D,

@@ -2239,6 +2239,8 @@
           '<option value="oneWayY"' + (effSlMode === "oneWayY" ? ' selected' : '') + '>单向板（沿 Y 传力）</option>' +
           '<option value="femShell"' + (effSlMode === "femShell" ? ' selected' : '') + '>真 3D 有限元壳 (femShell)</option>' +
           '</select></label>');
+        var effSlHmax = (slOv && isFinite(Number(slOv.meshHmax))) ? Number(slOv.meshHmax) : num(rawSl.meshHmax, 0);
+        h.push('<label style="grid-column:1/-1" title="有限元壳板局部最大细分尺寸(m)；0=沿用总信息「弹性板细分最大控制边长」">壳板细分尺寸 (m, 0=总信息)<input type="number" step="0.1" min="0" max="20" id="yjk-l3-sl-hmax" value="' + effSlHmax + '"></label>');
         h.push('</div>');
         h.push('<div class="inline-row" style="margin-top:6px;gap:4px">');
         h.push('<button type="button" class="ibtn pri" id="yjk-l3-sl-apply" data-stid="' + esc(stSl.id) + '" data-slid="' + esc(rawSl.id) + '" style="flex:1">应用本层板覆写</button>');
@@ -2268,6 +2270,8 @@
         h.push('<div class="grid2" style="gap:4px;margin-top:6px">');
         h.push('<label>墙厚 t(mm)<input type="number" step="20" min="80" max="1500" id="yjk-l3-wl-t" value="' + Math.round(effWT * 1000) + '"></label>');
         h.push('<label>材料<select id="yjk-l3-wl-mat">' + matOptionsHTML(effWMat && effWMat.label, false) + '</select></label>');
+        var effWHmax = (wOv && isFinite(Number(wOv.meshHmax))) ? Number(wOv.meshHmax) : num(rawW.meshHmax, 0);
+        h.push('<label style="grid-column:1/-1" title="剪力墙局部最大细分尺寸(m)；0=沿用总信息「墙元细分最大控制边长」">墙元细分尺寸 (m, 0=总信息)<input type="number" step="0.1" min="0" max="20" id="yjk-l3-wl-hmax" value="' + effWHmax + '"></label>');
         h.push('</div>');
         h.push('<div class="inline-row" style="margin-top:6px;gap:4px">');
         h.push('<button type="button" class="ibtn pri" id="yjk-l3-wl-apply" data-stid="' + esc(stW.id) + '" data-wlid="' + esc(rawW.id) + '" style="flex:1">应用本层墙覆写</button>');
@@ -2481,8 +2485,10 @@
       var wMatSame = allStrSame(selWls, function (w) { return (w.mat && w.mat.label) || ui.defaults.matKey; });
       h.push('<div class="yjk-ctx-box"><div class="yjk-ctx-ttl">批量剪力墙属性 (' + selWls.length + ' 片)</div>');
       h.push('<div class="grid2">');
+      var wHmaxSame = allNumSame(selWls, function (w) { return num(w.meshHmax, 0); });
       h.push('<label>墙厚 t(m)<input type="number" step="0.02" id="yp-wl-t" value="' + (wTSame ? num(w0 && w0.t, 0.25) : '') + '"' + (wTSame ? '' : ' placeholder="混合"') + '></label>');
       h.push('<label>材料<select id="yp-mat">' + matOptionsHTML(wMatSame ? ((w0 && w0.mat && w0.mat.label) || ui.defaults.matKey) : "__mixed__", !wMatSame) + '</select></label>');
+      h.push('<label style="grid-column:1/-1" title="局部墙元细分最大控制边长(m)；0=沿用总信息默认">墙元细分尺寸(m, 0=总信息)<input type="number" step="0.1" min="0" max="20" id="yp-wl-hmax" value="' + (wHmaxSame ? num(w0 && w0.meshHmax, 0) : '') + '"' + (wHmaxSame ? '' : ' placeholder="混合"') + '></label>');
       h.push('</div><button type="button" class="ibtn pri" id="yp-apply-wl" style="width:100%;margin-top:6px">批量应用到 ' + selWls.length + ' 片剪力墙</button></div>');
     } else if (s.braces.length > 0 && s.cols.length === 0 && s.beams.length === 0 && s.walls.length === 0 && s.slabs.length === 0) {
       var selBrs = sf.braces.filter(function (b) { return s.braces.indexOf(b.id) >= 0; });
@@ -2508,6 +2514,8 @@
         '<option value="oneWayY"' + (slMSame && (sl0 && sl0.loadMode) === "oneWayY" ? " selected" : "") + '>单向Y</option>' +
         '<option value="femShell"' + (slMSame && (sl0 && sl0.loadMode) === "femShell" ? " selected" : "") + '>壳板</option>' +
         '</select></label>');
+      var slHmaxSame = allNumSame(selSls, function (x) { return num(x.meshHmax, 0); });
+      h.push('<label style="grid-column:1/-1" title="有限元壳板局部细分最大边长(m)；0=沿用总信息默认">壳板细分尺寸(m, 0=总信息)<input type="number" step="0.1" min="0" max="20" id="yp-sl-hmax" value="' + (slHmaxSame ? num(sl0 && sl0.meshHmax, 0) : '') + '"' + (slHmaxSame ? '' : ' placeholder="混合"') + '></label>');
       h.push('</div><button type="button" class="ibtn pri" id="yp-apply-sl" style="width:100%;margin-top:6px">批量应用到 ' + selSls.length + ' 块楼板</button></div>');
     } else if (s.nodes.length > 1 && nPrimary === 0) {
       var selNds = sf.nodes.filter(function (n) { return s.nodes.indexOf(n.id) >= 0; });
@@ -2720,6 +2728,7 @@
       h.push('<div class="grid2">');
       h.push('<label>墙厚 t (m)<input type="number" step="0.05" id="yp-wl-t" value="' + num(wl.t, 0.25) + '"></label>');
       h.push('<label>材料<select id="yp-mat">' + matOptionsHTML(wl.mat && wl.mat.label) + '</select></label>');
+      h.push('<label style="grid-column:1/-1" title="局部墙元细分最大控制边长(m)；0=沿用总信息「墙元细分最大控制边长」">墙元细分尺寸 (m, 0=总信息)<input type="number" step="0.1" min="0" max="20" id="yp-wl-hmax" value="' + num(wl.meshHmax, 0) + '"></label>');
       h.push('</div>');
       if (ops.length) {
         h.push('<div style="margin-top:5px;font-size:10.5px;color:var(--tx-2)">已开洞口 (' + ops.length + '，自动生成连梁)：</div>');
@@ -2761,6 +2770,7 @@
         '<option value="oneWayY"' + (sl.loadMode === "oneWayY" ? " selected" : "") + '>单向板 (沿Y跨)</option>' +
         '<option value="femShell"' + (sl.loadMode === "femShell" ? " selected" : "") + '>有限元壳板 (shell)</option>' +
         '</select></label>');
+      h.push('<label style="grid-column:1/-1" title="有限元壳板局部细分最大控制边长(m)；0=沿用总信息「弹性板细分最大控制边长」">壳板细分尺寸 (m, 0=总信息)<input type="number" step="0.1" min="0" max="20" id="yp-sl-hmax" value="' + num(sl.meshHmax, 0) + '"></label>');
       h.push('</div>');
       h.push('<div class="inline-row" style="margin-top:4px;gap:10px">' +
         '<label class="chk" style="font-size:10.5px"><input type="checkbox" id="yp-sl-open"' + (sl.isOpening ? ' checked' : '') + '> 板洞(不导荷)</label>' +
@@ -3753,8 +3763,9 @@
         var tMm = num($("yjk-l3-sl-t") && $("yjk-l3-sl-t").value, 120);
         var matKey = $("yjk-l3-sl-mat") ? $("yjk-l3-sl-mat").value : "";
         var lMode = $("yjk-l3-sl-mode") ? $("yjk-l3-sl-mode").value : "twoWay";
+        var slHmax = Math.max(0, Math.min(20, num($("yjk-l3-sl-hmax") && $("yjk-l3-sl-hmax").value, 0)));
         pushUndo();
-        var patch = { t: Math.max(0.04, tMm / 1000), loadMode: lMode };
+        var patch = { t: Math.max(0.04, tMm / 1000), loadMode: lMode, meshHmax: slHmax };
         if (matKey) { patch.mat = matFromKey(matKey); }
         FrameYJK.setStorySlabOverride(proj, stId, slId, patch);
         ui.lastSummaryMsg = "已在 Layer 3 覆写楼板 " + slId + "（h=" + Math.round(tMm) + "mm, " + lMode + "），自动联动自重与导荷。";
@@ -3767,7 +3778,7 @@
         var stId = this.getAttribute("data-stid"), slId = this.getAttribute("data-slid");
         if (!stId || !slId || !FrameYJK.clearStorySlabOverride) { return; }
         pushUndo();
-        ["t", "mat", "loadMode"].forEach(function (f) { FrameYJK.clearStorySlabOverride(proj, stId, slId, f); });
+        ["t", "mat", "loadMode", "meshHmax"].forEach(function (f) { FrameYJK.clearStorySlabOverride(proj, stId, slId, f); });
         ui.lastSummaryMsg = "已恢复楼板 " + slId + " 为标准层默认厚度/材质/模式。";
         recompileAndSync({ preserveSelection: true });
       });
@@ -3790,8 +3801,9 @@
         if (!stId || !wlId || !FrameYJK.setStoryWallOverride) { return; }
         var tMm = num($("yjk-l3-wl-t") && $("yjk-l3-wl-t").value, 250);
         var matKey = $("yjk-l3-wl-mat") ? $("yjk-l3-wl-mat").value : "";
+        var wlHmax = Math.max(0, Math.min(20, num($("yjk-l3-wl-hmax") && $("yjk-l3-wl-hmax").value, 0)));
         pushUndo();
-        var patch = { t: Math.max(0.08, tMm / 1000) };
+        var patch = { t: Math.max(0.08, tMm / 1000), meshHmax: wlHmax };
         if (matKey) { patch.mat = matFromKey(matKey); }
         FrameYJK.setStoryWallOverride(proj, stId, wlId, patch);
         ui.lastSummaryMsg = "已在 Layer 3 覆写剪力墙 " + wlId + "（t=" + Math.round(tMm) + "mm）。";
@@ -3804,7 +3816,7 @@
         var stId = this.getAttribute("data-stid"), wlId = this.getAttribute("data-wlid");
         if (!stId || !wlId || !FrameYJK.clearStoryWallOverride) { return; }
         pushUndo();
-        ["t", "mat"].forEach(function (f) { FrameYJK.clearStoryWallOverride(proj, stId, wlId, f); });
+        ["t", "mat", "meshHmax"].forEach(function (f) { FrameYJK.clearStoryWallOverride(proj, stId, wlId, f); });
         ui.lastSummaryMsg = "已恢复剪力墙 " + wlId + " 为标准层默认厚度与材质。";
         recompileAndSync({ preserveSelection: true });
       });
@@ -4199,13 +4211,17 @@
         var rawT = $("yp-wl-t") ? String($("yp-wl-t").value || "").trim() : "";
         var hasT = rawT !== "" && isFinite(parseFloat(rawT));
         var newT = hasT ? Math.max(0.05, parseFloat(rawT)) : null;
+        var rawH = $("yp-wl-hmax") ? String($("yp-wl-hmax").value || "").trim() : "";
+        var hasH = rawH !== "" && isFinite(parseFloat(rawH));
+        var newH = hasH ? Math.max(0, Math.min(20, parseFloat(rawH))) : null;
         var mv = $("yp-mat") ? $("yp-mat").value : "__mixed__";
         var newMat = (mv && mv !== "__mixed__") ? matFromKey(mv) : null;
-        if (!hasT && !newMat) { return; }
+        if (!hasT && !newMat && !hasH) { return; }
         pushUndo();
         targets.forEach(function (wl) {
           if (hasT) { wl.t = newT; }
           if (newMat) { wl.mat = newMat; }
+          if (hasH) { wl.meshHmax = newH; }
         });
         if (targets.length > 1) { ui.lastSummaryMsg = "已批量修改 " + targets.length + " 片剪力墙属性。"; }
         recompileAndSync();
@@ -4273,17 +4289,20 @@
         var targets = sf.slabs.filter(function (s) { return targetIds.indexOf(s.id) >= 0; });
         if (!targets.length) { return; }
         var rawT = $("yp-sl-t") ? String($("yp-sl-t").value || "").trim() : "";
+        var rawH = $("yp-sl-hmax") ? String($("yp-sl-hmax").value || "").trim() : "";
         var rawD = $("yp-sl-d") ? String($("yp-sl-d").value || "").trim() : "";
         var rawL = $("yp-sl-l") ? String($("yp-sl-l").value || "").trim() : "";
         var hasT = rawT !== "" && isFinite(parseFloat(rawT));
+        var hasH = rawH !== "" && isFinite(parseFloat(rawH));
         var hasD = rawD !== "" && isFinite(parseFloat(rawD));
         var hasL = rawL !== "" && isFinite(parseFloat(rawL));
         var newMode = $("yp-sl-mode") ? $("yp-sl-mode").value : "";
         var hasMode = !!(newMode && newMode !== "__mixed__");
         var hasOpenEl = !!$("yp-sl-open");
         var hasCantEl = !!$("yp-sl-cant");
-        if (!hasT && !hasD && !hasL && !hasMode && !hasOpenEl && !hasCantEl) { return; }
+        if (!hasT && !hasH && !hasD && !hasL && !hasMode && !hasOpenEl && !hasCantEl) { return; }
         var newT = hasT ? Math.max(0.05, parseFloat(rawT)) : null;
+        var newH = hasH ? Math.max(0, Math.min(20, parseFloat(rawH))) : null;
         var newD = hasD ? parseFloat(rawD) : null;
         var newL = hasL ? parseFloat(rawL) : null;
         var newOpen = hasOpenEl ? !!$("yp-sl-open").checked : null;
@@ -4291,6 +4310,7 @@
         pushUndo();
         targets.forEach(function (sl) {
           if (hasT) { sl.t = newT; }
+          if (hasH) { sl.meshHmax = newH; }
           if (hasMode) { sl.loadMode = newMode; }
           if (newOpen !== null) { sl.isOpening = newOpen; }
           if (newCant !== null) { sl.isCantilever = newCant; }

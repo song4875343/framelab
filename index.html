@@ -14906,10 +14906,10 @@
     }
     var autoMode = (D && D.autoComputeMode) || "smart";
     var canAuto = window.FrameCompute && FrameCompute.shouldAutoSolve
-      ? FrameCompute.shouldAutoSolve(model, D.dim || "2d", autoMode, D.NSUB, D.AMESH, D.HMAX)
+      ? FrameCompute.shouldAutoSolve(model, D.dim || "2d", autoMode, D.NSUB, D.AMESH, D.HMAX, areaDiv)
       : (autoMode !== "manual");
     var est = (window.FrameCompute && FrameCompute.estimateDof)
-      ? FrameCompute.estimateDof(model, D.dim, D.NSUB, D.AMESH, D.HMAX) : null;
+      ? FrameCompute.estimateDof(model, D.dim, D.NSUB, D.AMESH, D.HMAX, areaDiv) : null;
     var dofDesc = est ? ("核心 " + est.coreDof + " / 展开 " + est.rawDof + " DOF") : "";
     var isBusy = !!(window.FrameCompute && FrameCompute.isBusy && FrameCompute.isBusy());
 
@@ -15017,7 +15017,7 @@
       var bk = (window.FrameCompute && FrameCompute.getBackend) ? FrameCompute.getBackend() : "sync";
       var bkLabel = bk === "worker" ? "后台 Web Worker 多线程" : (bk === "async-fallback" ? "异步分片防卡死模式" : "同步模式");
       var est = (window.FrameCompute && FrameCompute.estimateDof && model)
-        ? FrameCompute.estimateDof(model, D.dim, D.NSUB, D.AMESH, D.HMAX) : null;
+        ? FrameCompute.estimateDof(model, D.dim, D.NSUB, D.AMESH, D.HMAX, areaDiv) : null;
       var dofTxt = est ? (" · 核心 " + est.coreDof + " / 展开 " + est.rawDof + " DOF") : "";
       var tmTxt = lastComputeMeta.text ? (" · 上次" + lastComputeMeta.text) : "";
       info.textContent = "后台引擎：" + bkLabel + dofTxt + tmTxt;
@@ -15036,11 +15036,27 @@
         };
       }),
       all: _all3.map(function (p) { return [p[0], p[2]]; }), all3: _all3,
-      u: [], idx: {}, elems: [], byMember: {}, areaElems: [],
+      u: [], idx: {}, elems: [], byMember: {}, areaElems: [], areaGrid: {},
       res: { roof: 0, maxDisp: 0, maxM: 0, maxV: 0, maxN: 0, nNode: (model.nodes || []).length, nMember: (model.members || []).length, nArea: (model.areas || []).length },
       ok: false, deferred: !errMsg
     };
     (model.nodes || []).forEach(function (n, i) { pAna.idx[n.id] = i; pAna.u[3 * i] = 0; pAna.u[3 * i + 1] = 0; pAna.u[3 * i + 2] = 0; });
+    // 解耦几何剖分与力学求解：即使跳过静力求解（超 900 DOF 阈值或手动模式），仍直接运行轻量共节点剖分预览，保证壳细分实时可见
+    if (!errMsg && window.FrameSolver && typeof FrameSolver.buildAreaMeshPreview === "function" &&
+        (model.areas || []).some(function (a) { return a && a.etype !== "slab"; })) {
+      try {
+        var prevMesh = FrameSolver.buildAreaMeshPreview(collectSolverContext());
+        if (prevMesh && prevMesh.all3 && prevMesh.all3.length) {
+          pAna.all = prevMesh.all;
+          pAna.all3 = prevMesh.all3;
+          pAna.idx = prevMesh.idx;
+          pAna.areaElems = prevMesh.areaElems || [];
+          pAna.areaGrid = prevMesh.areaGrid || {};
+          var strideP = prevMesh.is3D ? 6 : 3;
+          pAna.u = new Array(prevMesh.all3.length * strideP).fill(0);
+        }
+      } catch (ePrevMesh) {}
+    }
     if (errMsg) { pAna.error = errMsg; }
     return pAna;
   }
@@ -15135,7 +15151,7 @@
     // 智能大模型防卡顿：在「建模 / 荷载」阶段编辑大模型（或设为手动模式）时，仅做 60fps 几何刷新并标记待计算
     if (opts.deferIfLarge !== false && !opts.sync && window.FrameCompute &&
         (D.menu === "model" || D.menu === "load") &&
-        !FrameCompute.shouldAutoSolve(model, D.dim || "2d", D.autoComputeMode || "smart", D.NSUB, D.AMESH, D.HMAX)) {
+        !FrameCompute.shouldAutoSolve(model, D.dim || "2d", D.autoComputeMode || "smart", D.NSUB, D.AMESH, D.HMAX, areaDiv)) {
       dirtyFlags.static = true; dirtyFlags.spectrum = true; dirtyFlags.design = true;
       caseAnas = {};
       if (!designKeep) { designRes = null; if (typeof updateDesignSummary === "function") { updateDesignSummary(); } }
@@ -15182,7 +15198,7 @@
   function scheduleAutoChainAfterStatic(rev) {
     cancelAutoChain();
     if (!model || !ana || !ana.ok || ana.deferred) { return; }
-    var canAuto = !window.FrameCompute || FrameCompute.shouldAutoSolve(model, D.dim || "2d", D.autoComputeMode || "smart", D.NSUB, D.AMESH, D.HMAX);
+    var canAuto = !window.FrameCompute || FrameCompute.shouldAutoSolve(model, D.dim || "2d", D.autoComputeMode || "smart", D.NSUB, D.AMESH, D.HMAX, areaDiv);
     if (!canAuto) {
       syncDirtyUI();
       return;
@@ -17690,6 +17706,11 @@
     D.constructionSim = (cfg.floorLoadMethod === "sim3");
     D.livePatterning = !!cfg.livePattern;
     D.beamNegFactor = Math.max(0.5, Math.min(1.0, Number(cfg.beamEndMReduce != null ? cfg.beamEndMReduce : 0.85)));
+    if (cfg.wallMeshHmax != null && isFinite(Number(cfg.wallMeshHmax))) {
+      D.HMAX = Math.max(0, Math.min(20, Number(cfg.wallMeshHmax)));
+      if ($("in-HMAX")) { $("in-HMAX").value = roundN(lenO(D.HMAX), 4); }
+      if ($("in-HMAX3")) { $("in-HMAX3").value = roundN(lenO(D.HMAX), 4); }
+    }
     if ($("chk-livepat")) { $("chk-livepat").checked = !!D.livePatterning; }
     updateAnaMechBrief();
   }
@@ -17915,7 +17936,13 @@
       !!next.calcPDelta !== !!prev.calcPDelta ||
       Number(next.soilM || 0) !== Number(prev.soilM || 0) ||
       next.floorLoadMethod !== prev.floorLoadMethod ||
-      !!next.livePattern !== !!prev.livePattern
+      !!next.livePattern !== !!prev.livePattern ||
+      Number(next.wallMeshHmax != null ? next.wallMeshHmax : 1.0) !== Number(prev.wallMeshHmax != null ? prev.wallMeshHmax : 1.0) ||
+      Number(next.slabMeshHmax != null ? next.slabMeshHmax : 1.0) !== Number(prev.slabMeshHmax != null ? prev.slabMeshHmax : 1.0)
+    );
+    var meshSizeChanged = (
+      Number(next.wallMeshHmax != null ? next.wallMeshHmax : 1.0) !== Number(prev.wallMeshHmax != null ? prev.wallMeshHmax : 1.0) ||
+      Number(next.slabMeshHmax != null ? next.slabMeshHmax : 1.0) !== Number(prev.slabMeshHmax != null ? prev.slabMeshHmax : 1.0)
     );
     var designParamChanged = designCodeChanged ||
       Number(next.beamEndMReduce) !== Number(prev.beamEndMReduce) ||
@@ -17952,7 +17979,9 @@
       dirtyFlags.static = true;
       dirtyFlags.design = true;
       syncDirtyUI();
-      if (!windRebuilt) {
+      if (meshSizeChanged && D.modelMode === "yjk" && yjkProject && typeof compileYjkAndSync === "function") {
+        compileYjkAndSync({ preserveSelection: true });
+      } else if (!windRebuilt) {
         if (typeof rebuildAsync === "function" && window.FrameCompute) { rebuildAsync(); }
         else { rebuild(); }
       }
@@ -20146,9 +20175,28 @@
     bind3("in-AMESH3", "AMESH", 1, 50, true);
     var hm2 = $("in-HMAX"), hm3 = $("in-HMAX3");
     if (hm2 && hm3) {
-      hm2.addEventListener("input", function () { hm3.value = hm2.value; });
-      hm3.addEventListener("input", function () { hm2.value = hm3.value; });
+      hm2.addEventListener("input", function () {
+        hm3.value = hm2.value;
+        if (D.overallCfg) { D.overallCfg.wallMeshHmax = D.HMAX; }
+      });
+      hm3.addEventListener("input", function () {
+        hm2.value = hm3.value;
+        if (D.overallCfg) { D.overallCfg.wallMeshHmax = D.HMAX; }
+      });
     }
+    var am2 = $("in-AMESH"), am3 = $("in-AMESH3");
+    function _onAmeshManual(srcEl, dstEl) {
+      if (dstEl) { dstEl.value = srcEl.value; }
+      if (D.HMAX > 0) {
+        D.HMAX = 0;
+        if (hm2) { hm2.value = 0; }
+        if (hm3) { hm3.value = 0; }
+        if (D.overallCfg) { D.overallCfg.wallMeshHmax = 0; }
+        rebuild();
+      }
+    }
+    if (am2) { am2.addEventListener("input", function () { _onAmeshManual(am2, am3); }); }
+    if (am3) { am3.addEventListener("input", function () { _onAmeshManual(am3, am2); }); }
     // 层数/层高双向同步（2D 与 3D 共用 stories/h）
     var s2 = $("in-stories"), h2 = $("in-h");
     if (s2) { s2.addEventListener("input", function () { var s3 = $("in-stories3"); if (s3) { s3.value = s2.value; } }); }
@@ -22125,7 +22173,7 @@
         ? _t("stat.solverOs")
         : _t("stat.solverBuiltin", { dim: (D.dim || "2d").toUpperCase() });
       if (anaSource !== "xara" && window.FrameCompute && FrameCompute.estimateDof && model) {
-        var estD = FrameCompute.estimateDof(model, D.dim || "2d", D.NSUB, D.AMESH, D.HMAX);
+        var estD = FrameCompute.estimateDof(model, D.dim || "2d", D.NSUB, D.AMESH, D.HMAX, areaDiv);
         if (estD && estD.rawDof > 15000) {
           solverTxt += " · 超大模型(" + estD.rawDof + " DOF)，可切换 OpenSees 原生求解";
         }
@@ -24259,7 +24307,12 @@
     yjkProject = (s.yjkProject && window.FrameYJK) ? FrameYJK.normalizeProject(s.yjkProject) : null;
     yjkCompileMap = null; yjkCompileStats = null;
     if (D.modelMode === "yjk" && yjkProject && window.FrameYJK) {
-      var _yc = FrameYJK.compile(yjkProject, { tol: Math.max(1e-4, nodeTol()) });
+      var _ovC1 = (typeof ensureOverallCfg === "function") ? ensureOverallCfg() : (D.overallCfg || {});
+      var _yc = FrameYJK.compile(yjkProject, {
+        tol: Math.max(1e-4, nodeTol()),
+        wallMeshHmax: _ovC1 && _ovC1.wallMeshHmax != null ? Number(_ovC1.wallMeshHmax) : (D.HMAX != null ? D.HMAX : 1.0),
+        slabMeshHmax: _ovC1 && _ovC1.slabMeshHmax != null ? Number(_ovC1.slabMeshHmax) : (D.HMAX != null ? D.HMAX : 1.0)
+      });
       yjkCompileMap = _yc.compileMap;
       yjkCompileStats = _yc.stats;
     }
@@ -24804,10 +24857,13 @@
   function compileYJKProject(opts) {
     if (!window.FrameYJK || !yjkProject) { return null; }
     var keepSelSnap = (opts && opts.preserveSelection) ? captureYjkLogicalSelection() : null;
+    var _ovC2 = (typeof ensureOverallCfg === "function") ? ensureOverallCfg() : (D.overallCfg || {});
     var res = FrameYJK.compile(yjkProject, {
       tol: Math.max(1e-4, nodeTol()),
       splitTol: splitTol(),
-      materializeTransferSlabs: !!(opts && opts.materializeTransferSlabs)
+      materializeTransferSlabs: !!(opts && opts.materializeTransferSlabs),
+      wallMeshHmax: _ovC2 && _ovC2.wallMeshHmax != null ? Number(_ovC2.wallMeshHmax) : (D.HMAX != null ? D.HMAX : 1.0),
+      slabMeshHmax: _ovC2 && _ovC2.slabMeshHmax != null ? Number(_ovC2.slabMeshHmax) : (D.HMAX != null ? D.HMAX : 1.0)
     });
     model = res.model;
     memMat = res.memMat || {};

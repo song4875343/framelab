@@ -287,34 +287,45 @@
     };
   }
 
-  // O(1) 估算核心结构自由度（经链凝聚后，主要取决于几何节点与壳细分节点）
-  function estimateDof(model, dim, NSUB, AMESH, HMAX) {
+  // O(1) 估算核心结构自由度（经链凝聚后，主要取决于几何节点与壳细分节点；自动排除导荷板并识别单面 areaDiv 覆写）
+  function estimateDof(model, dim, NSUB, AMESH, HMAX, areaDiv) {
     if (!model) { return 0; }
     var is3D = (dim === "3d") || (model.nodes || []).some(function (n) { return Math.abs(n.y || 0) > 1e-9; });
     var st = is3D ? 6 : 3;
     var nNodes = (model.nodes || []).length;
-    var nAreas = (model.areas || []).length;
+    var feAreas = (model.areas || []).filter(function (a) { return a && a.etype !== "slab"; });
     var am = Math.max(1, Number(AMESH) || 2);
     var gH = (HMAX != null && isFinite(Number(HMAX))) ? Number(HMAX) : 0;
+    var aDiv = (areaDiv && typeof areaDiv === "object") ? areaDiv : null;
     var areaExtra = 0;
-    if (gH > 0 && nAreas > 0) {
+    if (feAreas.length > 0) {
       var nMap = {};
       (model.nodes || []).forEach(function (n) { nMap[n.id] = n; });
-      (model.areas || []).forEach(function (a) {
+      var d3 = function (p, q) { return Math.hypot(q.x - p.x, (q.y || 0) - (p.y || 0), (isFinite(q.z) ? q.z : 0) - (isFinite(p.z) ? p.z : 0)); };
+      feAreas.forEach(function (a) {
+        var ov = aDiv ? aDiv[a.id] : null;
+        var hUse = (ov && ov.hmax > 0) ? Number(ov.hmax) : ((!ov || !(ov.nx > 0 || ov.ny > 0)) && gH > 0 ? gH : 0);
         var pts = (a.nodes || []).map(function (id) { return nMap[id]; }).filter(Boolean);
         if (pts.length >= 4) {
-          var d3 = function (p, q) { return Math.hypot(q.x - p.x, (q.y || 0) - (p.y || 0), (isFinite(q.z) ? q.z : 0) - (isFinite(p.z) ? p.z : 0)); };
-          var lu = Math.max(d3(pts[0], pts[1]), d3(pts[3], pts[2]));
-          var lv = Math.max(d3(pts[1], pts[2]), d3(pts[0], pts[3]));
-          var nx = Math.min(50, Math.max(1, Math.ceil(lu / gH)));
-          var ny = Math.min(50, Math.max(1, Math.ceil(lv / gH)));
+          var nx, ny;
+          if (hUse > 0) {
+            var lu = Math.max(d3(pts[0], pts[1]), d3(pts[3], pts[2]));
+            var lv = Math.max(d3(pts[1], pts[2]), d3(pts[0], pts[3]));
+            nx = Math.min(50, Math.max((ov && ov.nx > 0) ? ov.nx : 1, Math.ceil(lu / hUse)));
+            ny = Math.min(50, Math.max((ov && ov.ny > 0) ? ov.ny : 1, Math.ceil(lv / hUse)));
+          } else if (ov && (ov.nx > 0 || ov.ny > 0)) {
+            nx = Math.min(50, Math.max(1, ov.nx > 0 ? ov.nx : am));
+            ny = Math.min(50, Math.max(1, ov.ny > 0 ? ov.ny : am));
+          } else {
+            nx = am; ny = am;
+          }
           areaExtra += Math.max(0, (nx + 1) * (ny + 1) - 4);
         } else {
-          areaExtra += Math.max(0, (am + 1) * (am + 1) - 4);
+          var nt = am;
+          if (ov && (ov.nx > 0 || ov.ny > 0)) { nt = Math.max(ov.nx || 1, ov.ny || 1); }
+          areaExtra += Math.max(0, Math.round((nt + 1) * (nt + 2) / 2) - 3);
         }
       });
-    } else {
-      areaExtra = nAreas * Math.max(0, (am + 1) * (am + 1) - 4);
     }
     var coreDof = (nNodes + areaExtra) * st;
     var nSub = Math.max(1, Number(NSUB) || 1);
@@ -326,11 +337,11 @@
   //   "auto"   —— 始终编辑后自动重算
   //   "manual" —— 编辑时不自动重算，仅标脏待点「计算」
   //   "smart"  —— 核心自由度 <= 900 且总自由度 <= 4500 时自动重算，中大模型切为标脏按需算（保证 60fps 建模）
-  function shouldAutoSolve(model, dim, autoMode, NSUB, AMESH, HMAX) {
+  function shouldAutoSolve(model, dim, autoMode, NSUB, AMESH, HMAX, areaDiv) {
     var mode = autoMode || "smart";
     if (mode === "auto") { return true; }
     if (mode === "manual") { return false; }
-    var est = estimateDof(model, dim, NSUB, AMESH, HMAX);
+    var est = estimateDof(model, dim, NSUB, AMESH, HMAX, areaDiv);
     return est.coreDof <= 900 && est.rawDof <= 4500;
   }
 
