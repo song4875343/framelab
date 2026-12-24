@@ -2099,7 +2099,7 @@
     if (!rsRes || !rsRes.ok) {
       return '<div class="cb-doc"><div class="cb-conclusion fail"><div class="cb-con-t">✘ 反应谱分析未完成：' + esc((rsRes && rsRes.error) || "请先运行反应谱分析") + '</div></div></div>';
     }
-    var isLight = !!opts.isLight, s = rsRes.summary, sp = rsRes.spectrum;
+    var isLight = !!opts.isLight, forPrint = !!opts.forPrint, s = rsRes.summary, sp = rsRes.spectrum;
     var h = ['<div class="cb-doc or-doc">'];
     if (!opts.forPrint) {
       h.push('<div class="cb-toolbar">');

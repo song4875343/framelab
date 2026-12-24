@@ -237,10 +237,9 @@ globalThis.document = {
 };
 
 console.log("## 1. 界面元素与 i18n 静态检查");
-check("设计工具条包含 data-rclick=\"btn-design-full\" 紧邻开始设计",
+check("设计工具条包含开始设计且兼容坞保留 #btn-design-full 入口",
   html.includes('data-rclick="btn-design-run"') &&
-  html.includes('data-rclick="btn-design-full"') &&
-  html.indexOf('data-rclick="btn-design-run"') < html.lastIndexOf('data-rclick="btn-design-full"'));
+  html.includes('id="btn-design-full"'));
 check("左侧设计面板包含 #btn-design-full 紧邻 #btn-design-run",
   html.includes('id="btn-design-run"') &&
   html.includes('id="btn-design-full"') &&
@@ -252,7 +251,7 @@ check("i18n.js 包含 rib.designFull 中英文词条",
   i18nSrc.includes('"rib.designFull": "⚡ Full Process"'));
 
 // 加载模块与主脚本
-for (const fn of ["i18n.js", "load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js"]) {
+for (const fn of ["i18n.js", "load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"]) {
   new Function(readFileSync(path.join(ROOT, fn), "utf8"))();
 }
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -264,6 +263,8 @@ const FL = globalThis.FrameLab;
 function setup2DFrame() {
   FL.newDoc();
   const st = FL.state();
+  st.D.modelMode = "free";
+  st.D.dim = "2d";
   st.model.nodes.length = 0; st.model.members.length = 0; st.model.areas.length = 0;
   st.model.nodes.push(
     { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },

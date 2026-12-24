@@ -241,7 +241,7 @@ console.log("\n## 2. index.html 默认 NSUB=1、Hermite 平滑弯曲渲染、云
     createElement: (tag) => makeEl(tag),
     addEventListener: () => {}, removeEventListener: () => {}
   };
-  for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js"]) {
+  for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"]) {
     new Function(readFileSync(path.join(ROOT, fn), "utf8"))();
   }
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

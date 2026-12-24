@@ -193,6 +193,11 @@ function makeEl(id, tagName, initClasses = [], initAttrs = {}) {
       if (!stopped && docListeners[ev]) {
         for (const fn of docListeners[ev]) { fn.call(documentStub, evt); if (stopped) break; }
       }
+    },
+    contains(other) {
+      let cur = other;
+      while (cur) { if (cur === el) return true; cur = cur.parentNode; }
+      return false;
     }
   };
   if (id) els.set(id, el);
@@ -298,7 +303,7 @@ const scriptFiles = [
   "i18n.js", "solver.js", "load_cases.js", "response_spectrum.js",
   "column_pmm.js", "design.js", "overall_report.js", "calcbook.js",
   "model_check.js", "rebar_plan.js", "yjk_model.js", "yjk_ui.js",
-  "model_ui.js", "project_io.js"
+  "model_ui.js", "project_io.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"
 ];
 for (const sf of scriptFiles) {
   const src = readFileSync(path.join(ROOT, sf), "utf8");

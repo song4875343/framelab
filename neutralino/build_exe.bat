@@ -12,17 +12,8 @@ mkdir resources\js
 mkdir resources\icons
 mkdir resources\example
 copy /y ..\index.html resources\index.html
-copy /y ..\i18n.js resources\i18n.js
-copy /y ..\solver.js resources\solver.js
-copy /y ..\load_cases.js resources\load_cases.js
-copy /y ..\design.js resources\design.js
-copy /y ..\calcbook.js resources\calcbook.js
-copy /y ..\column_pmm.js resources\column_pmm.js
-copy /y ..\steel_toolbox.js resources\steel_toolbox.js
-copy /y ..\toolbox.js resources\toolbox.js
-copy /y ..\toolbox.css resources\toolbox.css
-copy /y ..\xara.js resources\xara.js
-copy /y ..\opensees_import.js resources\opensees_import.js
+for %%F in (..\*.js) do if /i not "%%~nxF"=="headless.js" copy /y "%%F" resources\ >nul
+for %%F in (..\*.css) do copy /y "%%F" resources\ >nul
 copy /y ..\example\*.json resources\example\
 copy /y ..\example\*.py resources\example\
 copy /y ..\example\*.tcl resources\example\

@@ -152,13 +152,14 @@ globalThis.document = {
   querySelector: () => null,
   querySelectorAll: () => [],
   createElement: (tag) => makeEl(tag + "_" + Math.random(), tag),
+  createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
   addEventListener: (ev, fn) => { (docLs[ev] = docLs[ev] || []).push(fn); },
 };
 
 for (const f of [
   "i18n.js", "solver.js", "load_cases.js", "column_pmm.js", "steel_toolbox.js",
   "design.js", "overall_report.js", "calcbook.js", "toolbox.js",
-  "yjk_model.js", "model_check.js", "rebar_plan.js", "yjk_ui.js"
+  "yjk_model.js", "model_check.js", "rebar_plan.js", "yjk_ui.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"
 ]) {
   new Function(readFileSync(path.join(ROOT, f), "utf8"))();
 }
@@ -397,12 +398,12 @@ app.setColorMode("default");
 D.menu = "load";
 resetRec(); setTopScale(0.5); window.FrameYJKUI.drawPlanView("cv");
 const yAx05 = maxTextPx(t => /^[1A]$/.test(t.txt));
-const yLd05 = maxTextPx(t => /qD=/.test(t.txt));
+const yLd05 = maxTextPx(t => /恒|qD=/.test(t.txt));
 const yAxR05 = maxArcR(a => a.r >= 5 && a.r <= 30);
 
 resetRec(); setTopScale(2.0); window.FrameYJKUI.drawPlanView("cv");
 const yAx20 = maxTextPx(t => /^[1A]$/.test(t.txt));
-const yLd20 = maxTextPx(t => /qD=/.test(t.txt));
+const yLd20 = maxTextPx(t => /恒|qD=/.test(t.txt));
 const yAxR20 = maxArcR(a => a.r >= 5 && a.r <= 30);
 
 D.menu = "model";

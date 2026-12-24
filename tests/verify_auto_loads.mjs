@@ -38,8 +38,8 @@ console.log("## 1. 单一参数源与菜单入口静态验收");
     lingering.length === 0,
     lingering.length ? `lingering=${lingering.join(",")}` : "0 duplicates");
 
-  check("建模工具条、YJK 工具条与建模左侧面板顶部均包含「⚙ 总信息」入口 (#rib-overall-cfg / #yjk-rib-overall-cfg / #modelOverallBar)",
-    html.includes('id="rib-overall-cfg"') && html.includes('id="yjk-rib-overall-cfg"') && html.includes('id="modelOverallBar"') && html.includes('id="btn-model-overall-cfg"'));
+  check("顶栏与建模左侧面板顶部均包含「⚙ 总信息」入口 (#top-overall-cfg / #btn-model-overall-cfg / #modelOverallBar)",
+    html.includes('id="top-overall-cfg"') && html.includes('id="modelOverallBar"') && html.includes('id="btn-model-overall-cfg"'));
 
   check("设计工具条包含「⚙ 设计参数」(#rib-design-cfg) 且总信息弹窗确认按钮为「确定」",
     html.includes('id="rib-design-cfg"') &&
@@ -137,7 +137,7 @@ globalThis.document = {
   removeEventListener: () => {}
 };
 
-for (const fn of ["i18n.js", "load_cases.js", "project_io.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "solver.js", "response_spectrum.js", "model_check.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js"]) {
+for (const fn of ["i18n.js", "load_cases.js", "project_io.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "solver.js", "response_spectrum.js", "model_check.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"]) {
   new Function(readFileSync(path.join(ROOT, fn), "utf8"))();
 }
 const mainJs = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).sort((a, b) => b.length - a.length)[0];
@@ -150,6 +150,8 @@ const MC = globalThis.FrameModelCheck;
 function make2DFrame() {
   FL.newDoc();
   const st = FL.state();
+  st.D.modelMode = "free";
+  st.D.dim = "2d";
   st.model.nodes.length = 0; st.model.members.length = 0; st.model.areas.length = 0;
   st.model.nodes.push(
     { id: 1, x: 0, y: 0, z: 0, bc: { ux: true, uy: false, uz: true, rx: false, ry: true, rz: false } },

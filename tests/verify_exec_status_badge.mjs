@@ -15,15 +15,16 @@ function check(name, cond, detail) {
 }
 
 const html = readFileSync(path.join(ROOT, "index.html"), "utf8");
+const appCss = readFileSync(path.join(ROOT, "app.css"), "utf8");
 const i18nSrc = readFileSync(path.join(ROOT, "i18n.js"), "utf8");
 
 console.log("## 1. 静态 HTML / CSS / i18n 检查");
 check("状态栏包含 #sb-exec-status 按钮", html.includes('id="sb-exec-status"'));
 check("CSS 包含 auto-done / manual-done / manual-pending / running 样式",
-  html.includes(".sb-exec-status.auto-done") &&
-  html.includes(".sb-exec-status.manual-done") &&
-  html.includes(".sb-exec-status.manual-pending") &&
-  html.includes(".sb-exec-status.running"));
+  appCss.includes(".sb-exec-status.auto-done") &&
+  appCss.includes(".sb-exec-status.manual-done") &&
+  appCss.includes(".sb-exec-status.manual-pending") &&
+  appCss.includes(".sb-exec-status.running"));
 check("i18n.js 包含中英文执行状态词条",
   i18nSrc.includes('"sb.execAutoDone": "已自动执行"') &&
   i18nSrc.includes('"sb.execManualPending": "待手动执行"') &&
@@ -178,7 +179,11 @@ const scripts = [
   "design.js",
   "overall_report.js",
   "model_check.js",
-  "compute_client.js"
+  "compute_client.js",
+  "app_io.js",
+  "viewport_panels.js",
+  "analysis_ui.js",
+  "render3d.js"
 ];
 for (const f of scripts) {
   const src = readFileSync(path.join(ROOT, f), "utf8");

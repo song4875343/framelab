@@ -208,6 +208,11 @@ function makeEl(id, tagName, initClasses = [], initAttrs = {}) {
       if (!stopped && docListeners[ev]) {
         for (const fn of docListeners[ev]) { fn.call(documentStub, evt); if (stopped) break; }
       }
+    },
+    contains(other) {
+      let cur = other;
+      while (cur) { if (cur === el) return true; cur = cur.parentNode; }
+      return false;
     }
   };
   if (id) els.set(id, el);
@@ -242,7 +247,7 @@ const loadPop = makeEl("loadFilterPopover", "DIV", ["sec-pop", "hidden"]);
 const loadPopStat = makeEl("loadPopStat", "SPAN", ["sec-pop-stat"]);
 loadPop.appendChild(loadPopStat);
 const loadChks = {};
-for (const k of ["nodeBeam", "slab", "trib"]) {
+for (const k of ["nodeBeam", "slab", "trib", "slabTransfer"]) {
   const lab = makeEl("", "LABEL", ["sec-pop-item"]);
   const inp = makeEl("", "INPUT", [], { type: "checkbox", "data-loadkind": k });
   lab.appendChild(inp);
@@ -305,7 +310,7 @@ for (const sf of [
   "i18n.js", "solver.js", "load_cases.js", "response_spectrum.js",
   "column_pmm.js", "design.js", "overall_report.js", "calcbook.js",
   "model_check.js", "rebar_plan.js", "yjk_model.js", "yjk_ui.js",
-  "model_ui.js", "project_io.js"
+  "model_ui.js", "project_io.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"
 ]) {
   (0, eval)(readFileSync(path.join(ROOT, sf), "utf8"));
 }
@@ -414,25 +419,25 @@ check("荷载菜单允许显示荷载", API.isLoadDisplayScene());
 D.menu = "check"; D.checkViz = "load";
 check("检查 → 导荷视图允许显示荷载", API.isLoadDisplayScene());
 
-// 切回荷载菜单，测试三类分体开关交互
+// 切回荷载菜单，测试四类分体开关交互（默认 slabTransfer=false，即 3/4）
 API.setMenu("load");
 yjkLoadSplit.drop.click();
-check("点击荷载「符号」右侧箭头展开 #loadFilterPopover (3/3)",
-  !loadPop.classList.contains("hidden") && yjkLoadSplit.sp.classList.contains("open") && loadPopStat.textContent === "3/3");
+check("点击荷载「符号」右侧箭头展开 #loadFilterPopover (3/4)",
+  !loadPop.classList.contains("hidden") && yjkLoadSplit.sp.classList.contains("open") && loadPopStat.textContent === "3/4");
 
 loadChks.trib.checked = false; loadChks.trib.dispatch("change");
-check("取消「板导荷线」后进入部分态 2/3 且浮层不收起",
-  !loadPop.classList.contains("hidden") && yjkLoadSplit.sp.classList.contains("partial") && yjkLoadSplit.cnt.textContent === "2/3");
+check("取消「板导荷线」后进入部分态 2/4 且浮层不收起",
+  !loadPop.classList.contains("hidden") && yjkLoadSplit.sp.classList.contains("partial") && yjkLoadSplit.cnt.textContent === "2/4");
 
 yjkLoadSplit.main.click();
-check("点击荷载左半主按钮一键关闭", D.showLoads === false && !yjkLoadSplit.sp.classList.contains("on") && loadPopStat.textContent === "0/3");
+check("点击荷载左半主按钮一键关闭", D.showLoads === false && !yjkLoadSplit.sp.classList.contains("on") && loadPopStat.textContent === "0/4");
 
 yjkLoadSplit.main.click();
-check("再点荷载左半主按钮恢复上次 2/3（仅 nodeBeam + slab）",
-  D.showLoads === true && yjkLoadSplit.cnt.textContent === "2/3" && API.isLoadTypeOn("nodeBeam") && API.isLoadTypeOn("slab") && !API.isLoadTypeOn("trib"));
+check("再点荷载左半主按钮恢复上次 2/4（仅 nodeBeam + slab）",
+  D.showLoads === true && yjkLoadSplit.cnt.textContent === "2/4" && API.isLoadTypeOn("nodeBeam") && API.isLoadTypeOn("slab") && !API.isLoadTypeOn("trib"));
 
 loadPopAll.click();
-check("点击「全选」恢复 3/3", D.showLoads === true && !yjkLoadSplit.sp.classList.contains("partial") && loadPopStat.textContent === "3/3");
+check("点击「全选」恢复 4/4", D.showLoads === true && !yjkLoadSplit.sp.classList.contains("partial") && loadPopStat.textContent === "4/4");
 
 console.log("\n## 4. 荷载面板单独显示自重与附加恒载 + 梁/节点荷载 + 涂色规则");
 // 辅助提取 3 块楼板多边形的填充颜色（多边形有 4 条 moveTo/lineTo + close）
@@ -450,8 +455,8 @@ const loadTexts = drawLog.texts.map((x) => x.txt);
 check("荷载面板单独显示板自重（自重=3 / 自重=4）与附加恒活（附D=2 L=2 / 附D=3 L=3.5）",
   loadTexts.includes("自重=3") && loadTexts.includes("自重=4") && loadTexts.includes("附D=2 L=2") && loadTexts.includes("附D=3 L=3.5"),
   `slabTexts=${JSON.stringify(loadTexts.filter((t) => /自重|附D/.test(t)))}`);
-check("荷载面板同时显示梁线荷载 qD=8.5 与节点荷载 Fz=25",
-  loadTexts.includes("qD=8.5") && loadTexts.includes("Fz=25"));
+check("荷载面板同时显示梁线荷载 恒8.5 与节点荷载 Fz=25",
+  loadTexts.some((t) => t.includes("恒8.5")) && loadTexts.includes("Fz=25"));
 
 const loadSlabFills = slabFillColors();
 check("荷载面板按（附加D, L）分色且与板厚/板自重无关：S1(t=120) 与 S2(t=160) 同色，S3(附D=3 L=3.5) 异色",
@@ -459,11 +464,11 @@ check("荷载面板按（附加D, L）分色且与板厚/板自重无关：S1(t=
   `fills=${JSON.stringify(loadSlabFills.slice(0, 3))}`);
 
 // 仅开 nodeBeam、关 slab 和 trib：不显示板自重/附D，保留梁/节点荷载
-D.loadFilter = { nodeBeam: true, slab: false, trib: false };
+D.loadFilter = { nodeBeam: true, slab: false, trib: false, slabTransfer: false };
 clearDrawLog(); API.draw();
 const nbOnlyTexts = drawLog.texts.map((x) => x.txt);
-check("仅开「节点/梁荷载」：保留 qD=8.5 / Fz=25，隐藏板自重与附D",
-  nbOnlyTexts.includes("qD=8.5") && nbOnlyTexts.includes("Fz=25") && !nbOnlyTexts.some((t) => /自重=|附D=/.test(t)));
+check("仅开「节点/梁荷载」：保留 恒8.5 / Fz=25，隐藏板自重与附D",
+  nbOnlyTexts.some((t) => t.includes("恒8.5")) && nbOnlyTexts.includes("Fz=25") && !nbOnlyTexts.some((t) => /自重=|附D=/.test(t)));
 
 // 4B. 建模菜单 + 显示板截面：不同板厚不同色（S1 t=120 与 S3 t=120 同色，S2 t=160 异色）
 D.menu = "model"; D.showSec = true; D.secFilter = { col: false, beam: false, wall: false, slab: true, brace: false };

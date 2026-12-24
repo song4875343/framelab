@@ -83,7 +83,7 @@ function makeEl(id, tag = "div") {
     },
     querySelector() { return null; },
     querySelectorAll() { return []; },
-    focus() {}, select() {}
+    focus() {}, select() {}, removeAttribute() {}
   };
   return el;
 }
@@ -166,7 +166,7 @@ for (const mod of [
   "load_cases.js", "project_io.js", "column_pmm.js", "steel_toolbox.js",
   "design.js", "overall_report.js", "calcbook.js", "toolbox.js",
   "solver.js", "response_spectrum.js", "yjk_model.js", "model_check.js",
-  "rebar_plan.js", "yjk_ui.js"
+  "rebar_plan.js", "yjk_ui.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"
 ]) {
   require(path.join(ROOT, mod));
 }

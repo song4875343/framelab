@@ -336,7 +336,7 @@ console.log("## 5. index.html 端到端集成（界面按钮 + 工况/振型切�
     addEventListener: () => {}, removeEventListener: () => {}
   };
 
-  for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js"]) {
+  for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"]) {
     new Function(readFileSync(path.join(ROOT, fn), "utf8"))();
   }
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -344,6 +344,7 @@ console.log("## 5. index.html 端到端集成（界面按钮 + 工况/振型切�
   new Function(mainJs)();
 
   const FL = globalThis.FrameLab;
+  FL.demo();
   check("FrameLab 暴露全部反应谱脚本接口",
     typeof FL.runResponseSpectrum === "function" &&
     typeof FL.getResponseSpectrum === "function" &&

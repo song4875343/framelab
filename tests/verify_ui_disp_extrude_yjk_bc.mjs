@@ -155,7 +155,7 @@ check("结果子标签包含「位移变形」专页 (data-rsubtab=\"disp\") 且
   html.includes('data-rsubtab="disp"') && html.includes('id="host-res-disp"') && html.includes('id="dchart"') && html.includes('id="disp-curve-segs"'),
   "result disp tab ok");
 
-for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js"]) {
+for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"]) {
   new Function(readFileSync(path.join(ROOT, fn), "utf8"))();
 }
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];

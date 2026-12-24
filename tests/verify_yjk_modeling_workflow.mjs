@@ -152,7 +152,7 @@ function getEl(id, tag) {
 
 // 预构建关键按钮容器，便于测试 click 事件与子元素查询
 const yjkSubTabs = getEl("yjkSubTabs", "DIV");
-["floors", "layout", "edit"].forEach((k) => {
+["define", "floors", "prop", "edit"].forEach((k) => {
   const b = makeEl("ytab-" + k, "BUTTON");
   b.setAttribute("data-ytab", k);
   yjkSubTabs.appendChild(b);
@@ -198,7 +198,7 @@ globalThis.document = {
 };
 
 // 加载全部脚本
-for (const f of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js"]) {
+for (const f of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "toolbox.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"]) {
   new Function(readFileSync(path.join(ROOT, f), "utf8"))();
 }
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -466,11 +466,11 @@ console.log("\n## 5. 空间层增删改查：点/杆编辑、删点级联、3D �
 // ============================================================================
 console.log("\n## 6. index.html + yjk_ui.js 界面集成（三页签、工具栏、撤销重做、删除与编辑）");
 {
-  const hasSubTabsHtml = html.includes('id="yjkSubTabs"') && html.includes('data-ytab="floors"') && html.includes('data-ytab="layout"') && html.includes('data-ytab="edit"');
+  const hasSubTabsHtml = html.includes('id="yjkSubTabs"') && html.includes('data-ytab="define"') && html.includes('data-ytab="floors"') && html.includes('data-ytab="prop"') && html.includes('data-ytab="edit"');
   const hasRibToolsHtml = html.includes('data-ytool="axis"') && html.includes('data-ytool="node"') &&
-    html.includes('data-ytool="move"') && html.includes('data-ytool="copy"') && html.includes('data-ytool="mirror"') &&
-    html.includes('id="yjk-undo"') && html.includes('id="yjk-redo"');
-  check("index.html 完整包含 #yjkSubTabs 三页签与 #yjkRibStrip 新工具/撤销重做按钮",
+    html.includes('data-ytool="col"') && html.includes('data-ytool="beam"') && html.includes('data-ytool="wall"') &&
+    html.includes('data-ytool="brace"') && html.includes('data-ytool="loadCopy"');
+  check("index.html 完整包含 #yjkSubTabs 四页签与 #yjkRibStrip 建模工具按钮",
     hasSubTabsHtml && hasRibToolsHtml);
 
   // 进入 YJK 模式
@@ -489,11 +489,11 @@ console.log("\n## 6. index.html + yjk_ui.js 界面集成（三页签、工具栏
     mgr.innerHTML.includes("yjk-sf-ren") && mgr.innerHTML.includes("yjk-sf-clr") &&
     mgr.innerHTML.includes("yjk-sf-del") && mgr.innerHTML.includes("yjk-clear-space"));
 
-  // 2) 点击辅助轴线工具自动切换到「布置」页签
+  // 2) 点击辅助轴线工具自动切换到「属性」页签并渲染两点/偏移面板
   YUI.setTool("axis");
-  const layoutTabBtn = yjkSubTabs.querySelector('[data-ytab="layout"]');
-  check("选择辅助轴线工具自动切换左侧至「布置」页并渲染两点/偏移面板",
-    layoutTabBtn && layoutTabBtn.classList.contains("active") &&
+  const propTabBtn = yjkSubTabs.querySelector('[data-ytab="prop"]');
+  check("选择辅助轴线工具自动切换左侧至「属性」页并渲染两点/偏移面板",
+    propTabBtn && propTabBtn.classList.contains("active") &&
     mgr.innerHTML.includes("两点绘轴") && mgr.innerHTML.includes("平行偏移"));
 
   // 3) 切换至节点工具并验证一键轴交点生点 + 孤立点清理按钮
@@ -509,11 +509,16 @@ console.log("\n## 6. index.html + yjk_ui.js 界面集成（三页签、工具栏
 
   const selSet = YUI.getSelSet();
   selSet.cols = [sf0.columns[0].id, sf0.columns[1].id];
-  YUI.renderManagerPanel();
-  check("多选柱时「编辑」页渲染类型过滤胶囊、批量柱属性与移动/拷贝/镜像/删除区",
-    mgr.innerHTML.includes("yp-apply-bcol") && mgr.innerHTML.includes("yx-move") &&
-    mgr.innerHTML.includes("yx-copy") && mgr.innerHTML.includes("yx-mir-x") &&
-    mgr.innerHTML.includes("yp-del-sel"));
+  YUI.setTool("select");
+  selSet.cols = [sf0.columns[0].id, sf0.columns[1].id];
+  YUI.setPanelTab("edit");
+  const editHtml = mgr.innerHTML;
+  YUI.setPanelTab("prop");
+  const propHtml = mgr.innerHTML;
+  check("多选柱时「属性/编辑」页渲染批量柱属性与移动/拷贝/镜像/删除区",
+    propHtml.includes("yp-apply-bcol") && editHtml.includes("yx-move") &&
+    editHtml.includes("yx-copy") && editHtml.includes("yx-mir-x") &&
+    editHtml.includes("yp-del-sel"));
 
   // 5) 在楼层页删除未组装标准层后验证 Undo / Redo 精确恢复与重做
   const curProj = FL.yjk.getProject();
@@ -568,10 +573,11 @@ console.log("\n## 6. index.html + yjk_ui.js 界面集成（三页签、工具栏
     yjkSlabOn.slabs === true && yjkSlabOn.beams === false && yjkSlabOn.columns === false && yjkSlabOn.walls === false && yjkSlabOn.joints === false &&
     yjkSlabOff.slabs === false && yjkSlabOff.beams === true && yjkSlabOff.columns === true && yjkSlabOff.walls === true);
 
-  const rpCssBlock = html.slice(html.indexOf("#rebarPlanBar {"), html.indexOf("#rebarPlanBar button {"));
+  const appCss = readFileSync(path.join(ROOT, "app.css"), "utf8");
+  const rpCssBlock = appCss.slice(appCss.indexOf("#rebarPlanBar {"), appCss.indexOf("#rebarPlanBar button {"));
   check("#rebarPlanBar 与内部 select 已修复宽度自适应（width: max-content + select width: auto），不再出现按钮溢出工具条",
     rpCssBlock.includes("width: max-content") && rpCssBlock.includes("width: auto") &&
-    !html.includes("body.yjk-plan2d #slicenav { display: none !important; }"));
+    !appCss.includes("body.yjk-plan2d #slicenav { display: none !important; }"));
 
   // 验证 2D 平面绘制不抛异常
   let drawErr = null;

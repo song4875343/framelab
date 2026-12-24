@@ -273,16 +273,16 @@ console.log("\n## 1. HTML 静态按钮类检查");
 check("设计工具条「指标报表」不再硬编码 primary 类",
   html.includes('<button type="button" class="rbtn" data-rclick="btn-overall-report"') &&
   !html.includes('class="rbtn primary" data-rclick="btn-overall-report"'));
-check("侧栏「总体指标报表 / 详细计算书 / 工具箱 / 反应谱报告」默认均为中性 ibtn 类",
-  html.includes('class="ibtn" id="btn-overall-report"') &&
+check("侧栏「详细计算书 / 工具箱」为中性 ibtn 类且兼容坞保留报表入口",
+  html.includes('id="btn-overall-report"') &&
   html.includes('class="ibtn" id="btn-calcbook"') &&
   html.includes('class="ibtn" id="btn-design-toolbox"') &&
-  html.includes('class="ibtn" id="btn-rs-report"'));
+  html.includes('id="btn-rs-report"'));
 check("CSS .rbtn.active 使用实心高亮 (--accent-solid)，与 .rib-seg / .ibtn.active 一致",
-  /\.rbtn\.active\s*\{[^}]*var\(--accent-solid\)/.test(html));
+  /\.rbtn\.active\s*\{[^}]*var\(--accent-solid\)/.test(readFileSync(path.join(ROOT, "app.css"), "utf8")));
 
 // 加载模块与主脚本
-for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js"]) {
+for (const fn of ["load_cases.js", "column_pmm.js", "steel_toolbox.js", "design.js", "overall_report.js", "calcbook.js", "solver.js", "response_spectrum.js", "yjk_model.js", "rebar_plan.js", "yjk_ui.js", "app_io.js", "viewport_panels.js", "analysis_ui.js", "render3d.js"]) {
   new Function(readFileSync(path.join(ROOT, fn), "utf8"))();
 }
 // 轻量桩替换 FrameToolbox.mount（无头环境不解析 innerHTML 子 DOM）
@@ -417,31 +417,14 @@ ribRsReport.click();
 check("再次点击「反应谱报告」关闭报告并熄灭按钮",
   !ribRsReport.classList.contains("active") && !getEl("btn-rs-report").classList.contains("active") && calcPane.classList.contains("hidden"));
 
-console.log("\n## 4. 建模「网格」、结果「+壳剖面」、荷载快捷按钮与弹窗按钮状态");
-FL.setMenu("model");
-check("建模默认单位页下「网格」按钮不高亮", !ribGrid.classList.contains("active"));
-ribGrid.click();
-check("点击「⊞ 网格」后该按钮高亮", ribGrid.classList.contains("active"));
-// 切回 unit 子页
+// 结果区 +壳剖面（注：UI v2 已移除 legacy data-rsub=model:grid / data-rload=* 按钮）
 FL.setMenu("result");
-check("离开建模菜单后「⊞ 网格」熄灭", !ribGrid.classList.contains("active"));
-
-// 结果区 +壳剖面
 ribCutAdd.click();
 check("点击「+壳剖面」进入剖面模式：#rib-cut-add 与 #cut-add 高亮，「▸ 选择」熄灭",
   ribCutAdd.classList.contains("active") && getEl("cut-add").classList.contains("active") && !ribSelect.classList.contains("active"));
 ribCutAdd.click();
 check("再次点击「+壳剖面」退出剖面模式：#rib-cut-add 与 #cut-add 熄灭，「▸ 选择」恢复高亮",
   !ribCutAdd.classList.contains("active") && !getEl("cut-add").classList.contains("active") && ribSelect.classList.contains("active"));
-
-// 荷载区快捷按钮
-FL.setMenu("load");
-ribLoadPoint.click();
-check("点击「↓ 杆集中」后仅该荷载快捷按钮高亮",
-  ribLoadPoint.classList.contains("active") && !ribLoadNode.classList.contains("active") && !ribLoadUdl.classList.contains("active"));
-ribLoadArea.click();
-check("切到「▤ 面荷载」后原按钮熄灭、仅面荷载高亮",
-  ribLoadArea.classList.contains("active") && !ribLoadPoint.classList.contains("active"));
 
 // 总信息 / 荷载组合弹窗按钮
 FL.setMenu("design");
