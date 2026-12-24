@@ -815,6 +815,22 @@
     cursor: pointer; font-family: inherit; white-space: nowrap;
   }
   #cloudbar .cb-fit:hover { background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff; }
+  #cloudbar .cb-fit.active { background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff; }
+  #cloudbar .cb-speed {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 7px; border-radius: 3px;
+    border: 1px solid var(--bd-ctrl); background: var(--bg-bar);
+    color: var(--tx-2); font-size: 11px; white-space: nowrap;
+  }
+  #cloudbar .cb-speed.hidden { display: none; }
+  #cloudbar .cb-speed input[type="range"] {
+    width: 74px; height: 4px; margin: 0; cursor: pointer;
+    accent-color: var(--accent-solid);
+  }
+  #cloudbar .cb-speed-val {
+    min-width: 30px; text-align: right; font-variant-numeric: tabular-nums;
+    color: var(--tx-1); font-size: 11px;
+  }
 
   /* 平面配筋简图浮动控制条（仅设计视图平面模式下显现，不占顶部工具栏空间） */
   #rebarPlanBar {
@@ -3144,6 +3160,10 @@
               </div>
               <span class="cb-end" id="cb-hi-lab">—</span>
               <button class="cb-fit" id="cb-fit" type="button" data-i18n="act.animShort">动画</button>
+              <div class="cb-speed hidden" id="cb-speed-wrap" title="调节变形动画速度">
+                <input type="range" id="cb-speed" min="0.25" max="4" step="0.25" value="1" />
+                <span class="cb-speed-val" id="cb-speed-val">1.0×</span>
+              </div>
             </div>
           </div>
           <div id="rebarPlanBar" class="hidden" title="全楼平面配筋简图总览控制条（点击任意梁/柱/墙/板可直达计算书）">
@@ -5554,7 +5574,107 @@
       rot3.yaw0 = prot3Of().yaw; rot3.pitch0 = prot3Of().pitch;
       rot3.sx = rot3.lx; rot3.sy = rot3.ly;
     }
-    draw();
+    requestInteractiveDraw(win, true);
+  }
+  var _sceneVer = 0;            // 非纯相机重绘版本号（模型/结果/选中/主题/动画帧变化时递增）
+  var _isInteracting3d = false; // 拖拽旋转、平移、滚轮缩放期间置 true（启用轻量快绘与跳过 DOM 刷新）
+  var _interRaf = 0;
+  var _interWin = -1;
+  var _wheelFlushTimer = 0;
+  var _colRgbCache = Object.create(null);
+  var _extCacheByCv = Object.create(null);
+  function parseColRgbCached(col) {
+    var s = String(col || "");
+    var hit = _colRgbCache[s];
+    if (hit !== undefined) { return hit; }
+    var res = null;
+    if (s.charCodeAt(0) === 35) { // '#'
+      var h = s.slice(1);
+      if (h.length === 3) { h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]; }
+      if (h.length === 6) {
+        var v = parseInt(h, 16);
+        if (isFinite(v)) { res = [(v >> 16) & 255, (v >> 8) & 255, v & 255, 1, 0]; }
+      }
+    } else if (s.indexOf("rgb") === 0) {
+      var m = /rgba?\(([^)]+)\)/.exec(s);
+      if (m) {
+        var p = m[1].split(",");
+        var r = parseFloat(p[0]), g = parseFloat(p[1]), b = parseFloat(p[2]);
+        if (isFinite(r) && isFinite(g) && isFinite(b)) {
+          var a = (p.length >= 4) ? parseFloat(p[3]) : 1;
+          if (!isFinite(a)) { a = 1; }
+          res = [r, g, b, Math.max(a, 0.85), 1];
+        }
+      }
+    }
+    _colRgbCache[s] = res;
+    return res;
+  }
+  function shadeFast(col, f) {
+    var c = parseColRgbCached(col);
+    if (!c) { return col; }
+    if (f < 0.35) { f = 0.35; } else if (f > 1.25) { f = 1.25; }
+    var r = (c[0] * f + 0.5) | 0; if (r > 255) { r = 255; }
+    var g = (c[1] * f + 0.5) | 0; if (g > 255) { g = 255; }
+    var b = (c[2] * f + 0.5) | 0; if (b > 255) { b = 255; }
+    return c[4] ? ("rgba(" + r + "," + g + "," + b + "," + c[3] + ")") : ("rgb(" + r + "," + g + "," + b + ")");
+  }
+  function cvIdOfWin(win) { return win === 1 ? "cv1" : win === 2 ? "cv2" : win === 3 ? "cv3" : "cv"; }
+  function drawSingleWin(win, interacting) {
+    var prevInter = _isInteracting3d;
+    _isInteracting3d = !!interacting;
+    _mb3Cached = null;
+    _mb3Cached = modelBounds3();
+    try {
+      if ((D.dim || "2d") !== "3d") {
+        drawOneView("cv", "secX", true);
+      } else {
+        var a = D.winAssign || ["plan", "secX", "secY", "persp"];
+        var w = (win >= 0 && win <= 3) ? win : 0;
+        var cvId = cvIdOfWin(w);
+        if (w === 0 && window.FrameYJKUI && FrameYJKUI.isPlan2DActive && FrameYJKUI.isPlan2DActive()) {
+          FrameYJKUI.drawPlanView("cv");
+        } else {
+          drawOneView(cvId, a[w] || "persp", w === 0);
+        }
+      }
+    } finally {
+      _mb3Cached = null;
+      _isInteracting3d = prevInter;
+    }
+  }
+  function flushInteractiveDraw(win) {
+    if (_interRaf) { cancelAnimationFrame(_interRaf); _interRaf = 0; }
+    if (_wheelFlushTimer) { clearTimeout(_wheelFlushTimer); _wheelFlushTimer = 0; }
+    _interWin = -1;
+    _isInteracting3d = false;
+    drawSingleWin(win, false);
+    if (typeof updateStatusHelp === "function") { updateStatusHelp(); }
+  }
+  function requestInteractiveDraw(win, isWheel) {
+    var w = (win >= 0 && win <= 3) ? win : 0;
+    if (_interWin === -1 || _interWin === w) { _interWin = w; } else { _interWin = -2; }
+    if (!_interRaf) {
+      _interRaf = requestAnimationFrame(function () {
+        var target = _interWin;
+        _interRaf = 0;
+        _interWin = -1;
+        if (target === -2) {
+          var prev = _isInteracting3d;
+          _isInteracting3d = true;
+          try { drawMulti(); } finally { _isInteracting3d = prev; }
+        } else {
+          drawSingleWin(target, true);
+        }
+      });
+    }
+    if (isWheel) {
+      if (_wheelFlushTimer) { clearTimeout(_wheelFlushTimer); }
+      _wheelFlushTimer = setTimeout(function () {
+        _wheelFlushTimer = 0;
+        if (!rot3 && !pan3) { flushInteractiveDraw(w); }
+      }, 120);
+    }
   }
   function winOfCv(cvId) { return cvId === "cv1" ? 1 : cvId === "cv2" ? 2 : cvId === "cv3" ? 3 : 0; }
   function drawOneView(cvId, kind, isMain) {
@@ -5755,7 +5875,24 @@
       var dw2 = st3b === 6 ? (ana.u[st3b * gi + 2] || 0) : (ana.u[st3b * gi + 1] || 0);
       return [b[0] + du2 * amp, b[1] + dv2 * amp, bz + dw2 * amp];
     }
-    function scr3(p) { var q = proj3(kind, p[0], p[1], p[2]); return [ft.X(q[0]), ft.Y(q[1])]; }
+    var _scMb = (kind === "persp") ? modelBounds3() : null;
+    var _scCb = (kind === "persp") ? perspCamBasis() : null;
+    var _scX0 = ft.X(0), _scY0 = ft.Y(0), _scBs = ft.bs;
+    var _scCx = _scMb ? _scMb.cx : 0, _scCy = _scMb ? _scMb.cy : 0, _scCz = _scMb ? _scMb.cz : 0;
+    var _scCosY = _scCb ? _scCb.cy : 1, _scSinY = _scCb ? _scCb.sy : 0;
+    var _scCosP = _scCb ? _scCb.cp : 1, _scSinP = _scCb ? _scCb.sp : 0;
+    var _scKindCode = kind === "persp" ? 0 : (kind === "plan" ? 1 : (kind === "secX" ? 2 : 3));
+    function scr3(p) {
+      if (_scKindCode === 0) {
+        var dx = p[0] - _scCx, dy = p[1] - _scCy, dz = p[2] - _scCz;
+        var u = dx * _scCosY + dy * _scSinY;
+        var v = dz * _scCosP + (-dx * _scSinY + dy * _scCosY) * _scSinP;
+        return [_scX0 + u * _scBs, _scY0 - v * _scBs];
+      }
+      if (_scKindCode === 1) { return [_scX0 + p[0] * _scBs, _scY0 - p[1] * _scBs]; }
+      if (_scKindCode === 2) { return [_scX0 + p[0] * _scBs, _scY0 - p[2] * _scBs]; }
+      return [_scX0 + p[1] * _scBs, _scY0 - p[2] * _scBs];
+    }
     if (isMain && hasAna3) {
       gSX = new Array(ana.all.length);
       gSY = new Array(ana.all.length);
@@ -7077,12 +7214,13 @@
         var extrudeOn = !!D.showExtrude;
         if (!extrudeOn) { return; }
         var _cb;
-        if (kind === "persp") { _cb = perspCamBasis(); }
+        if (kind === "persp") { _cb = _scCb || perspCamBasis(); }
         else if (kind === "secX") { _cb = { eu: [1, 0, 0], ev: [0, 0, 1], viewDir: [0, -1, 0] }; }
         else if (kind === "plan") { _cb = { eu: [1, 0, 0], ev: [0, 1, 0], viewDir: [0, 0, 1] }; }
         else { _cb = { eu: [0, 1, 0], ev: [0, 0, 1], viewDir: [1, 0, 0] }; } // secY
         var viewDir = _cb.viewDir;
-        function closeOf(p) { return p[0] * viewDir[0] + p[1] * viewDir[1] + p[2] * viewDir[2]; }
+        var vdX = viewDir[0], vdY = viewDir[1], vdZ = viewDir[2];
+        function closeOf(p) { return p[0] * vdX + p[1] * vdY + p[2] * vdZ; }
         function vSub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
         function vCross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
         function vDot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -7090,39 +7228,28 @@
         function vNorm(a) { var l = vLen(a); return [a[0] / l, a[1] / l, a[2] / l]; }
         // 跟随相机的头灯光照（观察者左上方），任意旋转方位与俯仰角均能看清棱面层次
         var lightDir = vNorm([
-          -0.25 * _cb.eu[0] + 0.52 * _cb.ev[0] + 0.82 * viewDir[0],
-          -0.25 * _cb.eu[1] + 0.52 * _cb.ev[1] + 0.82 * viewDir[1],
-          -0.25 * _cb.eu[2] + 0.52 * _cb.ev[2] + 0.82 * viewDir[2]
+          -0.25 * _cb.eu[0] + 0.52 * _cb.ev[0] + 0.82 * vdX,
+          -0.25 * _cb.eu[1] + 0.52 * _cb.ev[1] + 0.82 * vdY,
+          -0.25 * _cb.eu[2] + 0.52 * _cb.ev[2] + 0.82 * vdZ
         ]);
-        function hexRgb(h) {
-          h = String(h || "").replace("#", "");
-          if (h.length === 3) { h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]; }
-          if (h.length !== 6) { return null; }
-          var v = parseInt(h, 16);
-          if (!isFinite(v)) { return null; }
-          return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+        var ldX = lightDir[0], ldY = lightDir[1], ldZ = lightDir[2];
+        function shadeAny(col, f) { return shadeFast(col, f); }
+
+        // 二级几何缓存：L1 缓存世界坐标原始面片（旋转/平移/缩放均免重建），L2 缓存已剔除+着色+排序队列（平移/缩放免排序）
+        var _extL1Key = _sceneVer + "|" + kind + "|" + (isMain ? 1 : 0);
+        var _extViewKey = (kind === "persp") ? (_cb.yaw.toFixed(5) + "," + _cb.pitch.toFixed(5)) : "ortho";
+        var _extEntry = _extCacheByCv[cvId];
+        var _extL1Hit = !!(_extEntry && _extEntry.l1Key === _extL1Key);
+        var _extL2Hit = !!(_extL1Hit && _extEntry.viewKey === _extViewKey);
+        var rawFaces = _extL1Hit ? _extEntry.rawFaces : [];
+        var faces = _extL2Hit ? _extEntry.sortedFaces : [];
+        if (_extL1Hit) {
+          supportsDepthSorted3 = _extEntry.hasSup;
+          nodesDepthSorted3 = _extEntry.hasNod;
+          hingesDepthSorted3 = _extEntry.hasHng;
+          rigidArmsDepthSorted3 = _extEntry.hasRig;
         }
-        function shade(hex, f) {
-          var c = hexRgb(hex);
-          if (!c) { return hex; }
-          f = Math.max(0.35, Math.min(1.25, f));
-          return "rgb(" + Math.min(255, Math.round(c[0] * f)) + "," + Math.min(255, Math.round(c[1] * f)) + "," + Math.min(255, Math.round(c[2] * f)) + ")";
-        }
-        function shadeRgba(rgba, f) {
-          var m = /rgba?\(([^)]+)\)/.exec(String(rgba || ""));
-          if (!m) { return rgba; }
-          var p = m[1].split(",").map(function (s) { return parseFloat(s); });
-          if (p.length < 3 || !isFinite(p[0])) { return rgba; }
-          f = Math.max(0.35, Math.min(1.25, f));
-          var a = (p.length >= 4 && isFinite(p[3])) ? p[3] : 1;
-          a = Math.max(a, 0.85);
-          return "rgba(" + Math.min(255, Math.round(p[0] * f)) + "," + Math.min(255, Math.round(p[1] * f)) + "," + Math.min(255, Math.round(p[2] * f)) + "," + a + ")";
-        }
-        function shadeAny(col, f) {
-          if (/^#/.test(String(col || ""))) { return shade(col, f); }
-          if (/rgba?\(/.test(String(col || ""))) { return shadeRgba(col, f); }
-          return col;
-        }
+        if (!_extL1Hit) { // --- L1 MISS: 构建世界坐标原始拉伸面片 ---
         // 截面外轮廓（局部 y-z 平面，单位 m，中心为原点，CCW）
         function secOutline(sec, mtype) {
           function num(v, d) { v = parseFloat(v); return (isFinite(v) && v > 1e-6) ? v : d; }
@@ -7298,18 +7425,15 @@
 
           function pushSolidFace(pts, nOut, colA, colB, pGradA, pGradB, capStroke, longEdges, subSeamEdges) {
             var n = vNorm(nOut);
-            if (vDot(n, viewDir) <= 1e-6) { return; }
-            var f = 0.62 + 0.48 * Math.max(0, vDot(n, lightDir));
-            var d = 0;
-            pts.forEach(function (p) { d += closeOf(p); });
-            d /= pts.length;
-            var fillMid = useSelFill ? shadeAny("#f5d08a", f) : shadeAny(colA, f);
-            var gradObj = null;
-            if (!useSelFill && userExtSegs <= 0 && colB && colB !== colA && pGradA && pGradB) {
-              gradObj = { pA: pGradA, pB: pGradB, colA: shadeAny(colA, f), colB: shadeAny(colB, f) };
-            }
-            faces.push({
-              pts: pts, d: d, fill: fillMid, grad: gradObj,
+            var hasGrad = (!useSelFill && userExtSegs <= 0 && colB && colB !== colA && pGradA && pGradB);
+            rawFaces.push({
+              t: 0,
+              pts: pts,
+              nx: n[0], ny: n[1], nz: n[2],
+              colA: useSelFill ? "#f5d08a" : colA,
+              colB: hasGrad ? colB : null,
+              pGradA: hasGrad ? pGradA : null,
+              pGradB: hasGrad ? pGradB : null,
               stroke: capStroke || null,
               strokeW: capStroke ? capStrokeW : null,
               longEdges: longEdges || null,
@@ -7504,13 +7628,18 @@
         // 面厚度实体：已求解面严格按真实 ana.areaElems 子单元拉伸，未求解/跳过面按真实母单元整片拉伸（不造假网格）
         function pushShell(pts, nOut, baseCol, alpha, strokeCol, strokeW) {
           var nn2 = vNorm(nOut);
-          if (vDot(nn2, viewDir) <= 1e-6) { return; }
-          var f = 0.62 + 0.48 * Math.max(0, vDot(nn2, lightDir));
-          var d = 0, xi;
-          for (xi = 0; xi < pts.length; xi++) { d += closeOf(pts[xi]); }
-          d /= pts.length;
           var st = strokeCol !== undefined ? strokeCol : ((D.showAreaMesh !== false) ? "rgba(46,52,72,0.55)" : null);
-          faces.push({ pts: pts, d: d, fill: shadeAny(baseCol, f), stroke: st, strokeW: strokeW || null, seamSeal: !st, alpha: alpha != null ? alpha : 1 });
+          rawFaces.push({
+            t: 1,
+            pts: pts,
+            nx: nn2[0], ny: nn2[1], nz: nn2[2],
+            baseCol: baseCol,
+            stroke: st,
+            strokeW: strokeW || null,
+            seamSeal: !st,
+            alpha: alpha != null ? alpha : 1,
+            prio: 0
+          });
         }
         function cellBaseX(vals, sObj, etype, aid) {
           try {
@@ -7561,9 +7690,6 @@
           var P = (D.showAreaShrink && aid != null)
             ? pts3.map(function (pt) { return shrinkAreaPt3(pt, aid); })
             : pts3;
-          var d = 0, xi;
-          for (xi = 0; xi < P.length; xi++) { d += closeOf(P[xi]); }
-          d /= P.length;
           var isHlA = !!(extraOpts.isHl || (chk3 && chk3.active && chk3.hasHl && aid != null && chk3.hlA[aid]));
           var isIsoDimA = !!(chk3 && chk3.active && chk3.isolate && chk3.hasHl && !isHlA);
           var selA = !!(extraOpts.isSel || (aid != null && typeof selAreas !== "undefined" && selAreas[aid]));
@@ -7578,8 +7704,9 @@
           var useStroke = isHlA
             ? (D.light ? "#0f172a" : "#ffffff")
             : (selA ? "#ff9f43" : (isL3S ? (l4Scope3 === "load" ? "#10b981" : "#f59e0b") : TH().modelSlabEdge));
-          faces.push({
-            pts: P, d: d, prio: -1,
+          rawFaces.push({
+            t: 2,
+            pts: P, prio: -1,
             fill: useFill,
             stroke: useStroke,
             strokeW: (isHlA || selA || isL3S) ? (isMain ? 1.8 : 1.2) : 0.85,
@@ -7706,11 +7833,11 @@
             var p3s = p3OfNode(n.id);
             var ii = id2i[n.id];
             if (!p3s || ii === undefined) { return; }
-            faces.push({
-              kind: "support",
-              d: closeOf(p3s),
+            rawFaces.push({
+              t: 3,
+              p3: p3s,
               prio: 1,
-              x: PX(ii), y: PY(ii), bc: bc, wdt: supWdtX,
+              bc: bc, wdt: supWdtX,
               hl: !!selNodes[n.id],
               alpha: ((spaceLock3 && !isSpaceNode3(n.id)) ? SPACE_DIM_MEM : 1) * ((l4Dim3 && !isL4ModNode3(n.id)) ? L4_DIM_NODE : 1) * (specialMode3 ? L4_DIM_NODE : 1)
             });
@@ -7719,17 +7846,16 @@
           var ndROnX = clamp(3 * dotK3, 1.8, 7.5);
           var ndROffX = clamp(2 * dotK3, 1.2, 5.5);
           if (D.showNodes !== false) {
-            (model.nodes || []).forEach(function (n, idxN) {
+            (model.nodes || []).forEach(function (n) {
               var on = nodeVis3(n.x, n.y, nz(n));
               if (!on && (isSlice3 || isoStoryRange3)) { return; }
               if (selNodes[n.id]) { return; }
               var p3n = p3OfNode(n.id);
               if (!p3n) { return; }
-              faces.push({
-                kind: "node",
-                d: closeOf(p3n),
+              rawFaces.push({
+                t: 4,
+                p3: p3n,
                 prio: 2,
-                x: PX(idxN), y: PY(idxN),
                 r: on ? ndROnX : ndROffX,
                 on: on,
                 alpha: ((spaceLock3 && !isSpaceNode3(n.id)) ? SPACE_DIM_NODE : 1) * ((l4Dim3 && !isL4ModNode3(n.id)) ? L4_DIM_NODE : 1) * (specialMode3 ? L4_DIM_NODE : 1)
@@ -7739,11 +7865,12 @@
           nodesDepthSorted3 = true;
           if (memberHinges3 && memberHinges3.length) {
             memberHinges3.forEach(function (hg) {
-              faces.push({
-                kind: "hinge",
-                d: closeOf(hg.p3) + hg.bias,
+              rawFaces.push({
+                t: 5,
+                p3: hg.p3,
+                bias: hg.bias,
                 prio: 3,
-                x: hg.x, y: hg.y, r: hg.r,
+                r: hg.r,
                 alpha: hg.alpha
               });
             });
@@ -7752,9 +7879,9 @@
           if (rigidArms3 && rigidArms3.length) {
             rigidArms3.forEach(function (ra) {
               var midR = [(ra.p0[0] + ra.p1[0]) * 0.5, (ra.p0[1] + ra.p1[1]) * 0.5, (ra.p0[2] + ra.p1[2]) * 0.5];
-              faces.push({
-                kind: "rigidArm",
-                d: closeOf(midR) + 0.5,
+              rawFaces.push({
+                t: 6,
+                midR: midR,
                 prio: 2.5,
                 p0: ra.p0, p1: ra.p1,
                 alpha: ra.alpha
@@ -7763,91 +7890,217 @@
             rigidArmsDepthSorted3 = true;
           }
         } catch (eCX) {}
-        faces.sort(function (p, q) {
-          var dd = p.d - q.d;
-          return Math.abs(dd) > 1e-6 ? dd : ((p.prio || 0) - (q.prio || 0));
-        });
-        faces.forEach(function (f) {
-          var dimF = (f.alpha != null && f.alpha < 1);
-          if (dimF) { ctx.save(); ctx.globalAlpha = f.alpha; }
-          try {
-            if (f.kind === "support") {
-              drawSupport(ctx, f.x, f.y, f.bc, f.wdt, f.hl);
-              return;
+        } // --- END L1 MISS ---
+
+        if (!_extL2Hit) {
+          faces = [];
+          for (var ri = 0, rlen = rawFaces.length; ri < rlen; ri++) {
+            var rf = rawFaces[ri];
+            var rt = rf.t;
+            if (rt === 0 || rt === 1) {
+              if (rf.nx * vdX + rf.ny * vdY + rf.nz * vdZ <= 1e-6) { continue; }
+              var ndl = rf.nx * ldX + rf.ny * ldY + rf.nz * ldZ;
+              var lf = 0.62 + 0.48 * (ndl > 0 ? ndl : 0);
+              var rpts = rf.pts, rplen = rpts.length, rd = 0;
+              for (var rp = 0; rp < rplen; rp++) {
+                var rpt = rpts[rp];
+                rd += rpt[0] * vdX + rpt[1] * vdY + rpt[2] * vdZ;
+              }
+              rd /= rplen;
+              if (rt === 0) {
+                var gObj = null;
+                if (rf.colB) {
+                  gObj = { pA: rf.pGradA, pB: rf.pGradB, colA: shadeFast(rf.colA, lf), colB: shadeFast(rf.colB, lf) };
+                }
+                faces.push({
+                  t: 0, pts: rpts, d: rd,
+                  fill: shadeFast(rf.colA, lf),
+                  grad: gObj,
+                  stroke: rf.stroke, strokeW: rf.strokeW,
+                  longEdges: rf.longEdges, subSeamEdges: rf.subSeamEdges,
+                  edgeCol: rf.edgeCol, edgeW: rf.edgeW,
+                  seamSeal: rf.seamSeal, alpha: rf.alpha, prio: rf.prio
+                });
+              } else {
+                faces.push({
+                  t: 1, pts: rpts, d: rd,
+                  fill: shadeFast(rf.baseCol, lf),
+                  stroke: rf.stroke, strokeW: rf.strokeW,
+                  seamSeal: rf.seamSeal, alpha: rf.alpha, prio: 0
+                });
+              }
+            } else if (rt === 2) {
+              var spts = rf.pts, splen = spts.length, sd = 0;
+              for (var sp = 0; sp < splen; sp++) {
+                var spt = spts[sp];
+                sd += spt[0] * vdX + spt[1] * vdY + spt[2] * vdZ;
+              }
+              faces.push({
+                t: 2, pts: spts, d: sd / splen,
+                fill: rf.fill, stroke: rf.stroke, strokeW: rf.strokeW,
+                seamSeal: false, alpha: rf.alpha, prio: rf.prio
+              });
+            } else if (rt === 3 || rt === 4 || rt === 5) {
+              var p3v = rf.p3;
+              var dd0 = p3v[0] * vdX + p3v[1] * vdY + p3v[2] * vdZ + (rt === 5 ? rf.bias : 0);
+              faces.push({
+                t: rt, p3: p3v, d: dd0, prio: rf.prio, alpha: rf.alpha,
+                bc: rf.bc, wdt: rf.wdt, hl: rf.hl, r: rf.r, on: rf.on
+              });
+            } else if (rt === 6) {
+              var mr = rf.midR;
+              faces.push({
+                t: 6, p0: rf.p0, p1: rf.p1,
+                d: mr[0] * vdX + mr[1] * vdY + mr[2] * vdZ + 0.5,
+                prio: rf.prio, alpha: rf.alpha
+              });
             }
-            if (f.kind === "node") {
-              ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          }
+          faces.sort(function (p, q) {
+            var dd = p.d - q.d;
+            return (dd > 1e-6 || dd < -1e-6) ? dd : ((p.prio || 0) - (q.prio || 0));
+          });
+          _extCacheByCv[cvId] = {
+            l1Key: _extL1Key,
+            viewKey: _extViewKey,
+            rawFaces: rawFaces,
+            sortedFaces: faces,
+            hasSup: supportsDepthSorted3,
+            hasNod: nodesDepthSorted3,
+            hasHng: hingesDepthSorted3,
+            hasRig: rigidArmsDepthSorted3
+          };
+        }
+
+        // 高速光栅绘制循环：零数组分配内联投影 + 状态追踪替代逐面片 ctx.save/restore + 拖拽自适应降载
+        var curAlpha = 1;
+        var fastDrag = !!_isInteracting3d;
+        var supCol = TH().support;
+        var subSeamCol = D.light ? "rgba(180,83,9,0.72)" : "rgba(251,191,36,0.78)";
+        var defStrokeW = isMain ? 0.8 : 0.6;
+        var defEdgeW = isMain ? 0.65 : 0.45;
+        var defSubW = isMain ? 1.0 : 0.7;
+        for (var fi = 0, flen = faces.length; fi < flen; fi++) {
+          var f = faces[fi];
+          var targAlpha = (f.alpha != null && f.alpha < 1) ? f.alpha : 1;
+          if (targAlpha !== curAlpha) { ctx.globalAlpha = targAlpha; curAlpha = targAlpha; }
+          var ftKind = f.t;
+          if (ftKind === 3 || ftKind === 4 || ftKind === 5) {
+            var fp = f.p3, fx, fy;
+            if (_scKindCode === 0) {
+              var fdx = fp[0] - _scCx, fdy = fp[1] - _scCy, fdz = fp[2] - _scCz;
+              fx = _scX0 + (fdx * _scCosY + fdy * _scSinY) * _scBs;
+              fy = _scY0 - (fdz * _scCosP + (-fdx * _scSinY + fdy * _scCosY) * _scSinP) * _scBs;
+            } else if (_scKindCode === 1) {
+              fx = _scX0 + fp[0] * _scBs; fy = _scY0 - fp[1] * _scBs;
+            } else if (_scKindCode === 2) {
+              fx = _scX0 + fp[0] * _scBs; fy = _scY0 - fp[2] * _scBs;
+            } else {
+              fx = _scX0 + fp[1] * _scBs; fy = _scY0 - fp[2] * _scBs;
+            }
+            if (ftKind === 3) {
+              drawSupport(ctx, fx, fy, f.bc, f.wdt, f.hl);
+            } else if (ftKind === 4) {
+              ctx.beginPath(); ctx.arc(fx, fy, f.r, 0, Math.PI * 2);
               ctx.fillStyle = f.on ? "#ffffff" : "rgba(200,212,238,0.5)";
               ctx.fill();
-              ctx.strokeStyle = f.on ? TH().support : "rgba(120,140,180,0.4)";
+              ctx.strokeStyle = f.on ? supCol : "rgba(120,140,180,0.4)";
               ctx.lineWidth = 1;
               ctx.stroke();
-              return;
+            } else {
+              drawHingeCircle3(fx, fy, f.r);
             }
-            if (f.kind === "hinge") {
-              drawHingeCircle3(f.x, f.y, f.r);
-              return;
+            continue;
+          }
+          if (ftKind === 6) {
+            drawRigidArm3(f.p0, f.p1);
+            continue;
+          }
+          var fpts = f.pts, nfp = fpts.length;
+          ctx.beginPath();
+          for (var i = 0; i < nfp; i++) {
+            var pt = fpts[i], sx, sy;
+            if (_scKindCode === 0) {
+              var pdx = pt[0] - _scCx, pdy = pt[1] - _scCy, pdz = pt[2] - _scCz;
+              sx = _scX0 + (pdx * _scCosY + pdy * _scSinY) * _scBs;
+              sy = _scY0 - (pdz * _scCosP + (-pdx * _scSinY + pdy * _scCosY) * _scSinP) * _scBs;
+            } else if (_scKindCode === 1) {
+              sx = _scX0 + pt[0] * _scBs; sy = _scY0 - pt[1] * _scBs;
+            } else if (_scKindCode === 2) {
+              sx = _scX0 + pt[0] * _scBs; sy = _scY0 - pt[2] * _scBs;
+            } else {
+              sx = _scX0 + pt[1] * _scBs; sy = _scY0 - pt[2] * _scBs;
             }
-            if (f.kind === "rigidArm") {
-              drawRigidArm3(f.p0, f.p1);
-              return;
+            if (i === 0) { ctx.moveTo(sx, sy); } else { ctx.lineTo(sx, sy); }
+          }
+          ctx.closePath();
+          var fillUse = f.fill;
+          if (!fastDrag && f.grad && typeof ctx.createLinearGradient === "function") {
+            var gA = scr3(f.grad.pA), gB = scr3(f.grad.pB);
+            var gdx = gB[0] - gA[0], gdy = gB[1] - gA[1];
+            if (gdx * gdx + gdy * gdy > 0.25) {
+              var gr = ctx.createLinearGradient(gA[0], gA[1], gB[0], gB[1]);
+              if (gr && typeof gr.addColorStop === "function") {
+                gr.addColorStop(0, f.grad.colA);
+                gr.addColorStop(1, f.grad.colB);
+                fillUse = gr;
+              }
             }
+          }
+          ctx.fillStyle = fillUse;
+          ctx.fill();
+          // 消除相邻渐变四边形间 Canvas 抗锯齿细缝（拖拽期间跳过以减半描边调用，松手即恢复）
+          if (!fastDrag && f.seamSeal) {
+            ctx.strokeStyle = fillUse;
+            ctx.lineWidth = 0.6;
+            ctx.stroke();
+          }
+          if (f.stroke) {
+            ctx.strokeStyle = f.stroke;
+            ctx.lineWidth = f.strokeW || defStrokeW;
+            ctx.stroke();
+          }
+          if (f.longEdges && f.longEdges.length) {
+            ctx.strokeStyle = f.edgeCol || "rgba(46,52,72,0.45)";
+            ctx.lineWidth = f.edgeW || defEdgeW;
             ctx.beginPath();
-            for (var i = 0; i < f.pts.length; i++) {
-              var s = scr3(f.pts[i]);
-              if (i === 0) { ctx.moveTo(s[0], s[1]); } else { ctx.lineTo(s[0], s[1]); }
-            }
-            ctx.closePath();
-            var fillUse = f.fill;
-            if (f.grad && typeof ctx.createLinearGradient === "function") {
-              var gA = scr3(f.grad.pA), gB = scr3(f.grad.pB);
-              if (Math.hypot(gB[0] - gA[0], gB[1] - gA[1]) > 0.5) {
-                var gr = ctx.createLinearGradient(gA[0], gA[1], gB[0], gB[1]);
-                if (gr && typeof gr.addColorStop === "function") {
-                  gr.addColorStop(0, f.grad.colA);
-                  gr.addColorStop(1, f.grad.colB);
-                  fillUse = gr;
-                }
+            for (var le = 0, nle = f.longEdges.length; le < nle; le++) {
+              var e0 = f.longEdges[le][0], e1 = f.longEdges[le][1], x0, y0, x1, y1;
+              if (_scKindCode === 0) {
+                var dx0 = e0[0] - _scCx, dy0 = e0[1] - _scCy, dz0 = e0[2] - _scCz;
+                x0 = _scX0 + (dx0 * _scCosY + dy0 * _scSinY) * _scBs;
+                y0 = _scY0 - (dz0 * _scCosP + (-dx0 * _scSinY + dy0 * _scCosY) * _scSinP) * _scBs;
+                var dx1 = e1[0] - _scCx, dy1 = e1[1] - _scCy, dz1 = e1[2] - _scCz;
+                x1 = _scX0 + (dx1 * _scCosY + dy1 * _scSinY) * _scBs;
+                y1 = _scY0 - (dz1 * _scCosP + (-dx1 * _scSinY + dy1 * _scCosY) * _scSinP) * _scBs;
+              } else if (_scKindCode === 1) {
+                x0 = _scX0 + e0[0] * _scBs; y0 = _scY0 - e0[1] * _scBs;
+                x1 = _scX0 + e1[0] * _scBs; y1 = _scY0 - e1[1] * _scBs;
+              } else if (_scKindCode === 2) {
+                x0 = _scX0 + e0[0] * _scBs; y0 = _scY0 - e0[2] * _scBs;
+                x1 = _scX0 + e1[0] * _scBs; y1 = _scY0 - e1[2] * _scBs;
+              } else {
+                x0 = _scX0 + e0[1] * _scBs; y0 = _scY0 - e0[2] * _scBs;
+                x1 = _scX0 + e1[1] * _scBs; y1 = _scY0 - e1[2] * _scBs;
               }
+              ctx.moveTo(x0, y0);
+              ctx.lineTo(x1, y1);
             }
-            ctx.fillStyle = fillUse;
-            ctx.fill();
-            // 消除相邻渐变四边形间 Canvas 抗锯齿细缝
-            if (f.seamSeal) {
-              ctx.strokeStyle = fillUse;
-              ctx.lineWidth = 0.6;
-              ctx.stroke();
+            ctx.stroke();
+          }
+          if (f.subSeamEdges && f.subSeamEdges.length) {
+            ctx.strokeStyle = subSeamCol;
+            ctx.lineWidth = defSubW;
+            ctx.beginPath();
+            for (var se = 0, nse = f.subSeamEdges.length; se < nse; se++) {
+              var s0p = scr3(f.subSeamEdges[se][0]), s1p = scr3(f.subSeamEdges[se][1]);
+              ctx.moveTo(s0p[0], s0p[1]);
+              ctx.lineTo(s1p[0], s1p[1]);
             }
-            if (f.stroke) {
-              ctx.strokeStyle = f.stroke;
-              ctx.lineWidth = f.strokeW || (isMain ? 0.8 : 0.6);
-              ctx.stroke();
-            }
-            if (f.longEdges && f.longEdges.length) {
-              ctx.strokeStyle = f.edgeCol || "rgba(46,52,72,0.45)";
-              ctx.lineWidth = f.edgeW || (isMain ? 0.65 : 0.45);
-              ctx.beginPath();
-              for (var le = 0; le < f.longEdges.length; le++) {
-                var p0s = scr3(f.longEdges[le][0]), p1s = scr3(f.longEdges[le][1]);
-                ctx.moveTo(p0s[0], p0s[1]);
-                ctx.lineTo(p1s[0], p1s[1]);
-              }
-              ctx.stroke();
-            }
-            if (f.subSeamEdges && f.subSeamEdges.length) {
-              ctx.strokeStyle = D.light ? "rgba(180,83,9,0.72)" : "rgba(251,191,36,0.78)";
-              ctx.lineWidth = isMain ? 1.0 : 0.7;
-              ctx.beginPath();
-              for (var se = 0; se < f.subSeamEdges.length; se++) {
-                var s0p = scr3(f.subSeamEdges[se][0]), s1p = scr3(f.subSeamEdges[se][1]);
-                ctx.moveTo(s0p[0], s0p[1]);
-                ctx.lineTo(s1p[0], s1p[1]);
-              }
-              ctx.stroke();
-            }
-          } catch (eD) {}
-          finally { if (dimF) { ctx.restore(); } }
-        });
+            ctx.stroke();
+          }
+        }
+        if (curAlpha !== 1) { ctx.globalAlpha = 1; }
       } catch (eX) {}
     })();
     if (!rigidArmsDepthSorted3 && rigidArms3 && rigidArms3.length) {
@@ -9897,9 +10150,9 @@
       } else {
         drawOneView("cv", a[0], true);
       }
-      drawOneView("cv1", a[1], false);
-      drawOneView("cv2", a[2], false);
-      drawOneView("cv3", a[3], false);
+      var _c1 = $("cv1"); if (_c1 && _c1.offsetParent !== null) { drawOneView("cv1", a[1], false); }
+      var _c2 = $("cv2"); if (_c2 && _c2.offsetParent !== null) { drawOneView("cv2", a[2], false); }
+      var _c3 = $("cv3"); if (_c3 && _c3.offsetParent !== null) { drawOneView("cv3", a[3], false); }
     } finally {
       _mb3Cached = null;
     }
@@ -10995,27 +11248,40 @@
   var gSX = null, gSY = null;   // 变形后各分析节点的屏幕坐标（供标注/荷载随变形移动）
   var DCV = [];                 // 位移视图当前分量各分析节点值（mm）：mag=总位移；2D 时 u[1] 即竖向 Uz
   var DISP_NAMES = { mag: "位移", ux: "Ux", uy: "Uy", uz: "Uz" };
-  // 变形动画：24 帧/秒。一个总循环 = 变形加载 5 秒（0→1）+ 峰值停顿 1 秒，然后立即复原到 0 再继续
-  var anim = { on: false, k: 1, raf: null, last: 0, frame: 0 };
-  var ANIM_PERIOD = 5, ANIM_FPS = 24, ANIM_FRAMES = ANIM_PERIOD * ANIM_FPS;
-  var ANIM_HOLD = ANIM_FPS;   // 峰值停顿 1 秒（24 帧）
+  // 变形动画：按真实时间差 dt × 倍速推进。1.0× 下总循环 = 变形加载 5 秒（0→1）+ 峰值停顿 1 秒，不因掉帧变慢动作
+  var anim = { on: false, k: 1, raf: null, last: 0, phase: 0, speed: 1 };
+  var ANIM_PERIOD = 5, ANIM_HOLD_SEC = 1, ANIM_CYCLE = ANIM_PERIOD + ANIM_HOLD_SEC;
   function effMag() { return (D.mag || 0) * (anim.on ? anim.k : 1); }
+  function fmtAnimSpeed(s) {
+    var v = clamp(parseFloat(s) || 1, 0.25, 4);
+    return (Math.abs(v - Math.round(v * 2) / 2) < 1e-6 ? v.toFixed(1) : v.toFixed(2)) + "×";
+  }
+  function syncAnimUI() {
+    var b = $("cb-fit");
+    if (b) {
+      b.textContent = anim.on ? "停止" : "动画";
+      b.classList.toggle("active", !!anim.on);
+    }
+    var sw = $("cb-speed-wrap");
+    if (sw) { sw.classList.toggle("hidden", !anim.on); }
+    var sl = $("cb-speed"), sv = $("cb-speed-val");
+    if (sl) { sl.value = String(anim.speed); }
+    if (sv) { sv.textContent = fmtAnimSpeed(anim.speed); }
+  }
   function animTick(ts) {
     if (!anim.on) { return; }
     if (!anim.last) { anim.last = ts; }
-    if (ts - anim.last >= 1000 / ANIM_FPS) {
-      anim.last = ts;
-      var idx = anim.frame % (ANIM_FRAMES + ANIM_HOLD);
-      anim.k = idx < ANIM_FRAMES ? idx / (ANIM_FRAMES - 1) : 1;   // 0→1 加载，随后停在峰值，帧尾立即复原到 0
-      anim.frame++;
-      draw();
-    }
+    var dt = Math.min(0.1, Math.max(0, (ts - anim.last) / 1000));
+    anim.last = ts;
+    anim.phase = (anim.phase + dt * anim.speed) % ANIM_CYCLE;
+    anim.k = anim.phase < ANIM_PERIOD ? (anim.phase / ANIM_PERIOD) : 1;   // 0→1 加载，随后停在峰值，周期尾复原到 0
+    draw();
     anim.raf = requestAnimationFrame(animTick);
   }
   function startAnim() {
     if (anim.on) { return; }
-    anim.on = true; anim.last = 0; anim.k = 0; anim.frame = 0;
-    var b = $("cb-fit"); if (b) { b.textContent = "停止"; }
+    anim.on = true; anim.last = 0; anim.k = 0; anim.phase = 0;
+    syncAnimUI();
     anim.raf = requestAnimationFrame(animTick);
   }
   function stopAnim() {
@@ -11023,7 +11289,7 @@
     anim.on = false; anim.k = 1;
     if (anim.raf) { cancelAnimationFrame(anim.raf); }
     anim.raf = null;
-    var b = $("cb-fit"); if (b) { b.textContent = "动画"; }
+    syncAnimUI();
     draw();
   }
   function toggleAnim() { if (anim.on) { stopAnim(); } else { startAnim(); } }
@@ -11290,13 +11556,17 @@
   }
 
   function draw() {
+    _sceneVer++;
+    if (_interRaf) { cancelAnimationFrame(_interRaf); _interRaf = 0; _interWin = -1; }
+    if (_wheelFlushTimer) { clearTimeout(_wheelFlushTimer); _wheelFlushTimer = 0; }
+    _isInteracting3d = false;
     _pColorStatsFrameCache = null;
     // 几何 / 设计视图无变形动画：进入时自动停止
     if (anim && anim.on && (D.view === "model" || D.view === "design")) {
       anim.on = false; anim.k = 1;
       if (anim.raf) { cancelAnimationFrame(anim.raf); }
       anim.raf = null;
-      var _ab = $("cb-fit"); if (_ab) { _ab.textContent = "动画"; }
+      syncAnimUI();
     }
     // 2D 与 3D 统一采用 drawOneView 渲染管线（2D = 单主窗 secX 正立面，3D = 四窗口）
     try {
@@ -12529,14 +12799,18 @@
     var W = Math.max(60, cv.clientWidth || 280), H = Math.max(6, cv.clientHeight || 14);
     var dpr = window.devicePixelRatio || 1;
     var pw = Math.round(W * dpr), phh = Math.round(H * dpr);
-    if (cv.width !== pw || cv.height !== phh) { cv.width = pw; cv.height = phh; }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
     var rng = CB.rng, span = (rng.max - rng.min) || 1;
-    for (var x = 0; x < W; x++) {
-      var v = rng.min + (x + 0.5) / W * span;
-      ctx.fillStyle = rgb(jet((v - CB.lo) / (CB.hi - CB.lo)));
-      ctx.fillRect(x, 0, 1, H);
+    var cbKey = pw + "|" + phh + "|" + rng.min + "|" + rng.max + "|" + CB.lo + "|" + CB.hi;
+    if (cv.width !== pw || cv.height !== phh || cv._cbKey !== cbKey) {
+      if (cv.width !== pw || cv.height !== phh) { cv.width = pw; cv.height = phh; }
+      cv._cbKey = cbKey;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      for (var x = 0; x < W; x++) {
+        var v = rng.min + (x + 0.5) / W * span;
+        ctx.fillStyle = rgb(jet((v - CB.lo) / (CB.hi - CB.lo)));
+        ctx.fillRect(x, 0, 1, H);
+      }
     }
     // 句柄位置（百分比）
     var lfrac = clamp((CB.lo - rng.min) / span, 0, 1), hfrac = clamp((CB.hi - rng.min) / span, 0, 1);
@@ -12573,6 +12847,17 @@
     bind($("cb-grip-hi"), true);
     bind($("cb-grip-lo"), false);
     $("cb-fit").addEventListener("click", function () { toggleAnim(); });
+    var spWrap = $("cb-speed-wrap"), spInput = $("cb-speed"), spVal = $("cb-speed-val");
+    if (spWrap) {
+      spWrap.addEventListener("mousedown", function (ev) { ev.stopPropagation(); });
+      spWrap.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    }
+    if (spInput) {
+      spInput.addEventListener("input", function () {
+        anim.speed = clamp(parseFloat(spInput.value) || 1, 0.25, 4);
+        if (spVal) { spVal.textContent = fmtAnimSpeed(anim.speed); }
+      });
+    }
   }
 
   /* ================= 鼠标悬停：坐标 + 云图数值 ================= */
@@ -15491,14 +15776,18 @@
         camR.px = rot3.camPx0 - (q1R[0] - rot3.u0) * vR.bs0 * zR;
         camR.py = rot3.camPy0 + (q1R[1] - rot3.v0) * vR.bs0 * zR;
       }
-      draw();
+      requestInteractiveDraw(rot3.win, false);
       return;
     }
     if (pan3) {
       var ddx = ev.clientX - pan3.lx, ddy = ev.clientY - pan3.ly;
       pan3.lx = ev.clientX; pan3.ly = ev.clientY;
-      var cc = cam3Of(pan3.win);
-      cc.px += ddx; cc.py += ddy; draw();
+      if (ddx || ddy) {
+        pan3.moved = true;
+        var cc = cam3Of(pan3.win);
+        cc.px += ddx; cc.py += ddy;
+        requestInteractiveDraw(pan3.win, false);
+      }
       return;
     }
     var dx = ev.clientX - pan.lx, dy = ev.clientY - pan.ly;
@@ -15507,13 +15796,16 @@
   });
   window.addEventListener("mouseup", function (ev) {
     if (ev.button === 1 && rot3) {
+      var rWinDone = rot3.win;
       try { $(rot3.cv).style.cursor = ""; } catch (eRC) {}
-      rot3 = null; draw(); return;
+      rot3 = null; flushInteractiveDraw(rWinDone); return;
     }
     if (ev.button === 1 && rotCand3) { rotCand3 = null; return; }
     if ((ev.button === 1 || ev.button === 2) && pan3) {
+      var pWinDone = pan3.win, pMoved = !!pan3.moved;
       pan3 = null;
       $("cv").style.cursor = D.mode === "select" ? "crosshair" : "copy";
+      if (pMoved) { flushInteractiveDraw(pWinDone); }
       return;
     }
     if (ev.button === 0 && boxSel) {
