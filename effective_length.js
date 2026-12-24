@@ -30,16 +30,23 @@
     return !!(nA && nB && isFinite(nA.z) && isFinite(nB.z));
   }
 
-  function getMemberVector(m, nodesMap) {
+  function getMemberVector(m, nodesMap, memEcc) {
     var nA = nodesMap && nodesMap[m.a];
     var nB = nodesMap && nodesMap[m.b];
     if (!nA || !nB) {
       return { is3D: false, dx: 0, dy: 0, dz: 1, L: Math.max(0.1, m.L || 1), ux: 0, uy: 0, uz: 1 };
     }
     var is3D = is3DNodes(nA, nB);
-    var dx = (nB.x || 0) - (nA.x || 0);
-    var dy = is3D ? ((nB.y || 0) - (nA.y || 0)) : 0;
-    var dz = is3D ? ((nB.z || 0) - (nA.z || 0)) : ((nB.y || 0) - (nA.y || 0));
+    var ecc = (memEcc && memEcc[m.id]) || m.ecc || null;
+    var exA = ecc ? (Number(ecc.dxA != null ? ecc.dxA : ecc.ax) || 0) : 0;
+    var eyA = ecc ? (Number(ecc.dyA != null ? ecc.dyA : ecc.ay) || 0) : 0;
+    var ezA = ecc ? (Number(ecc.dzA != null ? ecc.dzA : ecc.az) || 0) : 0;
+    var exB = ecc ? (Number(ecc.dxB != null ? ecc.dxB : ecc.bx) || 0) : 0;
+    var eyB = ecc ? (Number(ecc.dyB != null ? ecc.dyB : ecc.by) || 0) : 0;
+    var ezB = ecc ? (Number(ecc.dzB != null ? ecc.dzB : ecc.bz) || 0) : 0;
+    var dx = ((nB.x || 0) + exB) - ((nA.x || 0) + exA);
+    var dy = is3D ? (((nB.y || 0) + eyB) - ((nA.y || 0) + eyA)) : 0;
+    var dz = (is3D ? ((nB.z || 0) + ezB) : ((nB.y || 0) + ezB)) - (is3D ? ((nA.z || 0) + ezA) : ((nA.y || 0) + ezA));
     var L = Math.hypot(dx, dy, dz);
     if (!(L > 1e-9)) {
       L = Math.max(0.1, m.L || 1);
@@ -327,7 +334,7 @@
 
   /* ---------------- 1. 拓扑上下文构建与缓存 ---------------- */
 
-  function buildTopologyContext(model, nodesMap, memMat, memSec, memReleases) {
+  function buildTopologyContext(model, nodesMap, memMat, memSec, memReleases, memEcc) {
     var nMap = nodesMap || {};
     if (!nodesMap && model && Array.isArray(model.nodes)) {
       for (var ni = 0; ni < model.nodes.length; ni++) {
@@ -340,7 +347,7 @@
     for (var i = 0; i < members.length; i++) {
       var m = members[i];
       if (!m) { continue; }
-      var vec = getMemberVector(m, nMap);
+      var vec = getMemberVector(m, nMap, memEcc);
       var kind = classifyKind(m, vec);
       var matObj = memMat && memMat[m.id];
       var secObj = memSec && memSec[m.id];

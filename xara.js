@@ -1194,7 +1194,10 @@
     (model.members || []).forEach(function (m) {
       var A = nodeById(m.a), B = nodeById(m.b);
       if (!A || !B) { return; }
-      var dx = B.x - A.x, dy = nyX(B) - nyX(A), dz = nzX(B) - nzX(A);
+      var ecc = memberEccOf(state, m);
+      var dx = (B.x + ecc.eB[0]) - (A.x + ecc.eA[0]);
+      var dy = (nyX(B) + ecc.eB[1]) - (nyX(A) + ecc.eA[1]);
+      var dz = (nzX(B) + ecc.eB[2]) - (nzX(A) + ecc.eA[2]);
       var L = Math.hypot(dx, dy, dz);
       if (!(L > 1e-9)) { return; }
       var st = (state.memStiff || {})[m.id], mat = (state.memMat || {})[m.id], sec = (state.memSec || {})[m.id];
@@ -1210,10 +1213,9 @@
       var G = E / (2 * (1 + nu));
       if (st && st.GA > 0) { AsySec = st.GA / G; AszSec = st.GA / G; }
       else if (!st && !(mat && sec)) { var d0g = DEF3[m.type] || DEF3.user; if (d0g.GA > 0) { AsySec = d0g.GA / G; AszSec = d0g.GA / G; } }
-      var ax = beamAxesX(A.x, nyX(A), nzX(A), B.x, nyX(B), nzX(B));
+      var ax = beamAxesX(A.x + ecc.eA[0], nyX(A) + ecc.eA[1], nzX(A) + ecc.eA[2], B.x + ecc.eB[0], nyX(B) + ecc.eB[1], nzX(B) + ecc.eB[2]);
       var mod = mMods3[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0, isCoupling: false };
       var rel = memberReleaseOf(state, m);
-      var ecc = memberEccOf(state, m);
       var rA = Math.min(mod.rigidA || 0, 0.25 * L), rB = Math.min(mod.rigidB || 0, 0.25 * L);
       var ts = [], sDiv;
       var plTs3 = meshPlan3 && meshPlan3.memPlan[m.id];
@@ -1239,13 +1241,12 @@
       tu[0] = 0; tu[tu.length - 1] = 1;
       var hasEccM = ecc.hasA || ecc.hasB;
       var ids2 = tu.map(function (tt) {
-        var px = A.x + dx * tt, py = nyX(A) + dy * tt, pz = nzX(A) + dz * tt;
-        // 含杆端偏心时，中间细分节点沿真实偏心轴线 (1-t)eA + t*eB 布置，避免 OpenSees -jntOffset 把杆件折成曲杆
-        if (hasEccM && tt > 1e-7 && tt < 1 - 1e-7) {
-          px += (1 - tt) * ecc.eA[0] + tt * ecc.eB[0];
-          py += (1 - tt) * ecc.eA[1] + tt * ecc.eB[1];
-          pz += (1 - tt) * ecc.eA[2] + tt * ecc.eB[2];
-        }
+        if (tt <= 1e-7) { return ensureNode(A.x, nyX(A), nzX(A)); }
+        if (tt >= 1 - 1e-7) { return ensureNode(B.x, nyX(B), nzX(B)); }
+        // 含杆端偏心时，中间细分节点沿真实偏心轴线 (A+eA) + t*(B+eB - (A+eA)) 布置，避免 OpenSees -jntOffset 把杆件折成曲杆
+        var px = (A.x + ecc.eA[0]) + dx * tt;
+        var py = (nyX(A) + ecc.eA[1]) + dy * tt;
+        var pz = (nzX(A) + ecc.eA[2]) + dz * tt;
         return ensureNode(px, py, pz);
       });
       var maxZm = Math.max(nzX(A), nzX(B));

@@ -410,7 +410,7 @@
     var L = Math.max(0.1, (m && m.L) || 4.0);
     var effEng = getEffLenEngine();
     if (effEng && m && (effLenCtx || (model && nodesMap))) {
-      var ctxC = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec, opts && opts.memReleases);
+      var ctxC = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec, opts && opts.memReleases, opts && opts.memEcc);
       return effEng.computeConcreteEffectiveLength(m, ctxC, opts || {}, overrides);
     }
     var fac = (overrides.l0Factor != null && overrides.l0Factor > 0) ? overrides.l0Factor : 1.0;
@@ -431,7 +431,7 @@
   function computeSteelFrameEffectiveLength(m, model, nodesMap, memMat, memSec, swayModeOrOpts, overrides, effLenCtx) {
     var effEng = getEffLenEngine();
     if (effEng && m && (effLenCtx || (model && nodesMap))) {
-      var ctxS = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec, swayModeOrOpts && swayModeOrOpts.memReleases);
+      var ctxS = effLenCtx || effEng.buildTopologyContext(model, nodesMap, memMat, memSec, swayModeOrOpts && swayModeOrOpts.memReleases, swayModeOrOpts && swayModeOrOpts.memEcc);
       return effEng.computeSteelEffectiveLength(m, ctxS, swayModeOrOpts, overrides);
     }
     var optsObj = (swayModeOrOpts && typeof swayModeOrOpts === "object") ? swayModeOrOpts : { swayMode: swayModeOrOpts };
@@ -4073,7 +4073,7 @@
       }
     }
     var effLenEngAll = getEffLenEngine();
-    var effLenCtxAll = (effLenEngAll && model) ? effLenEngAll.buildTopologyContext(model, nodesMap, args.memMat, args.memSec, args.memReleases) : null;
+    var effLenCtxAll = (effLenEngAll && model) ? effLenEngAll.buildTopologyContext(model, nodesMap, args.memMat, args.memSec, args.memReleases, args.memEcc) : null;
     var rawInPlaneMethod = args.inPlaneMethod || "gb51022_a08";
     var inPlaneMethodAll = (effLenEngAll && effLenEngAll.normalizeInPlaneMethod)
       ? effLenEngAll.normalizeInPlaneMethod(rawInPlaneMethod)

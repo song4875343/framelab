@@ -986,7 +986,8 @@
         var x2 = 0.5 * (c2.pA[0] + c2.pB[0]), y2 = 0.5 * (c2.pA[1] + c2.pB[1]);
         var z1Top = Math.max(c1.pA[2], c1.pB[2]), z1Bot = Math.min(c1.pA[2], c1.pB[2]);
         var z2Top = Math.max(c2.pA[2], c2.pB[2]), z2Bot = Math.min(c2.pA[2], c2.pB[2]);
-        if (Math.hypot(x1 - x2, y1 - y2) < 0.25 && (Math.abs(z1Top - z2Bot) < 0.15 || Math.abs(z2Top - z1Bot) < 0.15)) {
+        var sharesNodeC = (c1.m.a === c2.m.a || c1.m.a === c2.m.b || c1.m.b === c2.m.a || c1.m.b === c2.m.b);
+        if ((sharesNodeC || Math.hypot(x1 - x2, y1 - y2) < 0.55) && (Math.abs(z1Top - z2Bot) < 0.15 || Math.abs(z2Top - z1Bot) < 0.15)) {
           hasSteppedCol = true;
         }
       }

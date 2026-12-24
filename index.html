@@ -2720,6 +2720,11 @@
                   <label>eAy(m)<input type="number" id="ecc-ay" value="0" step="0.05" /></label>
                   <label>eAz(m)<input type="number" id="ecc-az" value="0" step="0.05" /></label>
                 </div>
+                <div class="pp-grid3" style="margin-top:4px">
+                  <label>eBx(m)<input type="number" id="ecc-bx" value="0" step="0.05" /></label>
+                  <label>eBy(m)<input type="number" id="ecc-by" value="0" step="0.05" /></label>
+                  <label>eBz(m)<input type="number" id="ecc-bz" value="0" step="0.05" /></label>
+                </div>
               </div>
             </div>
           </div>
@@ -6545,6 +6550,61 @@
       }
       return m ? skelCol3(true, m) : TH().modelMem;
     }
+    function memEccOf3(m) {
+      var e = (m && typeof memEcc !== "undefined" && memEcc && memEcc[m.id]) || (m && m.ecc) || null;
+      if (!e) { return { eA: [0, 0, 0], eB: [0, 0, 0], hasA: false, hasB: false }; }
+      var ax = Number(e.dxA != null ? e.dxA : e.ax) || 0;
+      var ay = Number(e.dyA != null ? e.dyA : e.ay) || 0;
+      var az = Number(e.dzA != null ? e.dzA : e.az) || 0;
+      var bx = Number(e.dxB != null ? e.dxB : e.bx) || 0;
+      var by = Number(e.dyB != null ? e.dyB : e.by) || 0;
+      var bz = Number(e.dzB != null ? e.dzB : e.bz) || 0;
+      return {
+        eA: [ax, ay, az], eB: [bx, by, bz],
+        hasA: Math.abs(ax) + Math.abs(ay) + Math.abs(az) > 1e-6,
+        hasB: Math.abs(bx) + Math.abs(by) + Math.abs(bz) > 1e-6
+      };
+    }
+    function elEcc3(el, m) {
+      if (el && (el.eccA || el.eccB)) {
+        var eA = el.eccA || [0, 0, 0], eB = el.eccB || [0, 0, 0];
+        return {
+          eA: eA, eB: eB,
+          hasA: Math.abs(eA[0]) + Math.abs(eA[1]) + Math.abs(eA[2]) > 1e-6,
+          hasB: Math.abs(eB[0]) + Math.abs(eB[1]) + Math.abs(eB[2]) > 1e-6
+        };
+      }
+      var me = memEccOf3(m);
+      var useA = me.hasA && (!el || el.isFirst !== false);
+      var useB = me.hasB && (!el || el.isLast !== false);
+      return {
+        eA: useA ? me.eA : [0, 0, 0],
+        eB: useB ? me.eB : [0, 0, 0],
+        hasA: useA, hasB: useB
+      };
+    }
+    var rigidArms3 = [], rigidArmSeen3 = {}, rigidArmsDepthSorted3 = false;
+    function addRigidArm3(key, pNode3, pOff3, alpha) {
+      if (!pNode3 || !pOff3 || rigidArmSeen3[key]) { return; }
+      if (Math.hypot(pOff3[0] - pNode3[0], pOff3[1] - pNode3[1], pOff3[2] - pNode3[2]) < 1e-6) { return; }
+      rigidArmSeen3[key] = true;
+      rigidArms3.push({ p0: pNode3, p1: pOff3, alpha: alpha != null ? alpha : 1 });
+    }
+    function drawRigidArm3(p0, p1) {
+      var s0 = scr3(p0), s1 = scr3(p1);
+      var armCol = D.light ? "#dc2626" : "#f87171";
+      var haloCol = D.light ? "rgba(255,255,255,0.85)" : "rgba(15,23,42,0.85)";
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(s0[0], s0[1]); ctx.lineTo(s1[0], s1[1]);
+      ctx.strokeStyle = haloCol; ctx.lineWidth = isMain ? 5.2 : 3.4; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(s0[0], s0[1]); ctx.lineTo(s1[0], s1[1]);
+      ctx.strokeStyle = armCol; ctx.lineWidth = isMain ? 3.0 : 1.8; ctx.stroke();
+      var rCap = isMain ? 2.6 : 1.8;
+      ctx.fillStyle = armCol;
+      ctx.beginPath(); ctx.arc(s1[0], s1[1], rCap, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
     if (elems3) {
       var hasAnalyticDisp3 = !!(hasAna3 && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function");
       function dispCompMm3(dv) {
@@ -6568,14 +6628,29 @@
       }
       elems3.forEach(function (el) {
         var m = el.member || memberById(el.key);
-        var A3 = anaP3(el.a, defAmpB), B3 = anaP3(el.b, defAmpB);
-        if (!A3 || !B3) { return; }
-        var AU = anaP3(el.a, 0), BU = anaP3(el.b, 0);
-        if (!AU || !BU) { return; }
+        var A3n = anaP3(el.a, defAmpB), B3n = anaP3(el.b, defAmpB);
+        if (!A3n || !B3n) { return; }
+        var AUn = anaP3(el.a, 0), BUn = anaP3(el.b, 0);
+        if (!AUn || !BUn) { return; }
+        var ecE = elEcc3(el, m);
+        var AU = ecE.hasA ? [AUn[0] + ecE.eA[0], AUn[1] + ecE.eA[1], AUn[2] + ecE.eA[2]] : AUn;
+        var BU = ecE.hasB ? [BUn[0] + ecE.eB[0], BUn[1] + ecE.eB[1], BUn[2] + ecE.eB[2]] : BUn;
+        var A3 = (ecE.hasA && hasAnalyticDisp3 && Math.abs(defAmpB) > 1e-12)
+          ? evalPosOnEl3(el, AU, BU, 0, defAmpB)
+          : (ecE.hasA ? [A3n[0] + ecE.eA[0], A3n[1] + ecE.eA[1], A3n[2] + ecE.eA[2]] : A3n);
+        var B3 = (ecE.hasB && hasAnalyticDisp3 && Math.abs(defAmpB) > 1e-12)
+          ? evalPosOnEl3(el, AU, BU, el.Lsub, defAmpB)
+          : (ecE.hasB ? [B3n[0] + ecE.eB[0], B3n[1] + ecE.eB[1], B3n[2] + ecE.eB[2]] : B3n);
         var vis = m ? visMember3(m) : 2;
         if (!vis) { return; }
         var dimM3 = (spaceLock3 && m && !isSpaceMem3(m.id)) || (l4Dim3 && m && !isL4ModMem3(m.id) && !selMembers[m.id]) || (specialMode3 && m && !specialMemInfo3(m.id) && !selMembers[m.id]);
-        if (dimM3) { ctx.save(); ctx.globalAlpha = (spaceLock3 && m && !isSpaceMem3(m.id)) ? SPACE_DIM_MEM : L4_DIM_MEM; }
+        var armAlpha3 = dimM3 ? ((spaceLock3 && m && !isSpaceMem3(m.id)) ? SPACE_DIM_MEM : L4_DIM_MEM) : 1;
+        if (!isSlice3 || vis === 2) {
+          var armId3 = m ? m.id : el.key;
+          if (ecE.hasA) { addRigidArm3(armId3 + ":A", A3n, A3, armAlpha3); }
+          if (ecE.hasB) { addRigidArm3(armId3 + ":B", B3n, B3, armAlpha3); }
+        }
+        if (dimM3) { ctx.save(); ctx.globalAlpha = armAlpha3; }
         try {
         if (isSlice3 && vis === 1) {
           // 切片窗：穿过/点触切片的杆只画变形后交点，不画整杆——否则后面/下面杆件会以变形短线显露
@@ -6812,7 +6887,20 @@
         var dimMU = (spaceLock3 && !isSpaceMem3(m.id)) || (l4Dim3 && !isL4ModMem3(m.id) && !selMembers[m.id]) || (specialMode3 && !specialMemInfo3(m.id) && !selMembers[m.id]);
         if (dimMU) { ctx.save(); ctx.globalAlpha = (spaceLock3 && !isSpaceMem3(m.id)) ? SPACE_DIM_MEM : L4_DIM_MEM; }
         try {
-        var mx1 = PX(ia), my1 = PY(ia), mx2 = PX(ib), my2 = PY(ib);
+        var ecU = memEccOf3(m);
+        var nAU0 = nodeById(m.a), nBU0 = nodeById(m.b);
+        var pAU0 = nAU0 ? [nAU0.x, nyo(nAU0), nv(nAU0)] : null;
+        var pBU0 = nBU0 ? [nBU0.x, nyo(nBU0), nv(nBU0)] : null;
+        var pAUOff = (pAU0 && ecU.hasA) ? [pAU0[0] + ecU.eA[0], pAU0[1] + ecU.eA[1], pAU0[2] + ecU.eA[2]] : pAU0;
+        var pBUOff = (pBU0 && ecU.hasB) ? [pBU0[0] + ecU.eB[0], pBU0[1] + ecU.eB[1], pBU0[2] + ecU.eB[2]] : pBU0;
+        var armAlphaU = dimMU ? ((spaceLock3 && !isSpaceMem3(m.id)) ? SPACE_DIM_MEM : L4_DIM_MEM) : 1;
+        if (!isSlice3 || v0 === 2) {
+          if (ecU.hasA && pAU0 && pAUOff) { addRigidArm3(m.id + ":A", pAU0, pAUOff, armAlphaU); }
+          if (ecU.hasB && pBU0 && pBUOff) { addRigidArm3(m.id + ":B", pBU0, pBUOff, armAlphaU); }
+        }
+        var scU1 = (ecU.hasA && pAUOff) ? scr3(pAUOff) : [PX(ia), PY(ia)];
+        var scU2 = (ecU.hasB && pBUOff) ? scr3(pBUOff) : [PX(ib), PY(ib)];
+        var mx1 = scU1[0], my1 = scU1[1], mx2 = scU2[0], my2 = scU2[1];
         if (isSlice3 && v0 === 1) {
           // 无分析结果：用未变形坐标求切片交点画点，不画整杆
           var nA = nodeById(m.a), nB = nodeById(m.b);
@@ -6839,13 +6927,10 @@
           return;
         }
         var sx1 = mx1, sy1 = my1, sx2 = mx2, sy2 = my2;
-        if (D.showAreaShrink) {
-          var nA0 = nodeById(m.a), nB0 = nodeById(m.b);
-          if (nA0 && nB0) {
-            var qM1 = scr3(shrinkMemPt3([nA0.x, nA0.y, nz(nA0)], m.id));
-            var qM2 = scr3(shrinkMemPt3([nB0.x, nB0.y, nz(nB0)], m.id));
-            sx1 = qM1[0]; sy1 = qM1[1]; sx2 = qM2[0]; sy2 = qM2[1];
-          }
+        if (D.showAreaShrink && pAUOff && pBUOff) {
+          var qM1 = scr3(shrinkMemPt3(pAUOff, m.id));
+          var qM2 = scr3(shrinkMemPt3(pBUOff, m.id));
+          sx1 = qM1[0]; sy1 = qM1[1]; sx2 = qM2[0]; sy2 = qM2[1];
         }
         ctx.beginPath(); ctx.moveTo(sx1, sy1); ctx.lineTo(sx2, sy2);
         ctx.strokeStyle = skelCol3(true, m);
@@ -6936,6 +7021,9 @@
         var m = relMems[k].m, rel = relMems[k].rel;
         var pA = nodeP3H(m.a), pB = nodeP3H(m.b);
         if (!pA || !pB) { continue; }
+        var ecH = memEccOf3(m);
+        if (ecH.hasA) { pA = [pA[0] + ecH.eA[0], pA[1] + ecH.eA[1], pA[2] + ecH.eA[2]]; }
+        if (ecH.hasB) { pB = [pB[0] + ecH.eB[0], pB[1] + ecH.eB[1], pB[2] + ecH.eB[2]]; }
         var pAs = D.showAreaShrink ? shrinkMemPt3(pA, m.id) : pA;
         var pBs = D.showAreaShrink ? shrinkMemPt3(pB, m.id) : pB;
         var dx = pBs[0] - pAs[0], dy = pBs[1] - pAs[1], dz = pBs[2] - pAs[2];
@@ -7308,9 +7396,31 @@
               var vv = 2;
               try { vv = visMember3(pm); } catch (eVV) { vv = 2; }
               if (!vv || vv === 1) { return; }
-              var A = anaP3(el.a, defAmpB), B = anaP3(el.b, defAmpB);
-              var AU = anaP3(el.a, 0), BU = anaP3(el.b, 0);
-              if (!A || !B || !AU || !BU) { return; }
+              var An = anaP3(el.a, defAmpB), Bn = anaP3(el.b, defAmpB);
+              var AUn = anaP3(el.a, 0), BUn = anaP3(el.b, 0);
+              if (!An || !Bn || !AUn || !BUn) { return; }
+              var ecX = elEcc3(el, pm);
+              var AU = ecX.hasA ? [AUn[0] + ecX.eA[0], AUn[1] + ecX.eA[1], AUn[2] + ecX.eA[2]] : AUn;
+              var BU = ecX.hasB ? [BUn[0] + ecX.eB[0], BUn[1] + ecX.eB[1], BUn[2] + ecX.eB[2]] : BUn;
+              var A = An, B = Bn;
+              if (ecX.hasA) {
+                if (hasAnalyticExt && Math.abs(defAmpB) > 1e-12) {
+                  var dvAX = FrameSolver.evalElemDisp(ana, el, 0);
+                  A = [AU[0] + dvAX[0] * defAmpB, AU[1] + dvAX[1] * defAmpB, AU[2] + dvAX[2] * defAmpB];
+                } else {
+                  A = [An[0] + ecX.eA[0], An[1] + ecX.eA[1], An[2] + ecX.eA[2]];
+                }
+                addRigidArm3(pm.id + ":A", An, A, 1);
+              }
+              if (ecX.hasB) {
+                if (hasAnalyticExt && Math.abs(defAmpB) > 1e-12) {
+                  var dvBX = FrameSolver.evalElemDisp(ana, el, el.Lsub);
+                  B = [BU[0] + dvBX[0] * defAmpB, BU[1] + dvBX[1] * defAmpB, BU[2] + dvBX[2] * defAmpB];
+                } else {
+                  B = [Bn[0] + ecX.eB[0], Bn[1] + ecX.eB[1], Bn[2] + ecX.eB[2]];
+                }
+                addRigidArm3(pm.id + ":B", Bn, B, 1);
+              }
               sweptMemIds[pm.id] = true;
 
               var mLenE = Math.max(pm.L || el.Lsub || 1, 1e-6);
@@ -7382,8 +7492,13 @@
           var vvM = 2;
           try { vvM = visMember3(m); } catch (eVM) { vvM = 2; }
           if (!vvM || (isSlice3 && vvM === 1)) { return; }
-          var A0 = p3OfNode(m.a), B0 = p3OfNode(m.b);
-          if (!A0 || !B0) { return; }
+          var A0n = p3OfNode(m.a), B0n = p3OfNode(m.b);
+          if (!A0n || !B0n) { return; }
+          var ecM0 = memEccOf3(m);
+          var A0 = ecM0.hasA ? [A0n[0] + ecM0.eA[0], A0n[1] + ecM0.eA[1], A0n[2] + ecM0.eA[2]] : A0n;
+          var B0 = ecM0.hasB ? [B0n[0] + ecM0.eB[0], B0n[1] + ecM0.eB[1], B0n[2] + ecM0.eB[2]] : B0n;
+          if (ecM0.hasA) { addRigidArm3(m.id + ":A", A0n, A0, 1); }
+          if (ecM0.hasB) { addRigidArm3(m.id + ":B", B0n, B0, 1); }
           emitSweptMember(m, [shrinkMemPt3(A0, m.id), shrinkMemPt3(B0, m.id)], null, A0, B0, true, true);
         });
         // 面厚度实体：已求解面严格按真实 ana.areaElems 子单元拉伸，未求解/跳过面按真实母单元整片拉伸（不造假网格）
@@ -7634,6 +7749,19 @@
             });
             hingesDepthSorted3 = true;
           }
+          if (rigidArms3 && rigidArms3.length) {
+            rigidArms3.forEach(function (ra) {
+              var midR = [(ra.p0[0] + ra.p1[0]) * 0.5, (ra.p0[1] + ra.p1[1]) * 0.5, (ra.p0[2] + ra.p1[2]) * 0.5];
+              faces.push({
+                kind: "rigidArm",
+                d: closeOf(midR) + 0.5,
+                prio: 2.5,
+                p0: ra.p0, p1: ra.p1,
+                alpha: ra.alpha
+              });
+            });
+            rigidArmsDepthSorted3 = true;
+          }
         } catch (eCX) {}
         faces.sort(function (p, q) {
           var dd = p.d - q.d;
@@ -7658,6 +7786,10 @@
             }
             if (f.kind === "hinge") {
               drawHingeCircle3(f.x, f.y, f.r);
+              return;
+            }
+            if (f.kind === "rigidArm") {
+              drawRigidArm3(f.p0, f.p1);
               return;
             }
             ctx.beginPath();
@@ -7718,6 +7850,14 @@
         });
       } catch (eX) {}
     })();
+    if (!rigidArmsDepthSorted3 && rigidArms3 && rigidArms3.length) {
+      rigidArms3.forEach(function (ra) {
+        var dimRA = (ra.alpha != null && ra.alpha < 1);
+        if (dimRA) { ctx.save(); ctx.globalAlpha = ra.alpha; }
+        drawRigidArm3(ra.p0, ra.p1);
+        if (dimRA) { ctx.restore(); }
+      });
+    }
     if (!hingesDepthSorted3 && memberHinges3 && memberHinges3.length) {
       memberHinges3.forEach(function (hg) {
         var dimH = (hg.alpha != null && hg.alpha < 1);
@@ -9470,7 +9610,18 @@
         return { id: n.id, x: PX(i), y: PY(i) };
       }).filter(function (h) { return !!h; });
       hit.members = (model.members || []).filter(function (m) { return id2i[m.a] !== undefined && id2i[m.b] !== undefined && (!(isSlice3 || isoStoryRange3) || visMember3(m) !== 0); })
-        .map(function (m) { return { id: m.id, x1: PX(id2i[m.a]), y1: PY(id2i[m.a]), x2: PX(id2i[m.b]), y2: PY(id2i[m.b]) }; });
+        .map(function (m) {
+          var ecHit = memEccOf3(m);
+          if (ecHit.hasA || ecHit.hasB) {
+            var nHA = nodeById(m.a), nHB = nodeById(m.b);
+            if (nHA && nHB) {
+              var sHA = scr3([nHA.x + ecHit.eA[0], nyo(nHA) + ecHit.eA[1], nv(nHA) + ecHit.eA[2]]);
+              var sHB = scr3([nHB.x + ecHit.eB[0], nyo(nHB) + ecHit.eB[1], nv(nHB) + ecHit.eB[2]]);
+              return { id: m.id, x1: sHA[0], y1: sHA[1], x2: sHB[0], y2: sHB[1] };
+            }
+          }
+          return { id: m.id, x1: PX(id2i[m.a]), y1: PY(id2i[m.a]), x2: PX(id2i[m.b]), y2: PY(id2i[m.b]) };
+        });
       // 3D 主窗面拾取：按变形后角点投影多边形（切片窗过滤掉片外整面，与绘制一致），否则壳永远选不中
       hit.areas = (model.areas || []).map(function (a) {
         if (hiddenAid3[a.id]) { return null; }
@@ -25318,7 +25469,7 @@
       ["rel-start", "rel-end"].forEach(function (eid) {
         if ($(eid)) { $(eid).addEventListener("change", function () { relTouched = true; }); }
       });
-      ["ecc-ax", "ecc-ay", "ecc-az"].forEach(function (eid) {
+      ["ecc-ax", "ecc-ay", "ecc-az", "ecc-bx", "ecc-by", "ecc-bz"].forEach(function (eid) {
         if ($(eid)) { $(eid).addEventListener("input", function () { eccTouched = true; }); }
       });
       bRel.addEventListener("click", function () {
@@ -25331,12 +25482,15 @@
         var ex = Number($("ecc-ax") && $("ecc-ax").value) || 0;
         var ey = Number($("ecc-ay") && $("ecc-ay").value) || 0;
         var ez = Number($("ecc-az") && $("ecc-az").value) || 0;
+        var ebx = Number($("ecc-bx") && $("ecc-bx").value) || 0;
+        var eby = Number($("ecc-by") && $("ecc-by").value) || 0;
+        var ebz = Number($("ecc-bz") && $("ecc-bz").value) || 0;
         mids.forEach(function (mid) {
           if (applyRel) {
             if (rS || rE) { memReleases[mid] = { startM: rS, endM: rE }; } else { delete memReleases[mid]; }
           }
           if (applyEcc) {
-            if (ex || ey || ez) { memEcc[mid] = { dxA: ex, dyA: ey, dzA: ez, dxB: 0, dyB: 0, dzB: 0 }; } else { delete memEcc[mid]; }
+            if (ex || ey || ez || ebx || eby || ebz) { memEcc[mid] = { dxA: ex, dyA: ey, dzA: ez, dxB: ebx, dyB: eby, dzB: ebz }; } else { delete memEcc[mid]; }
           }
         });
         relTouched = false; eccTouched = false;

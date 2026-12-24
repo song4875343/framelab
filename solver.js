@@ -1024,6 +1024,19 @@
     }
     return Te;
   }
+  function memberEccVec(C, m) {
+    var ecc = (C && C.memEcc && m && C.memEcc[m.id]) || (m && m.ecc) || null;
+    if (!ecc) { return { eA: [0, 0, 0], eB: [0, 0, 0], hasA: false, hasB: false, hasAny: false }; }
+    var dxA = Number(ecc.dxA != null ? ecc.dxA : ecc.ax) || 0;
+    var dyA = Number(ecc.dyA != null ? ecc.dyA : ecc.ay) || 0;
+    var dzA = Number(ecc.dzA != null ? ecc.dzA : ecc.az) || 0;
+    var dxB = Number(ecc.dxB != null ? ecc.dxB : ecc.bx) || 0;
+    var dyB = Number(ecc.dyB != null ? ecc.dyB : ecc.by) || 0;
+    var dzB = Number(ecc.dzB != null ? ecc.dzB : ecc.bz) || 0;
+    var hasA = (Math.abs(dxA) + Math.abs(dyA) + Math.abs(dzA)) > 1e-9;
+    var hasB = (Math.abs(dxB) + Math.abs(dyB) + Math.abs(dzB)) > 1e-9;
+    return { eA: [dxA, dyA, dzA], eB: [dxB, dyB, dzB], hasA: hasA, hasB: hasB, hasAny: hasA || hasB };
+  }
   function matMul(A, B) {
     var m = A.length, n = B[0].length, p = B.length, out = zeros(m, n), i, j, k;
     for (i = 0; i < m; i++) {
@@ -2394,10 +2407,13 @@
       var ia = idx[m.a], ib = idx[m.b];
       if (ia === undefined || ib === undefined) { return; }
       var A = all[ia], Bp = all[ib];
-      var Lm = Math.hypot(Bp[0] - A[0], Bp[1] - A[1]);
+      var mEcc2 = memberEccVec(C, m);
+      var Aeff2 = [A[0] + mEcc2.eA[0], A[1] + mEcc2.eA[2]];
+      var Beff2 = [Bp[0] + mEcc2.eB[0], Bp[1] + mEcc2.eB[2]];
+      var Lm = Math.hypot(Beff2[0] - Aeff2[0], Beff2[1] - Aeff2[1]);
       if (Lm < 1e-9) { return; }   // 面外（Y向）杆件不参与 2D 内置求解（走 OpenSees 3D 路径），m.L 保留 3D 真长
       var na0 = nodeById(m.a), zm = na0 ? nzS(na0) : 0;
-      m.L = Lm; m.ux = (Bp[0] - A[0]) / Lm; m.uz = (Bp[1] - A[1]) / Lm; m.uy = m.uz; m.x1 = A[0]; m.z1 = A[1]; m.y1 = A[1];
+      m.L = Lm; m.ux = (Beff2[0] - Aeff2[0]) / Lm; m.uz = (Beff2[1] - Aeff2[1]) / Lm; m.uy = m.uz; m.x1 = Aeff2[0]; m.z1 = Aeff2[1]; m.y1 = Aeff2[1];
       var mod = mMods2[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
       var rA = Math.min(mod.rigidA || 0, 0.25 * Lm), rB = Math.min(mod.rigidB || 0, 0.25 * Lm);
       var ts = [], s;
@@ -2410,12 +2426,13 @@
       }
       if (rA > 1e-4) { ts.push(rA / Lm); }
       if (rB > 1e-4) { ts.push(1 - rB / Lm); }
-      var minX2 = Math.min(A[0], Bp[0]) - 1e-5, maxX2 = Math.max(A[0], Bp[0]) + 1e-5;
-      var minY2 = Math.min(A[1], Bp[1]) - 1e-5, maxY2 = Math.max(A[1], Bp[1]) + 1e-5;
+      var minX2 = Math.min(Aeff2[0], Beff2[0]) - 1e-5, maxX2 = Math.max(Aeff2[0], Beff2[0]) + 1e-5;
+      var minY2 = Math.min(Aeff2[1], Beff2[1]) - 1e-5, maxY2 = Math.max(Aeff2[1], Beff2[1]) + 1e-5;
       for (var gi = 0; gi < all.length; gi++) {
+        if (gi === ia || gi === ib) { continue; }
         var gx2 = all[gi][0], gy2 = all[gi][1];
         if (gx2 < minX2 || gx2 > maxX2 || gy2 < minY2 || gy2 > maxY2) { continue; }
-        var px = gx2 - A[0], py = gy2 - A[1];
+        var px = gx2 - Aeff2[0], py = gy2 - Aeff2[1];
         var proj = px * m.ux + py * m.uy;
         if (proj <= 1e-7 || proj >= Lm - 1e-7) { continue; }
         if (Math.abs(px * (-m.uy) + py * m.ux) < 1e-6) { ts.push(proj / Lm); }
@@ -2427,7 +2444,11 @@
       tsU[0] = 0;
       if (tsU[tsU.length - 1] < 1 - 1e-9) { tsU.push(1); }
       tsU[tsU.length - 1] = 1;
-      var ids2 = tsU.map(function (tt) { return ensureNode(A[0] + (Bp[0] - A[0]) * tt, A[1] + (Bp[1] - A[1]) * tt, zm); });
+      var ids2 = tsU.map(function (tt) {
+        if (tt <= 1e-9) { return ia; }
+        if (tt >= 1 - 1e-9) { return ib; }
+        return ensureNode(Aeff2[0] + (Beff2[0] - Aeff2[0]) * tt, Aeff2[1] + (Beff2[1] - Aeff2[1]) * tt, zm);
+      });
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
         var xm = 0.5 * (tsU[k] + tsU[k + 1]) * Lm;
@@ -2447,11 +2468,16 @@
     var zeroP6 = [0, 0, 0, 0, 0, 0];
     elems.forEach(function (el) {
       var p1 = all[el.a], p2 = all[el.b];
+      var mEcc2a = memberEccVec(C, el.member);
+      var exA = el.isFirst ? mEcc2a.eA[0] : 0, ezA = el.isFirst ? mEcc2a.eA[2] : 0;
+      var exB = el.isLast ? mEcc2a.eB[0] : 0, ezB = el.isLast ? mEcc2a.eB[2] : 0;
+      var p1Eff = [p1[0] + exA, p1[1] + ezA];
+      var p2Eff = [p2[0] + exB, p2[1] + ezB];
       var st = stiffOf(el.member, el.tMid);
       var rzMul = el.isRigidZone ? 100 : 1;
       var eiUse = st.EI * (el.eiFactor || 1) * rzMul;
       var eaUse = st.EA * (el.eaFactor || 1) * rzMul, gaUse = st.GA * rzMul;
-      var mm = elemMatrices(p1[0], p1[1], p2[0], p2[1], eaUse, eiUse, gaUse);
+      var mm = elemMatrices(p1Eff[0], p1Eff[1], p2Eff[0], p2Eff[1], eaUse, eiUse, gaUse);
       var klRaw = mm.kl;
       var klUse = klRaw;
       var relDofs = null;
@@ -2467,16 +2493,13 @@
         }
       }
       var Tuse = mm.T;
-      var ecc = C.memEcc[el.key] || el.member.ecc || null;
-      if (ecc && (el.isFirst || el.isLast)) {
-        var exA = el.isFirst ? (ecc.dxA || 0) : 0, ezA = el.isFirst ? (ecc.dzA || 0) : 0;
-        var exB = el.isLast ? (ecc.dxB || 0) : 0, ezB = el.isLast ? (ecc.dzB || 0) : 0;
-        if (exA || ezA || exB || ezB) { Tuse = matMul(Tuse, eccMat2D(exA, ezA, exB, ezB)); }
-      }
+      if (exA || ezA || exB || ezB) { Tuse = matMul(Tuse, eccMat2D(exA, ezA, exB, ezB)); }
+      el.eccA = (exA || ezA) ? [exA, 0, ezA] : null;
+      el.eccB = (exB || ezB) ? [exB, 0, ezB] : null;
       var Tt = transpose(Tuse);
       var kgUse = matMul(matMul(Tt, klUse), Tuse);
       el.kl = klUse; el.klRaw = klRaw; el.relDofs = relDofs; el.T = Tuse; el.Tt = Tt;
-      el.loadSign = loadSign2D(p2[0] - p1[0], p2[1] - p1[1]);
+      el.loadSign = loadSign2D(p2Eff[0] - p1Eff[0], p2Eff[1] - p1Eff[1]);
       el.eiUse = eiUse; el.gaUse = gaUse;
       var map = [3 * el.a, 3 * el.a + 1, 3 * el.a + 2, 3 * el.b, 3 * el.b + 1, 3 * el.b + 2];
       K.addBlock(map, kgUse);
@@ -2842,11 +2865,14 @@
     (model.members || []).forEach(function (m) {
       var A = nodeById(m.a), B = nodeById(m.b);
       if (!A || !B) { return; }
-      var L3 = d3(A, B);
+      var mEcc3L = memberEccVec(C, m);
+      var ax0 = A.x + mEcc3L.eA[0], ay0 = A.y + mEcc3L.eA[1], az0 = nzS(A) + mEcc3L.eA[2];
+      var bx0 = B.x + mEcc3L.eB[0], by0 = B.y + mEcc3L.eB[1], bz0 = nzS(B) + mEcc3L.eB[2];
+      var L3 = Math.hypot(bx0 - ax0, by0 - ay0, bz0 - az0);
       if (!(L3 > 1e-9)) { return; }
       m.L = L3;
-      var Lm = Math.hypot(B.x - A.x, B.y - A.y);
-      if (Lm > 1e-9) { m.ux = (B.x - A.x) / Lm; m.uy = (B.y - A.y) / Lm; m.x1 = A.x; m.y1 = A.y; }
+      var Lm = Math.hypot(bx0 - ax0, by0 - ay0);
+      if (Lm > 1e-9) { m.ux = (bx0 - ax0) / Lm; m.uy = (by0 - ay0) / Lm; m.x1 = ax0; m.y1 = ay0; }
     });
     /* 全楼共节点剖分规划（面-面 + 杆-面共边迭代协调 + 边上中间节点自动插线，彻底消除悬空节点） */
     var meshPlan3 = buildConformingMeshPlan(
@@ -2860,9 +2886,13 @@
     (model.members || []).forEach(function (m) {
       var A = nodeById(m.a), B = nodeById(m.b);
       if (!A || !B) { return; }
-      var L3 = d3(A, B);
+      var ia3 = idx[m.a], ib3 = idx[m.b];
+      var mEcc3 = memberEccVec(C, m);
+      var Aeff3 = [A.x + mEcc3.eA[0], A.y + mEcc3.eA[1], nzS(A) + mEcc3.eA[2]];
+      var Beff3 = [B.x + mEcc3.eB[0], B.y + mEcc3.eB[1], nzS(B) + mEcc3.eB[2]];
+      var L3 = Math.hypot(Beff3[0] - Aeff3[0], Beff3[1] - Aeff3[1], Beff3[2] - Aeff3[2]);
       if (!(L3 > 1e-9)) { return; }
-      var ex = (B.x - A.x) / L3, ey = (B.y - A.y) / L3, ez = (nzS(B) - nzS(A)) / L3;
+      var ex = (Beff3[0] - Aeff3[0]) / L3, ey = (Beff3[1] - Aeff3[1]) / L3, ez = (Beff3[2] - Aeff3[2]) / L3;
       var ts = [], s;
       var mod = mMods3[m.id] || { eiFactor: 1, gjFactor: 1, rigidA: 0, rigidB: 0 };
       var rA = Math.min(mod.rigidA || 0, 0.25 * L3), rB = Math.min(mod.rigidB || 0, 0.25 * L3);
@@ -2875,14 +2905,15 @@
       }
       if (rA > 1e-4) { ts.push(rA / L3); }
       if (rB > 1e-4) { ts.push(1 - rB / L3); }
-      var minX3b = Math.min(A.x, B.x) - 1e-5, maxX3b = Math.max(A.x, B.x) + 1e-5;
-      var minY3b = Math.min(A.y, B.y) - 1e-5, maxY3b = Math.max(A.y, B.y) + 1e-5;
-      var minZ3b = Math.min(nzS(A), nzS(B)) - 1e-5, maxZ3b = Math.max(nzS(A), nzS(B)) + 1e-5;
+      var minX3b = Math.min(Aeff3[0], Beff3[0]) - 1e-5, maxX3b = Math.max(Aeff3[0], Beff3[0]) + 1e-5;
+      var minY3b = Math.min(Aeff3[1], Beff3[1]) - 1e-5, maxY3b = Math.max(Aeff3[1], Beff3[1]) + 1e-5;
+      var minZ3b = Math.min(Aeff3[2], Beff3[2]) - 1e-5, maxZ3b = Math.max(Aeff3[2], Beff3[2]) + 1e-5;
       var gi;
       for (gi = 0; gi < all.length; gi++) {
+        if (gi === ia3 || gi === ib3) { continue; }
         var gx3 = all[gi][0], gy3 = all[gi][1], gz3 = all[gi][2];
         if (gx3 < minX3b || gx3 > maxX3b || gy3 < minY3b || gy3 > maxY3b || gz3 < minZ3b || gz3 > maxZ3b) { continue; }
-        var px = gx3 - A.x, py = gy3 - A.y, pz = gz3 - nzS(A);
+        var px = gx3 - Aeff3[0], py = gy3 - Aeff3[1], pz = gz3 - Aeff3[2];
         var proj = px * ex + py * ey + pz * ez;
         if (proj <= 1e-7 || proj >= L3 - 1e-7) { continue; }
         var qx = px - proj * ex, qy = py - proj * ey, qz = pz - proj * ez;
@@ -2892,8 +2923,11 @@
       var tu = [];
       for (s = 0; s < ts.length; s++) { if (!tu.length || ts[s] - tu[tu.length - 1] > 1e-7) { tu.push(ts[s]); } }
       tu[0] = 0; tu[tu.length - 1] = 1;
-      var zm = nzS(A);
-      var ids2 = tu.map(function (tt) { return ensureNode(A.x + (B.x - A.x) * tt, A.y + (B.y - A.y) * tt, zm + (nzS(B) - zm) * tt); });
+      var ids2 = tu.map(function (tt) {
+        if (tt <= 1e-9 && ia3 !== undefined) { return ia3; }
+        if (tt >= 1 - 1e-9 && ib3 !== undefined) { return ib3; }
+        return ensureNode(Aeff3[0] + (Beff3[0] - Aeff3[0]) * tt, Aeff3[1] + (Beff3[1] - Aeff3[1]) * tt, Aeff3[2] + (Beff3[2] - Aeff3[2]) * tt);
+      });
       for (var k = 0; k + 1 < ids2.length; k++) {
         if (ids2[k] === ids2[k + 1]) { continue; }
         var xm = 0.5 * (tu[k] + tu[k + 1]) * L3;
@@ -3110,9 +3144,14 @@
     var zeroP12 = new Array(12).fill(0);
     elems.forEach(function (el) {
       var p1 = all[el.a], p2 = all[el.b];
+      var mEcc3a = memberEccVec(C, el.member);
+      var eA3 = el.isFirst ? mEcc3a.eA : [0, 0, 0];
+      var eB3 = el.isLast ? mEcc3a.eB : [0, 0, 0];
+      var p1Eff3 = [p1[0] + eA3[0], p1[1] + eA3[1], p1[2] + eA3[2]];
+      var p2Eff3 = [p2[0] + eB3[0], p2[1] + eB3[1], p2[2] + eB3[2]];
       var st = stiff3Of(el.member, el.tMid);
-      var ax3 = beamAxes3D(p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]);
-      var Lsub = Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]) || el.Lsub;
+      var ax3 = beamAxes3D(p1Eff3[0], p1Eff3[1], p1Eff3[2], p2Eff3[0], p2Eff3[1], p2Eff3[2]);
+      var Lsub = Math.hypot(p2Eff3[0] - p1Eff3[0], p2Eff3[1] - p1Eff3[1], p2Eff3[2] - p1Eff3[2]) || el.Lsub;
       var rzMul = el.isRigidZone ? 100 : 1;
       var eizUse = st.EIz * (el.eiFactor || 1) * rzMul;
       var eiyMul = (el.eiyFactor != null) ? el.eiyFactor : (el.member.isCouplingBeam ? (el.eiFactor || 1) : 1);
@@ -3154,14 +3193,13 @@
         }
       }
       var R = rot12(ax3);
-      var ecc = C.memEcc[el.key] || el.member.ecc || null;
-      if (ecc && (el.isFirst || el.isLast)) {
-        var eA = el.isFirst ? [ecc.dxA || 0, ecc.dyA || 0, ecc.dzA || 0] : [0, 0, 0];
-        var eB = el.isLast ? [ecc.dxB || 0, ecc.dyB || 0, ecc.dzB || 0] : [0, 0, 0];
-        if (eA[0] || eA[1] || eA[2] || eB[0] || eB[1] || eB[2]) {
-          R = matMul(R, eccMat3D(eA, eB));
-        }
+      var hasEA3 = (Math.abs(eA3[0]) + Math.abs(eA3[1]) + Math.abs(eA3[2])) > 1e-9;
+      var hasEB3 = (Math.abs(eB3[0]) + Math.abs(eB3[1]) + Math.abs(eB3[2])) > 1e-9;
+      if (hasEA3 || hasEB3) {
+        R = matMul(R, eccMat3D(eA3, eB3));
       }
+      el.eccA = hasEA3 ? eA3 : null;
+      el.eccB = hasEB3 ? eB3 : null;
       var Rt = transpose(R);
       var kg = matMul(matMul(Rt, kl), R);
       el.R = R; el.Rt = Rt; el.kl = kl; el.klRaw = klRaw; el.relDofs = relDofs;
