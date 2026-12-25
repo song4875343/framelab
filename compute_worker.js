@@ -45,14 +45,17 @@ self.onmessage = function (ev) {
     var result = null;
 
     if (kind === "solveAllCases") {
-      postProgress(15, "装配稀疏刚度阵并分解 LDLᵀ...");
+      postProgress(4, "准备多工况与稀疏刚度阵...");
       var solved = self.FrameLoadCases.solveAllCases(
         self.FrameSolver.solve,
         payload.baseCtx,
         payload.loadCaseStore,
-        Object.assign({}, payload.opts || {}, { solverMod: self.FrameSolver })
+        Object.assign({}, payload.opts || {}, {
+          solverMod: self.FrameSolver,
+          onProgress: function (pct, detail) { postProgress(pct, detail); }
+        })
       );
-      postProgress(95, "整理多工况位移与内力结果...");
+      postProgress(99, "整理多工况位移与内力结果...");
       result = solved;
 
     } else if (kind === "responseSpectrum") {

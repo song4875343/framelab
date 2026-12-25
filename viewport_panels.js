@@ -501,7 +501,10 @@
       hover3Raf = true;
       requestAnimationFrame(function () {
         hover3Raf = false;
-        try { _H.draw(); } catch (e) {}
+        try {
+          if (typeof _H.drawOverlay === "function") { _H.drawOverlay(); }
+          else { _H.draw(); }
+        } catch (e) {}
       });
     }
     function updateSpaceHoverSnap3D(cvId, px, py) {
@@ -551,7 +554,10 @@
       var box = $("hoverbox");
       if (box) { box.style.display = "none"; }
       _H.updateStatusCoord(null, null);
-      try { _H.draw(); } catch (e) {}
+      try {
+        if (typeof _H.drawOverlay === "function") { _H.drawOverlay(); }
+        else { _H.draw(); }
+      } catch (e) {}
     }
 
     function onCanvasMove(ev) {

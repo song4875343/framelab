@@ -289,6 +289,7 @@ console.log("\n## 3. 全局「显示比例」完整控制所有 2D/3D 标记与�
 function setTopScale(v) {
   getEl("top-gscale").value = String(v);
   getEl("top-gscale").dispatchEvent(new Event("input"));
+  getEl("top-gscale").dispatchEvent(new Event("change"));
 }
 function maxTextPx(filterFn) {
   const arr = rec.texts.filter(filterFn).map(t => t.px).filter(Boolean);

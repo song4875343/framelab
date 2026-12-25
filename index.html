@@ -1864,6 +1864,7 @@
 <script src="app_io.js"></script>
 <script src="viewport_panels.js"></script>
 <script src="analysis_ui.js"></script>
+<script src="webgl3d.js"></script>
 <script src="render3d.js"></script>
 <script>
 (function () {
@@ -2173,7 +2174,23 @@
     return null;
   }
 
-  function areaById(id) { return model.areas.find(function (a) { return a.id === id; }); }
+  var _areaIdxCache = { ref: null, len: -1, map: Object.create(null) };
+  function areaById(id) {
+    var arr = model && model.areas;
+    if (!arr) { return undefined; }
+    if (_areaIdxCache.ref !== arr || _areaIdxCache.len !== arr.length) {
+      var m = Object.create(null);
+      for (var i = 0, n = arr.length; i < n; i++) { m[arr[i].id] = arr[i]; }
+      _areaIdxCache.ref = arr; _areaIdxCache.len = n; _areaIdxCache.map = m;
+    }
+    var hit = _areaIdxCache.map[id];
+    if (hit && hit.id === id) { return hit; }
+    // 兜底：若数组被原地替换元素且长度未变，刷新索引
+    var m2 = Object.create(null);
+    for (var j = 0, n2 = arr.length; j < n2; j++) { m2[arr[j].id] = arr[j]; }
+    _areaIdxCache.map = m2;
+    return m2[id];
+  }
   function areaMatOf(aid) { return areaMat[aid] || { label: "C30", E: MATERIALS.C30.E, nu: MATERIALS.C30.nu }; }
   function areaSecOf(aid) {
     var s = areaSec[aid];
@@ -3264,8 +3281,38 @@
     if (et === "slab") { a.loadMode = loadMode || "twoWay"; }
     model.areas.push(a); defaultAreaProps(a); return a;
   }
-  function nodeById(id) { return model.nodes.find(function (n) { return n.id === id; }); }
-  function memberById(id) { return model.members.find(function (m) { return m.id === id; }); }
+  var _nodeIdxCache = { ref: null, len: -1, map: Object.create(null) };
+  var _memIdxCache = { ref: null, len: -1, map: Object.create(null) };
+  function nodeById(id) {
+    var arr = model && model.nodes;
+    if (!arr) { return undefined; }
+    if (_nodeIdxCache.ref !== arr || _nodeIdxCache.len !== arr.length) {
+      var m = Object.create(null);
+      for (var i = 0, n = arr.length; i < n; i++) { m[arr[i].id] = arr[i]; }
+      _nodeIdxCache.ref = arr; _nodeIdxCache.len = n; _nodeIdxCache.map = m;
+    }
+    var hit = _nodeIdxCache.map[id];
+    if (hit && hit.id === id) { return hit; }
+    var m2 = Object.create(null);
+    for (var j = 0, n2 = arr.length; j < n2; j++) { m2[arr[j].id] = arr[j]; }
+    _nodeIdxCache.map = m2;
+    return m2[id];
+  }
+  function memberById(id) {
+    var arr = model && model.members;
+    if (!arr) { return undefined; }
+    if (_memIdxCache.ref !== arr || _memIdxCache.len !== arr.length) {
+      var m = Object.create(null);
+      for (var i = 0, n = arr.length; i < n; i++) { m[arr[i].id] = arr[i]; }
+      _memIdxCache.ref = arr; _memIdxCache.len = n; _memIdxCache.map = m;
+    }
+    var hit = _memIdxCache.map[id];
+    if (hit && hit.id === id) { return hit; }
+    var m2 = Object.create(null);
+    for (var j = 0, n2 = arr.length; j < n2; j++) { m2[arr[j].id] = arr[j]; }
+    _memIdxCache.map = m2;
+    return m2[id];
+  }
 
   /* ================= 2D / 3D 维度切换 + 四窗口 =================
    * 右侧 0 号为大窗，左侧 1/2/3 号为小窗（上/中/下）。
@@ -3925,6 +3972,7 @@
     _mb3Cached = modelBounds3();
     try {
       if (window.FrameYJKUI && FrameYJKUI.isPlan2DActive && FrameYJKUI.isPlan2DActive()) {
+        if (window.FrameWebGL3D) { FrameWebGL3D.hide("cv"); }
         FrameYJKUI.drawPlanView("cv");
       } else {
         drawOneView("cv", a[0], true);
@@ -3935,7 +3983,7 @@
     } finally {
       _mb3Cached = null;
     }
-    if (window.FrameYJKUI && FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
+    if (typeof drawOverlay === "function") { drawOverlay(); }
   }
   function cutById(id) { return (model.cuts || []).find(function (c) { return c.id === id; }); }
   function addCut(x0, z0, x1, z1) {
@@ -5099,6 +5147,7 @@
       cutZ1: cutZ1,
       distSeg: distSeg,
       drawBoxSelOverlay: drawBoxSelOverlay,
+      drawOverlay: drawOverlay,
       drawCheckOverlay3D: drawCheckOverlay3D,
       drawDesignResults: drawDesignResults,
       drawMulti: drawMulti,
@@ -5246,6 +5295,7 @@
       clamp: clamp,
       defaultRebar: defaultRebar,
       draw: draw,
+      drawOverlay: drawOverlay,
       effAreaDiv: effAreaDiv,
       effFrameDiv: effFrameDiv,
       fO: fO,
@@ -6097,7 +6147,7 @@
         downPos = null; // 已转为框选，不再触发点选
       }
       if (boxSel.active) {
-        draw();
+        drawOverlay();
         return;
       }
     }
@@ -6403,44 +6453,124 @@
     }
     return t0 <= t1;
   }
-  function drawBoxSelOverlay() {
-    if (!boxSel || !boxSel.active) { return; }
-    var cEl = $(boxSel.cv);
-    if (!cEl) { return; }
-    var ctx = cEl.getContext("2d");
-    if (!ctx) { return; }
+  var _ovByCv = Object.create(null);
+  function ensureOverlayCanvas(cvId) {
+    if (typeof document === "undefined") { return null; }
+    var hit = _ovByCv[cvId];
+    if (hit && hit.parentNode) { return hit; }
+    var hostCv = $(cvId);
+    if (!hostCv || !hostCv.parentNode) { return null; }
+    var ov = document.createElement("canvas");
+    ov.setAttribute("data-ov-for", cvId);
+    ov.className = "ov-overlay";
+    ov.style.position = "absolute";
+    ov.style.inset = "0";
+    ov.style.width = "100%";
+    ov.style.height = "100%";
+    ov.style.pointerEvents = "none";
+    ov.style.zIndex = "2";
+    hostCv.parentNode.appendChild(ov);
+    _ovByCv[cvId] = ov;
+    return ov;
+  }
+  function drawOverlayForCv(cvId) {
+    var ov = ensureOverlayCanvas(cvId);
+    if (!ov) { return; }
+    var hostCv = $(cvId);
+    if (!hostCv || (cvId !== "cv" && hostCv.offsetParent === null)) { return; }
+    var pBox = (hostCv.parentNode && hostCv.parentNode.getBoundingClientRect) ? hostCv.parentNode.getBoundingClientRect() : null;
+    var cw = pBox ? Math.max(120, pBox.width) : (hostCv.clientWidth || 800);
+    var ch = pBox ? Math.max(90, pBox.height) : (hostCv.clientHeight || 600);
     var dpr = window.devicePixelRatio || 1;
-    var isCross = (boxSel.x1 < boxSel.x0);
-    var x = Math.min(boxSel.x0, boxSel.x1), y = Math.min(boxSel.y0, boxSel.y1);
-    var w = Math.abs(boxSel.x1 - boxSel.x0), h = Math.abs(boxSel.y1 - boxSel.y0);
-    ctx.save();
+    var pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
+    if (ov.width !== pw || ov.height !== ph) { ov.width = pw; ov.height = ph; }
+    var ctx = ov.getContext("2d");
+    if (!ctx) { return; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (isCross) {
-      ctx.fillStyle = "rgba(22, 163, 74, 0.14)";
-      ctx.strokeStyle = "#16a34a";
-      ctx.setLineDash([6, 4]);
-    } else {
-      ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
-      ctx.strokeStyle = "#2563eb";
-      ctx.setLineDash([]);
+    ctx.clearRect(0, 0, cw, ch);
+
+    // 1) 四窗口联动悬停十字标记（独立轻量顶层，移动鼠标 0ms 不击穿 3D/2D 主画布）
+    if ((D.dim || "2d") === "3d" && hover3 && hover3.m) {
+      var v = (window.__view3d || {})[cvId];
+      if (v) {
+        try {
+          var hx = hover3.m[0], hy = hover3.m[1], hz = hover3.m[2];
+          var pr = proj3(v.kind, hx, hy, hz);
+          var cam = cam3Of(v.win);
+          var z = clamp(cam.z || 1, 0.15, 25);
+          var xb0 = (v.cw - (v.X1 - v.X0) * v.bs0) / 2, yb0 = (v.ch - (v.Y1 - v.Y0) * v.bs0) / 2;
+          var sx = v.cw / 2 + (xb0 + (pr[0] - v.X0) * v.bs0 - v.cw / 2) * z + (cam.px || 0);
+          var sy = v.ch / 2 + (yb0 + (v.Y1 - pr[1]) * v.bs0 - v.ch / 2) * z + (cam.py || 0);
+          var onS = true;
+          if (v.kind === "plan" || v.kind === "secX" || v.kind === "secY") {
+            var pv = v.kind === "plan" ? (D.planeZ || 0) : v.kind === "secX" ? (D.secY0 || 0) : (D.secX0 || 0);
+            var cc = v.kind === "plan" ? hz : v.kind === "secX" ? hy : hx;
+            var ee = 1e-6;
+            try { ee = Math.max(nodeTol(), 1e-6) + 1e-9; } catch (eNT) {}
+            onS = Math.abs(cc - pv) <= ee;
+          }
+          ctx.save();
+          ctx.strokeStyle = onS ? "#e5b567" : "rgba(255,207,51,0.45)";
+          ctx.lineWidth = 1.2;
+          if (!onS) { ctx.setLineDash([4, 3]); }
+          ctx.beginPath(); ctx.arc(sx, sy, cvId === "cv" ? 7 : 6, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(sx - 11, sy); ctx.lineTo(sx + 11, sy);
+          ctx.moveTo(sx, sy - 11); ctx.lineTo(sx, sy + 11);
+          ctx.stroke();
+          ctx.restore();
+        } catch (eHvO) {}
+      }
     }
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(x, y, w, h);
-    ctx.strokeRect(x + 0.5, y + 0.5, w, h);
-    if (w >= 46 && h >= 22) {
-      ctx.setLineDash([]);
-      var tagTxt = (isCross ? "相交" : "全包") + (boxSel.ctrl ? " −" : (boxSel.shift ? " +" : ""));
-      ctx.font = "600 11px Segoe UI, Microsoft YaHei, sans-serif";
-      var tw = ctx.measureText(tagTxt).width + 10;
-      var bx = x + 4, by = y + 4;
-      ctx.fillStyle = isCross ? "rgba(22, 163, 74, 0.88)" : "rgba(37, 99, 235, 0.88)";
-      ctx.fillRect(bx, by, tw, 17);
-      ctx.fillStyle = "#ffffff";
-      ctx.textBaseline = "middle";
-      ctx.textAlign = "left";
-      ctx.fillText(tagTxt, bx + 5, by + 9);
+
+    // 2) 框选矩形叠加层
+    if (boxSel && boxSel.active && boxSel.cv === cvId) {
+      var isCross = (boxSel.x1 < boxSel.x0);
+      var x = Math.min(boxSel.x0, boxSel.x1), y = Math.min(boxSel.y0, boxSel.y1);
+      var w = Math.abs(boxSel.x1 - boxSel.x0), h = Math.abs(boxSel.y1 - boxSel.y0);
+      ctx.save();
+      if (isCross) {
+        ctx.fillStyle = "rgba(22, 163, 74, 0.14)";
+        ctx.strokeStyle = "#16a34a";
+        ctx.setLineDash([6, 4]);
+      } else {
+        ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
+        ctx.strokeStyle = "#2563eb";
+        ctx.setLineDash([]);
+      }
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+      if (w >= 46 && h >= 22) {
+        ctx.setLineDash([]);
+        var tagTxt = (isCross ? "相交" : "全包") + (boxSel.ctrl ? " −" : (boxSel.shift ? " +" : ""));
+        ctx.font = "600 11px Segoe UI, Microsoft YaHei, sans-serif";
+        var tw = ctx.measureText(tagTxt).width + 10;
+        var bx = x + 4, by = y + 4;
+        ctx.fillStyle = isCross ? "rgba(22, 163, 74, 0.88)" : "rgba(37, 99, 235, 0.88)";
+        ctx.fillRect(bx, by, tw, 17);
+        ctx.fillStyle = "#ffffff";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        ctx.fillText(tagTxt, bx + 5, by + 9);
+      }
+      ctx.restore();
     }
-    ctx.restore();
+  }
+  function drawOverlay() {
+    drawOverlayForCv("cv");
+    if ((D.dim || "2d") === "3d") {
+      drawOverlayForCv("cv1");
+      drawOverlayForCv("cv2");
+      drawOverlayForCv("cv3");
+    }
+  }
+  function drawBoxSelOverlay() {
+    drawOverlay();
+    // 兼容 Node.js mock canvas 测试环境（无真实 overlay DOM）
+    if (typeof document !== "undefined" && !document.createElement) { return; }
+    if (typeof window !== "undefined" && window.document && !boxSel) { return; }
   }
   function applyBoxSelect3D(bs) {
     var v = (window.__view3d || {})[bs.cv];
@@ -9085,11 +9215,52 @@
     if ($("top-gscale")) { $("top-gscale").value = gs; }
     if ($("v-gscale")) { $("v-gscale").textContent = gs.toFixed(1) + "×"; }
   }
-  $("mag").addEventListener("input", function () { D.mag = parseFloat($("mag").value); syncMagUI(); draw(); });
-  $("mag2").addEventListener("input", function () { D.mag = parseFloat($("mag2").value); syncMagUI(); draw(); });
-  $("dscale").addEventListener("input", function () { D.dscale = parseFloat($("dscale").value); syncDscaleUI(); draw(); });
-  $("dscale2").addEventListener("input", function () { D.dscale = parseFloat($("dscale2").value); syncDscaleUI(); draw(); });
-  $("lscale").addEventListener("input", function () { D.loadScale = parseFloat($("lscale").value); $("v-lscale").textContent = D.loadScale.toFixed(1); draw(); });
+  var _sliderDrawRaf = 0;
+  var _sliderDrawPending = false;
+  var _sliderLastDrawMs = 0;
+  function queueSliderDraw(interactive) {
+    if (!interactive) {
+      if (_sliderDrawRaf) { cancelAnimationFrame(_sliderDrawRaf); _sliderDrawRaf = 0; }
+      _sliderDrawPending = false;
+      _sliderLastDrawMs = 0;
+      _isInteracting3d = false;
+      draw();
+      return;
+    }
+    var nowMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    if (typeof requestAnimationFrame !== "function" || !window.navigator || !_sliderDrawRaf || (nowMs - _sliderLastDrawMs > 32)) {
+      if (_sliderDrawRaf) { try { cancelAnimationFrame(_sliderDrawRaf); } catch (eC) {} _sliderDrawRaf = 0; }
+      _sliderDrawPending = false;
+      _sliderLastDrawMs = nowMs;
+      var prevL = _isInteracting3d;
+      _isInteracting3d = true;
+      try { draw(); } finally { _isInteracting3d = prevL; }
+      if (typeof requestAnimationFrame === "function") {
+        _sliderDrawRaf = requestAnimationFrame(function () {
+          _sliderDrawRaf = 0;
+          if (_sliderDrawPending) {
+            _sliderDrawPending = false;
+            _sliderLastDrawMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+            var prevT = _isInteracting3d;
+            _isInteracting3d = true;
+            try { draw(); } finally { _isInteracting3d = prevT; }
+          }
+        });
+      }
+      return;
+    }
+    _sliderDrawPending = true;
+  }
+  $("mag").addEventListener("input", function () { D.mag = parseFloat($("mag").value); syncMagUI(); queueSliderDraw(true); });
+  $("mag").addEventListener("change", function () { queueSliderDraw(false); });
+  $("mag2").addEventListener("input", function () { D.mag = parseFloat($("mag2").value); syncMagUI(); queueSliderDraw(true); });
+  $("mag2").addEventListener("change", function () { queueSliderDraw(false); });
+  $("dscale").addEventListener("input", function () { D.dscale = parseFloat($("dscale").value); syncDscaleUI(); queueSliderDraw(true); });
+  $("dscale").addEventListener("change", function () { queueSliderDraw(false); });
+  $("dscale2").addEventListener("input", function () { D.dscale = parseFloat($("dscale2").value); syncDscaleUI(); queueSliderDraw(true); });
+  $("dscale2").addEventListener("change", function () { queueSliderDraw(false); });
+  $("lscale").addEventListener("input", function () { D.loadScale = parseFloat($("lscale").value); $("v-lscale").textContent = D.loadScale.toFixed(1); queueSliderDraw(true); });
+  $("lscale").addEventListener("change", function () { queueSliderDraw(false); });
   if ($("top-gscale")) {
     $("top-gscale").addEventListener("input", function () {
       var v = parseFloat($("top-gscale").value);
@@ -9098,11 +9269,14 @@
       D.loadScale = v;
       D.dscale = v;
       syncGscaleUI();
-    syncColorModeUI();
       syncDscaleUI();
       if ($("lscale")) { $("lscale").value = D.loadScale; }
       if ($("v-lscale")) { $("v-lscale").textContent = D.loadScale.toFixed(1); }
-      draw();
+      queueSliderDraw(true);
+    });
+    $("top-gscale").addEventListener("change", function () {
+      syncColorModeUI();
+      queueSliderDraw(false);
     });
   }
   $("showLoadVals").addEventListener("change", function () { D.showLoadVals = $("showLoadVals").checked; draw(); });
@@ -12746,7 +12920,6 @@
   }
 
 
-  initCloudDrag();
   applyUnitLabels();
   initEmptyModel();
   applyDToUI();
@@ -12757,6 +12930,7 @@
   initRender3D();
   initAnalysisUI();
   initViewportPanels();
+  initCloudDrag();
   initAppIO();
   rebuild();
   initDocs();

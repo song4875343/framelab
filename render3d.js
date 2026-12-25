@@ -25,8 +25,17 @@
       if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
       var ctx = cv.getContext("2d");
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cw, ch); ctx.fillStyle = _H.TH().cvbg; ctx.fillRect(0, 0, cw, ch);
+      ctx.clearRect(0, 0, cw, ch);
+      if (window.FrameWebGL3D && typeof FrameWebGL3D.hide === "function") {
+        FrameWebGL3D.hide(cvId);
+      }
+      var _glCanUse3 = !!(window.FrameWebGL3D && FrameWebGL3D.isSupported && FrameWebGL3D.isSupported() && _H.D.showExtrude);
+      if (!_glCanUse3) {
+        ctx.fillStyle = _H.TH().cvbg;
+        ctx.fillRect(0, 0, cw, ch);
+      }
       if (!_H.model || !_H.model.nodes.length) {
+        if (_glCanUse3) { ctx.fillStyle = _H.TH().cvbg; ctx.fillRect(0, 0, cw, ch); }
         return;
       }
       var basePts = _H.model.nodes.map(function (n) { return _H.proj3(kind, n.x, n.y, _H.nz(n)); });
@@ -385,8 +394,9 @@
           eccMem: eccMem
         };
       })();
-      // 建模/荷载/检查视图开启 3D 拉伸时，跳过底层 2D 扁平面与非切片穿刺杆线，防止聚焦半透明或边缘露底线
-      var hideWireForExtrude3 = !!(_H.D.showExtrude && _H.D.view === "model");
+      // 建模/荷载/检查视图开启 3D 拉伸时，跳过底层 2D 扁平面与非切片穿刺杆线，防止聚焦半透明或边缘露底线；
+      // WebGL 硬件 Z-Buffer 激活时同样跳过重复的 2D 扁平面底图，防止不透明 2D 面盖住真 3D 实体
+      var hideWireForExtrude3 = !!(_H.D.showExtrude && (_H.D.view === "model" || _glCanUse3));
 
       // YJK 四层差异可视化高亮开关（注：第四层其实叫法不妥，实为处理流程；全楼 3D 建模/荷载分场 + 检查「四层差异透视」：未改动主体半透明灰显，仅高亮当前场景局部修改）
       var l4CheckViz3 = !!(_H.D.menu === "check" && _H.D.checkViz === "l4diff");
@@ -998,7 +1008,7 @@
       // 统一收集细分内部分割点（去重，在实体拉伸面与支座绘制后统一叠加，确保 2D/3D、拉伸/线框、设计视图均可清晰看见）
       var subNodeDone3 = {}, subNodeList3 = [];
       function collectSubNodes3(el, m, A3, B3, dimM3) {
-        if (!isMain || !hasAna3 || _H.D.showAreaMesh === false || !el) { return; }
+        if (!isMain || !hasAna3 || _H.D.showAreaMesh === false || _H.D.showNodes === false || !el) { return; }
         var mid3S = m ? m.id : null;
         var alphaS = dimM3 ? ((spaceLock3 && m && !isSpaceMem3(m.id)) ? SPACE_DIM_MEM : L4_DIM_MEM) : 1;
         var pairs = [[el.a, A3], [el.b, B3]];
@@ -1544,6 +1554,7 @@
       var supportsDepthSorted3 = false;
       var nodesDepthSorted3 = false;
       var hingesDepthSorted3 = false;
+      var _glExtrudeDrawn3 = false;
       (function () {
         try {
           var extrudeOn = !!_H.D.showExtrude;
@@ -1577,6 +1588,7 @@
           var _extL1Hit = !!(_extEntry && _extEntry.l1Key === _extL1Key);
           var _extL2Hit = !!(_extL1Hit && _extEntry.viewKey === _extViewKey);
           var rawFaces = _extL1Hit ? _extEntry.rawFaces : [];
+          var extraMeshLines = _extL1Hit ? (_extEntry.extraMeshLines || []) : [];
           var faces = _extL2Hit ? _extEntry.sortedFaces : [];
           if (_extL1Hit) {
             supportsDepthSorted3 = _extEntry.hasSup;
@@ -1584,7 +1596,9 @@
             hingesDepthSorted3 = _extEntry.hasHng;
             rigidArmsDepthSorted3 = _extEntry.hasRig;
           }
-          if (!_extL1Hit) { // --- L1 MISS: 构建世界坐标原始拉伸面片 ---
+          function buildRawFaces3D() {
+          rawFaces = [];
+          extraMeshLines = [];
           // 截面外轮廓（局部 y-z 平面，单位 m，中心为原点，CCW）
           function secOutline(sec, mtype) {
             function num(v, d) { v = parseFloat(v); return (isFinite(v) && v > 1e-6) ? v : d; }
@@ -2099,10 +2113,34 @@
           }
           try {
             var coveredX = {};
+            // 根治性合并优化：无逐单元云图且未变形时，剪力墙/壳板按母单元整片拉伸为单个 6 面体
+            // （彻底消除子单元内部共面穿插黑缝，并使高层框剪拉伸面片数骤降 10~25 倍）；
+            // 开启细分网格显示时，内部子单元网格线单独作为 LINES 叠加在表面。
+            var mergeUniformShells3 = !!(
+              (!defAmpB || Math.abs(defAmpB) < 1e-12) &&
+              (_H.D.view === "model" || (_H.D.view === "force" && !_H.D.showAreaCloud))
+            );
             // 参与计算的面（平面单元 & 弹性壳）：按真实厚度拉伸（导荷板不参与有限元刚度，也不会出现在 areaElems 中）
             ((_H.ana && _H.ana.areaElems) || []).forEach(function (ae) {
               if (ae.etype === "slab") { return; }
               if (typeof hiddenAid3 !== "undefined" && hiddenAid3[ae.aid]) { return; }
+              if (mergeUniformShells3) {
+                if (_H.D.showAreaMesh !== false && ae.g && ae.g.length >= 3) {
+                  var mPts = [];
+                  for (var mk = 0; mk < ae.g.length; mk++) {
+                    var mp = anaP3(ae.g[mk], 0);
+                    if (mp) { mPts.push(_H.D.showAreaShrink ? shrinkAreaPt3(mp, ae.aid) : mp); }
+                  }
+                  if (mPts.length >= 3) {
+                    var mLineCol = (l4Dim3 && !isL4ModArea3(ae.aid)) ? "rgba(100,116,139,0.20)" : "rgba(46,52,72,0.42)";
+                    var mLineAlpha = ((spaceLock3 && !isSpaceArea3(ae.aid)) ? SPACE_DIM_AREA : 1) * ((l4Dim3 && !isL4ModArea3(ae.aid)) ? L4_DIM_AREA : 1);
+                    for (var me = 0; me < mPts.length; me++) {
+                      extraMeshLines.push({ p0: mPts[me], p1: mPts[(me + 1) % mPts.length], color: mLineCol, alpha: mLineAlpha });
+                    }
+                  }
+                }
+                return;
+              }
               coveredX[ae.aid] = true;
               var P = [], V = [], ok = true, k;
               for (k = 0; k < (ae.g || []).length; k++) {
@@ -2225,7 +2263,49 @@
               rigidArmsDepthSorted3 = true;
             }
           } catch (eCX) {}
-          } // --- END L1 MISS ---
+          } // --- END buildRawFaces3D ---
+
+          // 优先使用 WebGL 硬件 Z-Buffer 渲染管线（像素级精确遮挡消隐，零 JS 排序，旋转/平移/缩放仅更新 uniform 矩阵）
+          if (_glCanUse3 && window.FrameWebGL3D && typeof FrameWebGL3D.renderExtrude === "function") {
+            var _glViewParam = {
+              kindCode: _scKindCode,
+              cw: cw, ch: ch,
+              dpr: dpr,
+              X0: _scX0, Y0: _scY0, bs: _scBs,
+              cx: _scCx, cy: _scCy, cz: _scCz,
+              cosY: _scCosY, sinY: _scSinY,
+              cosP: _scCosP, sinP: _scSinP
+            };
+            var _mbR = (_scMb && _scMb.r) ? _scMb.r : (_H.modelBounds3().r || 10);
+            var _glOpts = {
+              supColFill: _H.TH().support || "#4f8ef7",
+              supColStroke: _H.D.light ? "#1e293b" : "#e2e8f0",
+              supWorldSize: _H.clamp(_mbR * 0.016 * gScale, 0.22, 0.85),
+              nodeWorldR: _H.clamp(_mbR * 0.004 * gScale, 0.055, 0.22),
+              hingeWorldR: _H.clamp(_mbR * 0.007 * gScale, 0.09, 0.30),
+              rigidCol: _H.D.light ? "#7c3aed" : "#c084fc",
+              subSeamCol: _H.D.light ? "rgba(180,83,9,0.72)" : "rgba(251,191,36,0.78)"
+            };
+            var _glDidBuild = false;
+            var _glOk = FrameWebGL3D.renderExtrude(cvId, _glViewParam, _extL1Key, _H.TH().cvbg, lightDir, function () {
+              _glDidBuild = true;
+              buildRawFaces3D();
+              _glOpts.extraLines = extraMeshLines;
+              return rawFaces;
+            }, _glOpts);
+            if (_glOk) {
+              _glExtrudeDrawn3 = true;
+              supportsDepthSorted3 = true;
+              nodesDepthSorted3 = true;
+              hingesDepthSorted3 = true;
+              rigidArmsDepthSorted3 = true;
+              return;
+            }
+          }
+
+          if (!_extL1Hit) {
+            buildRawFaces3D();
+          }
 
           if (!_extL2Hit) {
             faces = [];
@@ -2299,12 +2379,29 @@
               l1Key: _extL1Key,
               viewKey: _extViewKey,
               rawFaces: rawFaces,
+              extraMeshLines: extraMeshLines,
               sortedFaces: faces,
               hasSup: supportsDepthSorted3,
               hasNod: nodesDepthSorted3,
               hasHng: hingesDepthSorted3,
               hasRig: rigidArmsDepthSorted3
             };
+          }
+
+          // Canvas 2D 回退下绘制母墙合并后的内部细分网格线
+          if (extraMeshLines && extraMeshLines.length && _H.D.showAreaMesh !== false) {
+            ctx.save();
+            ctx.strokeStyle = _H.D.light ? "rgba(46,52,72,0.42)" : "rgba(180,196,225,0.28)";
+            ctx.lineWidth = isMain ? 0.8 : 0.6;
+            ctx.beginPath();
+            for (var xmi = 0; xmi < extraMeshLines.length; xmi++) {
+              var xln = extraMeshLines[xmi];
+              var xp0 = scr3(xln.p0), xp1 = scr3(xln.p1);
+              ctx.moveTo(xp0[0], xp0[1]);
+              ctx.lineTo(xp1[0], xp1[1]);
+            }
+            ctx.stroke();
+            ctx.restore();
           }
 
           // 高速光栅绘制循环：零数组分配内联投影 + 状态追踪替代逐面片 ctx.save/restore + 拖拽自适应降载
@@ -2438,6 +2535,15 @@
           if (curAlpha !== 1) { ctx.globalAlpha = 1; }
         } catch (eX) {}
       })();
+      if (_glCanUse3 && !_glExtrudeDrawn3) {
+        try {
+          ctx.save();
+          ctx.globalCompositeOperation = "destination-over";
+          ctx.fillStyle = _H.TH().cvbg;
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.restore();
+        } catch (eBgFallback) {}
+      }
       if (!rigidArmsDepthSorted3 && rigidArms3 && rigidArms3.length) {
         rigidArms3.forEach(function (ra) {
           var dimRA = (ra.alpha != null && ra.alpha < 1);
@@ -2470,8 +2576,8 @@
           if (dimSup) { ctx.restore(); }
         });
       })();
-      // 细分内部分割点统一叠加层（放在实体拉伸面与支座之后，保证 2D/3D、线框/拉伸、建模/位移/内力/设计视图均清晰可见）
-      if (isMain && hasAna3 && _H.D.showAreaMesh !== false && subNodeList3.length) {
+      // 细分内部分割点统一叠加层（放在实体拉伸面与支座之后；当用户关闭「显示节点」时一并隐藏）
+      if (isMain && hasAna3 && _H.D.showAreaMesh !== false && _H.D.showNodes !== false && subNodeList3.length) {
         var snR3 = _H.clamp(2.6 * dotK3, 1.8, 5.5);
         ctx.save();
         ctx.fillStyle = _H.D.light ? "#f59e0b" : "#fbbf24";
@@ -4121,8 +4227,8 @@
         } catch (eInd) {}
       })();
       // （内置 3D 跳过提示已移除：仅真斜面跳过，竖向共面墙已按膜刚度参与计算）
-      // 四窗口联动：其它窗口悬停点在本窗的投影十字标记（切片窗外点显示为灰色）
-      if (typeof _H.hover3 !== "undefined" && _H.hover3 && _H.hover3.m) {
+      // 四窗口联动：其它窗口悬停点在本窗的投影十字标记（有独立顶层 overlay 时交由顶层绘制，避免主画布重复绘）
+      if (typeof _H.drawOverlay !== "function" && typeof _H.hover3 !== "undefined" && _H.hover3 && _H.hover3.m) {
         try {
           var _hx = _H.hover3.m[0], _hy = _H.hover3.m[1], _hz = _H.hover3.m[2];
           var _hp = scr3([_hx, _hy, _hz]);
@@ -4772,12 +4878,67 @@
       });
     }
 
+    var _lastDrawGeomSig = "";
+    var _lastModelRef = null, _lastAnaRef = null, _lastDesRef = null, _lastChkRef = null, _lastYjkMapRef = null;
+    var _lastRefStamp = 0;
+    var _dcvCache = { ana: null, dispVar: null, view: null, dcv: null, vvx: 1e-9, vvn: -1e-9 };
+    function countTrueKeys(obj) {
+      if (!obj) { return 0; }
+      var c = 0, h = 0;
+      for (var k in obj) {
+        if (obj[k]) {
+          c++;
+          var n = +k;
+          if (isFinite(n)) { h = (h * 31 + n) | 0; }
+        }
+      }
+      return c + ":" + h;
+    }
+    function computeDrawGeomSig() {
+      if (_H.model !== _lastModelRef || _H.ana !== _lastAnaRef || _H.designRes !== _lastDesRef ||
+          _H.lastCheckReport !== _lastChkRef || _H.yjkCompileMap !== _lastYjkMapRef) {
+        _lastModelRef = _H.model; _lastAnaRef = _H.ana; _lastDesRef = _H.designRes;
+        _lastChkRef = _H.lastCheckReport; _lastYjkMapRef = _H.yjkCompileMap;
+        _lastRefStamp++;
+      }
+      var D = _H.D || {};
+      var m = _H.model || {};
+      var defA = (D.view === "model" || D.view === "design") ? 0 : effMag();
+      return [
+        _lastRefStamp,
+        (m.nodes && m.nodes.length) || 0,
+        (m.members && m.members.length) || 0,
+        (m.areas && m.areas.length) || 0,
+        D.dim || "2d", D.menu || "", D.view || "", D.light ? 1 : 0,
+        D.showExtrude ? 1 : 0, D.showAreaMesh === false ? 0 : 1,
+        D.showAreaShrink ? 1 : 0, D.showNodes === false ? 0 : 1,
+        D.showAreaCloud ? 1 : 0, D.colorMode || "default",
+        D.dispVar || "", D.cloudVar || "", D.designMode || "",
+        D.checkViz || "", D.checkIsolate ? 1 : 0,
+        D.isolateStory3d ? 1 : 0,
+        D.planeZ || 0, D.secY0 || 0, D.secX0 || 0,
+        Math.round(defA * 1000) / 1000,
+        D.dispCurveSegs || 0,
+        Math.round((D.displayScale || 1) * 10) / 10,
+        countTrueKeys(_H.selNodes),
+        countTrueKeys(_H.selMembers),
+        countTrueKeys(_H.selAreas),
+        (_H.checkHighlight ? 1 : 0)
+      ].join("|");
+    }
+
     function draw() {
-      _H._sceneVer++;
+      var _curGeomSig = computeDrawGeomSig();
+      var _geomChanged = (_curGeomSig !== _lastDrawGeomSig);
+      if (_geomChanged) {
+        _lastDrawGeomSig = _curGeomSig;
+        _H._sceneVer++;
+        _H._pColorStatsFrameCache = null;
+      }
       if (_H._interRaf) { cancelAnimationFrame(_H._interRaf); _H._interRaf = 0; _H._interWin = -1; }
       if (_H._wheelFlushTimer) { clearTimeout(_H._wheelFlushTimer); _H._wheelFlushTimer = 0; }
-      _H._isInteracting3d = false;
-      _H._pColorStatsFrameCache = null;
+      var _wasInter = !!_H._isInteracting3d;
+      if (!_wasInter) { _H._isInteracting3d = false; }
       // 几何 / 设计视图无变形动画：进入时自动停止
       if (_H.anim && _H.anim.on && (_H.D.view === "model" || _H.D.view === "design")) {
         _H.anim.on = false; _H.anim.k = 1;
@@ -4788,26 +4949,39 @@
       // 2D 与 3D 统一采用 drawOneView 渲染管线（2D = 单主窗 secX 正立面，3D = 四窗口）
       try {
         if (_H.ana && _H.ana.u && _H.ana.all) {
-          var st0 = (_H.ana.all.length && _H.ana.u.length >= _H.ana.all.length * 6 - 1e-9) ? 6 : 3;
-          _H.DCV = _H.ana.all.map(function (p, i) {
-            var ux = _H.ana.u[st0 * i] || 0;
-            var uy = st0 === 6 ? (_H.ana.u[st0 * i + 1] || 0) : 0;
-            var uz = st0 === 6 ? (_H.ana.u[st0 * i + 2] || 0) : (_H.ana.u[st0 * i + 1] || 0);
-            var v = _H.D.dispVar === "ux" ? ux : _H.D.dispVar === "uy" ? uy : _H.D.dispVar === "uz" ? uz : Math.hypot(ux, uy, uz);
-            return v * 1000;
-          });
-          var vv = _H.DCV, vvx = Math.max.apply(null, vv.concat([1e-9])), vvn = Math.min.apply(null, vv.concat([-1e-9]));
-          // 纳入单杆跨中解析位移极值，确保 NSUB=1 时位移云图色标量程精确涵盖跨中挠度
-          if (_H.D.view === "disp" && _H.ana.elems && _H.ana.elems.length && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function") {
-            for (var ieR = 0; ieR < _H.ana.elems.length; ieR++) {
-              var elR = _H.ana.elems[ieR];
-              for (var sR = 1; sR <= 3; sR++) {
-                var dvR = FrameSolver.evalElemDisp(_H.ana, elR, elR.Lsub * (sR * 0.25));
-                var vR = (_H.D.dispVar === "ux" ? dvR[0] : _H.D.dispVar === "uy" ? dvR[1] : _H.D.dispVar === "uz" ? dvR[2] : Math.hypot(dvR[0], dvR[1], dvR[2])) * 1000;
-                if (vR > vvx) { vvx = vR; }
-                if (vR < vvn) { vvn = vR; }
+          var vvx, vvn;
+          if (_dcvCache.ana === _H.ana && _dcvCache.dispVar === _H.D.dispVar && _dcvCache.view === _H.D.view && _dcvCache.dcv) {
+            _H.DCV = _dcvCache.dcv;
+            vvx = _dcvCache.vvx;
+            vvn = _dcvCache.vvn;
+          } else {
+            var st0 = (_H.ana.all.length && _H.ana.u.length >= _H.ana.all.length * 6 - 1e-9) ? 6 : 3;
+            _H.DCV = _H.ana.all.map(function (p, i) {
+              var ux = _H.ana.u[st0 * i] || 0;
+              var uy = st0 === 6 ? (_H.ana.u[st0 * i + 1] || 0) : 0;
+              var uz = st0 === 6 ? (_H.ana.u[st0 * i + 2] || 0) : (_H.ana.u[st0 * i + 1] || 0);
+              var v = _H.D.dispVar === "ux" ? ux : _H.D.dispVar === "uy" ? uy : _H.D.dispVar === "uz" ? uz : Math.hypot(ux, uy, uz);
+              return v * 1000;
+            });
+            var vv = _H.DCV;
+            vvx = 1e-9; vvn = -1e-9;
+            for (var ivR = 0; ivR < vv.length; ivR++) {
+              if (vv[ivR] > vvx) { vvx = vv[ivR]; }
+              if (vv[ivR] < vvn) { vvn = vv[ivR]; }
+            }
+            // 纳入单杆跨中解析位移极值，确保 NSUB=1 时位移云图色标量程精确涵盖跨中挠度
+            if (_H.D.view === "disp" && _H.ana.elems && _H.ana.elems.length && window.FrameSolver && typeof FrameSolver.evalElemDisp === "function") {
+              for (var ieR = 0; ieR < _H.ana.elems.length; ieR++) {
+                var elR = _H.ana.elems[ieR];
+                for (var sR = 1; sR <= 3; sR++) {
+                  var dvR = FrameSolver.evalElemDisp(_H.ana, elR, elR.Lsub * (sR * 0.25));
+                  var vR = (_H.D.dispVar === "ux" ? dvR[0] : _H.D.dispVar === "uy" ? dvR[1] : _H.D.dispVar === "uz" ? dvR[2] : Math.hypot(dvR[0], dvR[1], dvR[2])) * 1000;
+                  if (vR > vvx) { vvx = vR; }
+                  if (vR < vvn) { vvn = vR; }
+                }
               }
             }
+            _dcvCache = { ana: _H.ana, dispVar: _H.D.dispVar, view: _H.D.view, dcv: _H.DCV, vvx: vvx, vvn: vvn };
           }
           if (_H.D.view === "force" && _H.D.showAreaCloud && _H.ana.areaElems && _H.ana.areaElems.length) {
             var rng3 = cloudRange();
@@ -4833,12 +5007,14 @@
           _H._mb3Cached = null;
         }
       }
-      if (typeof _H.drawBoxSelOverlay === "function") { _H.drawBoxSelOverlay(); }
-      _H.updateCloudBar();
-      _H.updateStatusHelp();
-      if (typeof _H.updateCheckLegend === "function") { _H.updateCheckLegend(); }
-      if (typeof _H.syncRebarPlanBar === "function") { _H.syncRebarPlanBar(); }
-      _H._pColorStatsFrameCache = null;
+      if (typeof _H.drawOverlay === "function") { _H.drawOverlay(); }
+      else if (typeof _H.drawBoxSelOverlay === "function") { _H.drawBoxSelOverlay(); }
+      if (!_wasInter) {
+        _H.updateCloudBar();
+        _H.updateStatusHelp();
+        if (typeof _H.updateCheckLegend === "function") { _H.updateCheckLegend(); }
+        if (typeof _H.syncRebarPlanBar === "function") { _H.syncRebarPlanBar(); }
+      }
     }
 
     function drawSupport(ctx, bx, by, bc, wdt, isHL) {

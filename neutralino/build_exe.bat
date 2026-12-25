@@ -7,10 +7,22 @@ rem else under neutralino\ (resources/, bin/, dist/) is generated and ignored.
 cd /d %~dp0
 
 echo [1/3] rebuilding resources/ from project sources ...
+set _NEU_JS_BAK=%TEMP%\framelab_neu_client_bak
+if exist "%_NEU_JS_BAK%" rmdir /s /q "%_NEU_JS_BAK%"
+if exist resources\js\neutralino.js (
+  mkdir "%_NEU_JS_BAK%" >nul
+  copy /y resources\js\neutralino.js "%_NEU_JS_BAK%\neutralino.js" >nul
+  if exist resources\js\neutralino.d.ts copy /y resources\js\neutralino.d.ts "%_NEU_JS_BAK%\neutralino.d.ts" >nul
+)
 if exist resources rmdir /s /q resources
 mkdir resources\js
 mkdir resources\icons
 mkdir resources\example
+if exist "%_NEU_JS_BAK%\neutralino.js" (
+  copy /y "%_NEU_JS_BAK%\neutralino.js" resources\js\neutralino.js >nul
+  if exist "%_NEU_JS_BAK%\neutralino.d.ts" copy /y "%_NEU_JS_BAK%\neutralino.d.ts" resources\js\neutralino.d.ts >nul
+  rmdir /s /q "%_NEU_JS_BAK%"
+)
 copy /y ..\index.html resources\index.html
 for %%F in (..\*.js) do if /i not "%%~nxF"=="headless.js" copy /y "%%F" resources\ >nul
 for %%F in (..\*.css) do copy /y "%%F" resources\ >nul
@@ -46,12 +58,19 @@ if errorlevel 1 (
   set NEU=neu
 )
 
-echo [2/3] fetching neutralino binaries and client ...
-call %NEU% update
-if errorlevel 1 (
-  echo [ERROR] neu update failed. Check network.
-  pause
-  exit /b 1
+set _NEED_UPDATE=0
+if not exist bin\neutralino-win_x64.exe set _NEED_UPDATE=1
+if not exist resources\js\neutralino.js set _NEED_UPDATE=1
+if "%_NEED_UPDATE%"=="1" (
+  echo [2/3] fetching neutralino binaries and client ...
+  call %NEU% update
+  if errorlevel 1 (
+    echo [ERROR] neu update failed. Check network.
+    pause
+    exit /b 1
+  )
+) else (
+  echo [2/3] reusing existing Neutralino binaries and client ^(skip neu update^) ...
 )
 
 echo [3/3] building exe ...

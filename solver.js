@@ -191,14 +191,15 @@
    *   2) 对剩余核心结构节点执行 RCM (Reverse Cuthill-McKee) 带宽优化重排；
    *   3) 对核心系统执行一维 Float64Array 对称 Skyline LDL^T 分解；
    * 返回对象支持 .solve(F_full) 与 .solveFree(rhs_free)，可被多静力工况与子空间迭代模态无限复用！ */
-  function factorizeSparseSym(Ksp, free, stride, ndof) {
+  function factorizeSparseSym(Ksp, free, stride, ndof, onProgress, _asyncOpts) {
     var nf = free.length;
     if (nf === 0) {
-      return {
+      var emptyFac = {
         ndof: ndof, nf: 0, nCore: 0, nElim: 0, bandwidth: 0,
         solve: function () { return new Array(ndof).fill(0); },
         solveFree: function () { return new Float64Array(0); }
       };
+      return _asyncOpts ? Promise.resolve(emptyFac) : emptyFac;
     }
 
     var dof2f = new Int32Array(ndof);
@@ -462,7 +463,8 @@
     var D = new Float64Array(nc);
     var vScratch = new Float64Array(nc);
     var tinyGlobal = Math.max(1e-16, maxDiagAll * 1e-16);
-    for (var iSky = 0; iSky < nc; iSky++) {
+    var lastProgMs = 0;
+    function factorRow(iSky) {
       var fcI = firstCol[iSky];
       var baseI = rowPtr[iSky] - fcI;
       var aii = sky[baseI + iSky];
@@ -485,6 +487,70 @@
         diagSum = (diagSum >= 0 || !isFinite(diagSum)) ? tinyRow : -tinyRow;
       }
       D[iSky] = diagSum;
+    }
+
+    function reportFactorProgress(done) {
+      if (typeof onProgress === "function" && nc > 0) {
+        try { onProgress(done / nc, done, nc); } catch (eP) {}
+      }
+    }
+
+    function buildFactorResult() {
+      return {
+        ndof: ndof, nf: nf, nCore: nc, nElim: nf - nc, bandwidth: maxBw,
+        free: free, dof2f: dof2f,
+        solve: solveFull,
+        solveFree: solveFree
+      };
+    }
+
+    if (_asyncOpts) {
+      var chunkMs = Math.max(16, _asyncOpts.chunkMs || 45);
+      var isCancelled = typeof _asyncOpts.isCancelled === "function" ? _asyncOpts.isCancelled : null;
+      return new Promise(function (resolve, reject) {
+        var iCur = 0;
+        reportFactorProgress(0);
+        function stepChunk() {
+          if (isCancelled && isCancelled()) {
+            var ce = new Error("已取消计算");
+            ce.cancelled = true;
+            reject(ce);
+            return;
+          }
+          var tStart = Date.now();
+          while (iCur < nc) {
+            factorRow(iCur++);
+            if ((iCur & 15) === 0 && (Date.now() - tStart) >= chunkMs) {
+              break;
+            }
+          }
+          reportFactorProgress(iCur);
+          if (iCur < nc) {
+            setTimeout(stepChunk, 0);
+          } else {
+            resolve(buildFactorResult());
+          }
+        }
+        setTimeout(stepChunk, 0);
+      });
+    }
+
+    if (typeof onProgress === "function" && nc > 0) {
+      lastProgMs = Date.now();
+      reportFactorProgress(0);
+      for (var iSky = 0; iSky < nc; iSky++) {
+        factorRow(iSky);
+        if ((iSky & 31) === 31) {
+          var nowP = Date.now();
+          if (nowP - lastProgMs >= 100) {
+            lastProgMs = nowP;
+            reportFactorProgress(iSky + 1);
+          }
+        }
+      }
+      reportFactorProgress(nc);
+    } else {
+      for (var iSky0 = 0; iSky0 < nc; iSky0++) { factorRow(iSky0); }
     }
 
     // 复用求解器：给定自由自由度右端项 rhsFree (Float64Array[nf]) -> 返回解 Float64Array[nf]
@@ -2694,7 +2760,16 @@
     })();
     for (var d = 0; d < ndof; d++) { if (!fixed[d]) { free.push(d); } }
 
-    var factor2 = factorizeSparseSym(K, free, 3, ndof);
+    if (ctx && ctx._returnBeforeFactor) {
+      return {
+        is3D: false, K: K, free: free, stride: 3, ndof: ndof,
+        finalize: function (fac) {
+          factor2 = fac;
+          return { is3D: false, ndof: ndof, factor: factor2, solveCase: evalLoadCase2D };
+        }
+      };
+    }
+    var factor2 = (ctx && ctx._preFactor) || factorizeSparseSym(K, free, 3, ndof, ctx && ctx._onProgress);
 
     function evalLoadCase2D(loadCtx) {
       var mLoads = (loadCtx && loadCtx.memLoads) || {};
@@ -3498,7 +3573,16 @@
     })();
     for (var dd = 0; dd < ndof; dd++) { if (!fixed[dd]) { free.push(dd); } }
 
-    var factor3 = factorizeSparseSym(K, free, 6, ndof);
+    if (ctx && ctx._returnBeforeFactor) {
+      return {
+        is3D: true, K: K, free: free, stride: 6, ndof: ndof,
+        finalize: function (fac) {
+          factor3 = fac;
+          return { is3D: true, ndof: ndof, factor: factor3, solveCase: evalLoadCase3D };
+        }
+      };
+    }
+    var factor3 = (ctx && ctx._preFactor) || factorizeSparseSym(K, free, 6, ndof, ctx && ctx._onProgress);
 
     function evalLoadCase3D(loadCtx) {
       var mLoads = (loadCtx && loadCtx.memLoads) || {};
@@ -3849,9 +3933,26 @@
     var c2 = Object.assign({}, ctx || {}, { _returnSystem: true, nodeLoads: {}, memLoads: {}, areaLoads: {} });
     return solve(c2);
   }
-  function prepare(ctx) {
-    var c2 = Object.assign({}, ctx || {}, { _returnPrepared: true, memLoads: {}, areaLoads: {} });
+  function prepare(ctx, opts) {
+    var c2 = Object.assign({}, ctx || {}, {
+      _returnPrepared: true, memLoads: {}, areaLoads: {},
+      _onProgress: (opts && typeof opts.onProgress === "function") ? opts.onProgress : (ctx && ctx._onProgress)
+    });
     return solve(c2);
+  }
+  function prepareAsync(ctx, opts) {
+    opts = opts || {};
+    var onProg = typeof opts.onProgress === "function" ? opts.onProgress : null;
+    var stage = solve(Object.assign({}, ctx || {}, { _returnBeforeFactor: true, memLoads: {}, areaLoads: {} }));
+    if (!stage || typeof stage.finalize !== "function") {
+      return Promise.resolve(stage);
+    }
+    return factorizeSparseSym(stage.K, stage.free, stage.stride, stage.ndof, onProg, {
+      chunkMs: opts.chunkMs || 45,
+      isCancelled: opts.isCancelled
+    }).then(function (fac) {
+      return stage.finalize(fac);
+    });
   }
   function solvePrepared(prep, loadCtx) {
     if (!prep || typeof prep.solveCase !== "function") { return null; }
@@ -4352,7 +4453,7 @@
   }
 
   var api = {
-    version: VERSION, solve: solve, prepare: prepare, solvePrepared: solvePrepared,
+    version: VERSION, solve: solve, prepare: prepare, prepareAsync: prepareAsync, solvePrepared: solvePrepared,
     assemble: assemble, recover: recover, recoverFast: recoverFast,
     evalElemDisp: evalElemDisp, buildElemStations: buildElemStations,
     clampedParticularDisp: clampedParticularDisp,

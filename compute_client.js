@@ -143,49 +143,72 @@
     startElapsedTicker();
 
     setTimeout(function () {
-      if (!_activeJob || _activeJob.jobId !== job.jobId) { return; }
+      if (!_activeJob || _activeJob.jobId !== job.jobId || job.cancelled) { return; }
       var t0 = Date.now();
+      var onProg = function (pct, detail) {
+        if (_activeJob && _activeJob.jobId === job.jobId && !job.cancelled) {
+          _activeJob.pct = Math.max(0, Math.min(100, pct || 0));
+          _activeJob.detail = detail || "";
+          if (job.onProgress) { try { job.onProgress(_activeJob.pct, detail); } catch (e) {} }
+          emitStatus();
+        }
+      };
+      var isCancelledFn = function () {
+        return !!job.cancelled || !_activeJob || _activeJob.jobId !== job.jobId;
+      };
+      function finishOk(result) {
+        if (!_activeJob || _activeJob.jobId !== job.jobId || job.cancelled) { return; }
+        _activeJob = null;
+        job.resolve({ result: result, elapsedMs: Date.now() - t0, backend: "async-fallback" });
+        pumpQueue();
+      }
+      function finishErr(err) {
+        if (_activeJob && _activeJob.jobId === job.jobId) {
+          _activeJob = null;
+          job.reject(err);
+          pumpQueue();
+        }
+      }
       try {
-        var kind = job.kind, payload = job.payload || {}, result = null;
-        var onProg = function (pct, detail) {
-          if (_activeJob && _activeJob.jobId === job.jobId) {
-            _activeJob.pct = pct;
-            _activeJob.detail = detail || "";
-            if (job.onProgress) { try { job.onProgress(pct, detail); } catch (e) {} }
-          }
-        };
+        var kind = job.kind, payload = job.payload || {};
         if (kind === "solveAllCases") {
-          result = global.FrameLoadCases.solveAllCases(
+          if (global.FrameLoadCases && typeof global.FrameLoadCases.solveAllCasesAsync === "function") {
+            global.FrameLoadCases.solveAllCasesAsync(
+              global.FrameSolver.solve,
+              payload.baseCtx,
+              payload.loadCaseStore,
+              Object.assign({}, payload.opts || {}, {
+                solverMod: global.FrameSolver,
+                onProgress: onProg,
+                isCancelled: isCancelledFn
+              })
+            ).then(finishOk, finishErr);
+            return;
+          }
+          finishOk(global.FrameLoadCases.solveAllCases(
             global.FrameSolver.solve,
             payload.baseCtx,
             payload.loadCaseStore,
-            Object.assign({}, payload.opts || {}, { solverMod: global.FrameSolver })
-          );
+            Object.assign({}, payload.opts || {}, { solverMod: global.FrameSolver, onProgress: onProg })
+          ));
         } else if (kind === "responseSpectrum") {
-          result = global.FrameResponseSpectrum.run(
+          finishOk(global.FrameResponseSpectrum.run(
             Object.assign({}, payload, { solver: global.FrameSolver, onProgress: onProg })
-          );
+          ));
         } else if (kind === "runDesign") {
           var dRes = global.FrameDesign.runDesign(Object.assign({}, payload.designArgs || {}, { onProgress: onProg }));
           var oRes = (payload.overallArgs && global.FrameOverallReport)
             ? global.FrameOverallReport.evaluate(Object.assign({}, payload.overallArgs, { designRes: dRes }))
             : null;
-          result = { designRes: dRes, overallRes: oRes };
+          finishOk({ designRes: dRes, overallRes: oRes });
         } else if (kind === "evaluateOverall") {
-          result = global.FrameOverallReport.evaluate(payload);
+          finishOk(global.FrameOverallReport.evaluate(payload));
         } else {
           throw new Error("未知计算任务：" + kind);
         }
-        if (!_activeJob || _activeJob.jobId !== job.jobId) { return; }
-        _activeJob = null;
-        job.resolve({ result: result, elapsedMs: Date.now() - t0, backend: "async-fallback" });
       } catch (err) {
-        if (_activeJob && _activeJob.jobId === job.jobId) {
-          _activeJob = null;
-          job.reject(err);
-        }
+        finishErr(err);
       }
-      pumpQueue();
     }, 16);
   }
 
@@ -238,6 +261,7 @@
     // 若当前正在运行的是该槽位任务，立即终止 Worker 释放 CPU！
     if (_activeJob && (!slot || _activeJob.slot === slot)) {
       var killed = _activeJob;
+      killed.cancelled = true;
       _activeJob = null;
       resetWorker();
       killed.reject(makeCancelErr(killed.slot));

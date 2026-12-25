@@ -24,7 +24,7 @@
   ],
   "modes": {
     "window": {
-      "title": "FrameLab · 二维平面框架结构分析器",
+      "title": "FrameLab · 结构设计分析器",
       "width": 1440,
       "height": 900,
       "minWidth": 1024,
@@ -52,6 +52,6 @@
   },
   "applicationName": "FrameLab",
   "author": "FrameLab",
-  "description": "FrameLab · 二维平面框架结构分析器（Neutralinojs 桌面版，内置求解器离线可用）",
+  "description": "FrameLab · 结构设计分析器（Neutralinojs 桌面版，内置求解器离线可用）",
   "copyright": "MIT License"
 }

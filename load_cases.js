@@ -1803,26 +1803,36 @@
 
     // 一次刚度组装 + 一次稀疏 Skyline LDL^T 分解，全部线弹性工况复用（5~8× 提速）
     var solverMod = (opts && opts.solverMod) || global.FrameSolver || null;
+    var onProg = (opts && typeof opts.onProgress === "function") ? opts.onProgress : null;
     var usePrepared = !!(solverMod && typeof solverMod.prepare === "function" &&
       typeof solverMod.solvePrepared === "function" && solverFn === solverMod.solve);
     var prep = null;
+    function buildProbeLoads() {
+      var probeLoads = {};
+      active.forEach(function (cid) {
+        var b = store && store[cid];
+        if (b && b.nodeLoads) {
+          Object.keys(b.nodeLoads).forEach(function (k) {
+            var nl = b.nodeLoads[k];
+            if (!nl) { return; }
+            var dst = probeLoads[k] || (probeLoads[k] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+            dst.fx += Math.abs(nl.fx || 0); dst.fy += Math.abs(nl.fy || 0); dst.fz += Math.abs(nl.fz || 0);
+            dst.mx += Math.abs(nl.mx || 0); dst.my += Math.abs(nl.my || 0); dst.mz += Math.abs(nl.mz || 0);
+          });
+        }
+      });
+      return probeLoads;
+    }
     function getPrep() {
       if (!prep && usePrepared) {
-        // 确保与 3D 判定一致（若仅有面外荷载导致 3D，合并全部荷载的 3D 标志给 prepare）
-        var probeLoads = {};
-        active.forEach(function (cid) {
-          var b = store && store[cid];
-          if (b && b.nodeLoads) {
-            Object.keys(b.nodeLoads).forEach(function (k) {
-              var nl = b.nodeLoads[k];
-              if (!nl) { return; }
-              var dst = probeLoads[k] || (probeLoads[k] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
-              dst.fx += Math.abs(nl.fx || 0); dst.fy += Math.abs(nl.fy || 0); dst.fz += Math.abs(nl.fz || 0);
-              dst.mx += Math.abs(nl.mx || 0); dst.my += Math.abs(nl.my || 0); dst.mz += Math.abs(nl.mz || 0);
-            });
-          }
+        var probeLoads = buildProbeLoads();
+        if (onProg) { onProg(5, "装配稀疏刚度阵..."); }
+        prep = solverMod.prepare(Object.assign({}, baseCtx, { nodeLoads: probeLoads }), {
+          onProgress: onProg ? function (frac, done, total) {
+            var p = 5 + Math.round(frac * 65);
+            onProg(p, "LDLᵀ 分解 " + done + "/" + total + " 行");
+          } : null
         });
-        prep = solverMod.prepare(Object.assign({}, baseCtx, { nodeLoads: probeLoads }));
       }
       return prep;
     }
@@ -1845,7 +1855,13 @@
       }));
     }
 
-    active.forEach(function (cid) {
+    if (usePrepared && active.length) {
+      getPrep();
+    }
+    active.forEach(function (cid, cIdx) {
+      if (onProg) {
+        onProg(70 + Math.round((cIdx / Math.max(1, active.length)) * 25), "工况回代 " + cid + " (" + (cIdx + 1) + "/" + active.length + ")");
+      }
       var bucket = (store && store[cid]) ? store[cid] : emptyBucket();
       bucket = distributeFreeSlabsToBucket(bucket, cid, baseCtx.model, baseCtx.areaMat, baseCtx.areaSec, opts);
       if (cid === "D" && opts && opts.autoSelfWeight) {
@@ -1875,7 +1891,105 @@
         });
       }
     }
+    if (onProg) { onProg(99, "整理分析结果..."); }
     return { activeIds: active, caseAnas: caseAnas, template: firstOk };
+  }
+
+  // 非阻塞时间片异步多工况求解（用于 file:// 双击打开或无 Worker 环境，绝不冻死主线程或弹「页面无响应」）
+  function solveAllCasesAsync(solverFn, baseCtx, store, opts) {
+    opts = opts || {};
+    var solverMod = opts.solverMod || global.FrameSolver || null;
+    var onProg = typeof opts.onProgress === "function" ? opts.onProgress : null;
+    var isCancelled = typeof opts.isCancelled === "function" ? opts.isCancelled : null;
+    var canAsyncPrep = !!(solverMod && typeof solverMod.prepareAsync === "function" &&
+      typeof solverMod.solvePrepared === "function" && solverFn === solverMod.solve);
+    if (!canAsyncPrep) {
+      return Promise.resolve().then(function () {
+        return solveAllCases(solverFn, baseCtx, store, opts);
+      });
+    }
+    var active = activeCaseIds(store, opts);
+    var caseAnas = {};
+    var firstOk = null;
+    var probeLoads = {};
+    active.forEach(function (cid) {
+      var b = store && store[cid];
+      if (b && b.nodeLoads) {
+        Object.keys(b.nodeLoads).forEach(function (k) {
+          var nl = b.nodeLoads[k];
+          if (!nl) { return; }
+          var dst = probeLoads[k] || (probeLoads[k] = { fx: 0, fy: 0, fz: 0, mx: 0, my: 0, mz: 0 });
+          dst.fx += Math.abs(nl.fx || 0); dst.fy += Math.abs(nl.fy || 0); dst.fz += Math.abs(nl.fz || 0);
+          dst.mx += Math.abs(nl.mx || 0); dst.my += Math.abs(nl.my || 0); dst.mz += Math.abs(nl.mz || 0);
+        });
+      }
+    });
+    function yieldFrame() {
+      return new Promise(function (res) { setTimeout(res, 0); });
+    }
+    function checkCancel() {
+      if (isCancelled && isCancelled()) {
+        var ce = new Error("已取消计算");
+        ce.cancelled = true;
+        throw ce;
+      }
+    }
+    if (onProg) { onProg(4, "装配稀疏刚度阵..."); }
+    return yieldFrame().then(function () {
+      checkCancel();
+      return solverMod.prepareAsync(Object.assign({}, baseCtx, { nodeLoads: probeLoads }), {
+        chunkMs: 45,
+        isCancelled: isCancelled,
+        onProgress: onProg ? function (frac, done, total) {
+          onProg(5 + Math.round(frac * 65), "LDLᵀ 分解 " + done + "/" + total + " 行");
+        } : null
+      });
+    }).then(function (prep) {
+      var i = 0;
+      function nextCase() {
+        checkCancel();
+        if (i >= active.length) {
+          if (opts.livePatterning && store && hasCaseLoads(store.L)) {
+            var liveEff = distributeFreeSlabsToBucket(store.L, "L", baseCtx.model, baseCtx.areaMat, baseCtx.areaSec, opts);
+            var pats = buildLiveLoadPatterns(baseCtx.model, liveEff);
+            if (pats.hasPattern) {
+              ["L_A", "L_B"].forEach(function (pid) {
+                var resP = solverMod.solvePrepared(prep, { memLoads: pats[pid].memLoads, nodeLoads: pats[pid].nodeLoads, areaLoads: pats[pid].areaLoads });
+                if (resP && resP.ok) {
+                  caseAnas[pid] = resP;
+                  if (active.indexOf(pid) < 0) { active.push(pid); }
+                }
+              });
+            }
+          }
+          if (onProg) { onProg(99, "整理分析结果..."); }
+          return { activeIds: active, caseAnas: caseAnas, template: firstOk };
+        }
+        var cid = active[i];
+        if (onProg) {
+          onProg(70 + Math.round((i / Math.max(1, active.length)) * 25), "工况回代 " + cid + " (" + (i + 1) + "/" + active.length + ")");
+        }
+        return yieldFrame().then(function () {
+          checkCancel();
+          var bucket = (store && store[cid]) ? store[cid] : emptyBucket();
+          bucket = distributeFreeSlabsToBucket(bucket, cid, baseCtx.model, baseCtx.areaMat, baseCtx.areaSec, opts);
+          if (cid === "D" && opts.autoSelfWeight) {
+            bucket = applySelfWeightToBucket(bucket, baseCtx.model, baseCtx.memMat, baseCtx.memSec, baseCtx.areaMat, baseCtx.areaSec, opts);
+          }
+          var res;
+          if (cid === "D" && opts.constructionSim) {
+            res = solveConstructionStages(solverFn, baseCtx, bucket);
+          } else {
+            res = solverMod.solvePrepared(prep, { memLoads: bucket.memLoads, nodeLoads: bucket.nodeLoads, areaLoads: bucket.areaLoads });
+          }
+          caseAnas[cid] = res;
+          if (!firstOk && res && res.ok) { firstOk = res; }
+          i++;
+          return nextCase();
+        });
+      }
+      return nextCase();
+    });
   }
 
   function combineAnas(caseAnas, factors, templateAna) {
@@ -2682,6 +2796,7 @@
     formatComboFormula: formatComboFormula,
     generateCombos: generateCombos,
     solveAllCases: solveAllCases,
+    solveAllCasesAsync: solveAllCasesAsync,
     combineAnas: combineAnas,
     combineDisplacements: combineDisplacements,
     prepareComboContext: prepareComboContext,
