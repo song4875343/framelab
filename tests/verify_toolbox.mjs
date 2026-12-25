@@ -894,15 +894,121 @@ function assertCleanOutput(type, res) {
   assert.ok(!svgPlate.includes("h靴=") && !svgPlate.includes("顶板t") && svgPlate.includes("垫板t"), "平板式刚接 SVG 不得画出靴梁与顶板，应绘制锚栓垫板");
   assertCleanOutput("steel_base", rBasePlateRib);
 
+  // 11.2b 加劲板数量与锚栓数量联动防冲突验证（参数UI、计算引擎、SVG平面/立面与冲突告警完全一致）
+  const tbxSrcBase = fs.readFileSync(path.join(root, "toolbox.js"), "utf8");
+  assert.ok(tbxSrcBase.includes('pkCell("nStiffSide", "每侧肋数"') && tbxSrcBase.includes('"自动配栓"'), "toolbox.js 钢柱脚参数表应提供 nStiffSide 每侧加劲肋数量选择");
+  // auto 模式：nSide=1 -> 2道夹栓；nSide=2(B=460) -> 1道中肋避栓；nSide=2(B=540,Bc=300) -> 3道肋；nSide=3 -> 2道栓间肋；nSide=4(B=560,Bc=300) -> 3道栓间肋
+  const ribCases = [
+    [{ nAnchorSide: 1, nStiffSide: "auto" }, 2, true],
+    [{ nAnchorSide: 2, nStiffSide: "auto" }, 1, true],
+    [{ nAnchorSide: 2, nStiffSide: "auto", Bc: 300, Bbase: 540 }, 3, true],
+    [{ nAnchorSide: 3, nStiffSide: "auto" }, 2, true],
+    [{ nAnchorSide: 4, nStiffSide: "auto", Bc: 300, Bbase: 560 }, 3, true],
+    [{ nAnchorSide: 4, nStiffSide: "auto", anchorLayout: "four_side", Bc: 300, Bbase: 560 }, 3, true],
+    [{ nAnchorSide: 1, nStiffSide: "1" }, 1, false],   // 手动1肋撞1栓
+    [{ nAnchorSide: 1, nStiffSide: "2" }, 2, true],    // 手动2肋夹1栓
+    [{ nAnchorSide: 3, nStiffSide: "3" }, 3, false],   // 手动3肋撞中间栓
+    [{ nAnchorSide: 4, nStiffSide: "auto" }, 1, false] // 默认窄B=460放4栓+中肋净距不足55<56
+  ];
+  for (const [ovr, expRibs, expClrOk] of ribCases) {
+    const rr = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", useStiffener: true, colSecType: "H", ...ovr });
+    const clr = rr.checks.find((ck) => ck.id === "clearance");
+    assert.equal(rr.geom.ribYs.length, expRibs, `rib count mismatch for ${JSON.stringify(ovr)}: got ${rr.geom.ribYs.length}`);
+    assert.equal(clr.ok, expClrOk, `clearance ok mismatch for ${JSON.stringify(ovr)}: ${clr.val} vs ${clr.lim}`);
+    const svgR = tb.renderSchematicSVG("steel_base", rr, false, "both");
+    const renderedRibYs = [...svgR.matchAll(/data-rib-y="([^"]+)"/g)].map((m) => Number(m[1]));
+    assert.equal(renderedRibYs.length, expRibs * 2, `SVG 平面应按实际 ribYs 绘制左右各 ${expRibs} 道肋（而非硬编码）`);
+    const renderedTransXs = [...svgR.matchAll(/data-rib-x="([^"]+)"/g)].map((m) => Number(m[1]));
+    assert.equal(renderedTransXs.length, rr.geom.transRibXs.length * 2, "SVG 平面横向肋数量应与 transRibXs 完全一致");
+    assert.ok(svgR.includes(`(${expRibs}道/侧)`), "SVG 立面脚注应标注实际加劲肋道数");
+    if (!expClrOk) {
+      assert.ok(svgR.includes("肋栓净距冲突"), `冲突工况 ${JSON.stringify(ovr)} SVG 应显示肋栓冲突告警`);
+    } else {
+      assert.ok(!svgR.includes("肋栓净距冲突"), `无冲突工况 ${JSON.stringify(ovr)} SVG 不应误报冲突`);
+    }
+    const htmlR = tb.renderCalcHtml("steel_base", rr, "detail");
+    assert.ok(htmlR.includes(`实配每侧 <code>${expRibs} 道</code>`) && !htmlR.includes("9999 mm"), "详细计算书应列明实际加劲肋数量与有限净距");
+    assertCleanOutput("steel_base", rr);
+  }
+  // H柱铰接内锚显式开启加劲肋：nSide=1 时无横向中肋（避免压内锚），净距为真实有限值
+  const rPinRib1 = tb.calcSteelBase({ baseType: "pinned", colSecType: "H", useStiffener: true, anchorLayout: "inner_pin", nAnchorSide: 1 });
+  assert.equal(rPinRib1.geom.transRibXs.length, 0, "inner_pin 单排内锚在 x=0 时不得布置 x=0 横肋");
+  assert.ok(rPinRib1.geom.minBoltPlateClear > 20 && rPinRib1.geom.minBoltPlateClear < 1000, "inner_pin 开启加劲肋时应计算真实有限肋栓净距");
+  assertCleanOutput("steel_base", rPinRib1);
+
+  // 11.2c H柱平板式翼缘端外延加劲肋（消除翼缘外侧悬挑）& 根据内力自动优选算法
+  assert.equal(rBasePlateRib.geom.flangeExtRibXs.length, 2, "H柱平板有肋且 B>Bc 时应在两翼缘端设置外延加劲肋");
+  assert.ok(Math.abs(Math.abs(rBasePlateRib.geom.flangeExtRibXs[0]) - (rBasePlateRib.geom.Hc * 0.5 - rBasePlateRib.geom.tf * 0.5)) < 1, "翼缘外延肋应对齐柱翼缘中心线 ±(Hc/2-tf/2)");
+  const flExtRects = [...svgPlate.matchAll(/data-flange-rib-x="([^"]+)"/g)];
+  assert.equal(flExtRects.length, 4, "SVG 平面应绘制 4 段翼缘端至底板边 ±B/2 的外延加劲肋");
+  assert.ok(tbxSrcBase.includes('data-base-opt="1"') && tbxSrcBase.includes('data-k="autoSize"'), "toolbox.js 钢柱脚应提供自动优选复选框与一键按内力优选按钮");
+  assert.equal(typeof tb.autoDesignSteelBase, "function", "toolbox 应导出 autoDesignSteelBase");
+
+  const oLight = tb.autoDesignSteelBase({ baseType: "fixed", baseStyle: "plate", N: 200, M: 30, V: 40 });
+  const oMid   = tb.autoDesignSteelBase({ baseType: "fixed", baseStyle: "plate", N: 360, M: 120, V: 110 });
+  const oHeavy = tb.autoDesignSteelBase({ baseType: "fixed", baseStyle: "plate", N: 500, M: 260, V: 160 });
+  assert.ok(oLight.found && oMid.found && oHeavy.found && oLight.result.ok && oMid.result.ok && oHeavy.result.ok, "轻/中/重载平板柱脚自动优选均应全项通过");
+  assert.ok(oLight.result.geom.L * oLight.result.geom.B <= oMid.result.geom.L * oMid.result.geom.B && oMid.result.geom.L * oMid.result.geom.B < oHeavy.result.geom.L * oHeavy.result.geom.B, "底板面积应随内力增大而递增");
+  assert.ok(oHeavy.result.geom.nTotAnch >= oMid.result.geom.nTotAnch && oHeavy.result.geom.dA >= oMid.result.geom.dA && oMid.result.geom.dA >= oLight.result.geom.dA, "锚栓数量与直径应随内力增大而递增");
+
+  const oLock2 = tb.autoDesignSteelBase({ baseType: "fixed", baseStyle: "plate", nAnchorSide: 1, lockAnchorSide: true, N: 240, M: 45, V: 40 });
+  assert.ok(oLock2.found && oLock2.result.geom.nTotAnch === 2 && oLock2.result.geom.B <= 360, `2根锚栓时底板宽度 B 应紧凑收缩（实测 B=${oLock2.result.geom.B}）`);
+  const oLock8 = tb.autoDesignSteelBase({ baseType: "fixed", baseStyle: "plate", nAnchorSide: 4, lockAnchorSide: true, N: 360, M: 120, V: 110 });
+  assert.ok(oLock8.found && oLock8.result.geom.nTotAnch === 8 && oLock8.result.ok, "8根锚栓时底板宽度应自动放宽至全部净距满足");
+
+  const rAutoInline = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", autoSize: true, N: 360, M: 120, V: 110 });
+  assert.equal(rAutoInline.autoDesigned, true);
+  assert.equal(rAutoInline.ok, true);
+  const oPinAuto = tb.autoDesignSteelBase({ baseType: "pinned", N: 280, V: 60 });
+  const oBootAuto = tb.autoDesignSteelBase({ baseType: "fixed", baseStyle: "boot", N: 600, M: 350, V: 180 });
+  const oBoxAuto = tb.autoDesignSteelBase({ baseType: "fixed", baseStyle: "plate", colSecType: "box", Hc: 360, Bc: 360, tf: 14, N: 400, M: 160, V: 120 });
+  assert.ok(oPinAuto.found && oPinAuto.result.geom.B <= 360 && oBootAuto.found && oBoxAuto.found, "铰接/靴梁/矩形钢管柱脚自动优选均应通过");
+  for (const ro of [oLight.result, oMid.result, oHeavy.result, oLock2.result, oLock8.result, oPinAuto.result, oBootAuto.result, oBoxAuto.result]) {
+    assertCleanOutput("steel_base", ro);
+  }
+
   const rBaseNoStiff = tb.calcSteelBase({ baseType: "fixed", useStiffener: false });
   assert.ok(rBaseNoStiff.calc.tReq > rBaseFix.calc.tReq, "取消加劲肋后底板计算所需厚度应明显增大");
   assert.ok(rBaseNoStiff.calc.tReq > rBasePlateRib.calc.tReq, "无肋纯平板刚接需厚应大于有肋平板刚接");
   assertCleanOutput("steel_base", rBaseNoStiff);
 
-  // PKPM 极限平衡法（塑性矩形压区）与柱底未铣平焊缝对比
+  // PKPM 极限平衡法（塑性矩形压区）、底板刚度适用条件与双主靴梁正立面/顶视图详图对齐验证
   const rBasePlastic = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", calcMethod: "plastic" });
   assert.ok(rBasePlastic.calc.yComp > 0 && rBasePlastic.calc.pMax > 0 && rBasePlastic.calc.NtTotal > 0, "极限平衡法应正常求解矩形压区与锚栓拉力");
+  assert.equal(rBasePlastic.calc.rigidity.ok, true, "高刚度靴梁应满足极限平衡法刚度条件");
+  assert.ok(rBasePlastic.checks[0].ratio > 0.05 && rBasePlastic.checks[0].ratio < 0.95, "中等荷载下极限平衡法局压/压区饱和度不应虚标100%");
+  const rBasePlCrush = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", calcMethod: "plastic", N: 1200, M: 1600, Lbase: 600, Bbase: 400 });
+  assert.equal(rBasePlCrush.checks[0].ok, false, "塑性压区超过界限高度 0.55h0 时应判定混凝土局压不满足");
   assertCleanOutput("steel_base", rBasePlastic);
+  assertCleanOutput("steel_base", rBasePlCrush);
+
+  // 刚度与算法适用边界：无肋纯平板禁用极限法；仅1道中肋平板禁用极限法；高刚度密肋厚平板放行极限法；薄长挑纯平板连平截面法也不满足
+  const rPurePl = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", useStiffener: false, calcMethod: "plastic", Lbase: 520, tBase: 36 });
+  assert.equal(rPurePl.calc.rigidity.ok, false, "无肋纯平板必须禁止使用极限平衡法");
+  const rPureElThick = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", useStiffener: false, calcMethod: "elastic", Lbase: 520, tBase: 36 });
+  const rPureElThin  = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", useStiffener: false, calcMethod: "elastic", Lbase: 700, tBase: 24 });
+  assert.equal(rPureElThick.calc.rigidity.ok, true, "短挑厚纯平板 c/t<=4.5 可按平截面弹性法计算");
+  assert.equal(rPureElThin.calc.rigidity.ok, false, "大悬挑薄纯平板 c/t>4.5 不满足平截面刚性假定");
+  const rPlate1RibPl = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", useStiffener: true, calcMethod: "plastic", Bbase: 440, nAnchorSide: 2, tBase: 32 });
+  assert.equal(rPlate1RibPl.geom.ribYs.length, 1);
+  assert.equal(rPlate1RibPl.calc.rigidity.ok, false, "每侧仅 1 道中加劲肋的平板不应放行极限平衡法");
+  const rPlate3RibPl = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", useStiffener: true, calcMethod: "plastic", Bc: 300, Bbase: 540, Lbase: 620, tBase: 32, stiffH: 200, nAnchorSide: 2 });
+  assert.equal(rPlate3RibPl.geom.ribYs.length, 3);
+  assert.equal(rPlate3RibPl.calc.rigidity.ok, true, "每侧 3 道高刚度密肋厚平板应满足极限平衡法刚度门槛");
+  const htmlBootDet = tb.renderCalcHtml("steel_base", rBaseFix, "detail");
+  assert.ok(htmlBootDet.includes("3. 底板刚度与压弯算法适用条件校核") && htmlBootDet.includes("两道平行腹板贯通主靴梁"), "详细计算书应包含刚度适用条件专节与双贯通主靴梁验算");
+
+  // 靴梁式双联 SVG 几何真实性断言：顶视图必须绘出两道水平贯通全长 L 的主靴梁（width >> height）+ 4处翼缘竖缝 + 匹配锚栓位置的顶盖板/外侧托座
+  const topBootM = svgBoot.match(/<rect data-main-boot="top"[^>]*width="([^"]+)" height="([^"]+)"/);
+  const botBootM = svgBoot.match(/<rect data-main-boot="bot"[^>]*width="([^"]+)" height="([^"]+)"/);
+  assert.ok(topBootM && botBootM && Number(topBootM[1]) > Number(topBootM[2]) * 10, "靴梁顶视图必须绘制一上一下两道沿水平弯矩方向贯通全长 L 的主靴梁");
+  assert.equal([...svgBoot.matchAll(/data-boot-weld4="1"/g)].length, 4, "靴梁顶视图应标出柱翼缘四角 4 处竖向连接焊缝");
+  assert.ok(svgBoot.includes('data-boot-elev="main-beam"') && svgBoot.includes('data-boot-vweld="L"') && svgBoot.includes('data-boot-topcap="L"'), "靴梁正立面应绘制贯通梯形主靴梁、翼缘竖向连接焊缝与端部支承顶盖板");
+  assert.equal([...svgBoot.matchAll(/data-boot-cap="between"/g)].length, 2, "靴梁间内锚栓工况应在顶视图绘制左右两块靴梁间支承顶盖板");
+  const rBootMix = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", Lbase: 760, Bbase: 540, nAnchorSide: 4 });
+  const svgBootMix = tb.renderSchematicSVG("steel_base", rBootMix, false, "both");
+  assert.ok(svgBootMix.includes('data-boot-cap="between"') && svgBootMix.includes('data-boot-cap="outside"'), "内外混合8栓靴梁顶视图应同时绘制靴梁间顶盖板与靴梁外侧成对托座");
+  assertCleanOutput("steel_base", rBootMix);
   const rBaseUnmilled = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", colWeldType: "fillet", milledEnd: false, N: 600, M: 40 });
   const rBaseMilled = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", colWeldType: "fillet", milledEnd: true, N: 600, M: 40 });
   assert.ok(rBaseUnmilled.calc.colWeld.tauEq > rBaseMilled.calc.colWeld.tauEq, "柱端未铣平时周边角焊缝应力应显著高于铣平顶紧");

@@ -3947,7 +3947,15 @@
           : [["inner_pin", "翼缘内锚(标准铰)"], ["two_side", "翼缘外双侧"]]);
       return (
         '<div class="tbx-group">' +
-          '<div class="tbx-group-head"><span>钢柱脚参数表（PKPM/YJK · ' + (isFixedB ? (isBootB ? '靴梁式刚接' : '平板式刚接') : '平板式铰接') + '）</span><span class="tbx-mat-chip">GB 50017 / GB 51022</span></div>' +
+          '<div class="tbx-group-head">' +
+            '<span>钢柱脚参数表（PKPM/YJK · ' + (isFixedB ? (isBootB ? '靴梁式刚接' : '平板式刚接') : '平板式铰接') + '）</span>' +
+            '<span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+              '<label class="tbx-inline-chk" title="按柱底内力实时自动优选底板L×B×t、锚栓数量/直径与加劲肋"><input type="checkbox" data-k="autoSize"' + (p.autoSize ? ' checked' : '') + '/>自动优选</label>' +
+              '<button type="button" class="tbx-tbtn" data-base-opt="1" title="按当前内力一键优选底板尺寸、锚栓数量与加劲肋（若想保持当前每侧根数请先勾选自动优选再调根数）">⚡ 按内力优选</button>' +
+              '<span class="tbx-mat-chip">GB 50017 / GB 51022</span>' +
+            '</span>' +
+          '</div>' +
+          (p._optNote ? '<div class="tbx-note-bar" style="padding:3px 6px">' + esc(p._optNote) + '</div>' : '') +
           '<table class="tbx-pkpm-grid cols3">' +
             '<tr>' + pkCell("baseType", "柱脚性质", p.baseType || "fixed", "", [["fixed", "刚接柱脚"], ["pinned", "铰接柱脚"]]) +
                      (isFixedB
@@ -3957,7 +3965,9 @@
             '<tr>' + pkCell("grade", "柱/底板钢", p.grade, "", ["Q235", "Q355", "Q390"]) +
                      pkCell("conc", "基础混凝土", p.conc, "", ["C20", "C25", "C30", "C35", "C40"]) +
                      (isFixedB
-                       ? pkCell("calcMethod", "压弯算法", p.calcMethod || "elastic", "", [["elastic", "比拟弹性法"], ["plastic", "极限平衡法"]])
+                       ? pkCell("calcMethod", "压弯算法", p.calcMethod || "elastic",
+                           (!isBootB && !(p.useStiffener === true || p.useStiffener !== false) && p.calcMethod === "plastic") ? "纯板禁!" : "",
+                           [["elastic", "比拟弹性法"], ["plastic", isBootB ? "极限平衡法" : "极限法(限密肋)"]])
                        : pkCell("betaL", "局压系数βl", p.betaL != null ? p.betaL : 1.25, "", "num", 0.05, 1.0, 2.0)) + '</tr>' +
             '<tr>' + pkCell("N", "轴力 N(+压)", p.N, "kN", "num", 20, -2000, 6000) +
                      (isFixedB
@@ -3995,18 +4005,29 @@
                           pkCell("stiffT", "夹肋/隔板t", p.stiffT != null ? p.stiffT : 12, "mm", "num", 2, 6, 40) + '</tr>' +
                  '<tr>' + pkCell("stiffHf", "肋焊脚 hf", p.stiffHf != null ? p.stiffHf : 8, "mm", "num", 1, 4, 20) +
                           pkCell("useShearKey", "设抗剪键", p.useShearKey, "", "chk") +
-                          '<td colspan="3" class="unit">靴梁式禁锚栓抗剪</td></tr>')
-              : ('<tr>' + pkCell("useStiffener", "设竖向肋", p.useStiffener === true || (isFixedB && p.useStiffener !== false), "", "chk") +
-                          ((p.useStiffener === true || (isFixedB && p.useStiffener !== false))
-                            ? (pkCell("stiffH", "肋高 h肋", p.stiffH != null ? p.stiffH : 220, "mm", "num", 20, 100, 600) +
-                               pkCell("stiffT", "肋厚 t肋", p.stiffT != null ? p.stiffT : 12, "mm", "num", 2, 6, 40))
-                            : (pkCell("washerT", "垫板厚 t垫", p.washerT != null ? p.washerT : 16, "mm", "num", 2, 8, 40) +
-                               '<td colspan="3" class="unit">纯平板构造(无靴梁)</td>')) + '</tr>' +
-                 '<tr>' + ((p.useStiffener === true || (isFixedB && p.useStiffener !== false))
-                            ? (pkCell("stiffHf", "肋焊脚 hf", p.stiffHf != null ? p.stiffHf : 8, "mm", "num", 1, 4, 20) +
-                               pkCell("washerT", "垫板厚 t垫", p.washerT != null ? p.washerT : 16, "mm", "num", 2, 8, 40))
-                            : '<td colspan="6" class="unit">底板无肋，锚栓直接压底板+垫板</td>') +
-                          pkCell("useShearKey", "设抗剪键", p.useShearKey, "", "chk") + '</tr>')) +
+                          '<td colspan="3" class="unit">隔板自动避栓 · 禁栓抗剪</td></tr>')
+              : (function () {
+                  var hasStiffP = p.useStiffener === true || (isFixedB && p.useStiffener !== false);
+                  var isInnerPinP = !isFixedB && p.anchorLayout === "inner_pin";
+                  var stiffCntCell = isInnerPinP
+                    ? '<td class="lbl">每侧肋数</td><td class="val"><span style="font-size:11px;color:var(--tx-2)">腹板中肋 (1道)</span></td><td class="unit">避内锚</td>'
+                    : pkCell("nStiffSide", "每侧肋数", p.nStiffSide || "auto", "", [["auto", "自动配栓"], ["1", "1道/侧"], ["2", "2道/侧"], ["3", "3道/侧"], ["4", "4道/侧"]]);
+                  if (!hasStiffP) {
+                    return '<tr>' + pkCell("useStiffener", "设竖向肋", false, "", "chk") +
+                                    pkCell("washerT", "垫板厚 t垫", p.washerT != null ? p.washerT : 16, "mm", "num", 2, 8, 40) +
+                                    '<td colspan="3" class="unit">纯平板构造(无靴梁)</td></tr>' +
+                           '<tr><td colspan="6" class="unit">底板无肋，锚栓直接压底板+垫板</td>' +
+                                    pkCell("useShearKey", "设抗剪键", p.useShearKey, "", "chk") + '</tr>';
+                  }
+                  return '<tr>' + pkCell("useStiffener", "设竖向肋", true, "", "chk") +
+                                  stiffCntCell +
+                                  pkCell("stiffH", "肋高 h肋", p.stiffH != null ? p.stiffH : 220, "mm", "num", 20, 100, 600) + '</tr>' +
+                         '<tr>' + pkCell("stiffT", "肋厚 t肋", p.stiffT != null ? p.stiffT : 12, "mm", "num", 2, 6, 40) +
+                                  pkCell("stiffHf", "肋焊脚 hf", p.stiffHf != null ? p.stiffHf : 8, "mm", "num", 1, 4, 20) +
+                                  pkCell("washerT", "垫板厚 t垫", p.washerT != null ? p.washerT : 16, "mm", "num", 2, 8, 40) + '</tr>' +
+                         '<tr>' + pkCell("useShearKey", "设抗剪键", p.useShearKey, "", "chk") +
+                                  '<td colspan="6" class="unit">加劲肋随锚栓自动错位避让，校核垫板/扳手净距</td></tr>';
+                })()) +
             (p.useShearKey
               ? ('<tr>' + pkCell("keyB", "键受压宽B", p.keyB, "mm", "num", 10, 60, 400) +
                           pkCell("keyH", "键截面高H", p.keyH != null ? p.keyH : 100, "mm", "num", 10, 60, 300) +
@@ -5848,6 +5869,25 @@
       }
       if (state.type === "steel_base") {
         var sbe = getSteelConnEngine();
+        if (sbe && p && p.autoSize && typeof sbe.autoDesignSteelBase === "function") {
+          var optSB = sbe.autoDesignSteelBase(Object.assign({}, p, {
+            lockAnchorSide: !!p._autoLockN,
+            lockAnchorD: !!p._autoLockD,
+            lockStiffSide: !!p._autoLockStiff
+          }));
+          if (!optSB.found && (p._autoLockN || p._autoLockD || p._autoLockStiff)) {
+            optSB = sbe.autoDesignSteelBase(Object.assign({}, p, { lockAnchorSide: false, lockAnchorD: false, lockStiffSide: false }));
+          }
+          if (optSB.found && optSB.bestParams) {
+            ["Lbase", "Bbase", "tBase", "anchorD", "nAnchorSide", "anchorEdge", "nStiffSide", "stiffH", "stiffT", "stiffHf", "washerT", "bootH", "bootT", "bootHf", "bootTopT", "colHf", "useShearKey", "keyB", "keyH", "keyD", "keyTw", "keyHf"].forEach(function (dk) {
+              if (optSB.bestParams[dk] != null) { p[dk] = optSB.bestParams[dk]; }
+            });
+          }
+          p._optNote = optSB.summary;
+          state.lastRes = optSB.result;
+          if (state.lastRes) { state.lastRes.autoDesigned = true; state.lastRes.autoSummary = optSB.summary; }
+          return state.lastRes;
+        }
         state.lastRes = sbe ? sbe.calcSteelBase(p) : null;
         return state.lastRes;
       }
@@ -6354,6 +6394,29 @@
         if (k === "l0xDirect") { state.params.steel_col.endModeX = "direct"; }
         if (k === "l0yDirect") { state.params.steel_col.endModeY = "direct"; }
       }
+      if (state.type === "steel_base" && state.params.steel_base.autoSize) {
+        var sbP = state.params.steel_base;
+        var sbManualKeys = ["Lbase", "Bbase", "tBase", "anchorEdge", "stiffH", "stiffT", "stiffHf", "washerT", "bootH", "bootT", "bootHf", "bootTopT", "colHf", "keyB", "keyH", "keyD", "keyTw", "keyHf"];
+        if (sbManualKeys.indexOf(k) >= 0) {
+          sbP.autoSize = false;
+          sbP._autoLockN = false; sbP._autoLockD = false; sbP._autoLockStiff = false;
+          sbP._optNote = "";
+          var chkAuto = paramsHost.querySelector('input[data-k="autoSize"]');
+          if (chkAuto) { chkAuto.checked = false; }
+          renderOutputsOnly();
+          return;
+        }
+        renderOutputsOnly();
+        ["Lbase", "Bbase", "tBase", "anchorD", "nAnchorSide", "anchorEdge", "nStiffSide", "stiffH", "stiffT", "stiffHf", "washerT", "bootH", "bootT", "bootHf", "bootTopT", "colHf"].forEach(function (dk) {
+          var inp = paramsHost.querySelector('[data-k="' + dk + '"]');
+          if (inp && sbP[dk] != null && document.activeElement !== inp) {
+            inp.value = String(sbP[dk]);
+          }
+        });
+        var noteEl = paramsHost.querySelector(".tbx-note-bar");
+        if (noteEl && sbP._optNote) { noteEl.textContent = sbP._optNote; }
+        return;
+      }
       renderOutputsOnly();
     });
     paramsHost.addEventListener("change", function (ev) {
@@ -6464,6 +6527,10 @@
           if (state.type === "steel" && (!p.Lmem || p.Lmem <= 0)) { p.Lmem = num(p.l0x, 6.0); }
         }
         // 关闭自动选筋时把当前自动选出的规格回填给手动框，体验顺滑
+        if (k === "autoSize" && state.type === "steel_base") {
+          p._autoLockN = false; p._autoLockD = false; p._autoLockStiff = false;
+          if (!el.checked) { p._optNote = ""; }
+        }
         if (k === "autoBar" && !el.checked && state.lastRes) {
           if (state.type === "beam") {
             p.barDia = state.lastRes.rebar.mainBar.d;
@@ -6585,7 +6652,13 @@
         }
         var numKeys = ["barDia", "barD", "barS", "compDia", "cornerDia", "sideDia", "barSp", "deflDenom", "deflDenomH", "deflDenomV", "wLim", "minDia", "maxDia", "spans", "nSpan", "lipAngle", "betaMx", "betaMy", "betaB", "lamLim", "nTie", "nCranes", "taperPos", "nStories", "outD", "outS", "inD", "inS", "anchorDia", "nRowA", "nColA", "nRows", "nCols", "anchorD", "nAnchorSide", "boltD", "nFricSurf", "epBoltD", "nBoltRows", "pileCount", "plantDia", "nPlant", "reqDia", "reqNum", "barNum", "bentDia", "bentNum", "stirDia", "stirSp", "nf", "nfCol", "stirLegs", "stirDia1", "bmStirDia1"];
         p[k] = numKeys.indexOf(k) >= 0 ? parseFloat(val) : val;
+        if (state.type === "steel_base" && p.autoSize) {
+          if (k === "nAnchorSide") { p._autoLockN = true; }
+          else if (k === "anchorD") { p._autoLockD = true; }
+          else if (k === "nStiffSide") { p._autoLockStiff = true; }
+        }
         if (state.type === "steel_base" && (k === "baseType" || k === "baseStyle" || k === "colSecType")) {
+          p._autoLockN = false; p._autoLockD = false; p._autoLockStiff = false;
           var isBoxSB = p.colSecType === "box";
           var hcSB = num(p.Hc, 400), bcSB = num(p.Bc, 250);
           if (k === "baseType") {
@@ -6602,6 +6675,7 @@
             } else {
               p.baseStyle = p.baseStyle || "boot";
               p.useStiffener = true;
+              p.nStiffSide = p.nStiffSide || "auto";
               if (p.anchorLayout === "inner_pin") { p.anchorLayout = "two_side"; }
               p.Lbase = Math.max(num(p.Lbase, 660), Math.round((hcSB + 260) / 20) * 20);
               p.Bbase = Math.max(num(p.Bbase, 440), Math.round((bcSB + 180) / 20) * 20);
@@ -6613,6 +6687,7 @@
           } else if (k === "baseStyle") {
             if (val === "plate") {
               p.useStiffener = true;
+              p.nStiffSide = p.nStiffSide || "auto";
               p.tBase = Math.max(num(p.tBase, 28), 28);
             } else {
               p.useStiffener = true;
@@ -7046,6 +7121,23 @@
           } else {
             cpO._optNote = "✘ 在常用板厚范围内未找到全项通过截面，请增设制动结构或提高钢材等级后重试。";
           }
+          renderAll();
+        }
+        return;
+      }
+      var sbOptBtn = ev.target.closest("button[data-base-opt]");
+      if (sbOptBtn && state.type === "steel_base") {
+        var SBO = getSteelConnEngine();
+        var bpO = state.params.steel_base;
+        if (SBO && typeof SBO.autoDesignSteelBase === "function" && bpO) {
+          bpO._autoLockN = false; bpO._autoLockD = false; bpO._autoLockStiff = false;
+          var optB = SBO.autoDesignSteelBase(Object.assign({}, bpO, { autoSize: false }));
+          if (optB.found && optB.bestParams) {
+            ["Lbase", "Bbase", "tBase", "anchorD", "nAnchorSide", "anchorEdge", "nStiffSide", "stiffH", "stiffT", "stiffHf", "washerT", "bootH", "bootT", "bootHf", "bootTopT", "colHf", "useShearKey", "keyB", "keyH", "keyD", "keyTw", "keyHf"].forEach(function (dk) {
+              if (optB.bestParams[dk] != null) { bpO[dk] = optB.bestParams[dk]; }
+            });
+          }
+          bpO._optNote = optB.summary;
           renderAll();
         }
         return;
@@ -7592,6 +7684,7 @@
     calcRetainingWall: function (raw) { var rw = getRetainingWallEngine(); return rw ? rw.calcRetainingWall(raw) : null; },
     calcEmbedAnchor: function (raw) { var ec = getEmbedCorbelEngine(); return ec ? ec.calcEmbedAnchor(raw) : null; },
     calcCorbel: function (raw) { var cb = getEmbedCorbelEngine(); return cb ? cb.calcCorbel(raw) : null; },
+    autoDesignSteelBase: function (raw) { var sb = getSteelConnEngine(); return sb && sb.autoDesignSteelBase ? sb.autoDesignSteelBase(raw) : null; },
     calcSteelBase: function (raw) { var sb = getSteelConnEngine(); return sb ? sb.calcSteelBase(raw) : null; },
     calcSteelConn: function (raw) { var sc = getSteelConnEngine(); return sc ? sc.calcSteelConn(raw) : null; },
     calcPileCap: function (raw) { var pc = getPileCapEngine(); return pc ? pc.calcPileCap(raw) : null; },

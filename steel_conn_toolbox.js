@@ -149,6 +149,7 @@
       baseStyle: "boot",       // 'boot' (靴梁式刚接) | 'plate' (平板式刚接/铰接)
       colSecType: "H",         // 'H' (H型钢柱) | 'box' (矩形/方钢管柱)
       calcMethod: "elastic",   // 'elastic' (比拟混凝土平截面弹性法) | 'plastic' (极限设计矩形压区法)
+      autoSize: false,         // true: 根据内力自动优选底板L×B×t、锚栓数量/直径与加劲肋
       grade: "Q355",
       conc: "C30",
       betaL: 1.25,             // 混凝土局部承压提高系数 βl
@@ -199,6 +200,14 @@
 
   function calcSteelBase(raw) {
     var hasRaw = !!(raw && typeof raw === "object");
+    if (hasRaw && raw.autoSize === true && !raw._skipAuto) {
+      var optRun = autoDesignSteelBase(raw);
+      var resOpt = optRun.result;
+      resOpt.autoDesigned = true;
+      resOpt.autoSummary = optRun.summary;
+      resOpt.params = Object.assign({}, resOpt.params, { autoSize: true });
+      return resOpt;
+    }
     var p = Object.assign(defaultSteelBaseParams(), raw || {});
     var isFixed = p.baseType !== "pinned";
     var isBox = p.colSecType === "box";
@@ -371,9 +380,10 @@
     }
     var nTotAnch = anchors.length;
 
-    // 计算平板式加劲肋精确坐标（ribYs: 翼缘外沿 x 向竖肋；transRibXs: 沿 y 向横向肋）或靴梁式横隔板坐标
+    // 计算平板式加劲肋精确坐标（ribYs: 翼缘外沿 x 向竖肋；transRibXs: 腹板间沿 y 向横向肋；flangeExtRibXs: H柱翼缘端外延至板边 ±B/2 的 y 向加劲肋）或靴梁式横隔板坐标
     var ribYs = [];
     var transRibXs = [];
+    var flangeExtRibXs = [];
     var diaphInXs = [];   // 靴梁间内横隔板 x 坐标
     var diaphOutXs = [];  // 靴梁外侧横向肋板 x 坐标
     var nStiffMode = String(p.nStiffSide == null ? "auto" : p.nStiffSide);
@@ -392,14 +402,15 @@
     }
 
     if (isBoot) {
-      // 靴梁式横隔板布置：
-      // 1) 两主靴梁之间：柱中腹板处 (H柱 x=0) + 左右两端锚栓内侧封口横隔板（x = ±max(Hc/2+35, aDist - bWasher*0.6) 或底板端封口）
-      if (!isBox) { diaphInXs.push(0); }
-      var xEndDiaph = clamp(aDist + bWasher * 0.55 + stiffT * 0.5, Hc * 0.5 + 30, L * 0.5 - stiffT * 0.5);
-      if (L * 0.5 - aDist < bWasher * 0.55 + stiffT) {
-        xEndDiaph = Math.max(Hc * 0.5 + 25, aDist - bWasher * 0.55 - stiffT * 0.5);
-      }
+      // 靴梁式横隔板布置（两道主靴梁平行于柱腹板沿 X 贯通全长 L，位于 y = ±[Bc/2, Bc/2+bootT]）：
+      // 1) 两主靴梁之间：左右两端封口横隔板 x = ±(L/2 - stiffT/2)（位于顶盖板下方，闭合双主靴梁防止侧扭失稳）；箱形柱另在柱壁处对位闭合
+      var xEndDiaph = Math.max(Hc * 0.5 + 25, L * 0.5 - stiffT * 0.5);
       diaphInXs.push(-xEndDiaph, xEndDiaph);
+      // 若外挑较长且锚栓位于靴梁间，在锚栓内侧与柱翼缘之间增设内隔板（避开锚栓孔与螺母）
+      var xInnerBoxD = aDist - Math.max(bWasher * 0.55, clearBoltPlateMin) - stiffT * 0.5;
+      if (xInnerBoxD >= Hc * 0.5 + 28) {
+        diaphInXs.push(-xInnerBoxD, xInnerBoxD);
+      }
       diaphInXs.sort(function (a, b) { return a - b; });
       // 2) 两主靴梁外侧翼板（当 cBootWing > 20mm 时）：对齐柱两翼缘 x = ±(Hc/2 - tf/2) 设横向悬臂隔板；若无 x=0 侧锚栓再加 x=0 中肋
       if (cBootWing > 20) {
@@ -438,7 +449,7 @@
           var yR3 = Math.min(yRibLim, yBM * 0.5);
           ribYs = [-yR3, yR3];
         } else {
-          // 4 栓在 [-yBM, -yBM/3, +yBM/3, +yBM] → 若 3 道栓间肋落在柱翼缘内且净距够则取 3 道，否则取 1 道中肋 [0]
+          // 4 栓在 [-yBM, -yBM/3, +yBM/3, +yBM] → 3 道栓间肋置于 [-2yBM/3, 0, +2yBM/3]（若落在柱翼缘内且净距充足）或 1 道中肋 [0]
           var yR4 = (2 * yBM) / 3;
           if (yR4 <= yRibLim + 1e-3 && (yBM / 3) >= clearBoltRibMin) {
             ribYs = [-yR4, 0, yR4];
@@ -451,7 +462,7 @@
         if (nReq === 1) {
           ribYs = [0];
         } else if (nReq === 2) {
-          var yM2 = (nSide === 3) ? Math.min(yRibLim, yBM * 0.5) : yRibLim;
+          var yM2 = (nSide === 3) ? Math.min(yRibLim, yBM * 0.5) : (nSide === 4 ? Math.min(yRibLim, (2 * yBM) / 3) : yRibLim);
           ribYs = [-yM2, yM2];
         } else if (nReq === 3) {
           var yM3 = (nSide === 4 && (2 * yBM / 3) <= yRibLim) ? (2 * yBM / 3) : yRibLim;
@@ -460,9 +471,11 @@
           ribYs = [-yRibLim, -yRibLim / 3, yRibLim / 3, yRibLim];
         }
       }
-      // 横向（沿 y）加劲肋：避开 four_side 的侧边锚栓 sideBoltXs！
+      // 横向（沿 y）加劲肋：避开 four_side 的侧边锚栓 sideBoltXs 及 inner_pin 单排内锚 x=0！
       var xRibLim = isBox ? (Hc * 0.5 - stiffT * 0.5) : (Hc * 0.5 - tf - stiffT * 0.5);
-      if (sideBoltXs.length === 0) {
+      if (layout === "inner_pin") {
+        transRibXs = (nSide === 1) ? [] : [0];
+      } else if (sideBoltXs.length === 0) {
         transRibXs = isBox ? [-xRibLim, 0, xRibLim] : [0];
       } else if (sideBoltXs.length === 1) {
         // 侧边单栓在 x=0 → 两侧对称设 2 道横肋，避开 x=0！
@@ -473,6 +486,16 @@
       } else {
         var xT3 = Math.min(xRibLim, Math.abs(sideBoltXs[sideBoltXs.length - 1]) * 0.5);
         transRibXs = [-xT3, xT3];
+      }
+      // H型钢平板加劲肋：沿柱两翼缘延长线 x = ±(Hc/2 - tf/2)，从翼缘端 y = ±Bc/2 外延至底板边缘 y = ±B/2，消除翼缘外侧悬挑！
+      var cantBPre = Math.max(0, (B - Bc) * 0.5);
+      if (!isBox && layout !== "inner_pin" && cantBPre > 12) {
+        var xFlExt = Hc * 0.5 - tf * 0.5;
+        [-xFlExt, xFlExt].forEach(function (xf) {
+          if (sideBoltXs.length === 0 || minDistArr([xf], sideBoltXs) >= clearBoltRibMin) {
+            flangeExtRibXs.push(xf);
+          }
+        });
       }
     }
 
@@ -495,8 +518,25 @@
         minBoltPlateClear = Math.min(minBoltPlateClear, dToBoot);
       });
     } else if (useStiff) {
-      if (layout !== "inner_pin") {
+      if (layout === "inner_pin") {
+        var inBoltXs = [];
+        anchors.forEach(function (a) { inBoltXs.push(a.x); });
+        minBoltPlateClear = Math.min(minDistArr(boltYsMain, ribYs), minDistArr(inBoltXs, transRibXs));
+      } else {
         minBoltPlateClear = Math.min(minDistArr(boltYsMain, ribYs), minDistArr(sideBoltXs, transRibXs));
+        if (flangeExtRibXs.length > 0) {
+          minBoltPlateClear = Math.min(minBoltPlateClear, minDistArr(sideBoltXs, flangeExtRibXs));
+          // 若主锚栓位于翼缘端外侧 |y| > Bc/2 - clearanceReq，也校核其与翼缘外延加劲肋的 x 向净距
+          var outMainXs = [];
+          anchors.forEach(function (a) {
+            if ((a.role === "left" || a.role === "right") && Math.abs(a.y) > Bc * 0.5 - clearBoltRibMin * 0.5) {
+              outMainXs.push(a.x);
+            }
+          });
+          if (outMainXs.length > 0) {
+            minBoltPlateClear = Math.min(minBoltPlateClear, minDistArr(outMainXs, flangeExtRibXs));
+          }
+        }
       }
       ribYs.forEach(function (yr) {
         if (Math.abs(yr) > yRibLim + 1.0) { ribOnFlangeOk = false; }
@@ -547,17 +587,26 @@
         Cconc = N * 1000;
         NtTotal = 0;
       } else if (calcMethod === "plastic") {
-        // PKPM 极限设计法：假定压区混凝土均匀达到 fcLocal 矩形应力块
+        // PKPM 极限平衡法（塑性矩形压区）：假定大偏心受压区混凝土达到 βl·fc 矩形应力块，并校核界限受压区高度 x ≤ 0.55·h0 防止受压脆性压碎
         compMode = "tension_anchor";
+        var xLimPl = 0.55 * cArm;
         var disc = cArm * cArm - (2 * momAboutBolt) / Math.max(B * fcLocal, 1);
         if (disc >= 0) {
-          yComp = clamp(cArm - Math.sqrt(disc), 10, L);
-          Cconc = momAboutBolt / Math.max(cArm - 0.5 * yComp, 20);
-          pMax = Cconc / Math.max(B * yComp, 1);
+          var xRawPl = clamp(cArm - Math.sqrt(disc), 8, cArm);
+          if (xRawPl <= xLimPl + 1e-4) {
+            yComp = xRawPl;
+            Cconc = momAboutBolt / Math.max(cArm - 0.5 * yComp, 20);
+            pMax = Cconc / Math.max(B * yComp, 1);
+          } else {
+            // 超过界限压区高度 x > 0.55·h0：锚栓尚未屈服而压区混凝土已超限，按界限压区反算所需压应力（触发 > fcLocal 超限）
+            yComp = xRawPl;
+            pMax = momAboutBolt / Math.max(B * xLimPl * (cArm - 0.5 * xLimPl), 1);
+            Cconc = momAboutBolt / Math.max(cArm - 0.5 * Math.min(yComp, cArm * 0.85), 20);
+          }
         } else {
           yComp = cArm;
           pMax = (2 * momAboutBolt) / Math.max(B * cArm * cArm, 1);
-          Cconc = B * yComp * pMax;
+          Cconc = momAboutBolt / Math.max(0.5 * cArm, 20);
         }
         NtTotal = Math.max(0, Cconc - N * 1000) / 1000;
       } else {
@@ -710,10 +759,22 @@
         var cOutYH = Math.max(15, B * 0.5 - Math.abs(ribYs[ribYs.length - 1]) - stiffT * 0.5);
         addPanel2("② 翼缘外角区格(" + ribYs.length + "肋)", cantL, cOutYH, pEdge);
         // 翼缘间腹板侧区格（由两翼缘 + 腹板 + transRibXs 横肋划分）
-        var hSubWeb = transRibXs.length === 1 && Math.abs(transRibXs[0]) < 1
-          ? Math.max(35, hWeb * 0.5 - stiffT * 0.5)
-          : (transRibXs.length >= 2 ? Math.max(35, Math.abs(transRibXs[1] - transRibXs[0]) - stiffT) : hWeb);
+        var hSubWeb = hWeb;
+        if (transRibXs.length === 1 && Math.abs(transRibXs[0]) < 1) {
+          hSubWeb = Math.max(35, hWeb * 0.5 - stiffT * 0.5);
+        } else if (transRibXs.length >= 2) {
+          var tSorted = transRibXs.slice().sort(function (a, b) { return a - b; });
+          var edgeBayW = Math.max(35, hWeb * 0.5 - Math.abs(tSorted[tSorted.length - 1]) - stiffT * 0.5);
+          var midBayW = 35;
+          for (var itw = 0; itw < tSorted.length - 1; itw++) {
+            midBayW = Math.max(midBayW, tSorted[itw + 1] - tSorted[itw] - stiffT);
+          }
+          hSubWeb = Math.max(edgeBayW, midBayW);
+        }
         addPanel3("③ 翼缘间腹板侧区格", hSubWeb, bWebHalf, pInner);
+        if (flangeExtRibXs.length >= 2 && cantB > 12) {
+          addPanel2("④ 翼缘侧板边角区格", cantL, cantB, pEdge);
+        }
       } else {
         // 纯平板式（铰接默认 / 无肋平板刚接）
         addPanel1("① 翼缘外悬臂区格", cantL, pEdge);
@@ -772,7 +833,7 @@
     var tMinConstruct = isFixed ? Math.max(20, tf) : Math.max(16, tf);
     var tOk = tBase + 1e-3 >= Math.max(tReq, tMinConstruct);
 
-    // 3B. 底板刚度与压弯算法适用条件校核（回答平截面法与极限法的刚度前提！）
+    // 3B. 底板刚度与压弯算法适用条件校核（严格区分平截面法与极限法的刚度及构造适用边界！）
     var rigidityOk = true;
     var rigidityRatio = 0;
     var rigidityValTxt = "";
@@ -787,47 +848,62 @@
       rigidityNote = "铰接平板柱脚按轴心均匀受压假定，要求外挑宽厚比 c/t ≤ 8.0 以防边缘卷翘。";
     } else if (isBoot) {
       var rBoot = bootH / Math.max(cantL, 1);
-      rigidityRatio = 1.5 / Math.max(rBoot, 0.01);
-      rigidityOk = rBoot >= 1.5 - 1e-4;
+      var rBootNeed = calcMethod === "plastic" ? 1.50 : 1.20;
+      rigidityRatio = rBootNeed / Math.max(rBoot, 0.01);
+      rigidityOk = rBoot >= rBootNeed - 1e-4;
       rigidityValTxt = "h靴/c=" + fx(rBoot, 2);
-      rigidityLimTxt = "≥1.50 (高刚度靴梁)";
-      rigidityNote = "两道贯通全长 L 的主靴梁构成高刚度倒T形梁，满足" + (calcMethod === "plastic" ? "极限设计法刚性底板与大偏压塑性假定" : "比拟混凝土平截面变形协调假定") + "。";
+      rigidityLimTxt = "≥" + fx(rBootNeed, 2) + (calcMethod === "plastic" ? " (靴梁极限法)" : " (靴梁平截面)");
+      rigidityNote = rigidityOk
+        ? ("两道平行腹板贯通全长 L 的主靴梁构成高刚度倒T形深梁，满足" + (calcMethod === "plastic"
+          ? (compMode === "trapezoid" ? "刚性底板条件（当前小偏心 e₀≤L/6 自动按全截面弹性梯形应力计算）" : "极限平衡法要求的刚性底板与大偏压矩形塑性压区假定")
+          : "比拟混凝土法的平截面变形协调假定") + "。")
+        : ("主靴梁高度偏小（h靴/c=" + fx(rBoot, 2) + " < " + fx(rBootNeed, 2) + "），不足以保证外挑长悬臂底板整体刚度，请增高主靴梁 h靴 或缩短底板外挑长度。");
     } else if (useStiff && ribYs.length > 0) {
       var rStiff = stiffH / Math.max(cantL, 1);
       var rPlateCT = cantL / Math.max(tBase, 1);
+      var maxBayYChk = B * 0.5 - Math.abs(ribYs[ribYs.length - 1]) - stiffT * 0.5;
+      for (var irChk = 0; irChk < ribYs.length - 1; irChk++) {
+        maxBayYChk = Math.max(maxBayYChk, (ribYs[irChk + 1] - ribYs[irChk] - stiffT) * 0.5);
+      }
+      var rBayCT = Math.max(10, maxBayYChk) / Math.max(tBase, 1);
       if (calcMethod === "plastic") {
-        // 极限设计法要求很高刚度：有肋平板需同时满足 h肋/c >= 1.5 且底板 c/t <= 4.5
-        rigidityRatio = Math.max(1.5 / Math.max(rStiff, 0.01), rPlateCT / 4.5);
-        rigidityOk = (rStiff >= 1.5 - 1e-4) && (rPlateCT <= 4.5 + 1e-4);
-        rigidityValTxt = "h肋/c=" + fx(rStiff, 2) + ", c/t=" + fx(rPlateCT, 1);
-        rigidityLimTxt = "h/c≥1.5 且 c/t≤4.5";
+        // 极限平衡法对有肋平板要求严苛的三重高刚度门槛：每侧肋数 >= 2 道 + h肋/c >= 1.5 + 外挑 c/t <= 4.0 + 横向区格半宽厚比 <= 10.0
+        var nRibOkPl = ribYs.length >= 2;
+        rigidityRatio = Math.max(nRibOkPl ? 0 : 1.35, 1.5 / Math.max(rStiff, 0.01), rPlateCT / 4.0, rBayCT / 10.0);
+        rigidityOk = nRibOkPl && (rStiff >= 1.5 - 1e-4) && (rPlateCT <= 4.0 + 1e-4) && (rBayCT <= 10.0 + 1e-4);
+        rigidityValTxt = ribYs.length + "肋, h/c=" + fx(rStiff, 2) + ", c/t=" + fx(rPlateCT, 1);
+        rigidityLimTxt = "≥2肋·h/c≥1.5·c/t≤4.0";
         rigidityNote = rigidityOk
-          ? "高刚度加劲厚底板基本满足极限设计法的刚性压区假定（工程精确设计仍推荐比拟混凝土平截面法）。"
-          : "平板式柱脚加劲刚度或板厚不足以使外挑压区均匀达到极限压应力 βl·fc！请改用「平截面弹性法」、加高加劲肋/加厚底板，或改用「靴梁式刚接柱脚」。";
+          ? "高刚度密肋厚平板（每侧≥2道肋、h肋/c≥1.5、c/t≤4.0）基本满足极限平衡法的刚性压区假定（常规工程设计仍推荐优先采用比拟混凝土弹性法）。"
+          : (!nRibOkPl
+            ? "当前每侧仅 1 道中加劲肋，底板两侧角区悬挑柔度较大，边缘混凝土无法形成均匀矩形极限塑性压区！请改用「比拟弹性法」、加宽底板增配至 ≥2 道肋并加厚底板，或改用「靴梁式刚接柱脚」。"
+            : "有肋平板加劲刚度或板厚不足以维持极限法要求的刚性矩形压区（需 ≥2道肋、h肋/c≥1.5 且 c/t≤4.0）！请改用「比拟弹性法」、加高加劲肋/加厚底板，或改用「靴梁式刚接柱脚」。");
       } else {
-        rigidityRatio = 1.2 / Math.max(rStiff, 0.01);
-        rigidityOk = rStiff >= 1.2 - 1e-4;
-        rigidityValTxt = "h肋/c=" + fx(rStiff, 2);
-        rigidityLimTxt = "≥1.20 (平截面)";
-        rigidityNote = "翼缘外竖向加劲肋约束底板翘曲，h肋/c ≥ 1.2 时基本满足比拟混凝土法的平截面假定。";
+        rigidityRatio = Math.max(1.2 / Math.max(rStiff, 0.01), rBayCT / 12.0);
+        rigidityOk = (rStiff >= 1.2 - 1e-4) && (rBayCT <= 12.0 + 1e-4);
+        rigidityValTxt = "h肋/c=" + fx(rStiff, 2) + ", b角/t=" + fx(rBayCT, 1);
+        rigidityLimTxt = "h/c≥1.2 且 b角/t≤12";
+        rigidityNote = rigidityOk
+          ? "翼缘外竖向加劲肋有效约束底板翘曲（h肋/c≥1.2 且横向区格宽厚比适中），满足比拟混凝土法的平截面变形协调假定。"
+          : "加劲肋高度偏低或横向无支悬挑过宽（" + rigidityValTxt + "），底板局部翘曲将偏离平截面假定，请加高加劲肋、增加每侧肋数或加厚底板。";
       }
     } else {
       // 无加劲肋纯平板刚接柱脚！
       var rPureCT = cantL / Math.max(tBase, 1);
       if (calcMethod === "plastic") {
         rigidityOk = false;
-        rigidityRatio = Math.max(1.35, rPureCT / 3.5);
+        rigidityRatio = Math.max(1.40, rPureCT / 3.5);
         rigidityValTxt = "无肋纯平板(禁用极限法)";
-        rigidityLimTxt = "需设靴梁/高刚度肋";
-        rigidityNote = "无加劲肋纯平板底板柔性大、外挑双向翘曲显著，不满足极限设计法要求的无限刚性塑性矩形压区前提！请切换为「平截面弹性法」并增设加劲肋或改用靴梁式柱脚。";
+        rigidityLimTxt = "需靴梁或高刚度密肋";
+        rigidityNote = "无加劲肋纯平板属于柔性受弯板，边缘混凝土远未达到 βl·fc 前外挑板即发生弯曲翘起卸荷；强套极限平衡法矩形压区会虚增内力臂、低估锚栓拉力（偏于不安全）！请切换为「比拟弹性法」，或改用靴梁式/加劲肋柱脚。";
       } else {
         rigidityRatio = rPureCT / 4.5;
         rigidityOk = rPureCT <= 4.5 + 1e-4;
         rigidityValTxt = "c/t=" + fx(rPureCT, 2);
-        rigidityLimTxt = "≤4.5 (刚性厚板)";
+        rigidityLimTxt = "≤4.5 (短挑厚平板)";
         rigidityNote = rigidityOk
-          ? "无肋厚平板 c/t ≤ 4.5，外挑悬臂较小，可近似按平截面假定计算。"
-          : "无肋纯平板外挑宽厚比 c/t=" + fx(rPureCT, 2) + " > 4.5，底板柔性翘曲明显、不满足平截面刚性假定且会产生较大锚栓撬力，请增设加劲肋、加厚底板或改用靴梁式！";
+          ? "无肋厚平板外挑宽厚比 c/t ≤ 4.5，悬挑较短、刚度尚可，可近似按比拟混凝土平截面法计算（仅适用于中小弯矩）。"
+          : "无肋纯平板外挑宽厚比 c/t=" + fx(rPureCT, 2) + " > 4.5，底板柔性翘曲显著，压应力会退化集中至翼缘下方且产生较大锚栓撬力，平截面假定失效！请增设加劲肋、加厚底板或改用靴梁式。";
       }
     }
     var rigidityCalc = {
@@ -1078,9 +1154,16 @@
       }
     }
 
+    var isPlasticTens = isFixed && calcMethod === "plastic" && compMode === "tension_anchor";
+    var xPlasticLim = 0.55 * cArm;
+    var concCheckVal = isPlasticTens ? ("x=" + fx(yComp, 0) + "mm (σ=" + fx(pMax, 1) + ")") : (fx(pMax, 2) + " MPa");
+    var concCheckLim = isPlasticTens ? ("x≤" + fx(xPlasticLim, 0) + "mm (≤" + fx(fcLocal, 1) + "MPa)") : ("≤" + fx(fcLocal, 2) + " MPa");
+    var concCheckRatio = isPlasticTens
+      ? Math.max(yComp / Math.max(xPlasticLim, 1), pMax > fcLocal + 1e-4 ? (pMax / Math.max(fcLocal, 1e-4)) : 0)
+      : (pMax / Math.max(fcLocal, 1e-4));
     var styleName = !isFixed ? "平板式铰接" : (isBoot ? "靴梁式刚接" : (useStiff ? "加劲平板刚接" : "纯平板刚接"));
     var checks = [
-      { id: "conc",     name: "基础混凝土局部承压", val: fx(pMax, 2) + " MPa", lim: "≤" + fx(fcLocal, 2) + " MPa", ratio: pMax / Math.max(fcLocal, 1e-4), ok: concOk },
+      { id: "conc",     name: isPlasticTens ? "基础局压与塑性界限压区" : "基础混凝土局部承压", val: concCheckVal, lim: concCheckLim, ratio: concCheckRatio, ok: concOk },
       { id: "bolt",     name: "锚栓抗拉 (" + nTotAnch + "×M" + dA + "·" + am.label + ")", val: fx(NtBolt, 1) + " kN/根", lim: "≤" + fx(capBoltT, 1) + " kN/根", ratio: NtBolt / Math.max(capBoltT, 1e-4), ok: boltOk },
       { id: "plate",    name: "底板厚度 (" + ctrlPanel.type + ")", val: tBase + " mm", lim: "≥" + fx(Math.max(tReq, tMinConstruct), 1) + " mm", ratio: Math.max(tReq, tMinConstruct) / Math.max(tBase, 1), ok: tOk },
       { id: "rigidity", name: "底板刚度与" + (calcMethod === "plastic" ? "极限法" : "平截面法") + "适用条件", val: rigidityCalc.valTxt, lim: rigidityCalc.limTxt, ratio: clamp(rigidityCalc.ratio, 0, 2), ok: rigidityCalc.ok }
@@ -1101,14 +1184,15 @@
       });
     }
     if (isBoot || useStiff || boltYsMain.length >= 2) {
+      var hasFiniteClr = minBoltPlateClear < 9000;
       var clearLabel = isBoot ? "靴梁与锚栓净距" : (useStiff ? ("肋(" + ribYs.length + "道)-栓(" + nSide + "根)防冲突净距") : "锚栓最小间距");
       var clearVal = (!isBoot && !useStiff)
         ? ("s=" + fx(minBoltSpace, 0) + " mm")
-        : (!ribOnFlangeOk ? "肋越出柱翼缘" : ("净距=" + fx(minBoltPlateClear, 0) + " mm"));
+        : (!ribOnFlangeOk ? "肋越出柱翼缘" : (hasFiniteClr ? ("净距=" + fx(minBoltPlateClear, 0) + " mm") : "无交叉干涉"));
       var clearLim = (!isBoot && !useStiff) ? ("≥" + boltSpaceMin + " mm") : ("≥" + clearanceReq + " mm (含垫板/扳手)");
       var clearRat = (!isBoot && !useStiff)
         ? (boltSpaceMin / Math.max(minBoltSpace, 1))
-        : Math.max(!ribOnFlangeOk ? 1.3 : 0, clearanceReq / Math.max(minBoltPlateClear, 1), boltYsMain.length >= 2 ? (boltSpaceMin / Math.max(minBoltSpace, 1)) : 0);
+        : Math.max(!ribOnFlangeOk ? 1.3 : 0, hasFiniteClr ? (clearanceReq / Math.max(minBoltPlateClear, 1)) : 0, boltYsMain.length >= 2 ? (boltSpaceMin / Math.max(minBoltSpace, 1)) : 0);
       checks.push({
         id: "clearance", name: clearLabel, val: clearVal, lim: clearLim, ratio: clearRat, ok: layoutClearOk
       });
@@ -1188,7 +1272,7 @@
         cBoltArm: cBoltArm, laMin: laMin, washerT: washerT, bWasher: bWasher,
         bootH: bootH, bootHEnd: bootHEnd, bootT: bootT, bootHf: bootHf, bootTopT: bootTopT, bootBoxS: bootBoxS,
         stiffH: stiffH, stiffT: stiffT, stiffHf: stiffHf, colHf: colHf, keyHf: keyHf,
-        ribYs: ribYs, transRibXs: transRibXs, diaphInXs: diaphInXs, diaphOutXs: diaphOutXs,
+        ribYs: ribYs, transRibXs: transRibXs, flangeExtRibXs: flangeExtRibXs, diaphInXs: diaphInXs, diaphOutXs: diaphOutXs,
         minBoltPlateClear: minBoltPlateClear, clearanceReq: clearanceReq, minBoltSpace: minBoltSpace,
         groutT: groutT, keyH: kh, keyD: kd, keyB: kb, keyTw: kt, anchors: anchors
       },
@@ -1204,6 +1288,283 @@
         bootAnchorShearForbid: bootAnchorShearForbid
       },
       checks: checks, failCount: failCount, ok: ok, advices: advices
+    };
+  }
+
+  /* ---- 1B. 根据内力自动优选钢柱脚（底板 L×B×t、锚栓数量/直径、加劲肋/靴梁尺寸） ---- */
+  function autoDesignSteelBase(raw) {
+    var base = Object.assign(defaultSteelBaseParams(), raw || {}, { autoSize: false, _skipAuto: true });
+    var isFixed = base.baseType !== "pinned";
+    var isBox = base.colSecType === "box";
+    var isBoot = isFixed && (base.baseStyle === "boot" || (!base.baseStyle && defaultSteelBaseParams().baseStyle === "boot")) && !(raw && raw.baseStyle === "plate") && !(raw && raw.useStiffener === false);
+    if (!isFixed) { isBoot = false; }
+    var useStiff = isBoot ? true : (isFixed ? (raw && raw.useStiffener != null ? !!raw.useStiffener : (base.useStiffener !== false)) : (raw && raw.useStiffener === true));
+    var layout = (raw && raw.anchorLayout) ? raw.anchorLayout : (!isFixed && !isBox ? "inner_pin" : (base.anchorLayout || "two_side"));
+    if ((isBox || isFixed) && layout === "inner_pin") { layout = "two_side"; }
+
+    var mat = STEEL_MAT[base.grade] || STEEL_MAT.Q355;
+    var fc = CONC_FC[base.conc] || CONC_FC.C30;
+    var fcLocal = clamp(num(base.betaL, 1.25), 1.0, 2.0) * fc;
+    var Hc = Math.max(150, num(base.Hc, 400));
+    var Bc = Math.max(120, num(base.Bc, 250));
+    var tf = Math.max(6, num(base.tf, 14));
+    var mu = clamp(num(base.muFric, 0.40), 0.20, 0.60);
+    var N = num(base.N, 360);
+    var M = isFixed ? Math.abs(num(base.M, 120)) : 0;
+    var V = Math.abs(num(base.V, 110));
+    var bootT = clamp(num(base.bootT, 14), 8, 40);
+    var stiffHf = clamp(num(base.stiffHf, 8), 4, 20);
+    var lockN = !!(raw && raw.lockAnchorSide);
+    var lockD = !!(raw && raw.lockAnchorD);
+
+    var STD_T = [16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 44, 48, 50, 55, 60];
+    var STD_D = [20, 24, 27, 30, 36, 42, 48];
+    var STD_ST = [8, 10, 12, 14, 16, 18, 20, 22, 24];
+    var STD_WT = [12, 14, 16, 18, 20, 22, 24, 28, 30];
+    var roundUp = function (v, step) { return Math.ceil(v / step) * step; };
+
+    var nSideList = lockN
+      ? [clamp(Math.round(num(base.nAnchorSide, 2)), 1, 4)]
+      : (isFixed ? [2, 3, 4] : [1, 2]);
+    var dList = lockD ? [Number(base.anchorD) || 24] : STD_D;
+    var Areq = N > 0 ? ((N * 1000) / Math.max(fcLocal, 1)) : 0;
+    var tMinFloor = Math.max(isFixed ? 20 : 16, tf);
+    var VfricEst = mu * Math.max(0, N);
+    var needKeyBase = !!base.useShearKey || (isBoot && V > VfricEst + 1e-3) || (V > VfricEst + 30);
+
+    var best = null;
+    var tested = 0;
+
+    function tryConfig(nSide, dA, preferWide3Rib) {
+      var edgeA = roundUp(Math.max(2 * dA, 40), 5);
+      var bWasher = Math.max(Math.round(2.4 * dA), dA + 42);
+      var stiffT0 = Math.max(8, Math.min(20, Math.round(num(base.stiffT, 12) / 2) * 2));
+      var clearPlate = Math.ceil(Math.max(bWasher * 0.5 + stiffHf + 6, 1.35 * dA));
+      var clearRib = Math.ceil(stiffT0 * 0.5 + clearPlate);
+      var boltSpMin = 3 * dA;
+
+      var Lmin, Bmin;
+      if (layout === "inner_pin") {
+        Lmin = roundUp(Hc + 80, 20);
+        Bmin = roundUp(Bc + 80, 20);
+      } else {
+        var cBoltL = Math.max(clearPlate, Math.ceil(1.5 * dA));
+        Lmin = roundUp(Hc + 2 * (cBoltL + edgeA), 20);
+        if (isBoot) {
+          Bmin = roundUp(Bc + 2 * bootT + (nSide >= 3 ? 2 * (clearPlate + edgeA + 16) : 32), 20);
+        } else if (nSide === 1) {
+          Bmin = roundUp(Bc + (useStiff ? 80 : 60), 20);
+        } else if (nSide === 2) {
+          var yRibLim0 = Math.max(0, Bc * 0.5 - stiffT0 * 0.5);
+          if (preferWide3Rib && useStiff) {
+            Bmin = roundUp(2 * (yRibLim0 + clearRib + edgeA), 20);
+          } else {
+            Bmin = roundUp(Math.max(Bc + (useStiff ? 60 : 50), 2 * ((useStiff ? clearRib : Math.ceil(boltSpMin * 0.5)) + edgeA)), 20);
+          }
+        } else if (nSide === 3) {
+          Bmin = roundUp(Math.max(Bc + 60, 2 * (Math.max(boltSpMin, useStiff ? 2 * clearRib : boltSpMin) + edgeA)), 20);
+        } else {
+          Bmin = roundUp(Math.max(Bc + 60, 3 * Math.max(boltSpMin, useStiff ? 2 * clearRib : boltSpMin) + 2 * edgeA), 20);
+        }
+      }
+
+      // 根据受压需求 Areq 给出初始 L/B（弯矩较大时优先加大 L）
+      var L = Lmin, B = Bmin;
+      if (Areq > L * B) {
+        var scaleA = Math.sqrt(Areq / Math.max(L * B, 1));
+        L = Math.max(Lmin, roundUp(L * scaleA * (M > 40 ? 1.08 : 1.0), 20));
+        B = Math.max(Bmin, roundUp(Areq / L, 20));
+      }
+      if (isFixed && M > 0) {
+        var eEst = N > 1 ? (M * 1000 / N) : 999;
+        if (eEst > L / 6) {
+          var Ltarget = Math.max(Lmin, roundUp(Math.max(Hc + 180, Math.sqrt((6 * M * 1e6) / Math.max(B * fcLocal * 0.55, 1))), 20));
+          L = Math.min(Ltarget, 1600);
+        }
+      }
+
+      // 迭代放大 L×B 直到局部承压、锚栓受拉与净距均满足（或达上限）
+      var cand = null, res = null;
+      var foundLB = false;
+      for (var step = 0; step <= 14; step++) {
+        var cantL0 = Math.max(15, (L - Hc) * 0.5);
+        var needBootH = isBoot ? Math.max(240, roundUp(cantL0 * 1.65, 20)) : base.bootH;
+        var needStiffH = (!isBoot && useStiff)
+          ? Math.max(180, roundUp(cantL0 * (base.calcMethod === "plastic" ? 1.55 : 1.25), 20))
+          : base.stiffH;
+        var tTry = Math.max(tMinFloor, 20);
+        cand = Object.assign({}, base, {
+          Lbase: L, Bbase: B, tBase: tTry,
+          anchorD: dA, nAnchorSide: nSide, anchorEdge: edgeA, anchorLayout: layout,
+          nStiffSide: (raw && raw.lockStiffSide && raw.nStiffSide) ? raw.nStiffSide : "auto",
+          useStiffener: useStiff,
+          stiffT: stiffT0, stiffH: clamp(needStiffH, 100, 600),
+          bootH: clamp(needBootH, 160, 750), bootT: bootT,
+          useShearKey: needKeyBase,
+          autoSize: false, _skipAuto: true
+        });
+        res = calcSteelBase(cand);
+        tested++;
+        var cConc = res.checks.filter(function (x) { return x.id === "conc"; })[0];
+        var cBolt = res.checks.filter(function (x) { return x.id === "bolt"; })[0];
+        var cClr = res.checks.filter(function (x) { return x.id === "clearance"; })[0];
+        var cEdge = res.checks.filter(function (x) { return x.id === "edge"; })[0];
+        var lbOk = (!cConc || cConc.ok) && (!cBolt || cBolt.ok) && (!cClr || cClr.ok) && (!cEdge || cEdge.ok);
+        if (lbOk) { foundLB = true; break; }
+        if (cClr && !cClr.ok) {
+          B = roundUp(B + 20, 20);
+        } else if (cBolt && !cBolt.ok) {
+          // 锚栓受拉不足时优先拉长 L 增大力臂（最多到 1.8*B），否则增大 B
+          if (L <= B * 1.8 && L < 1500) { L += 40; } else { break; }
+        } else if (cConc && !cConc.ok) {
+          if (L <= B * 1.75) { L += 40; } else { B += 40; }
+        } else {
+          L += 20;
+        }
+        if (L > 1800 || B > 1400) { break; }
+      }
+      if (!foundLB || !cand) { return; }
+
+      // 优选加劲肋/靴梁板厚与焊脚、底板厚、垫板/顶板厚及抗剪键
+      if (useStiff || isBoot) {
+        var foundStT = false;
+        for (var isT = 0; isT < STD_ST.length; isT++) {
+          cand.stiffT = STD_ST[isT];
+          res = calcSteelBase(cand);
+          var cSt = res.checks.filter(function (x) { return x.id === "stiff" || x.id === "boot"; })[0];
+          var cCl2 = res.checks.filter(function (x) { return x.id === "clearance"; })[0];
+          if ((!cCl2 || cCl2.ok) && (!cSt || cSt.ok || (isBoot && res.calc.boot && res.calc.boot.topPlateOk === false))) {
+            foundStT = true;
+            break;
+          }
+          // 若仅焊缝不足，尝试加大焊脚 hf（不超过 stiffT）
+          if (!isBoot && cSt && !cSt.ok && res.calc.stiff && res.calc.stiff.slendOk && res.calc.stiff.strOk && !res.calc.stiff.weldStOk) {
+            for (var ihs = Math.max(8, num(cand.stiffHf, 8) + 2); ihs <= Math.min(18, cand.stiffT + 2); ihs += 2) {
+              cand.stiffHf = ihs;
+              res = calcSteelBase(cand);
+              if (res.calc.stiff.weldStOk) { foundStT = true; break; }
+            }
+            if (foundStT) { break; }
+            cand.stiffHf = clamp(num(base.stiffHf, 8), 4, 20);
+          }
+        }
+      }
+      if (isBoot) {
+        for (var itop = 16; itop <= 46; itop += 2) {
+          cand.bootTopT = itop;
+          res = calcSteelBase(cand);
+          if (res.calc.boot && res.calc.boot.topPlateOk && res.calc.boot.topWeldOk) { break; }
+        }
+        if (res.calc.boot && !res.calc.boot.bootBeamOk) {
+          for (var ibt = bootT; ibt <= 36; ibt += 2) {
+            cand.bootT = ibt;
+            res = calcSteelBase(cand);
+            if (res.calc.boot.bootBeamOk) { break; }
+          }
+        }
+        if (res.calc.boot && !res.calc.boot.bootWeldOk) {
+          cand.bootHf = Math.min(20, Math.max(cand.bootHf, 12));
+          res = calcSteelBase(cand);
+        }
+      }
+      // 选最小合格底板厚度 tBase
+      var tPicked = STD_T[STD_T.length - 1];
+      for (var itB = 0; itB < STD_T.length; itB++) {
+        if (STD_T[itB] < tMinFloor) { continue; }
+        cand.tBase = STD_T[itB];
+        res = calcSteelBase(cand);
+        var cPl = res.checks.filter(function (x) { return x.id === "plate"; })[0];
+        var cRg = res.checks.filter(function (x) { return x.id === "rigidity"; })[0];
+        if (cPl && cPl.ok && (!cRg || cRg.ok)) {
+          tPicked = STD_T[itB];
+          break;
+        }
+      }
+      cand.tBase = tPicked;
+      res = calcSteelBase(cand);
+
+      // 平板式选最小合格垫板厚度
+      if (!isBoot) {
+        for (var iwT = 0; iwT < STD_WT.length; iwT++) {
+          cand.washerT = STD_WT[iwT];
+          res = calcSteelBase(cand);
+          var cW = res.checks.filter(function (x) { return x.id === "washer"; })[0];
+          if (!cW || cW.ok) { break; }
+        }
+      }
+      // 柱底焊缝若为角焊缝且不足，适当加大 colHf
+      var cCw = res.checks.filter(function (x) { return x.id === "colweld"; })[0];
+      if (cCw && !cCw.ok && cand.colWeldType === "fillet") {
+        for (var ihc = Math.max(6, num(cand.colHf, 8)); ihc <= 20; ihc += 2) {
+          cand.colHf = ihc;
+          res = calcSteelBase(cand);
+          cCw = res.checks.filter(function (x) { return x.id === "colweld"; })[0];
+          if (cCw && cCw.ok) { break; }
+        }
+      }
+      // 水平剪力与抗剪键自动尺寸放大
+      var cSh = res.checks.filter(function (x) { return x.id === "shear"; })[0];
+      if (cSh && !cSh.ok) {
+        cand.useShearKey = true;
+        for (var ik = 0; ik < 6; ik++) {
+          res = calcSteelBase(cand);
+          cSh = res.checks.filter(function (x) { return x.id === "shear"; })[0];
+          if (cSh && cSh.ok) { break; }
+          cand.keyD = Math.min(220, num(cand.keyD, 80) + 20);
+          cand.keyB = Math.min(340, num(cand.keyB, 160) + 30);
+          cand.keyH = Math.min(240, num(cand.keyH, 100) + 20);
+          cand.keyTw = Math.min(24, num(cand.keyTw, 10) + 2);
+          cand.keyHf = Math.min(18, num(cand.keyHf, 8) + 2);
+        }
+      }
+      res = calcSteelBase(cand);
+      if (!res.ok) { return; }
+
+      var nRibTot = res.useStiff ? (res.geom.ribYs.length * 2 + res.geom.transRibXs.length + (res.geom.flangeExtRibXs ? res.geom.flangeExtRibXs.length : 0)) : 0;
+      var steelScore = res.geom.L * res.geom.B * res.geom.tBase
+        + res.geom.nTotAnch * res.geom.dA * res.geom.dA * 22
+        + nRibTot * res.geom.stiffH * res.geom.stiffT * Math.max(40, res.geom.cantL) * 1.6
+        + (isBoot ? (2 * res.geom.L * res.geom.bootH * res.geom.bootT) : 0);
+      if (!best || steelScore < best.score) {
+        best = { score: steelScore, params: cand, result: res };
+      }
+    }
+
+    for (var inS = 0; inS < nSideList.length; inS++) {
+      var nS = nSideList[inS];
+      for (var idA = 0; idA < dList.length; idA++) {
+        var dA = dList[idA];
+        tryConfig(nS, dA, false);
+        if (nS === 2 && useStiff && !isBoot && layout !== "inner_pin") {
+          tryConfig(nS, dA, true);
+        }
+      }
+      // 已找到经济全项合格解且锚栓直径合理(<=36)时，无需强行升至更密排数
+      if (best && !lockN && best.result.geom.dA <= 36) { break; }
+    }
+
+    if (!best) {
+      var fallback = calcSteelBase(base);
+      return {
+        found: false,
+        testedCount: tested,
+        bestParams: base,
+        result: fallback,
+        summary: "在常用尺寸范围内未找到全项满足解，请加大柱截面、改用靴梁式或提高混凝土/锚栓等级。"
+      };
+    }
+
+    var bp = best.params, br = best.result, bg = br.geom;
+    var summary = "✔ 已按内力优选：底板 " + bg.L + "×" + bg.B + "×" + bg.tBase
+      + " · 锚栓 " + bg.nTotAnch + "×M" + bg.dA + " (e=" + bg.edgeA + ")"
+      + (br.useBoot ? (" · 靴梁 " + bg.bootH + "×t" + bg.bootT + "/顶板t" + bg.bootTopT) : (br.useStiff ? (" · 竖肋 " + bg.ribYs.length + "道/侧 " + bg.stiffH + "×t" + bg.stiffT + (bg.flangeExtRibXs.length ? "+翼缘外延肋" : "")) : " · 无肋平板"))
+      + " · 试算 " + tested + " 组";
+    return {
+      found: true,
+      testedCount: tested,
+      bestParams: bp,
+      result: br,
+      summary: summary
     };
   }
 
@@ -1620,59 +1981,7 @@
       left += '<text x="' + cx + '" y="' + (yConcTop + footH - 8) + '" text-anchor="middle" fill="' + rebarC + '" font-size="10" font-weight="600">全截面受拉上拔（锚栓抗拔）</text>';
     }
 
-    // 钢柱截面立面（H型钢 vs 矩形钢管）
-    left += '<rect x="' + xColL.toFixed(1) + '" y="' + yColTop + '" width="' + colW.toFixed(1) + '" height="' + (yPlateTop - yColTop).toFixed(1) + '" fill="' + steelF + '" stroke="' + accent + '" stroke-width="1.8"/>';
-    if (res.isBox) {
-      left += '<line x1="' + (xColL + tfPx).toFixed(1) + '" y1="' + yColTop + '" x2="' + (xColL + tfPx).toFixed(1) + '" y2="' + yPlateTop.toFixed(1) + '" stroke="' + accent + '" stroke-width="1.1" stroke-dasharray="4,2"/>';
-      left += '<line x1="' + (xColR - tfPx).toFixed(1) + '" y1="' + yColTop + '" x2="' + (xColR - tfPx).toFixed(1) + '" y2="' + yPlateTop.toFixed(1) + '" stroke="' + accent + '" stroke-width="1.1" stroke-dasharray="4,2"/>';
-    } else {
-      left += '<rect x="' + xColL.toFixed(1) + '" y="' + yColTop + '" width="' + tfPx.toFixed(1) + '" height="' + (yPlateTop - yColTop).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.32" stroke="' + accent + '" stroke-width="1.1"/>';
-      left += '<rect x="' + (xColR - tfPx).toFixed(1) + '" y="' + yColTop + '" width="' + tfPx.toFixed(1) + '" height="' + (yPlateTop - yColTop).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.32" stroke="' + accent + '" stroke-width="1.1"/>';
-    }
-
-    // 柱底焊缝三角符号
-    var wTri = 5.5;
-    left += '<polygon points="' + xColL.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + (xColL - wTri).toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xColL.toFixed(1) + ',' + (yPlateTop - wTri).toFixed(1) + '" fill="' + loadC + '"/>';
-    left += '<polygon points="' + xColR.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + (xColR + wTri).toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xColR.toFixed(1) + ',' + (yPlateTop - wTri).toFixed(1) + '" fill="' + loadC + '"/>';
-
-    // 按三种真实构造分别绘制立面构件：
-    var bootHpx = clamp(g.bootH * scL, 48, yPlateTop - yColTop - 16);
-    var stHpx = clamp(g.stiffH * scL, 34, yPlateTop - yColTop - 20);
-    var yBootTop = yPlateTop - bootHpx;
-    var bootTPx = clamp(g.bootT * scL * 1.4, 4.5, 9);
-    var topPlatePx = clamp(g.bootTopT * scL * 1.35, 5.5, 10);
-
-    if (isBoot) {
-      // 【1. 靴梁式刚接柱脚】：通长靴梁板 + 锚栓支承托座（矩形夹持肋 + 厚顶板） + 腹板横向隔板
-      left += '<rect x="' + (xColL - bootTPx).toFixed(1) + '" y="' + yBootTop.toFixed(1) + '" width="' + bootTPx.toFixed(1) + '" height="' + bootHpx.toFixed(1) + '" fill="' + bootF + '" stroke="' + accent + '" stroke-width="1.5"/>';
-      left += '<rect x="' + xColR.toFixed(1) + '" y="' + yBootTop.toFixed(1) + '" width="' + bootTPx.toFixed(1) + '" height="' + bootHpx.toFixed(1) + '" fill="' + bootF + '" stroke="' + accent + '" stroke-width="1.5"/>';
-      var boxL = Math.max(12, xColL - bootTPx - xPlateL);
-      var boxR = Math.max(12, xPlateR - (xColR + bootTPx));
-      left += '<rect x="' + xPlateL.toFixed(1) + '" y="' + (yBootTop + topPlatePx).toFixed(1) + '" width="' + boxL.toFixed(1) + '" height="' + (bootHpx - topPlatePx).toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.3"/>';
-      left += '<rect x="' + (xColR + bootTPx).toFixed(1) + '" y="' + (yBootTop + topPlatePx).toFixed(1) + '" width="' + boxR.toFixed(1) + '" height="' + (bootHpx - topPlatePx).toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.3"/>';
-      left += '<rect x="' + xPlateL.toFixed(1) + '" y="' + yBootTop.toFixed(1) + '" width="' + boxL.toFixed(1) + '" height="' + topPlatePx.toFixed(1) + '" fill="' + loadC + '" fill-opacity="0.82" stroke="' + txtC + '" stroke-width="1.0"/>';
-      left += '<rect x="' + (xColR + bootTPx).toFixed(1) + '" y="' + yBootTop.toFixed(1) + '" width="' + boxR.toFixed(1) + '" height="' + topPlatePx.toFixed(1) + '" fill="' + loadC + '" fill-opacity="0.82" stroke="' + txtC + '" stroke-width="1.0"/>';
-      if (!res.isBox) {
-        left += '<rect x="' + (cx - 2.4).toFixed(1) + '" y="' + yBootTop.toFixed(1) + '" width="4.8" height="' + bootHpx.toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.0"/>';
-      }
-      left += svgDimV(yBootTop, yPlateTop, xPlateR + 22, "h靴=" + g.bootH, accent, xPlateR, "right");
-      left += '<text x="' + (xPlateR + 6).toFixed(1) + '" y="' + (yBootTop - 3).toFixed(1) + '" fill="' + loadC + '" font-size="10" font-weight="600">顶板t' + g.bootTopT + '</text>';
-    } else if (res.useStiff) {
-      // 【2. 平板式带竖向加劲肋（无靴梁顶板！）】：纯三角形/斜切角竖向加劲肋，顶部敞开，锚栓压在底板上
-      var yStTop = yPlateTop - stHpx;
-      var yChamf = yPlateTop - Math.min(18, stHpx * 0.28);
-      left += '<polygon points="' + xColL.toFixed(1) + ',' + yStTop.toFixed(1) + ' ' + xColL.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateL.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateL.toFixed(1) + ',' + yChamf.toFixed(1) + ' ' + (xColL - 6).toFixed(1) + ',' + yStTop.toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.3"/>';
-      left += '<polygon points="' + xColR.toFixed(1) + ',' + yStTop.toFixed(1) + ' ' + xColR.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateR.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateR.toFixed(1) + ',' + yChamf.toFixed(1) + ' ' + (xColR + 6).toFixed(1) + ',' + yStTop.toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.3"/>';
-      if (!res.isBox) {
-        left += '<rect x="' + (cx - 2.0).toFixed(1) + '" y="' + (yPlateTop - stHpx * 0.85).toFixed(1) + '" width="4.0" height="' + (stHpx * 0.85).toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.0"/>';
-      }
-      left += svgDimV(yStTop, yPlateTop, xPlateR + 22, "h肋=" + g.stiffH, accent, xPlateR, "right");
-    }
-
-    // 柱脚底板
-    left += '<rect x="' + xPlateL.toFixed(1) + '" y="' + yPlateTop.toFixed(1) + '" width="' + pW.toFixed(1) + '" height="' + pH.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.86" stroke="' + txtC + '" stroke-width="1.1"/>';
-
-    // 地脚锚栓（立面精确位置：靴梁式穿顶板；平板式压底板+垫板；铰接内锚位于翼缘内侧！）
+    // 预先计算立面锚栓 x 坐标（供靴梁端部支承顶板与锚栓精确对齐）
     var ancXs = [];
     if (res.layout === "inner_pin") {
       if (g.aDist < 1) {
@@ -1685,12 +1994,101 @@
       var aOffsetPx = (g.aDist / (g.L * 0.5)) * (pW * 0.5);
       ancXs = [cx - aOffsetPx, cx + aOffsetPx];
     }
-    var yNutSeat = isBoot ? yBootTop : yPlateTop;
+
+    var bootHpx = clamp(g.bootH * scL, 50, yPlateTop - yColTop - 16);
+    var stHpx = clamp(g.stiffH * scL, 34, yPlateTop - yColTop - 20);
+    var yBootTop = yPlateTop - bootHpx;
+    var bootHEndPx = clamp((g.bootHEnd || Math.round(g.bootH * 0.56)) * scL, Math.max(26, bootHpx * 0.50), bootHpx - 10);
+    var yBootEndTop = yPlateTop - bootHEndPx;
+    var topPlatePx = clamp(g.bootTopT * scL * 1.35, 5.0, 9.5);
+
+    // 钢柱截面立面（靴梁式下半段被前侧贯通主靴梁遮挡，按工程制图以虚线表达柱身下段，上半段实线伸出）
+    var yColVisBot = isBoot ? yBootTop : yPlateTop;
+    left += '<rect x="' + xColL.toFixed(1) + '" y="' + yColTop + '" width="' + colW.toFixed(1) + '" height="' + (yColVisBot - yColTop).toFixed(1) + '" fill="' + steelF + '" stroke="' + accent + '" stroke-width="1.8"/>';
+    if (res.isBox) {
+      left += '<line x1="' + (xColL + tfPx).toFixed(1) + '" y1="' + yColTop + '" x2="' + (xColL + tfPx).toFixed(1) + '" y2="' + yColVisBot.toFixed(1) + '" stroke="' + accent + '" stroke-width="1.1" stroke-dasharray="4,2"/>';
+      left += '<line x1="' + (xColR - tfPx).toFixed(1) + '" y1="' + yColTop + '" x2="' + (xColR - tfPx).toFixed(1) + '" y2="' + yColVisBot.toFixed(1) + '" stroke="' + accent + '" stroke-width="1.1" stroke-dasharray="4,2"/>';
+    } else {
+      left += '<rect x="' + xColL.toFixed(1) + '" y="' + yColTop + '" width="' + tfPx.toFixed(1) + '" height="' + (yColVisBot - yColTop).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.32" stroke="' + accent + '" stroke-width="1.1"/>';
+      left += '<rect x="' + (xColR - tfPx).toFixed(1) + '" y="' + yColTop + '" width="' + tfPx.toFixed(1) + '" height="' + (yColVisBot - yColTop).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.32" stroke="' + accent + '" stroke-width="1.1"/>';
+    }
+
+    // 柱底焊缝三角符号（平板式在柱翼缘外侧；靴梁式在主靴梁底边与底板交界）
+    var wTri = 5.5;
+    if (!isBoot) {
+      left += '<polygon points="' + xColL.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + (xColL - wTri).toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xColL.toFixed(1) + ',' + (yPlateTop - wTri).toFixed(1) + '" fill="' + loadC + '"/>';
+      left += '<polygon points="' + xColR.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + (xColR + wTri).toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xColR.toFixed(1) + ',' + (yPlateTop - wTri).toFixed(1) + '" fill="' + loadC + '"/>';
+    }
+
+    if (isBoot) {
+      // 【1. 靴梁式刚接柱脚正立面】：前侧沿底板全长 L 贯通的梯形变截面主靴梁 + 4条翼缘竖向连接焊缝 + 两端水平锚栓支承顶盖板
+      var xCrestL = Math.max(xPlateL + 18, xColL - 5);
+      var xCrestR = Math.min(xPlateR - 18, xColR + 5);
+      var xPlatLIn = clamp(ancXs[0] + 13, xPlateL + 14, xCrestL - 6);
+      var xPlatRIn = clamp(ancXs[ancXs.length - 1] - 13, xCrestR + 6, xPlateR - 14);
+      var bootPoly = [
+        xPlateL.toFixed(1) + "," + yPlateTop.toFixed(1),
+        xPlateL.toFixed(1) + "," + yBootEndTop.toFixed(1),
+        xPlatLIn.toFixed(1) + "," + yBootEndTop.toFixed(1),
+        xCrestL.toFixed(1) + "," + yBootTop.toFixed(1),
+        xCrestR.toFixed(1) + "," + yBootTop.toFixed(1),
+        xPlatRIn.toFixed(1) + "," + yBootEndTop.toFixed(1),
+        xPlateR.toFixed(1) + "," + yBootEndTop.toFixed(1),
+        xPlateR.toFixed(1) + "," + yPlateTop.toFixed(1)
+      ].join(" ");
+      left += '<polygon data-boot-elev="main-beam" points="' + bootPoly + '" fill="' + bootF + '" stroke="' + accent + '" stroke-width="1.6"/>';
+      // 被前侧主靴梁遮挡的柱翼缘内边虚线 + 柱翼缘与主靴梁的 4 条竖向连接焊缝（x = xColL, xColR）
+      left += '<line x1="' + (xColL + tfPx).toFixed(1) + '" y1="' + yBootTop.toFixed(1) + '" x2="' + (xColL + tfPx).toFixed(1) + '" y2="' + yPlateTop.toFixed(1) + '" stroke="' + accent + '" stroke-width="0.95" stroke-dasharray="3,2"/>';
+      left += '<line x1="' + (xColR - tfPx).toFixed(1) + '" y1="' + yBootTop.toFixed(1) + '" x2="' + (xColR - tfPx).toFixed(1) + '" y2="' + yPlateTop.toFixed(1) + '" stroke="' + accent + '" stroke-width="0.95" stroke-dasharray="3,2"/>';
+      left += '<line data-boot-vweld="L" x1="' + xColL.toFixed(1) + '" y1="' + (yBootTop + 1).toFixed(1) + '" x2="' + xColL.toFixed(1) + '" y2="' + (yPlateTop - 1).toFixed(1) + '" stroke="' + loadC + '" stroke-width="2.3"/>';
+      left += '<line data-boot-vweld="R" x1="' + xColR.toFixed(1) + '" y1="' + (yBootTop + 1).toFixed(1) + '" x2="' + xColR.toFixed(1) + '" y2="' + (yPlateTop - 1).toFixed(1) + '" stroke="' + loadC + '" stroke-width="2.3"/>';
+      // 两端封口横隔板竖线与外侧翼缘对位横肋投影
+      (g.diaphInXs || []).forEach(function (xd) {
+        var xdp = cx + (xd / Math.max(g.L * 0.5, 1)) * (pW * 0.5);
+        var yTopAtX = (Math.abs(xdp - cx) <= (xCrestR - cx)) ? yBootTop : yBootEndTop;
+        left += '<line x1="' + xdp.toFixed(1) + '" y1="' + yTopAtX.toFixed(1) + '" x2="' + xdp.toFixed(1) + '" y2="' + yPlateTop.toFixed(1) + '" stroke="' + accent + '" stroke-width="1.1" stroke-dasharray="2.5,2"/>';
+      });
+      // 左右锚栓支承水平顶盖板（坐于主靴梁两端水平台阶顶面 yBootEndTop 上）
+      var capHalfW = clamp(((c.boot ? c.boot.bTop : 90) * 0.5 / Math.max(g.L * 0.5, 1)) * (pW * 0.5), 11, Math.max(13, (xColL - xPlateL) * 0.48));
+      var capL0 = clamp(ancXs[0] - capHalfW, xPlateL, xPlatLIn - 2);
+      var capL1 = clamp(ancXs[0] + capHalfW, capL0 + 14, xColL - 4);
+      var capR0 = clamp(ancXs[ancXs.length - 1] - capHalfW, xColR + 4, xPlateR - 14);
+      var capR1 = clamp(ancXs[ancXs.length - 1] + capHalfW, capR0 + 14, xPlateR);
+      var yCapTop = yBootEndTop - topPlatePx;
+      left += '<rect data-boot-topcap="L" x="' + capL0.toFixed(1) + '" y="' + yCapTop.toFixed(1) + '" width="' + (capL1 - capL0).toFixed(1) + '" height="' + topPlatePx.toFixed(1) + '" fill="' + loadC + '" fill-opacity="0.86" stroke="' + txtC + '" stroke-width="1.0"/>';
+      left += '<rect data-boot-topcap="R" x="' + capR0.toFixed(1) + '" y="' + yCapTop.toFixed(1) + '" width="' + (capR1 - capR0).toFixed(1) + '" height="' + topPlatePx.toFixed(1) + '" fill="' + loadC + '" fill-opacity="0.86" stroke="' + txtC + '" stroke-width="1.0"/>';
+      left += '<text x="' + cx.toFixed(1) + '" y="' + ((yBootTop + yPlateTop) * 0.5 + 3).toFixed(1) + '" text-anchor="middle" fill="' + txtC + '" font-size="10" font-weight="700">主靴梁×2 (贯通L)</text>';
+      left += svgDimV(yBootTop, yPlateTop, xPlateR + 22, "h靴=" + g.bootH, accent, xCrestR, "right");
+      left += '<text x="' + (capR1 + 5).toFixed(1) + '" y="' + (yCapTop + 2).toFixed(1) + '" fill="' + loadC + '" font-size="10" font-weight="600">顶板t' + g.bootTopT + '</text>';
+    } else if (res.useStiff) {
+      // 【2. 平板式带竖向加劲肋（无靴梁顶板！）】：纯三角形/斜切角竖向加劲肋，顶部敞开，锚栓压在底板上
+      var yStTop = yPlateTop - stHpx;
+      var yChamf = yPlateTop - Math.min(18, stHpx * 0.28);
+      left += '<polygon points="' + xColL.toFixed(1) + ',' + yStTop.toFixed(1) + ' ' + xColL.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateL.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateL.toFixed(1) + ',' + yChamf.toFixed(1) + ' ' + (xColL - 6).toFixed(1) + ',' + yStTop.toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.3"/>';
+      left += '<polygon points="' + xColR.toFixed(1) + ',' + yStTop.toFixed(1) + ' ' + xColR.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateR.toFixed(1) + ',' + yPlateTop.toFixed(1) + ' ' + xPlateR.toFixed(1) + ',' + yChamf.toFixed(1) + ' ' + (xColR + 6).toFixed(1) + ',' + yStTop.toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.3"/>';
+      if (!res.isBox && g.transRibXs && g.transRibXs.length) {
+        g.transRibXs.forEach(function (xr) {
+          var rxEl = cx + (xr / Math.max(g.Hc * 0.5, 1)) * (colW * 0.5);
+          left += '<rect x="' + (rxEl - 2.0).toFixed(1) + '" y="' + (yPlateTop - stHpx * 0.85).toFixed(1) + '" width="4.0" height="' + (stHpx * 0.85).toFixed(1) + '" fill="' + stiffF + '" stroke="' + accent + '" stroke-width="1.0"/>';
+        });
+      }
+      left += svgDimV(yStTop, yPlateTop, xPlateR + 22, "h肋=" + g.stiffH, accent, xPlateR, "right");
+    }
+
+    // 柱脚底板
+    left += '<rect x="' + xPlateL.toFixed(1) + '" y="' + yPlateTop.toFixed(1) + '" width="' + pW.toFixed(1) + '" height="' + pH.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.86" stroke="' + txtC + '" stroke-width="1.1"/>';
+
+    // 地脚锚栓（立面精确位置：靴梁式穿端部支承顶板、靴梁腔内虚线；平板式压底板+垫板；铰接内锚位于翼缘内侧！）
+    var yNutSeat = isBoot ? (yBootEndTop - topPlatePx) : yPlateTop;
     var yAncTop = yNutSeat - 14;
     var yAncBot = yConcTop + footH - 12;
     ancXs.forEach(function (xa, idx) {
-      left += '<line x1="' + xa.toFixed(1) + '" y1="' + yAncTop.toFixed(1) + '" x2="' + xa.toFixed(1) + '" y2="' + yAncBot.toFixed(1) + '" stroke="' + rebarC + '" stroke-width="2.5"/>';
-      if (!isBoot) {
+      if (isBoot) {
+        left += '<line x1="' + xa.toFixed(1) + '" y1="' + yAncTop.toFixed(1) + '" x2="' + xa.toFixed(1) + '" y2="' + (yNutSeat + topPlatePx).toFixed(1) + '" stroke="' + rebarC + '" stroke-width="2.5"/>';
+        left += '<line x1="' + xa.toFixed(1) + '" y1="' + (yNutSeat + topPlatePx).toFixed(1) + '" x2="' + xa.toFixed(1) + '" y2="' + yPlateTop.toFixed(1) + '" stroke="' + rebarC + '" stroke-width="2.1" stroke-dasharray="3,2"/>';
+        left += '<line x1="' + xa.toFixed(1) + '" y1="' + yPlateTop.toFixed(1) + '" x2="' + xa.toFixed(1) + '" y2="' + yAncBot.toFixed(1) + '" stroke="' + rebarC + '" stroke-width="2.5"/>';
+      } else {
+        left += '<line x1="' + xa.toFixed(1) + '" y1="' + yAncTop.toFixed(1) + '" x2="' + xa.toFixed(1) + '" y2="' + yAncBot.toFixed(1) + '" stroke="' + rebarC + '" stroke-width="2.5"/>';
         left += '<rect x="' + (xa - 7.5).toFixed(1) + '" y="' + (yNutSeat - 3.5).toFixed(1) + '" width="15" height="3.5" fill="' + loadC + '" stroke="' + txtC + '" stroke-width="0.7"/>';
       }
       left += '<rect x="' + (xa - 5.2).toFixed(1) + '" y="' + (yNutSeat - 7.5).toFixed(1) + '" width="10.4" height="3.6" fill="' + rebarC + '"/>';
@@ -1733,7 +2131,7 @@
     left += svgDimV(yConcTop, yAncBot, cx - footW * 0.5 - 10, "la≥" + g.laMin, rebarC, ancXs[0], "left");
     var footNote = isBoot
       ? ('靴梁' + g.bootH + '×' + g.bootT + ' · 顶板t' + g.bootTopT + ' · ' + (res.colWeldType === "butt" ? "翼缘全熔透" : ("角焊hf=" + g.colHf)))
-      : ((res.useStiff ? ('竖肋' + g.stiffH + '×' + g.stiffT) : '纯平板无肋') + ' · 垫板t' + g.washerT + ' · ' + (res.milledEnd ? '铣平顶紧' : '非铣平'));
+      : ((res.useStiff ? ('竖肋' + g.stiffH + '×' + g.stiffT + '(' + g.ribYs.length + '道/侧)') : '纯平板无肋') + ' · 垫板t' + g.washerT + ' · ' + (res.milledEnd ? '铣平顶紧' : '非铣平'));
     left += '<text x="12" y="' + (H1 - 7) + '" fill="' + dimC + '" font-size="10">' + footNote + ' · 灌浆' + g.groutT + 'mm</text></svg>';
 
     /* ---- 右图：底板平面详图（严格对应三种构造：通长靴梁+锚栓盒 / 平板加劲肋 / 铰接光板内锚） ---- */
@@ -1760,50 +2158,106 @@
 
     // 按三种真实构造分别绘制平面投影：
     if (isBoot) {
-      // 【靴梁式刚接平面】：两道贯通全宽 B 的通长靴梁板 + 腹板横向隔板 + 靴梁外侧锚栓支承顶板与夹持肋
-      right += '<rect x="' + (cx0 - btTP).toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + btTP.toFixed(1) + '" height="' + bpH.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.88"/>';
-      right += '<rect x="' + (cx0 + colPW).toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + btTP.toFixed(1) + '" height="' + bpH.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.88"/>';
-      if (!res.isBox) {
-        right += '<rect x="' + (rcx - stTP * 0.5).toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (rcy - twP * 0.5 - by0).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.68"/>';
-        right += '<rect x="' + (rcx - stTP * 0.5).toFixed(1) + '" y="' + (rcy + twP * 0.5).toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (by0 + bpH - rcy - twP * 0.5).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.68"/>';
-      } else {
-        [cx0, cx0 + colPW - stTP, rcx - stTP * 0.5].forEach(function (rx) {
-          right += '<rect x="' + rx.toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (cy0 - by0).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.68"/>';
-          right += '<rect x="' + rx.toFixed(1) + '" y="' + (cy0 + colPH).toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (by0 + bpH - cy0 - colPH).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.68"/>';
-        });
+      // 【靴梁式刚接平面（顶视图）】：
+      // 1) 一上一下两道平行于柱腹板、沿水平弯矩方向贯通全长 L 的主靴梁（紧贴柱两翼缘上下侧端面 y = ±[Bc/2, Bc/2+bootT]）！
+      var yBootTopOut = Math.max(by0, cy0 - btTP);
+      var yBootBotIn = cy0 + colPH;
+      var yBootBotOut = Math.min(by0 + bpH, yBootBotIn + btTP);
+      var hWingTop = Math.max(0, yBootTopOut - by0);
+      var hWingBot = Math.max(0, (by0 + bpH) - yBootBotOut);
+
+      // 2) 先绘靴梁间与靴梁外侧的锚栓支承顶盖板 / 托座虚线框（位于主靴梁与锚栓之下层，层次清晰）
+      var hasInLeft = g.anchors.some(function (a) { return a.role === "left" && a.boxLoc === "in"; });
+      var hasInRight = g.anchors.some(function (a) { return a.role === "right" && a.boxLoc === "in"; });
+      var bTopPlanPx = clamp(((c.boot ? c.boot.bTop : 90) * scP), 16, Math.max(18, (cx0 - bx0) - 3));
+      var aPlanOff = g.aDist * scP;
+      if (hasInLeft) {
+        var xCapL0 = clamp(rcx - aPlanOff - bTopPlanPx * 0.5, bx0 + 1, Math.max(bx0 + 2, cx0 - 16));
+        var xCapL1 = clamp(rcx - aPlanOff + bTopPlanPx * 0.5, xCapL0 + 12, Math.max(xCapL0 + 12, cx0 - 1.5));
+        right += '<rect data-boot-cap="between" x="' + xCapL0.toFixed(1) + '" y="' + yBootTopOut.toFixed(1) + '" width="' + (xCapL1 - xCapL0).toFixed(1) + '" height="' + (yBootBotOut - yBootTopOut).toFixed(1) + '" fill="' + topCapF + '" stroke="' + loadC + '" stroke-width="1.0" stroke-dasharray="3,1.5"/>';
       }
-      var halfBoxP = Math.min(g.bootBoxS * 0.5 * scP, (bpH / Math.max(g.nSide, 1)) * 0.42);
-      var outWL = Math.max(6, (cx0 - btTP) - bx0);
-      var outWR = Math.max(6, (bx0 + bpW) - (cx0 + colPW + btTP));
+      if (hasInRight) {
+        var xCapR0 = clamp(rcx + aPlanOff - bTopPlanPx * 0.5, Math.min(cx0 + colPW + 1.5, bx0 + bpW - 14), bx0 + bpW - 13);
+        var xCapR1 = clamp(rcx + aPlanOff + bTopPlanPx * 0.5, xCapR0 + 12, bx0 + bpW - 1);
+        right += '<rect data-boot-cap="between" x="' + xCapR0.toFixed(1) + '" y="' + yBootTopOut.toFixed(1) + '" width="' + (xCapR1 - xCapR0).toFixed(1) + '" height="' + (yBootBotOut - yBootTopOut).toFixed(1) + '" fill="' + topCapF + '" stroke="' + loadC + '" stroke-width="1.0" stroke-dasharray="3,1.5"/>';
+      }
+      var halfBoxX = clamp(g.bootBoxS * 0.5 * scP, 7, bpW * 0.14);
       g.anchors.forEach(function (a) {
-        if (a.role !== "left" && a.role !== "right") { return; }
-        var ay = rcy + a.y * scP;
-        var yTopB = clamp(ay - halfBoxP, by0, by0 + bpH - 8);
-        var yBotB = clamp(ay + halfBoxP, by0 + 8, by0 + bpH);
-        var xStart = a.role === "left" ? bx0 : (cx0 + colPW + btTP);
-        var wBox = a.role === "left" ? outWL : outWR;
-        right += '<rect x="' + xStart.toFixed(1) + '" y="' + yTopB.toFixed(1) + '" width="' + wBox.toFixed(1) + '" height="' + (yBotB - yTopB).toFixed(1) + '" fill="' + topCapF + '" stroke="' + loadC + '" stroke-width="0.95" stroke-dasharray="3,1.5"/>';
-        right += '<rect x="' + xStart.toFixed(1) + '" y="' + (yTopB - stTP * 0.5).toFixed(1) + '" width="' + wBox.toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.78"/>';
-        right += '<rect x="' + xStart.toFixed(1) + '" y="' + (yBotB - stTP * 0.5).toFixed(1) + '" width="' + wBox.toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.78"/>';
+        if (a.boxLoc !== "out") { return; }
+        var ax = rcx + a.x * scP;
+        var xBL = clamp(ax - halfBoxX, bx0 + 1, bx0 + bpW - 11);
+        var xBR = clamp(ax + halfBoxX, xBL + 9, bx0 + bpW - 1);
+        if (a.y < 0 && hWingTop > 3) {
+          right += '<rect data-boot-cap="outside" x="' + xBL.toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + (xBR - xBL).toFixed(1) + '" height="' + hWingTop.toFixed(1) + '" fill="' + topCapF + '" stroke="' + loadC + '" stroke-width="0.95" stroke-dasharray="3,1.5"/>';
+          right += '<rect x="' + (xBL - stTP * 0.5).toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hWingTop.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.78"/>';
+          right += '<rect x="' + (xBR - stTP * 0.5).toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hWingTop.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.78"/>';
+        } else if (a.y > 0 && hWingBot > 3) {
+          right += '<rect data-boot-cap="outside" x="' + xBL.toFixed(1) + '" y="' + yBootBotOut.toFixed(1) + '" width="' + (xBR - xBL).toFixed(1) + '" height="' + hWingBot.toFixed(1) + '" fill="' + topCapF + '" stroke="' + loadC + '" stroke-width="0.95" stroke-dasharray="3,1.5"/>';
+          right += '<rect x="' + (xBL - stTP * 0.5).toFixed(1) + '" y="' + yBootBotOut.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hWingBot.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.78"/>';
+          right += '<rect x="' + (xBR - stTP * 0.5).toFixed(1) + '" y="' + yBootBotOut.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hWingBot.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.78"/>';
+        }
       });
+
+      // 3) 两主靴梁之间的内横隔板（按 g.diaphInXs）与主靴梁外侧翼板横向加劲肋（按 g.diaphOutXs）
+      (g.diaphInXs || []).forEach(function (xd) {
+        var rxIn = clamp(rcx + xd * scP - stTP * 0.5, bx0, bx0 + bpW - stTP);
+        right += '<rect data-boot-diaph-in="' + xd.toFixed(1) + '" x="' + rxIn.toFixed(1) + '" y="' + cy0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + colPH.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.68"/>';
+      });
+      (g.diaphOutXs || []).forEach(function (xo) {
+        var rxOut = clamp(rcx + xo * scP - stTP * 0.5, bx0, bx0 + bpW - stTP);
+        if (hWingTop > 2) {
+          right += '<rect data-boot-diaph-out="' + xo.toFixed(1) + '" x="' + rxOut.toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hWingTop.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.68"/>';
+        }
+        if (hWingBot > 2) {
+          right += '<rect data-boot-diaph-out="' + xo.toFixed(1) + '" x="' + rxOut.toFixed(1) + '" y="' + yBootBotOut.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hWingBot.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.68"/>';
+        }
+      });
+
+      // 4) 绘制一上一下两道沿水平弯矩方向贯通全长 L 的主靴梁本体 + 柱翼缘四角 4 条竖向连接焊缝高亮标记
+      right += '<rect data-main-boot="top" x="' + bx0.toFixed(1) + '" y="' + yBootTopOut.toFixed(1) + '" width="' + bpW.toFixed(1) + '" height="' + (cy0 - yBootTopOut).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.92" stroke="' + txtC + '" stroke-width="0.75"/>';
+      right += '<rect data-main-boot="bot" x="' + bx0.toFixed(1) + '" y="' + yBootBotIn.toFixed(1) + '" width="' + bpW.toFixed(1) + '" height="' + (yBootBotOut - yBootBotIn).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.92" stroke="' + txtC + '" stroke-width="0.75"/>';
+      // 4 处柱翼缘与主靴梁竖向焊缝（x = cx0, cx0+colPW-tfP；y = cy0, yBootBotIn）
+      var wBarW = Math.max(tfP + 2, 5.5);
+      [[cx0 - 1, cy0 - 1.3], [cx0 + colPW - tfP - 1, cy0 - 1.3], [cx0 - 1, yBootBotIn - 1.3], [cx0 + colPW - tfP - 1, yBootBotIn - 1.3]].forEach(function (pt) {
+        right += '<rect data-boot-weld4="1" x="' + pt[0].toFixed(1) + '" y="' + pt[1].toFixed(1) + '" width="' + wBarW.toFixed(1) + '" height="2.6" fill="' + loadC + '"/>';
+      });
+      right += '<text x="' + rcx.toFixed(1) + '" y="32" text-anchor="middle" fill="' + accent + '" font-size="10" font-weight="700">双主靴梁(平行腹板贯通L) + 横隔板</text>';
     } else if (res.useStiff) {
-      // 【平板式带竖向加劲肋平面】：无通长靴梁、无顶板框，仅绘外伸竖向加劲肋
+      // 【平板式带竖向加劲肋平面】：严格按计算引擎输出的 g.ribYs 与 g.transRibXs 绘制，与锚栓一一对应、绝不硬编码打架！
+      var ribYArr = (g.ribYs && g.ribYs.length) ? g.ribYs : [];
+      var transXArr = (g.transRibXs && g.transRibXs.length) ? g.transRibXs : [];
+      ribYArr.forEach(function (yr) {
+        var ry = rcy + yr * scP - stTP * 0.5;
+        var wL = Math.max(2, cx0 - bx0);
+        var wR = Math.max(2, bx0 + bpW - (cx0 + colPW));
+        right += '<rect x="' + bx0.toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + wL.toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.72" data-rib-y="' + yr.toFixed(1) + '"/>';
+        right += '<rect x="' + (cx0 + colPW).toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + wR.toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.72" data-rib-y="' + yr.toFixed(1) + '"/>';
+      });
       if (res.isBox) {
-        [cy0, cy0 + colPH - stTP, rcy - stTP * 0.5].forEach(function (ry) {
-          right += '<rect x="' + bx0.toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + (cx0 - bx0).toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
-          right += '<rect x="' + (cx0 + colPW).toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + (bx0 + bpW - cx0 - colPW).toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
-        });
-        [cx0, cx0 + colPW - stTP, rcx - stTP * 0.5].forEach(function (rx) {
-          right += '<rect x="' + rx.toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (cy0 - by0).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
-          right += '<rect x="' + rx.toFixed(1) + '" y="' + (cy0 + colPH).toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (by0 + bpH - cy0 - colPH).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
+        transXArr.forEach(function (xr) {
+          var rx = rcx + xr * scP - stTP * 0.5;
+          right += '<rect x="' + rx.toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + Math.max(2, cy0 - by0).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.72" data-rib-x="' + xr.toFixed(1) + '"/>';
+          right += '<rect x="' + rx.toFixed(1) + '" y="' + (cy0 + colPH).toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + Math.max(2, by0 + bpH - cy0 - colPH).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.72" data-rib-x="' + xr.toFixed(1) + '"/>';
         });
       } else {
-        [cy0, rcy - stTP * 0.5, cy0 + colPH - stTP].forEach(function (ry) {
-          right += '<rect x="' + bx0.toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + (cx0 - bx0).toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
-          right += '<rect x="' + (cx0 + colPW).toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + (bx0 + bpW - cx0 - colPW).toFixed(1) + '" height="' + stTP.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
+        transXArr.forEach(function (xr) {
+          var rx = rcx + xr * scP - stTP * 0.5;
+          right += '<rect x="' + rx.toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + Math.max(2, rcy - twP * 0.5 - by0).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.72" data-rib-x="' + xr.toFixed(1) + '"/>';
+          right += '<rect x="' + rx.toFixed(1) + '" y="' + (rcy + twP * 0.5).toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + Math.max(2, by0 + bpH - rcy - twP * 0.5).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.72" data-rib-x="' + xr.toFixed(1) + '"/>';
         });
-        right += '<rect x="' + (rcx - stTP * 0.5).toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (rcy - twP * 0.5 - by0).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
-        right += '<rect x="' + (rcx - stTP * 0.5).toFixed(1) + '" y="' + (rcy + twP * 0.5).toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + (by0 + bpH - rcy - twP * 0.5).toFixed(1) + '" fill="' + accent + '" fill-opacity="0.70"/>';
+        // H型钢翼缘端外延至底板边缘的加劲肋（消除翼缘外侧悬挑）
+        var flExtArr = (g.flangeExtRibXs && g.flangeExtRibXs.length) ? g.flangeExtRibXs : [];
+        flExtArr.forEach(function (xf) {
+          var rxf = rcx + xf * scP - stTP * 0.5;
+          var hExtTop = Math.max(0, cy0 - by0);
+          var hExtBot = Math.max(0, by0 + bpH - (cy0 + colPH));
+          if (hExtTop > 1.5) {
+            right += '<rect x="' + rxf.toFixed(1) + '" y="' + by0.toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hExtTop.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.82" data-flange-rib-x="' + xf.toFixed(1) + '"/>';
+          }
+          if (hExtBot > 1.5) {
+            right += '<rect x="' + rxf.toFixed(1) + '" y="' + (cy0 + colPH).toFixed(1) + '" width="' + stTP.toFixed(1) + '" height="' + hExtBot.toFixed(1) + '" fill="' + accent + '" fill-opacity="0.82" data-flange-rib-x="' + xf.toFixed(1) + '"/>';
+          }
+        });
       }
     }
 
@@ -1817,7 +2271,9 @@
       right += '<rect x="' + (cx0 + tfP).toFixed(1) + '" y="' + (rcy - twP * 0.5).toFixed(1) + '" width="' + Math.max(4, colPW - 2 * tfP).toFixed(1) + '" height="' + twP.toFixed(1) + '" fill="' + txtC + '" fill-opacity="0.85"/>';
     }
 
-    // 全部锚栓孔位（平板式同步画方形锚栓垫板轮廓）
+    // 全部锚栓孔位（平板式同步画方形锚栓垫板轮廓；若与加劲肋发生净距冲突则以虚线红圈告警）
+    var clrCkSvg = res.checks.filter(function (ck) { return ck.id === "clearance"; })[0];
+    var hasClrClash = false;
     g.anchors.forEach(function (a) {
       var px = rcx + a.x * scP, py = rcy + a.y * scP;
       if (!isBoot) {
@@ -1826,14 +2282,33 @@
       }
       right += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.5" fill="' + rebarC + '" stroke="' + pal.bg + '" stroke-width="1"/>';
       right += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="7.5" fill="none" stroke="' + rebarC + '" stroke-width="0.8" stroke-dasharray="2,1.5"/>';
+      if (!isBoot && res.useStiff && clrCkSvg && !clrCkSvg.ok) {
+        var clash = false;
+        if (a.role === "left" || a.role === "right" || a.role === "inner") {
+          (g.ribYs || []).forEach(function (yr) { if (Math.abs(a.y - yr) < g.clearanceReq - 1e-3) { clash = true; } });
+        }
+        if (a.role === "side" || a.role === "inner") {
+          (g.transRibXs || []).forEach(function (xr) { if (Math.abs(a.x - xr) < g.clearanceReq - 1e-3) { clash = true; } });
+        }
+        if (a.role === "side" || ((a.role === "left" || a.role === "right") && Math.abs(a.y) > g.Bc * 0.5 - g.clearanceReq * 0.5)) {
+          (g.flangeExtRibXs || []).forEach(function (xf) { if (Math.abs(a.x - xf) < g.clearanceReq - 1e-3) { clash = true; } });
+        }
+        if (clash) {
+          hasClrClash = true;
+          right += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="11.5" fill="none" stroke="' + rebarC + '" stroke-width="1.8" stroke-dasharray="3,2"/>';
+        }
+      }
     });
+    if (hasClrClash) {
+      right += '<text x="' + (W2 - 10) + '" y="18" text-anchor="end" fill="' + rebarC + '" font-size="10" font-weight="700">⚠ 肋栓净距冲突</text>';
+    }
 
     // 平面标注
     right += svgDimH(bx0, bx0 + bpW, by0 - 16, "L=" + g.L, dimC, by0, false);
     right += svgDimV(by0, by0 + bpH, bx0 - 16, "B=" + g.B, dimC, bx0, "left");
     right += svgDimH(cx0, cx0 + colPW, by0 + bpH + 16, "Hc=" + g.Hc + (res.layout === "inner_pin" ? " (内锚)" : (" (e=" + g.edgeA + ")")), accent, cy0 + colPH, true);
     right += '<text x="' + (W2 * 0.5).toFixed(1) + '" y="' + (H2 - 22) + '" text-anchor="middle" fill="' + txtC + '" font-size="10" font-weight="600">控制:' + esc(c.ctrlPanel.name) + ' · t=' + g.tBase + '≥' + fx(Math.max(c.tReq, c.tMinConstruct), 1) + 'mm</text>';
-    right += '<text x="' + (W2 * 0.5).toFixed(1) + '" y="' + (H2 - 7) + '" text-anchor="middle" fill="' + dimC + '" font-size="10">' + (isBoot ? ('靴梁顶板t=' + g.bootTopT + '≥' + fx(c.boot.tTopReq, 1) + ' · ') : '') + 'Nt=' + fx(c.NtBolt, 1) + 'kN · Vfric=' + fx(c.Vfric, 1) + 'kN</text></svg>';
+    right += '<text x="' + (W2 * 0.5).toFixed(1) + '" y="' + (H2 - 7) + '" text-anchor="middle" fill="' + dimC + '" font-size="10">' + (isBoot ? ('靴梁顶板t=' + g.bootTopT + '≥' + fx(c.boot.tTopReq, 1) + ' · ') : (res.useStiff ? ('加劲肋' + g.ribYs.length + '道/侧 · ') : '')) + 'Nt=' + fx(c.NtBolt, 1) + 'kN · Vfric=' + fx(c.Vfric, 1) + 'kN</text></svg>';
 
     if (viewMode === "elev") { return '<div class="tbx-svg-grid single">' + left + '</div>'; }
     if (viewMode === "sec") { return '<div class="tbx-svg-grid single">' + right + '</div>'; }
@@ -2159,7 +2634,7 @@
     var methodLabel = r.calcMethod === "plastic" ? "极限平衡法(矩形压区)" : ("比拟混凝土弹性法(αE=Es/Ec=" + fx(r.alphaE, 2) + ")");
     var h = [];
     h.push('<div class="tbx-doc-title"><h2>' + esc(r.styleName) + '钢柱脚设计' + (isDetail ? "详细" : "简明") + '计算书</h2>' + badge(r.ok, "全部 " + r.checks.length + " 项满足", r.failCount + " 项不满足") + '</div>');
-    h.push('<div class="tbx-audit-meta"><span><b>计算依据：</b>GB 50017-2017 §12.7 · GB 51022-2015 §10.2.15 · 02SG518-1</span><span><b>柱截面：</b>' + secLabel + '</span><span><b>构造与算法：</b>' + esc(r.styleName) + ' · ' + esc(r.params.grade) + '/' + esc(r.params.conc) + ' · ' + esc(layoutLabel) + '</span></div>');
+    h.push('<div class="tbx-audit-meta"><span><b>计算依据：</b>GB 50017-2017 §12.7 · GB 51022-2015 §10.2.15 · 02SG518-1</span><span><b>柱截面：</b>' + secLabel + '</span><span><b>构造与算法：</b>' + esc(r.styleName) + (!r.useBoot && r.useStiff ? (' (' + g.ribYs.length + '道/侧)') : '') + ' · ' + esc(r.params.grade) + '/' + esc(r.params.conc) + ' · ' + esc(layoutLabel) + '</span></div>');
 
     if (!isDetail) {
       h.push('<div class="tbx-sec"><h3>一、全部验算项目汇总</h3><table class="tbx-tbl"><thead><tr><th>验算项目</th><th>计算值</th><th>规范限值</th><th style="width:92px">利用率</th><th>结论</th></tr></thead><tbody>' +
@@ -2186,6 +2661,15 @@
         '锚栓布置：<b>' + layoutLabel + '</b>，共 <code>' + g.nTotAnch + '×M' + g.dA + '</code>（<code>Ae=' + g.Ae + ' mm²</code>，有效受拉根数 <code>n=' + g.nTensEff + '</code>，距柱中心 <code>a=' + fx(g.aDist, 1) + ' mm</code>）',
         '单栓拉力：<code>Nt = ' + fx(c.NtTotal, 1) + ' / ' + g.nTensEff + ' = <b>' + fx(c.NtBolt, 2) + ' kN</b></code> ≤ <code>fta·Ae = ' + r.am.fta + '×' + g.Ae + '×10⁻³ = <b>' + fx(c.capBoltT, 2) + ' kN</b></code> ' + badge(r.checks[1].ok),
         '锚栓最小锚固长度：<code>la ≥ max(200, ' + r.am.laMul + 'd) = <b>' + g.laMin + ' mm</b></code>' + (r.layout !== "inner_pin" ? ('；边距 <code>e=' + g.edgeA + ' mm</code>（限值 <code>≥' + g.anchorEdgeMin + ' mm</code>）') : '（翼缘内侧布置，按图集 02SG518-1 双螺母防松）')
+      ]) +
+      eqStep("3. 底板刚度与压弯算法适用条件校核", "《钢结构设计手册》 / PKPM-STS 理论边界", [
+        '理论前提：<b>' + (r.isFixed
+          ? (r.calcMethod === "plastic"
+            ? '极限平衡法假定受压区混凝土全部进入塑性极限压应力 βl·fc（矩形分布），要求柱脚具备高刚度传力骨架（靴梁或每侧≥2道高刚度密肋厚板），且受压区高度 x ≤ 0.55·h₀；无肋柔性平板严禁采用'
+            : '比拟混凝土法假定底板满足平截面变形协调（线弹性三角形压区 αE=Es/Ec=' + fx(r.alphaE, 2) + '），要求靴梁、纵向加劲肋或短挑厚板约束底板翘曲与锚栓撬力')
+          : '铰接平板按轴心均匀承压假定，要求外挑宽厚比 c/t ≤ 8.0') + '</b>',
+        '刚度指标：<code>' + esc(c.rigidity.valTxt) + '</code>（适用门槛：<code>' + esc(c.rigidity.limTxt) + '</code>） ' + badge(c.rigidity.ok),
+        '适用性结论：' + esc(c.rigidity.note)
       ]) + '</div></div>');
 
     var panelRows = c.panels.map(function (pn) {
@@ -2197,7 +2681,7 @@
       '<table class="tbx-tbl"><thead><tr><th>底板区格</th><th>支承边界</th><th>区格尺寸(mm)</th><th>弯矩系数</th><th>M(N·mm/mm)</th><th>需厚 treq</th></tr></thead><tbody>' + panelRows + '</tbody></table>' +
       '<div class="tbx-formula-box">' +
       eqStep("底板厚度控制验算", "《钢结构连接节点设计手册》 / GB 50017", [
-        '控制区格：<b>' + esc(c.ctrlPanel.name) + '（' + esc(c.ctrlPanel.type) + '）</b>，最大弯矩 <code>Mb = ' + fx(c.MbCtrl, 0) + ' N·mm/mm</code>' + (r.useBoot ? '（靴梁式柱脚受拉锚栓力由支承顶板承担，底板仅受压区控制）' : ''),
+        '控制区格：<b>' + esc(c.ctrlPanel.name) + '（' + esc(c.ctrlPanel.type) + '）</b>，最大弯矩 <code>Mb = ' + fx(c.MbCtrl, 0) + ' N·mm/mm</code>' + (r.useBoot ? '（靴梁式柱脚受拉锚栓力由支承顶盖板/托座传给两道主靴梁，底板仅受压区控制）' : ''),
         '计算需厚 <code>treq = √(6Mb/f) = √(6×' + fx(c.MbCtrl, 0) + '/' + r.mat.f + ') = <b>' + fx(c.tReq, 1) + ' mm</b></code>；构造下限 <code>' + c.tMinConstruct + ' mm</code>；实取 <b><code>t=' + g.tBase + ' mm</code></b> ' + badge(r.checks[2].ok),
         (!r.useBoot && c.washer) ? ('平板式锚栓垫板（跨过底板大孔 <code>d₀=' + c.washer.dHoleBase + 'mm</code>，垫板宽 <code>' + fx(c.washer.bWasher, 0) + 'mm</code>）：需厚 <code>≥' + fx(c.washer.tReq, 1) + ' mm</code>，实取 <code>' + g.washerT + ' mm</code>（安装调平后与底板满焊）' + badge(c.washer.ok)) : ''
       ]) + '</div></div>');
@@ -2205,18 +2689,24 @@
     var cw = c.colWeld;
     var sec3Steps = [];
     if (r.useBoot && c.boot && c.stiff) {
-      sec3Steps.push(eqStep("1. 锚栓支承顶板（靴梁顶板）厚度与焊缝", "《钢结构连接节点设计手册》 / 02SG518-1", [
-        '支承顶板：宽 <code>b顶=' + fx(c.boot.bTop, 0) + ' mm</code>，夹持肋净距 <code>s=' + g.bootBoxS + ' mm</code>，计算跨度 <code>l0=' + fx(c.boot.lSpanTop, 0) + ' mm</code>',
-        '锚栓集中拉力 <code>Nt=' + fx(c.NtBolt, 1) + ' kN</code> → 跨中弯矩 <code>M顶=' + fx(c.boot.Mtop, 0) + ' N·mm/mm</code> → 需厚 <code>≥<b>' + fx(c.boot.tTopReq, 1) + ' mm</b></code>，实取 <b><code>t顶=' + g.bootTopT + ' mm</code></b> ' + badge(c.boot.topPlateOk),
-        '顶板三面角焊缝（<code>lw=' + fx(c.boot.lwTop, 0) + ' mm, hf=' + g.stiffHf + ' mm</code>）：<code>τ顶=' + fx(c.boot.tauTopW, 1) + ' ≤ ffw=' + c.stiff.ffw + ' MPa</code> ' + badge(c.boot.topWeldOk)
+      var bootPlaceTxt = c.boot.placement === "between_boots" ? "双主靴梁间支承顶盖板" : (c.boot.placement === "outside_boots" ? "主靴梁外侧成对托座" : "靴梁间顶盖板 + 外侧托座组合");
+      sec3Steps.push(eqStep("1. 锚栓支承顶盖板 / 托座顶板厚度与焊缝", "《钢结构连接节点设计手册》 / 02SG518-1", [
+        '支承形式：<b>' + bootPlaceTxt + '</b>；顶板宽 <code>b顶=' + fx(c.boot.bTop, 0) + ' mm</code>，计算跨度 <code>l0=' + fx(c.boot.lSpanTop, 0) + ' mm</code>',
+        '单栓拉力 <code>Nt=' + fx(c.NtBolt, 1) + ' kN</code> → 板弯矩 <code>M顶=' + fx(c.boot.Mtop, 0) + ' N·mm/mm</code> → 需厚 <code>≥<b>' + fx(c.boot.tTopReq, 1) + ' mm</b></code>，实取 <b><code>t顶=' + g.bootTopT + ' mm</code></b> ' + badge(c.boot.topPlateOk),
+        '顶板连接角焊缝（<code>lw=' + fx(c.boot.lwTop, 0) + ' mm, hf=' + g.stiffHf + ' mm</code>）：<code>τ顶=' + fx(c.boot.tauTopW, 1) + ' ≤ ffw=' + c.stiff.ffw + ' MPa</code> ' + badge(c.boot.topWeldOk)
       ]));
-      sec3Steps.push(eqStep("2. 通长靴梁板、锚栓夹持加劲肋及连接焊缝", "GB 50017 表8.4.1 & §11.2.2", [
-        '通长靴梁板（<code>h靴=' + g.bootH + '×t' + g.bootT + ' mm</code>，高厚比 <code>' + fx(c.boot.bootHw, 1) + '≤' + fx(c.boot.bootHwLim, 1) + '</code>）：外挑剪力 <code>V=' + fx(c.boot.Vboot, 1) + ' kN</code>，弯矩 <code>M=' + fx(c.boot.Mboot, 2) + ' kN·m</code> → <code>σ=' + fx(c.boot.sigBoot, 1) + '≤' + r.mat.f + '</code>，<code>τ=' + fx(c.boot.tauBoot, 1) + '≤' + r.mat.fv + ' MPa</code> ' + badge(c.boot.bootBeamOk),
-        '靴梁与柱翼缘双面竖向角焊缝（<code>hf=' + g.bootHf + ' mm, lw=' + fx(c.boot.lwBoot, 0) + ' mm</code>，传力 <code>F=' + fx(c.boot.FbootWeld, 1) + ' kN</code>）：<code>τw=' + fx(c.boot.tauBootW, 1) + ' ≤ ffw=' + c.stiff.ffw + ' MPa</code> ' + badge(c.boot.bootWeldOk),
-        '锚栓夹持加劲肋（<code>t=' + g.stiffT + ' mm</code>，宽厚比 <code>' + fx(c.stiff.stiffSlend, 1) + '≤' + fx(c.stiff.stiffSlendLim, 1) + '</code>）：<code>Vst=' + fx(c.stiff.Vst, 1) + ' kN, Mst=' + fx(c.stiff.Mst, 2) + ' kN·m</code> → <code>σ=' + fx(c.stiff.sigSt, 1) + '</code>，焊缝 <code>τeq=' + fx(c.stiff.tauWeq, 1) + ' ≤ ' + c.stiff.ffw + ' MPa</code> ' + badge(c.stiff.slendOk && c.stiff.strOk && c.stiff.weldStOk)
+      sec3Steps.push(eqStep("2. 两道平行腹板贯通主靴梁、柱翼缘 4 条竖向焊缝及横向隔板", "GB 50017 表8.4.1 & §11.2.2", [
+        '双主靴梁（平行于柱腹板沿 L 贯通，<code>2-' + g.L + '×' + g.bootH + '×t' + g.bootT + ' mm</code>，端部高 <code>' + g.bootHEnd + ' mm</code>，高厚比 <code>' + fx(c.boot.bootHw, 1) + '≤' + fx(c.boot.bootHwLim, 1) + '</code>）：单片根部剪力 <code>V=' + fx(c.boot.Vboot, 1) + ' kN</code>，弯矩 <code>M=' + fx(c.boot.Mboot, 2) + ' kN·m</code> → <code>σ=' + fx(c.boot.sigBoot, 1) + '≤' + r.mat.f + '</code>，<code>τ=' + fx(c.boot.tauBoot, 1) + '≤' + r.mat.fv + ' MPa</code> ' + badge(c.boot.bootBeamOk),
+        '柱翼缘与主靴梁 4 处竖向连接角焊缝（每处 <code>n=' + c.boot.nFilletPerJunc + '</code> 条，<code>hf=' + g.bootHf + ' mm, lw=' + fx(c.boot.lwBoot, 0) + ' mm</code>，单处设计力 <code>F=' + fx(c.boot.FbootWeld, 1) + ' kN</code>）：<code>τw=' + fx(c.boot.tauBootW, 1) + ' ≤ ffw=' + c.stiff.ffw + ' MPa</code> ' + badge(c.boot.bootWeldOk),
+        '横向隔板与外侧肋板（<code>t=' + g.stiffT + ' mm</code>，内隔板 <code>' + (g.diaphInXs || []).length + '</code> 道 / 外侧肋 <code>' + (g.diaphOutXs || []).length + '</code> 道，宽厚比 <code>' + fx(c.stiff.stiffSlend, 1) + '≤' + fx(c.stiff.stiffSlendLim, 1) + '</code>）：<code>σ=' + fx(c.stiff.sigSt, 1) + '</code>，焊缝 <code>τeq=' + fx(c.stiff.tauWeq, 1) + ' ≤ ' + c.stiff.ffw + ' MPa</code> ' + badge(c.stiff.slendOk && c.stiff.strOk && c.stiff.weldStOk)
       ]));
     } else if (r.useStiff && c.stiff) {
-      sec3Steps.push(eqStep("1. 平板式竖向加劲肋宽厚比、强度与角焊缝", "GB 50017 表8.4.1 & §11.2.2", [
+      var clrCkH = r.checks.filter(function (x) { return x.id === "clearance"; })[0];
+      var ribCoordTxt = (g.ribYs || []).map(function (v) { return fx(v, 0); }).join(", ");
+      var transCoordTxt = (g.transRibXs || []).map(function (v) { return fx(v, 0); }).join(", ");
+      var flExtCoordTxt = (g.flangeExtRibXs || []).map(function (v) { return fx(v, 0); }).join(", ");
+      sec3Steps.push(eqStep("1. 平板式竖向加劲肋布置（与锚栓联动）、宽厚比、强度与角焊缝", "GB 50017 表8.4.1 & §11.2.2", [
+        '加劲肋布置：<b>' + (r.nStiffMode === "auto" ? "按锚栓自动错位" : ("手动指定 " + r.nStiffMode + " 道/侧")) + '</b>，实配每侧 <code>' + g.ribYs.length + ' 道</code>（y=[' + ribCoordTxt + '] mm）' + (transCoordTxt ? ('，横向肋 x=[' + transCoordTxt + '] mm') : '，无横向肋') + (flExtCoordTxt ? ('，翼缘外延肋 x=[' + flExtCoordTxt + '] mm（消除翼缘外侧悬挑）') : '') + (clrCkH ? ('；防冲突净距：<code>' + esc(clrCkH.val) + '</code>（限值 <code>' + esc(clrCkH.lim) + '</code>） ' + badge(clrCkH.ok)) : ''),
         '加劲肋尺寸：<code>hst=' + g.stiffH + ' mm</code>，<code>tst=' + g.stiffT + ' mm</code>，焊脚 <code>hf=' + g.stiffHf + ' mm</code>；外伸宽厚比 <code>c/t = ' + fx(c.stiff.stiffSlend, 1) + ' ≤ 15√(235/fy) = ' + fx(c.stiff.stiffSlendLim, 1) + '</code> ' + badge(c.stiff.slendOk),
         '控制内力 <code>Vst=' + fx(c.stiff.Vst, 1) + ' kN</code>，<code>Mst=' + fx(c.stiff.Mst, 2) + ' kN·m</code> → <code>σ=' + fx(c.stiff.sigSt, 1) + ' ≤ ' + r.mat.f + ' MPa</code>，<code>τ=' + fx(c.stiff.tauSt, 1) + ' ≤ ' + r.mat.fv + ' MPa</code> ' + badge(c.stiff.strOk),
         '双面角焊缝（<code>he=' + fx(c.stiff.heSt, 1) + 'mm, lw=' + fx(c.stiff.lwSt, 0) + 'mm</code>）：<code>τeq=' + fx(c.stiff.tauWeq, 1) + ' ≤ ffw=' + c.stiff.ffw + ' MPa</code> ' + badge(c.stiff.weldStOk)
@@ -2330,6 +2820,7 @@
 
   var api = {
     defaultSteelBaseParams: defaultSteelBaseParams,
+    autoDesignSteelBase: autoDesignSteelBase,
     calcSteelBase: calcSteelBase,
     renderSteelBaseSVG: renderSteelBaseSVG,
     renderSteelBaseKpi: renderSteelBaseKpi,
