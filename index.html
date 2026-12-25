@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="toolbox.css" />
 <script src="i18n.js"></script>
 <link rel="stylesheet" href="app.css" />
+<link rel="stylesheet" href="raft.css" />
 </head>
 <body>
   <!-- 顶栏：左侧醒目克制的软件标识 + 右侧精确对齐的「菜单栏 + 命令工具栏」 -->
@@ -34,6 +35,7 @@
           <button type="button" data-menu="analyze" data-i18n="menu.analyze">分析</button>
           <button type="button" data-menu="result" data-i18n="menu.result">结果</button>
           <button type="button" data-menu="design" data-i18n="menu.design">设计</button>
+          <button type="button" data-menu="raft" data-i18n="menu.raft" title="筏板基础交互建模、弹性地基板计算、规范验算与配筋出图">筏板</button>
           <span class="m-sep"></span>
           <button type="button" data-menu="settings" data-i18n="menu.settings">设置</button>
         </nav>
@@ -268,6 +270,23 @@
           <span class="rib-spacer"></span>
           <button type="button" class="rbtn toggle" data-rchk="showAreaMesh" data-i18n="rib.areaMesh" title="显示/隐藏杆件内部分段点与面/墙内部细分网格">细分显示</button>
           <span class="rib-badge" id="rib-code-badge">GB50017 / GB50010</span>
+        </div>
+
+        <!-- 5.5 筏板基础命令条（左半固定通用 + 右半随步骤切换） -->
+        <div class="rib-strip" data-rib="raft">
+          <div class="rib-group" id="raftRibFixed">
+            <button type="button" class="rbtn active" data-raft-fixed="select" title="选择/编辑模式">▸ 选择</button>
+            <button type="button" class="rbtn" data-raft-fixed="undo" title="撤销 (Ctrl+Z)">↶</button>
+            <button type="button" class="rbtn" data-raft-fixed="redo" title="重做 (Ctrl+Y)">↷</button>
+            <button type="button" class="rbtn" data-raft-fixed="fit" title="适应视图">⊞ 适应</button>
+            <button type="button" class="rbtn toggle" data-raft-fixed="view3d" title="切换平面 2D / 3D 视图">3D</button>
+            <button type="button" class="rbtn toggle on" data-raft-fixed="axes" title="显示/隐藏坐标网格">轴网</button>
+            <button type="button" class="rbtn toggle on" data-raft-fixed="mesh" title="显示/隐藏有限元网格">网格</button>
+            <button type="button" class="rbtn toggle on" data-raft-fixed="loads" title="显示/隐藏柱荷载圆点">荷载</button>
+            <button type="button" class="rbtn toggle on" data-raft-fixed="labels" title="显示/隐藏标注">标注</button>
+          </div>
+          <span class="rib-sep"></span>
+          <div class="rib-group" id="raftRibDynamic"></div>
         </div>
 
         <!-- 6. 设置常用命令 -->
@@ -1332,6 +1351,15 @@
             </div>
           </div>
         </div>
+        <!-- F. 筏板基础 6 步工作流面板 -->
+        <div id="pane-raft" class="subpane hidden">
+          <div class="raft-stepper" id="raftStepper"></div>
+          <div class="raft-step-body" id="raftStepBody"></div>
+          <div class="raft-step-footer">
+            <button type="button" class="ibtn" id="raftBtnPrev">← 上一步</button>
+            <button type="button" class="ibtn pri" id="raftBtnNext">下一步 →</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1343,6 +1371,44 @@
     <!-- 右侧最大化图形舞台 -->
     <div class="panel stage" id="stagePanel">
       <div id="toolboxView" class="hidden"></div>
+      <div id="raftStage" class="hidden">
+        <div class="raft-canvas-wrap">
+          <canvas id="raftCanvas"></canvas>
+          <div id="raftHoverBox" class="hidden"></div>
+          <div id="raftPunchCard" class="hidden"></div>
+          <div id="raftLegend" class="hidden">
+            <div id="rlTitle" style="font-weight:600">基底反力 pk (kPa)</div>
+            <div class="rl-bar"></div>
+            <div class="rl-ends"><span id="rlMin">0</span><span id="rlMax">100</span></div>
+            <div class="rl-ctrl">
+              <input type="number" id="rlInLo" placeholder="下限"/>
+              <input type="number" id="rlInHi" placeholder="上限"/>
+              <button type="button" class="ibtn" id="rlApply">应用</button>
+              <button type="button" class="ibtn ghost" id="rlReset">自动</button>
+            </div>
+          </div>
+          <div id="raftCutPopup" class="hidden">
+            <div class="rcp-head">
+              <span>剖切线结果曲线</span>
+              <span class="rcp-head-acts">
+                <select id="rcpVar" style="width:auto;height:22px;padding:0 5px;font-size:11px;background:var(--bg-input);color:var(--tx-1);border:1px solid var(--bd-ctrl);border-radius:3px;flex:0 0 auto">
+                  <option value="pk">基底反力 pk (kPa)</option>
+                  <option value="w">竖向沉降 w (mm)</option>
+                  <option value="mx">板弯矩 Mx (kN·m/m)</option>
+                  <option value="my">板弯矩 My (kN·m/m)</option>
+                </select>
+                <button type="button" class="ibtn ghost" id="rcpClose">✕</button>
+              </span>
+            </div>
+            <canvas id="raftCutCanvas"></canvas>
+          </div>
+        </div>
+        <div class="raft-statusbar">
+          <span class="rs-cmd" id="raftStatusCmd">就绪</span>
+          <span id="raftStatusCoord">X=0.00m, Y=0.00m</span>
+        </div>
+      </div>
+
       <div id="calcPane" class="hidden">
         <div class="cb-head"><span id="calcTitle" data-i18n="msg.calcTitle">详细计算书</span><span><button id="calcPrint" type="button" data-i18n="act.print">打印</button> <button id="calcPdf" type="button" data-i18n="act.pdf">输出PDF</button> <button id="calcClose" type="button" data-i18n="act.closeSplit">关闭分栏</button></span></div>
         <div class="cb-body" id="calcBody"></div>
@@ -1873,6 +1939,8 @@
 <script src="analysis_ui.js"></script>
 <script src="webgl3d.js"></script>
 <script src="render3d.js"></script>
+<script src="raft_model.js"></script>
+<script src="raft_ui.js"></script>
 <script>
 (function () {
   function _t(key, vars) { return (window.FrameI18n && window.FrameI18n.t) ? window.FrameI18n.t(key, vars) : key; }
@@ -8423,6 +8491,7 @@
     for (var i = 0; i < btns.length; i++) { btns[i].className = (btns[i] === b) ? "active" : ""; }
     syncViewOpts();
     if (window.FrameYJKUI && FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
+    if (window.FrameRaftUI && FrameRaftUI.loadData) { FrameRaftUI.loadData(s.foundation || null); }
     if (typeof window.__updateRibbonOverflowUI === "function") { window.__updateRibbonOverflowUI(); }
     draw();
     drawForceCharts();
@@ -10549,15 +10618,21 @@
     if (D.menu === "load") { updateLoadContext(selCounts()); }
     if (D.menu === "result") { updateDispPanel(); drawForceCharts(); updateAreaForce(); }
     if (D.menu === "design") { updateDesignBrief(); updateDesignSummary(); }
+    if (D.menu === "raft" && window.FrameRaftUI) {
+      FrameRaftUI.init({ getSuperContext: function () { return { model: model, caseAna: caseAnas, ana: ana, memSec: memSec, areaSec: areaSec, yjkProject: yjkProject }; } });
+      FrameRaftUI.onActivate();
+    }
   }
 
   function syncViewOpts() {
     var m = D.menu || "result";
-    ["model", "load", "check", "analyze", "result", "design", "settings"].forEach(function (k) {
+    ["model", "load", "check", "analyze", "result", "design", "raft", "settings"].forEach(function (k) {
       var p = $("pane-" + k);
       if (p) { p.classList.toggle("hidden", k !== m); }
     });
-    if ($("selBar")) { $("selBar").classList.toggle("hidden", m === "settings" || m === "analyze"); }
+    if ($("selBar")) { $("selBar").classList.toggle("hidden", m === "settings" || m === "analyze" || m === "raft"); }
+    if ($("raftStage")) { $("raftStage").classList.toggle("hidden", m !== "raft"); }
+    if ($("stageRight")) { $("stageRight").classList.toggle("hidden", m === "raft"); }
     if ($("pp-del")) { $("pp-del").classList.toggle("hidden", m !== "model" && m !== "load"); }
     if ($("modelOverallBar")) { $("modelOverallBar").classList.toggle("hidden", m !== "model"); }
     if ($("modelSubTabs")) { $("modelSubTabs").classList.toggle("hidden", m !== "model"); }
@@ -11707,7 +11782,8 @@
       loadCombos: loadCombos, combosCustom: combosCustom,
       memDesignKind: memDesignKind, memDesignOverrides: memDesignOverrides,
       memDiv: memDiv, areaDiv: areaDiv, memRebar: memRebar, areaRebar: areaRebar,
-      yjkProject: yjkProject ? JSON.parse(JSON.stringify(yjkProject)) : null
+      yjkProject: yjkProject ? JSON.parse(JSON.stringify(yjkProject)) : null,
+      foundation: (window.FrameRaftUI && FrameRaftUI.getData) ? FrameRaftUI.getData() : null
     };
   }
   function cloneSnap(s) { return JSON.parse(JSON.stringify(s)); }

@@ -1,0 +1,340 @@
+/* FrameLab 筏板基础模块样式（兼容 Dark Graphite / Precision Light 双主题） */
+
+/* 筏板顶部动态命令条（严格单行，避免下拉框被全局 select{width:100%} 撑满换行裁剪） */
+#raftRibDynamic {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+#raftRibDynamic .rib-select {
+  width: auto;
+  min-width: 82px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  flex: 0 0 auto;
+}
+#raftRibDynamic .raft-rib-label {
+  font-size: 11.5px;
+  color: var(--tx-2);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+#pane-raft {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+}
+#pane-raft.hidden { display: none !important; }
+
+/* 顶部固定 6 步骤条（顺序固定不重排） */
+.raft-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px;
+  background: var(--bg-sec-head);
+  border-bottom: 1px solid var(--bd-hair);
+  flex-shrink: 0;
+}
+.raft-step-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 6px;
+  font-size: 11.5px;
+  border-radius: 4px;
+  border: 1px solid var(--bd-ctrl);
+  background: var(--bg-btn);
+  color: var(--tx-2);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.raft-step-btn:hover { background: var(--bg-btn-hover); color: var(--tx-1); }
+.raft-step-btn.active {
+  background: var(--accent-bg);
+  border-color: var(--accent-bd);
+  color: var(--accent-tx);
+  font-weight: 600;
+}
+.raft-step-btn .rs-badge {
+  font-size: 10px;
+  font-weight: 700;
+  min-width: 14px;
+  text-align: center;
+}
+.raft-step-btn.st-done .rs-badge { color: var(--ok-dot); }
+.raft-step-btn.st-dirty .rs-badge { color: var(--warn-tx); }
+.raft-step-btn.st-err .rs-badge { color: var(--danger-tx); }
+.raft-step-btn.active .rs-badge { color: var(--accent-tx); }
+
+/* 中间步骤滚动内容区 */
+.raft-step-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px;
+  min-height: 0;
+}
+
+/* 底部固定 [上一步] [下一步] */
+.raft-step-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--bd-hair);
+  background: var(--bg-sec-head);
+  flex-shrink: 0;
+}
+.raft-step-footer button { flex: 1; }
+
+/* PKPM 式 3 列紧凑表单 */
+.raft-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 78px 42px;
+  gap: 4px 6px;
+  align-items: center;
+  font-size: 11.5px;
+}
+.raft-form-grid label { color: var(--tx-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.raft-form-grid input, .raft-form-grid select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 5px;
+  font-size: 11.5px;
+  background: var(--bg-input);
+  color: var(--tx-1);
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 3px;
+}
+.raft-form-grid .rf-unit { color: var(--tx-3); font-size: 10.5px; }
+
+.raft-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-hair);
+  border-radius: 5px;
+  padding: 7px 8px;
+  margin-bottom: 8px;
+}
+.raft-card-ttl {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tx-head);
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.raft-formula-box {
+  margin-top: 6px;
+  padding: 5px 7px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--accent-tx);
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-bd);
+  border-radius: 4px;
+  word-break: break-all;
+}
+
+/* 构件与验算紧凑表格 */
+.raft-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.raft-tbl th, .raft-tbl td {
+  border-bottom: 1px solid var(--bd-hair);
+  padding: 4px 4px;
+  text-align: left;
+}
+.raft-tbl th { color: var(--tx-3); font-weight: 600; }
+.raft-tbl tr.clickable { cursor: pointer; }
+.raft-tbl tr.clickable:hover { background: var(--bg-btn-hover); }
+.raft-tbl tr.selected { background: var(--accent-bg); }
+
+.raft-pill {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.raft-pill.ok { background: rgba(52, 211, 153, .16); color: var(--ok-dot); }
+.raft-pill.warn { background: var(--warn-bg); color: var(--warn-tx); }
+.raft-pill.err { background: var(--danger-bg); color: var(--danger-tx); }
+
+.raft-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.raft-item-row:hover { background: var(--bg-btn-hover); }
+.raft-item-row.selected { background: var(--accent-bg); border-color: var(--accent-bd); color: var(--accent-tx); }
+
+/* 筏板专用画布舞台 */
+#raftStage {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-app);
+}
+#raftStage.hidden { display: none !important; }
+
+.raft-canvas-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+#raftCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+/* 底部状态栏（当前命令提示 + 坐标 + 快捷统计） */
+.raft-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  background: var(--bg-status);
+  border-top: 1px solid var(--bd-hair);
+  color: var(--tx-2);
+  flex-shrink: 0;
+}
+.raft-statusbar .rs-cmd { color: var(--accent-tx); font-weight: 600; }
+
+/* 悬停读数框 */
+#raftHoverBox {
+  position: absolute;
+  pointer-events: none;
+  z-index: 20;
+  padding: 5px 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  background: rgba(18, 22, 30, 0.92);
+  color: #e4e7ee;
+  border: 1px solid var(--bd-strong);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .35);
+  white-space: nowrap;
+}
+body.light #raftHoverBox {
+  background: rgba(255, 255, 255, 0.96);
+  color: #1e293b;
+}
+#raftHoverBox.hidden { display: none !important; }
+
+/* 色带图例条 */
+#raftLegend {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 15;
+  width: 220px;
+  padding: 7px 9px;
+  background: rgba(26, 29, 35, 0.92);
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--tx-1);
+}
+body.light #raftLegend { background: rgba(255, 255, 255, 0.94); }
+#raftLegend.hidden { display: none !important; }
+.rl-bar {
+  height: 12px;
+  border-radius: 3px;
+  margin: 5px 0 3px;
+  background: linear-gradient(90deg, #1d4ed8 0%, #06b6d4 25%, #22c55e 50%, #eab308 75%, #ef4444 100%);
+}
+.rl-ends { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--tx-2); }
+.rl-ctrl { display: flex; gap: 4px; margin-top: 5px; align-items: center; }
+.rl-ctrl input {
+  width: 56px;
+  padding: 2px 4px;
+  font-size: 10.5px;
+  background: var(--bg-input);
+  color: var(--tx-1);
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 3px;
+}
+
+/* 剖切线曲线弹窗 */
+#raftCutPopup {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 18;
+  width: 440px;
+  max-width: calc(100% - 28px);
+  background: var(--bg-panel);
+  border: 1px solid var(--bd-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
+  padding: 8px 10px;
+}
+#raftCutPopup.hidden { display: none !important; }
+.rcp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.rcp-head-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+#raftCutCanvas {
+  width: 100%;
+  height: 180px;
+  display: block;
+  background: var(--bg-input);
+  border: 1px solid var(--bd-hair);
+  border-radius: 4px;
+}
+
+/* 冲切详情浮卡 */
+#raftPunchCard {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  z-index: 18;
+  width: 270px;
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-bd);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+}
+#raftPunchCard.hidden { display: none !important; }

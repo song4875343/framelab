@@ -28,7 +28,8 @@ const CORE_MODULES = [
   "yjk_model.js",
   "model_check.js",
   "rebar_plan.js",
-  "project_io.js"
+  "project_io.js",
+  "raft_model.js"
 ];
 
 for (const file of CORE_MODULES) {
@@ -55,6 +56,7 @@ const FrameSteelToolbox = globalThis.FrameSteelToolbox;
 const FrameSecondOrder = globalThis.FrameSecondOrder;
 const FrameEffectiveLength = globalThis.FrameEffectiveLength;
 const FrameProjectIO = globalThis.FrameProjectIO;
+const FrameRaft = globalThis.FrameRaft;
 
 // 标准材料库（E 单位 kN/m² = kPa，与 index.html 完全一致）
 const MATERIALS = {
@@ -262,7 +264,8 @@ function toSnapshot(state) {
     areaDiv: clone(state.areaDiv || {}),
     memRebar: clone(state.memRebar || {}),
     areaRebar: clone(state.areaRebar || {}),
-    yjkProject: state.yjkProject ? clone(state.yjkProject) : null
+    yjkProject: state.yjkProject ? clone(state.yjkProject) : null,
+    foundation: state.foundation && FrameRaft ? FrameRaft.serializeFoundation(state.foundation) : (state.foundation ? clone(state.foundation) : null)
   };
 }
 
@@ -723,6 +726,7 @@ const api = {
   FrameSecondOrder,
   FrameEffectiveLength,
   FrameProjectIO,
+  FrameRaft,
   MATERIALS,
   DEF_STIFF,
   // 便捷建模与寻址工具

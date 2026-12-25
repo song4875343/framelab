@@ -37,6 +37,7 @@
     "menu.analyze": "分析",
     "menu.result": "结果",
     "menu.design": "设计",
+    "menu.raft": "筏板",
     "menu.settings": "设置",
 
     "rib.select": "▸ 选择",
@@ -425,6 +426,7 @@
     "menu.analyze": "Analyze",
     "menu.result": "Results",
     "menu.design": "Design",
+    "menu.raft": "Raft",
     "menu.settings": "Settings",
 
     "rib.select": "▸ Select",
