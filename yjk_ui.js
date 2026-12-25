@@ -353,12 +353,62 @@
     return p.stdFloors[0] || null;
   }
 
+  function isNodeSupportObj(n) {
+    if (!n) { return false; }
+    var sup = n.sup || n.support;
+    if (sup && sup !== "free" && sup !== "none") { return true; }
+    var bc = n.bc || n.fix || null;
+    return !!(bc && (bc.ux || bc.uy || bc.uz || bc.rx || bc.ry || bc.rz || bc.z || bc.y));
+  }
+
+  function getSupportLayerInfo() {
+    var proj = getProj();
+    var freeSt = (host && host.getFreeState) ? host.getFreeState() : null;
+    var mdl = freeSt && freeSt.model;
+    var nodes = [];
+    var minZ = Infinity, maxZ = -Infinity;
+    if (mdl && Array.isArray(mdl.nodes)) {
+      mdl.nodes.forEach(function (n) {
+        if (!isNodeSupportObj(n)) { return; }
+        nodes.push(n);
+        var z = num(n.z, 0);
+        if (z < minZ) { minZ = z; }
+        if (z > maxZ) { maxZ = z; }
+      });
+    }
+    if (!nodes.length && proj && Array.isArray(proj.storyAssembly) && proj.storyAssembly.length) {
+      proj.storyAssembly.forEach(function (st) {
+        var zb = isFinite(st.baseElev) ? Number(st.baseElev) : 0;
+        if (zb < minZ) { minZ = zb; }
+        if (zb > maxZ) { maxZ = zb; }
+      });
+    }
+    if (!isFinite(minZ)) { minZ = 0; maxZ = 0; }
+    return {
+      nodes: nodes,
+      count: nodes.length,
+      minZ: minZ,
+      maxZ: maxZ,
+      isStepped: Math.abs(maxZ - minZ) > 0.05
+    };
+  }
+
   function isDesignPlanActive() {
     if (!isYJK() || !host) { return false; }
     var D = host.getD();
     var tgt = getActiveTarget();
     var wk0 = (D.winAssign && D.winAssign[0]) || "plan";
-    return wk0 === "plan" && tgt.kind === "std" && (D.view === "design" || D.menu === "design");
+    return wk0 === "plan" && (tgt.kind === "std" || tgt.kind === "support") && (D.view === "design" || D.menu === "design");
+  }
+
+  function isSupportPlanActive() {
+    if (!isYJK() || !host) { return false; }
+    var D = host.getD();
+    var tgt = getActiveTarget();
+    var wk0 = (D.winAssign && D.winAssign[0]) || "plan";
+    if (wk0 !== "plan") { return false; }
+    if (tgt.kind === "support") { return true; }
+    return isDesignPlanActive() && !!(ui.rebarTarget && ui.rebarTarget.kind === "support");
   }
 
   function isPlan2DActive() {
@@ -366,7 +416,7 @@
     var D = host.getD();
     var tgt = getActiveTarget();
     var wk0 = (D.winAssign && D.winAssign[0]) || "plan";
-    return wk0 === "plan" && tgt.kind === "std" && (D.menu === "model" || D.menu === "load" || D.menu === "check" || D.menu === "design" || D.view === "design");
+    return wk0 === "plan" && (tgt.kind === "std" || tgt.kind === "support") && (D.menu === "model" || D.menu === "load" || D.menu === "check" || D.menu === "design" || D.view === "design");
   }
 
   function isSpaceEditActive() {
@@ -849,7 +899,9 @@
     if (w0 && yjk) {
       var tgt = tgtCur;
       if (plan2d) {
-        if (isDesignPlanActive()) {
+        if (isSupportPlanActive()) {
+          w0.textContent = "YJK 支座层 · 基础平面";
+        } else if (isDesignPlanActive()) {
           w0.textContent = "YJK 平面配筋简图";
         } else if (D.menu === "check") {
           var sfC = getActiveStdFloor();
@@ -894,6 +946,7 @@
   function refreshYjkRibbonState() {
     var tgt = getActiveTarget();
     var is3dScope = (tgt.kind === "assembly3d" || tgt.kind === "space");
+    var isSupScope = (tgt.kind === "support");
     var scopeBtns = document.querySelectorAll("#yjkViewScope button[data-yscope]");
     for (var i = 0; i < scopeBtns.length; i++) {
       var sc = scopeBtns[i].getAttribute("data-yscope");
@@ -901,7 +954,11 @@
     }
     var planTools = $("yjkPlanTools");
     var tools3d = $("yjk3dTools");
-    if (planTools) { planTools.style.display = is3dScope ? "none" : "inline-flex"; planTools.classList.toggle("hidden", is3dScope); }
+    if (planTools) {
+      var hidePlanT = is3dScope || isSupScope;
+      planTools.style.display = hidePlanT ? "none" : "inline-flex";
+      planTools.classList.toggle("hidden", hidePlanT);
+    }
     if (tools3d) { tools3d.style.display = is3dScope ? "inline-flex" : "none"; }
     var bVtChk = $("chk-btn-vt-toggle");
     if (bVtChk) { bVtChk.classList.toggle("active", !!ui.showVertTakedown); bVtChk.classList.toggle("pri", !!ui.showVertTakedown); }
@@ -1055,6 +1112,11 @@
     var editToolsList = ["move", "copy", "mirror"];
     var spaceToolsList = ["spaceNode", "spaceMember"];
 
+    // 支座层为只读基础视图：禁止在支座层激活构件绘建工具
+    if (tgt.kind === "support" && (planToolsList.indexOf(nextTool) >= 0 || editToolsList.indexOf(nextTool) >= 0)) {
+      if (host && host.showToast) { host.showToast("支座层为只读基础平面，请切换到标准层编辑构件"); }
+      nextTool = "select";
+    }
     // 全楼/空间模式下点击标准层平面工具或平面编辑工具：自动切至当前激活标准层平面并激活该工具
     if (proj && (tgt.kind === "assembly3d" || tgt.kind === "space") && (planToolsList.indexOf(nextTool) >= 0 || editToolsList.indexOf(nextTool) >= 0)) {
       var sfCur = getActiveStdFloor();
@@ -1113,10 +1175,15 @@
     var proj = getProj();
     if (!proj) { return; }
     var prevKind = proj.activeViewTarget && proj.activeViewTarget.kind;
-    if (kind === "std") {
+    if (kind === "support") {
+      proj.activeViewTarget = { kind: "support", id: "support" };
+      ui.tool = "select";
+      if (ui.rebarTarget && ui.rebarTarget.kind !== "support") { ui.rebarTarget = { kind: "support" }; }
+    } else if (kind === "std") {
       var sfId = id || (proj.stdFloors[0] && proj.stdFloors[0].id);
       proj.activeViewTarget = { kind: "std", id: sfId };
       if (ui.tool.indexOf("space") === 0) { ui.tool = "select"; }
+      if (ui.rebarTarget && ui.rebarTarget.kind === "support") { ui.rebarTarget = null; }
     } else if (kind === "space") {
       proj.activeViewTarget = { kind: "assembly3d", id: "all" };
       if (ui.tool !== "select" && ui.tool.indexOf("space") !== 0) { ui.tool = "select"; }
@@ -1133,8 +1200,20 @@
     ui.boxSel = null;
     ui.spaceHoverNid = null;
     ui.selFilter = "all";
-    clearSelSet();
-    if (kind === "std") {
+    if (!(opts && opts.keepSelection)) { clearSelSet(); }
+    if (kind === "support") {
+      var DsSup = host.getD();
+      DsSup.winAssign = ["plan", "persp", "secX", "secY"];
+      try {
+        var supInfo = getSupportLayerInfo();
+        DsSup.planeZ = Number(supInfo.minZ.toFixed(3));
+        var inpZSup = $("in-planeZ");
+        if (inpZSup) { inpZSup.value = String(DsSup.planeZ); }
+      } catch (eSupZ) {}
+      if (!(opts && opts.keepCam && (prevKind === "std" || prevKind === "support"))) {
+        fitPlanView();
+      }
+    } else if (kind === "std") {
       // 标准层平面编辑：0号大窗为 2D 平面，1号小窗为全楼 3D 透视联动，2/3号为立面
       var D3 = host.getD();
       D3.winAssign = ["plan", "persp", "secX", "secY"];
@@ -1148,7 +1227,7 @@
           if (inpZ) { inpZ.value = String(D3.planeZ); }
         }
       } catch (ePz) {}
-      if (!(opts && opts.keepCam && prevKind === "std")) {
+      if (!(opts && opts.keepCam && (prevKind === "std" || prevKind === "support"))) {
         fitPlanView();
       }
     }
@@ -1159,7 +1238,19 @@
   function getStdFloorNavInfo() {
     var proj = getProj();
     var list = (proj && proj.stdFloors) || [];
-    if (!list.length) { return { count: 0, idx: -1, current: null, prev: null, next: null }; }
+    if (!list.length) { return { count: 0, idx: -1, current: null, prev: null, next: null, isSupport: false }; }
+    var tgt = getActiveTarget();
+    var supEntry = { id: "__support__", name: "支座层 (基础)", isSupport: true };
+    if (tgt && tgt.kind === "support") {
+      return {
+        count: list.length,
+        idx: -1,
+        current: supEntry,
+        prev: null,
+        next: list[0],
+        isSupport: true
+      };
+    }
     var cur = getActiveStdFloor();
     var idx = -1;
     for (var i = 0; i < list.length; i++) {
@@ -1170,8 +1261,9 @@
       count: list.length,
       idx: idx,
       current: list[idx],
-      prev: idx > 0 ? list[idx - 1] : null,
-      next: idx < list.length - 1 ? list[idx + 1] : null
+      prev: idx > 0 ? list[idx - 1] : supEntry,
+      next: idx < list.length - 1 ? list[idx + 1] : null,
+      isSupport: false
     };
   }
 
@@ -1180,7 +1272,11 @@
     if (!info.count) { return false; }
     var target = dir > 0 ? info.next : info.prev;
     if (!target) { return false; }
-    setViewTarget("std", target.id, { keepCam: true });
+    if (target.isSupport) {
+      setViewTarget("support", "support", { keepCam: true });
+    } else {
+      setViewTarget("std", target.id, { keepCam: true });
+    }
     return true;
   }
 
@@ -1711,7 +1807,16 @@
 
     var sfList = proj.stdFloors || [];
     var canDelSf = sfList.length > 1;
+    var supInfoList = getSupportLayerInfo();
+    var supElevTxt = supInfoList.isStepped
+      ? (supInfoList.minZ.toFixed(2) + "~" + supInfoList.maxZ.toFixed(2) + "m")
+      : ("Z=" + supInfoList.minZ.toFixed(2) + "m");
     h.push('<div class="yjk-floor-list">');
+    h.push('<div class="yjk-floor-item yjk-support-item' + (tgt.kind === "support" ? ' active' : '') + '" data-ysupport="1" title="点击切换到支座层（基础平面），可点选支座并与独基设计列表双向联动">');
+    h.push('<span class="yjk-dot" style="background:#f59e0b"></span>');
+    h.push('<div class="yjk-fi-main"><div class="yjk-fi-name">支座层 (基础) <span class="yjk-fi-badge" title="支座标高">' + esc(supElevTxt) + '</span></div>');
+    h.push('<div class="yjk-fi-sub">' + supInfoList.count + ' 个支座' + (supInfoList.isStepped ? '（含分台阶）' : '') + ' · 只读基础平面</div></div>');
+    h.push('</div>');
     sfList.forEach(function (sf, sIdx) {
       var active = tgt.kind === "std" && tgt.id === sf.id;
       var used = fmtUsage(sfUsage[sf.id]);
@@ -2105,9 +2210,10 @@
     h.push('<button type="button" class="ibtn" id="yp-btn-secreplace" title="全楼/当前标准层截面查找与批量替换" style="padding:1px 6px;font-size:10.5px">⇄ 换截面</button>');
     h.push('</span></div><div class="sec-body">');
 
-    // 1) 3D 视图中选中已编译节点 -> 复用自由模式边界条件卡片 + 删除空间节点 / 跳转标准层
-    var sel3Ns = (!isPlan2DActive() && host && host.getSelectedCompiledNodes) ? host.getSelectedCompiledNodes() : [];
-    if (!isPlan2DActive() && sel3Ns.length > 0) {
+    // 1) 3D 视图或支座层平面中选中已编译节点 -> 复用自由模式边界条件卡片 + 删除空间节点 / 跳转标准层
+    var allowCompiledNodeCard = (!isPlan2DActive() || isSupportPlanActive());
+    var sel3Ns = (allowCompiledNodeCard && host && host.getSelectedCompiledNodes) ? host.getSelectedCompiledNodes() : [];
+    if (allowCompiledNodeCard && sel3Ns.length > 0) {
       var sn0 = sel3Ns[0];
       var nd0 = sn0.node;
       var ciN0 = sn0.compileInfo;
@@ -2337,6 +2443,21 @@
         h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">空间层 · 未选中对象</div>' +
           '<div>• 点顶栏 <b>空间点 / 空间杆</b> 设置新建默认参数</div>' +
           '<div>• 在「楼层」页列表点击或画布 Shift+点选空间实体即可单选/多选编辑</div></div>');
+      }
+      h.push('</div>');
+      return h.join("");
+    }
+
+    if (tgt.kind === "support") {
+      var supMetaP = getSupportLayerInfo();
+      var supZTxtP = supMetaP.isStepped
+        ? (supMetaP.minZ.toFixed(2) + " ~ " + supMetaP.maxZ.toFixed(2) + " m（含分台阶）")
+        : ("Z = " + supMetaP.minZ.toFixed(2) + " m");
+      if (!sel3Ns.length) {
+        h.push('<div class="mui-empty-box"><div style="font-weight:600;color:var(--tx-1);margin-bottom:4px">支座层（基础平面 · 只读）</div>' +
+          '<div>• 共 <b>' + supMetaP.count + '</b> 个支座节点，标高 <b>' + esc(supZTxtP) + '</b></div>' +
+          '<div>• 点击平面中任意支座节点可高亮并联动「独基设计」基础列表对应项</div>' +
+          '<div>• 点击基础列表项将自动高亮对应柱脚；如需增删构件请切换至标准层</div></div>');
       }
       h.push('</div>');
       return h.join("");
@@ -2940,6 +3061,13 @@
     var proj = getProj();
     if (!proj) { return; }
 
+    // 0) 支座层（基础平面）切换
+    var supFloorEl = document.querySelector("#yjkManagerCard .yjk-floor-item[data-ysupport]");
+    if (supFloorEl) {
+      supFloorEl.addEventListener("click", function () {
+        setViewTarget("support", "support");
+      });
+    }
     // 1) 标准层行切换与行内操作
     var sfItems = document.querySelectorAll("#yjkManagerCard .yjk-floor-item[data-ysf]");
     for (var i = 0; i < sfItems.length; i++) {
@@ -4757,6 +4885,391 @@
     return true;
   }
 
+  function drawPlanGridAndDims(ctx, proj, toX, toY, gScale, light, isSelFn) {
+    var axR = clamp(11 * gScale, 6, 28);
+    var axFont = +(clamp(10.5 * gScale, 6, 28)).toFixed(1);
+    var g0Dim = (ui.showDims !== false && proj.grids && proj.grids.length && Math.abs(num(proj.grids[0].angleDeg, 0)) < 1e-2) ? proj.grids[0] : null;
+    var dimFont = +(clamp(9.5 * gScale, 7, 16)).toFixed(1);
+    var dimOff1 = Math.max(18, Math.round(22 * gScale));
+    var dimGap2 = Math.max(19, Math.round(dimFont + 9));
+    var dimOff2 = dimOff1 + dimGap2;
+    var dimTick = clamp(3.5 * gScale, 2.5, 6);
+    var baseGridExt = g0Dim ? (dimOff2 + Math.ceil(dimFont) + 8) : 22;
+    var lines = FrameYJK.gridLinesOf(proj);
+    ctx.save();
+    if (g0Dim) {
+      var ox0 = num(g0Dim.origin && g0Dim.origin.x, 0), oy0 = num(g0Dim.origin && g0Dim.origin.y, 0);
+      var xsD = [ox0], ysD = [oy0];
+      (g0Dim.xSpacings || []).forEach(function (sp) { xsD.push(xsD[xsD.length - 1] + num(sp, 0)); });
+      (g0Dim.ySpacings || []).forEach(function (sp) { ysD.push(ysD[ysD.length - 1] + num(sp, 0)); });
+      var dimCol = light ? "rgba(71,85,105,0.78)" : "rgba(148,163,184,0.68)";
+      var extCol = light ? "rgba(100,116,139,0.40)" : "rgba(148,163,184,0.32)";
+      ctx.setLineDash([]);
+      ctx.font = "500 " + dimFont + "px Consolas, Segoe UI";
+      ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+      if (xsD.length >= 2) {
+        var yEdgeB = toY(ysD[0]);
+        var yBotScr = yEdgeB + dimOff1;
+        var yTotScr = yEdgeB + dimOff2;
+        ctx.strokeStyle = extCol; ctx.lineWidth = 0.75;
+        for (var xeI = 0; xeI < xsD.length; xeI++) {
+          var sxe = toX(xsD[xeI]);
+          var endExtY = (xeI === 0 || xeI === xsD.length - 1) ? (yTotScr + 4) : (yBotScr + 4);
+          ctx.beginPath(); ctx.moveTo(sxe, yEdgeB + 6); ctx.lineTo(sxe, endExtY); ctx.stroke();
+        }
+        ctx.strokeStyle = dimCol; ctx.fillStyle = dimCol; ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(toX(xsD[0]), yBotScr); ctx.lineTo(toX(xsD[xsD.length - 1]), yBotScr); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(toX(xsD[0]), yTotScr); ctx.lineTo(toX(xsD[xsD.length - 1]), yTotScr); ctx.stroke();
+        for (var xiD = 0; xiD < xsD.length; xiD++) {
+          var sxD = toX(xsD[xiD]);
+          ctx.beginPath(); ctx.moveTo(sxD - dimTick, yBotScr + dimTick); ctx.lineTo(sxD + dimTick, yBotScr - dimTick); ctx.stroke();
+          if (xiD === 0 || xiD === xsD.length - 1) {
+            ctx.beginPath(); ctx.moveTo(sxD - dimTick, yTotScr + dimTick); ctx.lineTo(sxD + dimTick, yTotScr - dimTick); ctx.stroke();
+          }
+          if (xiD < xsD.length - 1) {
+            var spanX = xsD[xiD + 1] - xsD[xiD];
+            ctx.fillText(Math.round(spanX * 1000) + "", 0.5 * (sxD + toX(xsD[xiD + 1])), yBotScr - 2.5);
+          }
+        }
+        ctx.fillText(Math.round((xsD[xsD.length - 1] - xsD[0]) * 1000) + "", 0.5 * (toX(xsD[0]) + toX(xsD[xsD.length - 1])), yTotScr - 2.5);
+      }
+      if (ysD.length >= 2) {
+        var xEdgeL = toX(xsD[0]);
+        var xLftScr = xEdgeL - dimOff1;
+        var xTotScr = xEdgeL - dimOff2;
+        ctx.strokeStyle = extCol; ctx.lineWidth = 0.75;
+        for (var yeI = 0; yeI < ysD.length; yeI++) {
+          var sye = toY(ysD[yeI]);
+          var endExtX = (yeI === 0 || yeI === ysD.length - 1) ? (xTotScr - 4) : (xLftScr - 4);
+          ctx.beginPath(); ctx.moveTo(xEdgeL - 6, sye); ctx.lineTo(endExtX, sye); ctx.stroke();
+        }
+        ctx.strokeStyle = dimCol; ctx.fillStyle = dimCol; ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(xLftScr, toY(ysD[0])); ctx.lineTo(xLftScr, toY(ysD[ysD.length - 1])); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(xTotScr, toY(ysD[0])); ctx.lineTo(xTotScr, toY(ysD[ysD.length - 1])); ctx.stroke();
+        for (var yiD = 0; yiD < ysD.length; yiD++) {
+          var syD = toY(ysD[yiD]);
+          ctx.beginPath(); ctx.moveTo(xLftScr - dimTick, syD + dimTick); ctx.lineTo(xLftScr + dimTick, syD - dimTick); ctx.stroke();
+          if (yiD === 0 || yiD === ysD.length - 1) {
+            ctx.beginPath(); ctx.moveTo(xTotScr - dimTick, syD + dimTick); ctx.lineTo(xTotScr + dimTick, syD - dimTick); ctx.stroke();
+          }
+          if (yiD < ysD.length - 1) {
+            var spanY = ysD[yiD + 1] - ysD[yiD];
+            ctx.save();
+            ctx.translate(xLftScr - 3, 0.5 * (syD + toY(ysD[yiD + 1])));
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(Math.round(spanY * 1000) + "", 0, 0);
+            ctx.restore();
+          }
+        }
+        ctx.save();
+        ctx.translate(xTotScr - 3, 0.5 * (toY(ysD[0]) + toY(ysD[ysD.length - 1])));
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText(Math.round((ysD[ysD.length - 1] - ysD[0]) * 1000) + "", 0, 0);
+        ctx.restore();
+      }
+    }
+    lines.forEach(function (ln) {
+      var isAux = ln.gridId === "AXIS";
+      var isBaseG = !isAux && g0Dim && ln.gridId === g0Dim.id;
+      var isSelAx = isAux && isSelFn && isSelFn("axes", ln.id);
+      var x1 = toX(ln.x1), y1 = toY(ln.y1), x2 = toX(ln.x2), y2 = toY(ln.y2);
+      var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+      var ux = dx / len, uy = dy / len;
+      var extStart = isBaseG ? baseGridExt : (isAux ? 14 : 22);
+      var extEnd = isAux ? 14 : 22;
+      if (isSelAx) {
+        ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 2.4; ctx.setLineDash([8, 4]);
+      } else if (isAux) {
+        ctx.strokeStyle = light ? "rgba(217,119,6,0.72)" : "rgba(251,191,36,0.68)";
+        ctx.lineWidth = 1.4; ctx.setLineDash([6, 3, 2, 3]);
+      } else {
+        ctx.strokeStyle = light ? "rgba(100,116,139,0.42)" : "rgba(148,163,184,0.28)";
+        ctx.lineWidth = 1; ctx.setLineDash([8, 4, 2, 4]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(x1 - ux * extStart, y1 - uy * extStart);
+      ctx.lineTo(x2 + ux * extEnd, y2 + uy * extEnd);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      var bx = x1 - ux * (extStart + axR + 2), by = y1 - uy * (extStart + axR + 2);
+      ctx.fillStyle = isSelAx ? "#ef4444" : (light ? "#ffffff" : "#1e2430");
+      ctx.strokeStyle = isSelAx ? "#fca5a5" : (isAux ? "#f59e0b" : (light ? "#64748b" : "#94a3b8"));
+      ctx.lineWidth = isAux ? 1.4 : 1.2;
+      ctx.beginPath(); ctx.arc(bx, by, axR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = isSelAx ? "#ffffff" : (isAux ? (light ? "#b45309" : "#fcd34d") : (light ? "#334155" : "#e2e8f0"));
+      ctx.font = "600 " + axFont + "px Segoe UI, Microsoft YaHei";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(ln.label, bx, by);
+    });
+    ctx.restore();
+  }
+
+  function drawSupportPlanView(cvId, opts) {
+    opts = opts || {};
+    var cv = $(cvId || "cv");
+    if (!cv || !host) { return false; }
+    var proj = getProj();
+    if (!proj) { return false; }
+    var D = host.getD();
+    var light = !!D.light;
+    var freeSt = host.getFreeState ? host.getFreeState() : {};
+    var mdl = freeSt.model || null;
+    var memSec = freeSt.memSec || {};
+    var supInfo = getSupportLayerInfo();
+    var supNodes = supInfo.nodes || [];
+    var isEmbedded = !!(opts.ctx && opts.toX && opts.toY);
+    var isMainPlan = opts.isMain !== false;
+    var ctx, cw, ch, toX, toY, bs;
+
+    if (isEmbedded) {
+      ctx = opts.ctx;
+      cw = opts.cw || 800;
+      ch = opts.ch || 600;
+      toX = opts.toX;
+      toY = opts.toY;
+      bs = opts.bs || 30;
+    } else {
+      var box = (cv.parentNode && cv.parentNode.getBoundingClientRect) ? cv.parentNode : cv;
+      var rect = box.getBoundingClientRect ? box.getBoundingClientRect() : { width: 800, height: 600 };
+      cw = Math.max(160, rect.width); ch = Math.max(120, rect.height);
+      var dpr = window.devicePixelRatio || 1;
+      var pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
+      if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+      ctx = cv.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = light ? "#f8fafc" : "#14171d";
+      ctx.fillRect(0, 0, cw, ch);
+      var refPts = supNodes.length ? supNodes : ((proj.stdFloors && proj.stdFloors[0] && proj.stdFloors[0].nodes) || []);
+      var tf = opts.tf || computePlanTransform(proj, { nodes: refPts }, cw, ch);
+      ui.viewTf = tf;
+      toX = tf.toX; toY = tf.toY; bs = tf.bs;
+    }
+
+    var gScale = +(D.displayScale || 1) * (isMainPlan ? 1 : 0.72);
+    var symK = clamp(gScale, 0.55, 2.4);
+    var planBgCol = light ? "#f8fafc" : "#14171d";
+    var bmFont = +(clamp(10 * gScale, 6, 26)).toFixed(1);
+
+    // 1. 轴网与两道尺寸线
+    if (D.showAxes !== false) {
+      drawPlanGridAndDims(ctx, proj, toX, toY, gScale, light, null);
+    }
+
+    // 2. 收集各支座所承托的柱截面及基础设计结果（如已计算独基）
+    var colSecByNid = {};
+    var nodeMapM = {};
+    if (mdl && Array.isArray(mdl.nodes)) {
+      mdl.nodes.forEach(function (n) { nodeMapM[n.id] = n; });
+    }
+    if (mdl && Array.isArray(mdl.members)) {
+      mdl.members.forEach(function (m) {
+        var s = memSec[m.id];
+        if (!s) { return; }
+        var na = m.a != null ? m.a : m.i;
+        var nb = m.b != null ? m.b : m.j;
+        var A = nodeMapM[na], B = nodeMapM[nb];
+        var isVert = !!(A && B && Math.abs(num(A.z, 0) - num(B.z, 0)) > Math.hypot(num(A.x, 0) - num(B.x, 0), num(A.y, 0) - num(B.y, 0)) * 0.5);
+        [na, nb].forEach(function (nid) {
+          if (nid == null) { return; }
+          if (!colSecByNid[nid] || (isVert && !colSecByNid[nid].isVert)) {
+            colSecByNid[nid] = { sec: s, isVert: isVert };
+          }
+        });
+      });
+    }
+    var fndMap = {};
+    if (global.FrameProTools && typeof global.FrameProTools.getLastFoundationRes === "function") {
+      var fRes = global.FrameProTools.getLastFoundationRes();
+      if (fRes && Array.isArray(fRes.items)) {
+        fRes.items.forEach(function (it) { if (it && it.nodeId != null) { fndMap[String(it.nodeId)] = it; } });
+      }
+    }
+    var selNodes = opts.selNodes || (host.getSelNodes ? host.getSelNodes() : null) || {};
+    var selectedIds = {};
+    if (host.getSelectedCompiledNodes) {
+      host.getSelectedCompiledNodes().forEach(function (x) { if (x && x.nid != null) { selectedIds[x.nid] = true; } });
+    }
+    Object.keys(selNodes).forEach(function (k) { if (selNodes[k]) { selectedIds[k] = true; } });
+
+    // 3. 可选参考底图：首层墙/梁淡虚线轮廓（辅助识别基础位置）
+    var sa0 = (proj.storyAssembly || [])[0];
+    var sf0 = sa0 && FrameYJK.stdFloorById ? FrameYJK.stdFloorById(proj, sa0.stdFloorId) : ((proj.stdFloors || [])[0] || null);
+    if (sf0 && sf0.nodes) {
+      var nMap0 = {};
+      sf0.nodes.forEach(function (n) { nMap0[n.id] = n; });
+      ctx.save();
+      ctx.globalAlpha = 0.16;
+      ctx.strokeStyle = light ? "#475569" : "#94a3b8";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      (sf0.beams || []).forEach(function (bm) {
+        var A = nMap0[bm.a], B = nMap0[bm.b];
+        if (!A || !B) { return; }
+        ctx.beginPath(); ctx.moveTo(toX(A.x), toY(A.y)); ctx.lineTo(toX(B.x), toY(B.y)); ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = light ? "#e11d48" : "#fb7185";
+      (sf0.walls || []).forEach(function (wl) {
+        var A = nMap0[wl.a], B = nMap0[wl.b];
+        if (!A || !B) { return; }
+        ctx.beginPath(); ctx.moveTo(toX(A.x), toY(A.y)); ctx.lineTo(toX(B.x), toY(B.y)); ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    // 4. 绘制各支座节点（独基轮廓 + 柱截面 + 支座符号 + 编号/标高/基础尺寸）
+    var hits = [];
+    var padBaseR = clamp(9.5 * symK, 7, 22);
+    var selCount = 0;
+
+    supNodes.forEach(function (n) {
+      var cx = toX(num(n.x, 0)), cy = toY(num(n.y, 0));
+      var bc = n.bc || {};
+      var isFix = !!(bc.rx || bc.ry || bc.rz);
+      var isPin = !isFix && !!(bc.ux && bc.uy && bc.uz);
+      var isSel = !!(selectedIds[n.id] || selectedIds[String(n.id)]);
+      if (isSel) { selCount++; }
+      var fIt = fndMap[String(n.id)] || null;
+      var colInfo = colSecByNid[n.id] || null;
+      var hitR = padBaseR;
+
+      // 4a. 若已计算独立基础，绘制虚线基础轮廓 B×L
+      if (fIt && isFinite(fIt.B) && isFinite(fIt.L)) {
+        var fw = Math.max(14, fIt.B * bs);
+        var fh = Math.max(14, fIt.L * bs);
+        ctx.save();
+        ctx.fillStyle = isSel
+          ? "rgba(255, 107, 53, 0.22)"
+          : (!fIt.ok ? "rgba(239, 68, 68, 0.14)" : (light ? "rgba(14, 165, 233, 0.10)" : "rgba(56, 189, 248, 0.12)"));
+        ctx.strokeStyle = isSel ? "#ff6b35" : (!fIt.ok ? "#ef4444" : (light ? "#0284c7" : "#38bdf8"));
+        ctx.lineWidth = isSel ? 2.4 : 1.3;
+        if (!isSel) { ctx.setLineDash([5, 3]); }
+        ctx.fillRect(cx - fw * 0.5, cy - fh * 0.5, fw, fh);
+        ctx.strokeRect(cx - fw * 0.5, cy - fh * 0.5, fw, fh);
+        ctx.setLineDash([]);
+        ctx.restore();
+        hitR = Math.max(hitR, Math.min(36, Math.max(fw, fh) * 0.5));
+      }
+
+      // 4b. 选中光晕（与 render3d.js drawSupport 高亮风格统一）
+      if (isSel) {
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 107, 53, 0.26)";
+        ctx.strokeStyle = "#ff6b35";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.arc(cx, cy, padBaseR * 1.65, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+
+      // 4c. 支座平面符号（刚接：双框矩形垫块；铰接：圆圈+三角十字；部分约束：菱形）
+      ctx.save();
+      var supStroke = isSel ? "#ff6b35" : (light ? "#d97706" : "#f59e0b");
+      var supFill = isSel ? "rgba(255,107,53,0.34)" : (light ? "rgba(245,158,11,0.16)" : "rgba(245,158,11,0.20)");
+      if (isFix) {
+        var rS = padBaseR;
+        ctx.fillStyle = supFill;
+        ctx.strokeStyle = supStroke;
+        ctx.lineWidth = isSel ? 2.2 : 1.4;
+        ctx.fillRect(cx - rS, cy - rS, rS * 2, rS * 2);
+        ctx.strokeRect(cx - rS, cy - rS, rS * 2, rS * 2);
+        ctx.beginPath();
+        ctx.moveTo(cx - rS, cy - rS); ctx.lineTo(cx + rS, cy + rS);
+        ctx.moveTo(cx + rS, cy - rS); ctx.lineTo(cx - rS, cy + rS);
+        ctx.stroke();
+      } else if (isPin) {
+        ctx.fillStyle = supFill;
+        ctx.strokeStyle = supStroke;
+        ctx.lineWidth = isSel ? 2.2 : 1.5;
+        ctx.beginPath(); ctx.arc(cx, cy, padBaseR * 0.92, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - padBaseR * 0.72, cy + padBaseR * 0.45);
+        ctx.lineTo(cx, cy - padBaseR * 0.72);
+        ctx.lineTo(cx + padBaseR * 0.72, cy + padBaseR * 0.45);
+        ctx.closePath();
+        ctx.stroke();
+      } else {
+        var rD = padBaseR * 1.05;
+        ctx.fillStyle = supFill;
+        ctx.strokeStyle = supStroke;
+        ctx.lineWidth = isSel ? 2.2 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - rD); ctx.lineTo(cx + rD, cy); ctx.lineTo(cx, cy + rD); ctx.lineTo(cx - rD, cy);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+      ctx.restore();
+
+      // 4d. 柱脚真实截面示意（若该支座承托柱构件）
+      if (colInfo && colInfo.sec) {
+        ctx.save();
+        var colFill = isSel ? "#ff6b35" : (light ? "#0f172a" : "#e2e8f0");
+        var colStrk = isSel ? "#fef08a" : (light ? "#3b82f6" : "#38bdf8");
+        drawPlanColShape(ctx, cx, cy, colInfo.sec, bs, colFill, colStrk, isSel ? 2.0 : 1.1, planBgCol);
+        ctx.restore();
+      }
+
+      // 4e. 节点编号、分台阶标高、独基尺寸标注
+      ctx.save();
+      ctx.font = (isSel ? "700 " : "600 ") + bmFont + "px Consolas, Segoe UI";
+      ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+      var tx = cx + padBaseR + 4, ty = cy - 2;
+      var idTxt = "N" + n.id + (isFix ? " 刚" : (isPin ? " 铰" : ""));
+      ctx.fillStyle = isSel ? "#ff6b35" : (light ? "#0f172a" : "#f8fafc");
+      ctx.fillText(idTxt, tx, ty);
+      var subLine = [];
+      if (supInfo.isStepped && Math.abs(num(n.z, 0) - supInfo.minZ) > 0.05) {
+        subLine.push("Z=" + num(n.z, 0).toFixed(2) + "m");
+      }
+      if (fIt) {
+        subLine.push(fIt.B.toFixed(1) + "×" + fIt.L.toFixed(1) + (fIt.ok ? "" : " ✘"));
+      }
+      if (subLine.length) {
+        ctx.textBaseline = "top";
+        ctx.font = "600 " + Math.max(7.5, bmFont - 0.8) + "px Consolas, Segoe UI";
+        ctx.fillStyle = isSel ? "#ff6b35" : ((fIt && !fIt.ok) ? "#ef4444" : (light ? "#0369a1" : "#7dd3fc"));
+        ctx.fillText(subLine.join(" "), tx, cy + 2);
+      }
+      ctx.restore();
+
+      hits.push({ id: n.id, x: cx, y: cy, r: hitR });
+    });
+
+    if (!isEmbedded || opts.recordHits) { ui._lastSupportHits = hits; }
+
+    // 5. 空提示
+    if (!supNodes.length && isMainPlan) {
+      ctx.save();
+      ctx.font = "600 13px Segoe UI, Microsoft YaHei";
+      ctx.fillStyle = light ? "#64748b" : "#94a3b8";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("当前模型暂无支座节点（请确认首层柱/墙底标高或边界条件）", cw / 2, ch / 2);
+      ctx.restore();
+    }
+
+    // 6. 左下角角标
+    if (isMainPlan) {
+      ctx.save();
+      ctx.fillStyle = light ? "rgba(255,255,255,0.88)" : "rgba(20,23,29,0.84)";
+      ctx.strokeStyle = light ? "#cbd5e1" : "#334155";
+      ctx.lineWidth = 1;
+      var zLbl = supInfo.isStepped
+        ? (supInfo.minZ.toFixed(2) + "~" + supInfo.maxZ.toFixed(2) + "m (含分台阶)")
+        : (supInfo.minZ.toFixed(2) + "m");
+      var badgeTxt = "支座层 (基础平面)  |  标高 " + zLbl + "  |  支座 " + supNodes.length + " 个" +
+        (selCount ? ("  |  已选 " + selCount + " 项") : "  |  点击支座联动独基列表");
+      ctx.font = "12px Segoe UI, Microsoft YaHei";
+      var tw = ctx.measureText(badgeTxt).width + 20;
+      ctx.fillRect(12, ch - 36, tw, 24);
+      ctx.strokeRect(12, ch - 36, tw, 24);
+      ctx.fillStyle = light ? "#1e293b" : "#e2e8f0";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badgeTxt, 22, ch - 24);
+      ctx.restore();
+    }
+    return true;
+  }
+
   function drawPlanView(cvId, storyOpts) {
     var cv = $(cvId || "cv");
     if (!cv || !host) { return; }
@@ -4805,7 +5318,13 @@
       (sf.braces && sf.braces.length) ||
       (sf.slabs && sf.slabs.length)
     ));
-    if (!hasGridOrAxis && !hasFloorEnt && (isStoryView || !isDesignPlanActive())) {
+    if (!hasGridOrAxis && !hasFloorEnt && (isStoryView || (!isDesignPlanActive() && !isSupportPlanActive()))) {
+      return;
+    }
+
+    // 支座层（基础平面）视图：标准层模式与设计模式下直接渲染支座与基础轮廓
+    if (!isStoryView && isSupportPlanActive()) {
+      drawSupportPlanView(cvId, { ctx: ctx, cw: cw, ch: ch, toX: toX, toY: toY, bs: bs, isMain: true, tf: tf, recordHits: true });
       return;
     }
 
@@ -4827,6 +5346,7 @@
       ui.lastRebarScene = scene;
       global.FrameRebarPlan.drawFloorRebarPlan(ctx, scene, tf, {
         mode: D.designMode || "rebar",
+        effLenMode: (function () { var c = D.overallCfg || {}; return c.structMat === "steel" || c.structSys === "portal_frame" || c.structSys === "steel_frame" || c.structSys === "steel_brace"; })(),
         light: light,
         displayScale: D.displayScale || 1,
         layers: Object.assign({}, ui.rebarLayers, { grid: (ui.rebarLayers.grid !== false) && (D.showAxes !== false) }),
@@ -4857,137 +5377,13 @@
     var gScale = +(D.displayScale || 1) * (isMainPlan ? 1 : 0.72);
     var ldScale = +(D.loadScale || (D.displayScale || 1)) * (isMainPlan ? 1 : 0.72);
     var symK = clamp(gScale, 0.55, 2.4);
-    var axR = clamp(11 * gScale, 6, 28);
     var axFont = +(clamp(10.5 * gScale, 6, 28)).toFixed(1);
     var slTitleFont = +(clamp(11 * gScale, 6, 30)).toFixed(1);
     var slLoadFont = +(clamp(10 * ldScale, 6, 30)).toFixed(1);
     var bmFont = +(clamp(10 * gScale, 5.5, 30)).toFixed(1);
     var bmLdFont = +(clamp(10 * ldScale, 5.5, 30)).toFixed(1);
-    var g0Dim = (ui.showDims !== false && proj.grids && proj.grids.length && Math.abs(num(proj.grids[0].angleDeg, 0)) < 1e-2) ? proj.grids[0] : null;
-    var dimFont = +(clamp(9.5 * gScale, 7, 16)).toFixed(1);
-    var dimOff1 = Math.max(18, Math.round(22 * gScale));
-    var dimGap2 = Math.max(19, Math.round(dimFont + 9));
-    var dimOff2 = dimOff1 + dimGap2;
-    var dimTick = clamp(3.5 * gScale, 2.5, 6);
-    var baseGridExt = g0Dim ? (dimOff2 + Math.ceil(dimFont) + 8) : 22;
-    var lines = FrameYJK.gridLinesOf(proj);
     if (D.showAxes !== false) {
-    ctx.save();
-    // 1a. 主轴网两道外包尺寸线（国标建筑制图顺序：构件外轮廓 → 第一道分跨尺寸 → 第二道总尺寸 → 最外侧轴号气泡）
-    if (g0Dim) {
-      var ox0 = num(g0Dim.origin && g0Dim.origin.x, 0), oy0 = num(g0Dim.origin && g0Dim.origin.y, 0);
-      var xsD = [ox0], ysD = [oy0];
-      (g0Dim.xSpacings || []).forEach(function (sp) { xsD.push(xsD[xsD.length - 1] + num(sp, 0)); });
-      (g0Dim.ySpacings || []).forEach(function (sp) { ysD.push(ysD[ysD.length - 1] + num(sp, 0)); });
-      var dimCol = light ? "rgba(71,85,105,0.78)" : "rgba(148,163,184,0.68)";
-      var extCol = light ? "rgba(100,116,139,0.40)" : "rgba(148,163,184,0.32)";
-      ctx.setLineDash([]);
-      ctx.font = "500 " + dimFont + "px Consolas, Segoe UI";
-      ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-      // X 向（底部：第一道分跨 dimOff1，第二道总尺寸 dimOff2，含尺寸界线与起止 45° 短斜线）
-      if (xsD.length >= 2) {
-        var yEdgeB = toY(ysD[0]);
-        var yBotScr = yEdgeB + dimOff1;
-        var yTotScr = yEdgeB + dimOff2;
-        ctx.strokeStyle = extCol; ctx.lineWidth = 0.75;
-        for (var xeI = 0; xeI < xsD.length; xeI++) {
-          var sxe = toX(xsD[xeI]);
-          var endExtY = (xeI === 0 || xeI === xsD.length - 1) ? (yTotScr + 4) : (yBotScr + 4);
-          ctx.beginPath(); ctx.moveTo(sxe, yEdgeB + 6); ctx.lineTo(sxe, endExtY); ctx.stroke();
-        }
-        ctx.strokeStyle = dimCol; ctx.fillStyle = dimCol; ctx.lineWidth = 0.9;
-        ctx.beginPath(); ctx.moveTo(toX(xsD[0]), yBotScr); ctx.lineTo(toX(xsD[xsD.length - 1]), yBotScr); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(toX(xsD[0]), yTotScr); ctx.lineTo(toX(xsD[xsD.length - 1]), yTotScr); ctx.stroke();
-        for (var xiD = 0; xiD < xsD.length; xiD++) {
-          var sxD = toX(xsD[xiD]);
-          ctx.beginPath(); ctx.moveTo(sxD - dimTick, yBotScr + dimTick); ctx.lineTo(sxD + dimTick, yBotScr - dimTick); ctx.stroke();
-          if (xiD === 0 || xiD === xsD.length - 1) {
-            ctx.beginPath(); ctx.moveTo(sxD - dimTick, yTotScr + dimTick); ctx.lineTo(sxD + dimTick, yTotScr - dimTick); ctx.stroke();
-          }
-          if (xiD < xsD.length - 1) {
-            var spanX = xsD[xiD + 1] - xsD[xiD];
-            ctx.fillText(Math.round(spanX * 1000) + "", 0.5 * (sxD + toX(xsD[xiD + 1])), yBotScr - 2.5);
-          }
-        }
-        ctx.fillText(Math.round((xsD[xsD.length - 1] - xsD[0]) * 1000) + "", 0.5 * (toX(xsD[0]) + toX(xsD[xsD.length - 1])), yTotScr - 2.5);
-      }
-      // Y 向（左侧：第一道分跨 dimOff1，第二道总尺寸 dimOff2，含尺寸界线与起止 45° 短斜线）
-      if (ysD.length >= 2) {
-        var xEdgeL = toX(xsD[0]);
-        var xLftScr = xEdgeL - dimOff1;
-        var xTotScr = xEdgeL - dimOff2;
-        ctx.strokeStyle = extCol; ctx.lineWidth = 0.75;
-        for (var yeI = 0; yeI < ysD.length; yeI++) {
-          var sye = toY(ysD[yeI]);
-          var endExtX = (yeI === 0 || yeI === ysD.length - 1) ? (xTotScr - 4) : (xLftScr - 4);
-          ctx.beginPath(); ctx.moveTo(xEdgeL - 6, sye); ctx.lineTo(endExtX, sye); ctx.stroke();
-        }
-        ctx.strokeStyle = dimCol; ctx.fillStyle = dimCol; ctx.lineWidth = 0.9;
-        ctx.beginPath(); ctx.moveTo(xLftScr, toY(ysD[0])); ctx.lineTo(xLftScr, toY(ysD[ysD.length - 1])); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(xTotScr, toY(ysD[0])); ctx.lineTo(xTotScr, toY(ysD[ysD.length - 1])); ctx.stroke();
-        for (var yiD = 0; yiD < ysD.length; yiD++) {
-          var syD = toY(ysD[yiD]);
-          ctx.beginPath(); ctx.moveTo(xLftScr - dimTick, syD + dimTick); ctx.lineTo(xLftScr + dimTick, syD - dimTick); ctx.stroke();
-          if (yiD === 0 || yiD === ysD.length - 1) {
-            ctx.beginPath(); ctx.moveTo(xTotScr - dimTick, syD + dimTick); ctx.lineTo(xTotScr + dimTick, syD - dimTick); ctx.stroke();
-          }
-          if (yiD < ysD.length - 1) {
-            var spanY = ysD[yiD + 1] - ysD[yiD];
-            ctx.save();
-            ctx.translate(xLftScr - 3, 0.5 * (syD + toY(ysD[yiD + 1])));
-            ctx.rotate(-Math.PI / 2);
-            ctx.fillText(Math.round(spanY * 1000) + "", 0, 0);
-            ctx.restore();
-          }
-        }
-        ctx.save();
-        ctx.translate(xTotScr - 3, 0.5 * (toY(ysD[0]) + toY(ysD[ysD.length - 1])));
-        ctx.rotate(-Math.PI / 2);
-        ctx.fillText(Math.round((ysD[ysD.length - 1] - ysD[0]) * 1000) + "", 0, 0);
-        ctx.restore();
-      }
-    }
-    // 1b. 轴线与最外侧轴号圆气泡（位于两道尺寸线外侧，避免遮挡尺寸）
-    lines.forEach(function (ln) {
-      var isAux = ln.gridId === "AXIS";
-      var isBaseG = !isAux && g0Dim && ln.gridId === g0Dim.id;
-      var isSelAx = isAux && isSelFn("axes", ln.id);
-      var x1 = toX(ln.x1), y1 = toY(ln.y1), x2 = toX(ln.x2), y2 = toY(ln.y2);
-      var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
-      var ux = dx / len, uy = dy / len;
-      var extStart = isBaseG ? baseGridExt : (isAux ? 14 : 22);
-      var extEnd = isAux ? 14 : 22;
-      if (isSelAx) {
-        ctx.strokeStyle = "#ef4444";
-        ctx.lineWidth = 2.4;
-        ctx.setLineDash([8, 4]);
-      } else if (isAux) {
-        ctx.strokeStyle = light ? "rgba(217,119,6,0.72)" : "rgba(251,191,36,0.68)";
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([6, 3, 2, 3]);
-      } else {
-        ctx.strokeStyle = light ? "rgba(100,116,139,0.42)" : "rgba(148,163,184,0.28)";
-        ctx.lineWidth = 1;
-        ctx.setLineDash([8, 4, 2, 4]);
-      }
-      ctx.beginPath();
-      ctx.moveTo(x1 - ux * extStart, y1 - uy * extStart);
-      ctx.lineTo(x2 + ux * extEnd, y2 + uy * extEnd);
-      ctx.stroke();
-
-      // 轴号圆气泡
-      ctx.setLineDash([]);
-      var bx = x1 - ux * (extStart + axR + 2), by = y1 - uy * (extStart + axR + 2);
-      ctx.fillStyle = isSelAx ? "#ef4444" : (light ? "#ffffff" : "#1e2430");
-      ctx.strokeStyle = isSelAx ? "#fca5a5" : (isAux ? "#f59e0b" : (light ? "#64748b" : "#94a3b8"));
-      ctx.lineWidth = isAux ? 1.4 : 1.2;
-      ctx.beginPath(); ctx.arc(bx, by, axR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = isSelAx ? "#ffffff" : (isAux ? (light ? "#b45309" : "#fcd34d") : (light ? "#334155" : "#e2e8f0"));
-      ctx.font = "600 " + axFont + "px Segoe UI, Microsoft YaHei";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(ln.label, bx, by);
-    });
-    ctx.restore();
+      drawPlanGridAndDims(ctx, proj, toX, toY, gScale, light, isSelFn);
     }
 
     // 1c. 相邻层淡显参照（Onion Skin：自动跨过同标准层的多层区间，寻址相邻不同标准层，并反映偏心/偏轴）
@@ -6546,6 +6942,18 @@
     return sl;
   }
 
+  function hitSupportAt(px, py) {
+    var hitsS = ui._lastSupportHits || [];
+    var bestS = null, bestDS = Infinity;
+    for (var hiS = 0; hiS < hitsS.length; hiS++) {
+      var hsI = hitsS[hiS];
+      var dS = Math.hypot(px - hsI.x, py - hsI.y);
+      var tolS = Math.max(14, (hsI.r || 10) + 6);
+      if (dS <= tolS && dS < bestDS) { bestDS = dS; bestS = hsI; }
+    }
+    return bestS;
+  }
+
   function handlePlanMouseDown(ev) {
     if (!isPlan2DActive() || !ui.viewTf) { return false; }
     var cv = $("cv");
@@ -6579,9 +6987,45 @@
     }
     if (ev.button !== 0) { return false; }
 
+    // 支座层（基础平面）：工具箱导入拾取优先回填；否则左键点选支座并双向联动独基设计列表
+    if (isSupportPlanActive()) {
+      var bestS = hitSupportAt(px, py);
+      if (host.isToolboxPickMode && host.isToolboxPickMode()) {
+        if (bestS) {
+          if (host.finishToolboxPickBySupportNode) { host.finishToolboxPickBySupportNode(bestS.id); }
+        } else if (host.showToast) {
+          host.showToast("未选中支座节点，请点击支座进行导入（Esc 取消）");
+        }
+        return true;
+      }
+      if (bestS) {
+        if (host.setCompiledSelection) { host.setCompiledSelection({ nodes: [bestS.id] }); }
+        if (global.FrameProTools && typeof global.FrameProTools.syncFoundationSelection === "function") {
+          global.FrameProTools.syncFoundationSelection(bestS.id);
+        }
+      } else {
+        if (host.setCompiledSelection) { host.setCompiledSelection(null); }
+        if (global.FrameProTools && typeof global.FrameProTools.syncFoundationSelection === "function") {
+          global.FrameProTools.syncFoundationSelection(null);
+        }
+      }
+      renderManagerPanel();
+      host.draw();
+      return true;
+    }
+
     // 设计平面配筋简图模式（图层感知：楼板模式下优先精确命中楼板）
     if (isDesignPlanActive() && global.FrameRebarPlan && ui.lastRebarScene) {
       var hitR = global.FrameRebarPlan.hitTestRebarPlan(ui.lastRebarScene, ui.viewTf, px, py, ui.rebarLayers);
+      if (host.isToolboxPickMode && host.isToolboxPickMode()) {
+        if (hitR && host.finishToolboxPickByRebarHit && host.finishToolboxPickByRebarHit(hitR)) {
+          return true;
+        }
+        if (host.showToast) {
+          host.showToast("未选中构件，请点击梁 / 板 / 柱 或切至支座层点击支座导入（Esc 取消）");
+        }
+        return true;
+      }
       if (hitR && hitR.memberId != null) {
         ui.selRebarMemberId = hitR.memberId;
         ui.selRebarAreaId = null;
@@ -8050,6 +8494,23 @@
       }, true);
       cv.addEventListener("dblclick", function (ev) {
         if (!isPlan2DActive()) { return; }
+        if (isSupportPlanActive()) {
+          var rectD = cv.getBoundingClientRect();
+          var bestD = hitSupportAt(ev.clientX - rectD.left, ev.clientY - rectD.top);
+          if (bestD) {
+            if (host.setCompiledSelection) { host.setCompiledSelection({ nodes: [bestD.id] }); }
+            var openedD = !!(global.FrameProTools && typeof global.FrameProTools.syncFoundationSelection === "function" &&
+              global.FrameProTools.syncFoundationSelection(bestD.id, { openCalc: true }));
+            if (!openedD && host.openFoundationForNode) {
+              host.openFoundationForNode(bestD.id);
+            }
+            renderManagerPanel();
+            host.draw();
+            ev.stopImmediatePropagation();
+            ev.preventDefault();
+            return;
+          }
+        }
         if (ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length >= 3) {
           commitPendingSlab(getProj(), getActiveStdFloor());
           ev.stopImmediatePropagation();
@@ -8523,6 +8984,8 @@
     getPlanSelectionHighlight: getPlanSelectionHighlight,
     isPlan2DActive: isPlan2DActive,
     isDesignPlanActive: isDesignPlanActive,
+    isSupportPlanActive: isSupportPlanActive,
+    getSupportLayerInfo: getSupportLayerInfo,
     isSpaceEditActive: isSpaceEditActive,
     isDimMainActive: isDimMainActive,
     isLayerDiffHighlightActive: isLayerDiffHighlightActive,
@@ -8534,6 +8997,7 @@
     renderManagerPanel: renderManagerPanel,
     drawPlanView: drawPlanView,
     drawStoryPlanView: drawStoryPlanView,
+    drawSupportPlanView: drawSupportPlanView,
     draw3DOverlay: draw3DOverlay,
     handleSpaceClick3D: handleSpaceClick3D,
     setTool: setTool,
@@ -8557,7 +9021,25 @@
     openBakeModal: openBakeModal,
     openReverseModal: openReverseModal,
     getRebarTarget: function () { return ui.rebarTarget; },
-    setRebarTarget: function (t) { ui.rebarTarget = t; if (host) { host.draw(); } },
+    setRebarTarget: function (t) {
+      ui.rebarTarget = t;
+      var projRT = getProj();
+      if (projRT && t) {
+        if (t.kind === "support") {
+          projRT.activeViewTarget = { kind: "support", id: "support" };
+        } else if (projRT.activeViewTarget && projRT.activeViewTarget.kind === "support") {
+          var backSfId = t.stdFloorId || null;
+          if (!backSfId && t.storyId && projRT.storyAssembly) {
+            var stRT = projRT.storyAssembly.filter(function (s) { return s.id === t.storyId; })[0];
+            if (stRT) { backSfId = stRT.stdFloorId; }
+          }
+          if (!backSfId && projRT.stdFloors && projRT.stdFloors[0]) { backSfId = projRT.stdFloors[0].id; }
+          if (backSfId) { projRT.activeViewTarget = { kind: "std", id: backSfId }; }
+        }
+      }
+      syncYJKChrome();
+      if (host) { host.draw(); }
+    },
     getRebarLayers: getRebarLayersSnapshot,
     setRebarLayer: setRebarLayer,
     toggleRebarLayer: toggleRebarLayer,

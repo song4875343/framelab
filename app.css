@@ -904,22 +904,54 @@
   .stage.split #stageRight { flex: 1 1 42%; min-width: 0; }
   .stage.split .cvwrap { flex: 1 1 auto; min-width: 0; }
   #fndDockSlot {
-    flex: 0 0 auto; max-height: 36%; min-height: 0; display: flex; flex-direction: column;
+    flex: 0 0 auto; height: 142px; min-height: 100px; max-height: 70%; display: flex; flex-direction: column;
     background: var(--bg-panel); border: 1px solid var(--bd-ctrl); border-radius: 3px; overflow: hidden;
   }
   #fndDockSlot.hidden { display: none; }
+  #fndDockSlot .fnd-dock-resizer {
+    flex: 0 0 6px; height: 6px; cursor: ns-resize; user-select: none; touch-action: none;
+    background: var(--bg-sec-head); border-bottom: 1px solid var(--bd-hair);
+    display: flex; align-items: center; justify-content: center;
+  }
+  #fndDockSlot .fnd-dock-resizer::before {
+    content: ""; width: 38px; height: 2px; border-radius: 2px;
+    background: var(--bd-ctrl); opacity: 0.75; transition: background .12s, opacity .12s;
+  }
+  #fndDockSlot .fnd-dock-resizer:hover::before,
+  #fndDockSlot .fnd-dock-resizer.dragging::before {
+    background: var(--accent, #3b82f6); opacity: 1;
+  }
   #fndDockSlot .fnd-dock-head {
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    height: 26px; padding: 0 7px; font-size: 11.5px; font-weight: 600; color: var(--tx-1);
+    min-height: 28px; padding: 2px 7px; font-size: 11.5px; font-weight: 600; color: var(--tx-1);
     background: var(--bg-sec-head); border-bottom: 1px solid var(--bd-hair); flex: 0 0 auto;
+    white-space: nowrap; overflow: hidden;
+  }
+  #fndDockSlot .fnd-dock-title { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+  #fndDockSlot .fnd-dock-acts { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  #fndDockSlot .fnd-dock-meta { font-weight: 400; font-size: 10.5px; color: var(--tx-2); flex: 0 0 auto; }
+  #fndDockSlot .fnd-dock-params {
+    font-weight: 400; font-size: 10.5px; color: var(--tx-2);
+    padding-left: 6px; border-left: 1px solid var(--bd-hair);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0;
   }
   #fndDockSlot .fnd-dock-head button {
-    height: 20px; padding: 0 7px; font-size: 11px; line-height: 18px; cursor: pointer;
+    height: 21px; padding: 0 7px; font-size: 11px; line-height: 19px; cursor: pointer;
     border-radius: 3px; border: 1px solid var(--bd-ctrl);
     background: var(--bg-btn); color: var(--tx-1);
   }
   #fndDockSlot .fnd-dock-head button:hover { background: var(--bg-btn-hover); }
-  #fndDockSlot .fnd-dock-body { flex: 1 1 auto; overflow: auto; }
+  #fndDockSlot .fnd-dock-head button.pri {
+    border-color: var(--accent, #3b82f6); color: var(--accent, #3b82f6);
+  }
+  #fndDockSlot .fnd-dock-head button.solid {
+    background: var(--accent, #3b82f6); border-color: var(--accent, #3b82f6); color: #fff;
+  }
+  #fndDockSlot .fnd-dock-panel {
+    flex: 0 0 auto; max-height: 58%; overflow: auto; padding: 7px 9px;
+    border-bottom: 1px solid var(--bd-ctrl);
+  }
+  #fndDockSlot .fnd-dock-body { flex: 1 1 auto; overflow: auto; min-height: 0; }
   #fndDockSlot table { width: 100%; border-collapse: collapse; font-size: 11px; }
   #fndDockSlot th, #fndDockSlot td {
     padding: 3px 5px; border-bottom: 1px solid var(--bd-hair); border-right: 1px solid var(--bd-hair);
@@ -930,7 +962,7 @@
     position: sticky; top: 0; z-index: 1;
     background: var(--bg-sec-head); color: var(--tx-2); font-weight: 600;
   }
-  #fndDockSlot tbody tr { cursor: pointer; }
+  #fndDockSlot tbody tr { cursor: pointer; scroll-margin-top: 28px; scroll-margin-bottom: 6px; }
   #fndDockSlot tbody tr:hover { background: rgba(128,128,128,0.09); }
   #fndDockSlot tbody tr:last-child td { border-bottom: none; }
   #fndDockSlot .fnd-mini-btn {
@@ -938,12 +970,23 @@
     border-radius: 2px; border: 1px solid var(--bd-ctrl); background: var(--bg-btn); color: var(--tx-1);
   }
   #fndDockSlot .fnd-mini-btn:hover { background: var(--bg-btn-hover); }
+  /* 窄宽自动切换简略列模式 */
+  #fndDockSlot.fnd-compact .fnd-col-opt,
+  #fndDockSlot.fnd-compact .fnd-dock-meta,
+  #fndDockSlot.fnd-compact .fnd-dock-params,
+  #fndDockSlot.fnd-compact .fnd-act-opt {
+    display: none;
+  }
   #calcPane {
     flex: 1 1 58%; min-width: 0; display: flex; flex-direction: column;
     background: var(--bg-panel); border: 1px solid var(--bd-ctrl); border-radius: 3px;
-    margin-right: 4px; overflow: hidden;
+    overflow: hidden;
   }
   #calcPane.hidden { display: none; }
+  #split-calc { display: none; }
+  .stage.split #split-calc { display: flex; }
+  #stagePanel.split.has-calc-w #calcPane { flex: 0 0 var(--calc-w); }
+  #stagePanel.split.has-calc-w #stageRight { flex: 1 1 0; }
   #calcPane .cb-head {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 10px; font-size: 12.5px; font-weight: 600; color: var(--tx-1);

@@ -2166,6 +2166,7 @@
           N: NdBeam, M: Mabs, Mx: Mabs, My: 0, V: Vabs, Vy: Vabs, Vx: 0,
           xM: Msrc.x, comboM: Msrc.comboName, formulaM: Msrc.formula,
           xV: zi.shear.x, comboV: zi.shear.comboName,
+          l0y: l0yBeam,
           sigmaN: sigmaN, sigmaM: sigmaM, sigma: sigma, tau: tau, fv: fv,
           etaNormal: etaNormal, etaShear: etaShear,
           etaStrength: (tbRes && tbRes.strength && isFinite(tbRes.strength.etaMax)) ? tbRes.strength.etaMax : Math.max(etaNormal, etaShear),
@@ -2201,9 +2202,18 @@
       var strOkB = etaStrB <= 1.0 + 1e-6;
       var stabOkB = etaStabB <= 1.0 + 1e-6;
       var okS = zonesS.every(function (z) { return z.ok; });
+      // 钢梁计算长度：面内按跨长 l0x=L（μx=1）；面外取受压翼缘侧撑间距包络 l0y（隅撑/系杆间距）
+      var l0yEffB = zonesS.reduce(function (mx, z) { return Math.max(mx, isFinite(z.l0y) ? z.l0y : 0); }, 0);
+      if (!(l0yEffB > 0)) { l0yEffB = L; }
+      l0yEffB = Math.min(L, Math.max(0.1, l0yEffB));
+      var effLenB = {
+        material: "steel", memberKind: kind, swayMode: "beam",
+        muX: 1.0, l0x: L, muY: l0yEffB / Math.max(L, 1e-6), l0y: l0yEffB,
+        note: "钢梁面内计算长度取跨长 l0x=L（μx=1.00）；面外取受压翼缘侧撑间距包络 l0y"
+      };
       return {
         mid: mid, type: "steel", mat: effSteelMat, rawMat: matLabel, kind: kind, cls: cls, L: L,
-        sec: sec, codeConc: codeConc, codeSteel: codeSteel,
+        sec: sec, codeConc: codeConc, codeSteel: codeSteel, effLen: effLenB,
         ctrl: { N: worst.N, V: worst.V, M: worst.M },
         zones: zonesS, profile: compactProfile(profile, "steel", steelZonesIn),
         secs: zonesS.map(function (z) { return { x: z.name, N: z.N, V: z.V, M: z.M, sigma: z.sigma, ratio: z.ratio }; }),
@@ -4326,6 +4336,10 @@
             lamX: lamX, lamY: lamY, lamYZ: lamYZ, lamMax: lamMax, lamLim: lamLim, lamOk: lamOk,
             localOk: rr.localOk !== false,
             strLabel: strLbl, stabLabel: stabLbl, stabShort: stabPair, lamLabel: lamLbl,
+            effLenIn: (rr.effLen && isFinite(rr.effLen.l0x)) ? rr.effLen.l0x : null,
+            effLenOut: (rr.effLen && isFinite(rr.effLen.l0y)) ? rr.effLen.l0y : null,
+            effLenMuX: (rr.effLen && isFinite(rr.effLen.muX)) ? rr.effLen.muX : null,
+            effLenMuY: (rr.effLen && isFinite(rr.effLen.muY)) ? rr.effLen.muY : null,
             label: strLbl + " " + stabLbl + (lamLbl ? (" " + lamLbl) : ""),
             failTags: failTags
           };

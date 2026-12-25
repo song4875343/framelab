@@ -953,7 +953,17 @@
     return Math.round(num(s.b, defB || 0.25) * 1000) + "×" + Math.round(num(s.h, defH || 0.5) * 1000);
   }
 
-  function formatBeamTexts(b, mode, isEnv) {
+  // 钢构件「计算长度」模式文本（面内/面外 l0，括号内 μ）；仅 effLenMode（钢结构项目）下 mode==="real" 生效
+  function steelEffLenPair(pi) {
+    if (!pi || !isFinite(pi.effLenIn)) { return null; }
+    var inTxt = "面内 " + fx(pi.effLenIn, 2) + "m(" + fx(num(pi.effLenMuX, 1), 2) + ")";
+    var outTxt = isFinite(pi.effLenOut) && pi.effLenOut > 0
+      ? ("面外 " + fx(pi.effLenOut, 2) + "m(" + fx(num(pi.effLenMuY, 1), 2) + ")")
+      : "面外 —";
+    return [inTxt, outTxt];
+  }
+
+  function formatBeamTexts(b, mode, isEnv, lenMode) {
     var pi = b.pi, r = b.r;
     var suf = (isEnv && b.ctrlStory) ? ("@" + b.ctrlStory) : "";
     if (mode === "section") {
@@ -969,6 +979,10 @@
     }
     if (!r || !pi) { return { top: [b.label + "（未设计）"], bot: [], outer: "" }; }
     if (pi.kind === "steel") {
+      var lenPairB = (mode === "real" && lenMode) ? steelEffLenPair(pi) : null;
+      if (lenPairB) {
+        return { top: [lenPairB[0]], bot: [lenPairB[1]], outer: "" };
+      }
       var sStr = pi.strLabel || ("强" + fx(num(pi.etaStrength, pi.eta), 2));
       var sTop = pi.stabLabel || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
       var sBot = pi.lamLabel || "";
@@ -1015,13 +1029,15 @@
     return { top: topVals, bot: botVals, outer: oParts.join(" ") + suf };
   }
 
-  function formatColumnLines(c, mode, isEnv) {
+  function formatColumnLines(c, mode, isEnv, lenMode) {
     var pi = c.pi, r = c.r;
     var suf = (isEnv && c.ctrlStory) ? ("@" + c.ctrlStory) : "";
     if (mode === "section") { return [secDimLabel(c.sec, 0.4, 0.4)]; }
     if (mode === "crack_only" || mode === "defl") { return []; }
     if (!r || !pi) { return [c.label + "（未设计）"]; }
     if (pi.kind === "steel") {
+      var lenPairC = (mode === "real" && lenMode) ? steelEffLenPair(pi) : null;
+      if (lenPairC) { return [lenPairC[0], lenPairC[1]]; }
       var cStr = pi.strLabel || ("强" + fx(num(pi.etaStrength, pi.eta), 2));
       var cStab = pi.stabLabel || pi.stabShort || pi.label || ("稳" + fx(num(pi.etaStab, pi.eta), 2));
       var cLam = pi.lamLabel || "";
@@ -1319,6 +1335,7 @@
     if (!ctx || !scene || !tf) { return; }
     opts = opts || {};
     var mode = opts.mode || "rebar";
+    var lenMode = (mode === "real" && opts.effLenMode === true);
     var light = opts.light !== false;
     var gScale = num(opts.displayScale, 1.0);
     var layers = normalizeLayers(opts.layers);
@@ -1432,7 +1449,7 @@
       // 杆端铰接释放 ○ 符号统一延后至步骤 5（柱绘制）之后按柱边净距绘制，避免被柱子遮挡
       if (lod === 0 && b.ok && !isSel) { ctx.restore(); return; }
 
-      var bt = formatBeamTexts(b, mode, scene.isEnvelope);
+      var bt = formatBeamTexts(b, mode, scene.isEnvelope, lenMode);
       var ca = canonicalLineAngle(x1, y1, x2, y2);
       var drawAng = ca.ang, flipped = ca.flipped;
       var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
@@ -1547,7 +1564,7 @@
         ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(cx + q.dx * (bw * 0.45), cy + q.dy * (bh * 0.45)); ctx.lineTo(tx, ty); ctx.stroke();
 
-        var cLines = formatColumnLines(c, mode, scene.isEnvelope);
+        var cLines = formatColumnLines(c, mode, scene.isEnvelope, lenMode);
         var colTxt = !c.ok ? "#ef4444" : (mode === "info" ? etaColor(etaC, c.ok, light) : (light ? "#7c2d12" : "#fde68a"));
         ctx.font = "600 " + fsSm + "px Consolas, Segoe UI, Microsoft YaHei";
         ctx.textAlign = q.align; ctx.textBaseline = q.base;
@@ -1674,8 +1691,8 @@
     if (opts.showTitle !== false && opts.cw && opts.ch) {
       ctx.save();
       var modeNames = slabOnly
-        ? { rebar: "楼板计算配筋简图 (cm²/m)", real: "楼板实配钢筋简图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
-        : { rebar: "梁柱墙配筋简图 (cm²)", real: "实配钢筋简图", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
+        ? { rebar: "楼板计算配筋简图 (cm²/m)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "楼板实配钢筋简图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
+        : { rebar: "梁柱墙配筋简图 (cm²)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "实配钢筋简图", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
       var titleStr = (scene.storyName || "") + " · " + (modeNames[mode] || "配筋简图");
       ctx.font = "600 11.5px Segoe UI, Microsoft YaHei";
       var tw = ctx.measureText(titleStr).width;
@@ -1788,6 +1805,7 @@
     opts = opts || {};
     var W = opts.width || 1000, H = opts.height || 740;
     var mode = opts.mode || "rebar";
+    var lenMode = (mode === "real" && opts.effLenMode === true);
     var layers = normalizeLayers(opts.layers);
     var slabOnly = isSlabOnlyMode(layers);
     var pad = 90;
@@ -1809,8 +1827,8 @@
 
     // 标题框
     var modeNames = slabOnly
-      ? { section: "楼板厚度图 (mm)", load: "楼板荷载平面图 (kN/m²)", rebar: "楼板计算配筋简图 (cm²/m)", real: "楼板实配钢筋图", crack_only: "楼板裂缝验算图", defl: "楼板挠度验算图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
-      : { section: "截面尺寸图 (mm)", load: "荷载平面图 (kN/m² · kN/m)", rebar: "配筋简图 (cm²)", real: "实配钢筋图", crack_only: "裂缝宽度图 (mm)", defl: "挠度验算图 (mm)", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
+      ? { section: "楼板厚度图 (mm)", load: "楼板荷载平面图 (kN/m²)", rebar: "楼板计算配筋简图 (cm²/m)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "楼板实配钢筋图", crack_only: "楼板裂缝验算图", defl: "楼板挠度验算图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
+      : { section: "截面尺寸图 (mm)", load: "荷载平面图 (kN/m² · kN/m)", rebar: "配筋简图 (cm²)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "实配钢筋图", crack_only: "裂缝宽度图 (mm)", defl: "挠度验算图 (mm)", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
     var st = (scene && scene.stats) || {};
     var uCnt = slabOnly ? (st.unsafeSlabCount || 0) : (st.unsafeCount || 0);
     S.push('<rect x="14" y="10" width="' + (W - 28) + '" height="34" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>');
@@ -1899,7 +1917,7 @@
       if (!showBeams) { return; }
       var ca = canonicalLineAngle(x1, y1, x2, y2);
       var drawDeg = ca.ang * 180 / Math.PI, flipped = ca.flipped;
-      var bt = formatBeamTexts(b, mode, scene.isEnvelope);
+      var bt = formatBeamTexts(b, mode, scene.isEnvelope, lenMode);
       var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       var sepSvg = (mode === "real") ? "/" : "-";
       var failThis = (mode === "section") ? false
@@ -1967,7 +1985,7 @@
         S.push('<rect x="' + fx(cx - bw / 2, 1) + '" y="' + fx(cy - bh / 2, 1) + '" width="' + fx(bw, 1) + '" height="' + fx(bh, 1) + '" fill="' + fillC + '"' + stAttr + '/>');
       }
       if (!showCols) { return; }
-      var cLines = formatColumnLines(c, mode, scene.isEnvelope);
+      var cLines = formatColumnLines(c, mode, scene.isEnvelope, lenMode);
       if (!cLines.length) { return; }
       var q = c.quadrant || QUADRANTS[0];
       var lead = Math.max(18, Math.max(bw, bh) * 0.5 + fs300 * 1.1);

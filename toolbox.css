@@ -193,12 +193,44 @@ body.light #btn-design-toolbox.active {
   border-left: 1px solid rgba(255, 255, 255, .16);
 }
 
-/* 左侧主面板中的工具箱分栏导航 */
+/* 左侧主面板中的工具箱分栏导航（超出高度时支持手拖动纵向滚动 + 边缘渐隐提示） */
 .tbx-side-nav {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 2px 0 8px;
+}
+.tbx-side-nav.tbx-nav-overflow {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tbx-side-nav.tbx-nav-overflow .tbx-side-item {
+  cursor: grab;
+}
+.tbx-side-nav.tbx-nav-dragging,
+.tbx-side-nav.tbx-nav-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+.ctrl-body.tbx-nav-can-top {
+  box-shadow: inset 0 12px 10px -10px rgba(0, 0, 0, .42);
+}
+.ctrl-body.tbx-nav-can-bottom {
+  box-shadow: inset 0 -12px 10px -10px rgba(0, 0, 0, .42);
+}
+.ctrl-body.tbx-nav-can-top.tbx-nav-can-bottom {
+  box-shadow: inset 0 12px 10px -10px rgba(0, 0, 0, .42), inset 0 -12px 10px -10px rgba(0, 0, 0, .42);
+}
+body.light .ctrl-body.tbx-nav-can-top {
+  box-shadow: inset 0 12px 10px -10px rgba(30, 50, 100, .20);
+}
+body.light .ctrl-body.tbx-nav-can-bottom {
+  box-shadow: inset 0 -12px 10px -10px rgba(30, 50, 100, .20);
+}
+body.light .ctrl-body.tbx-nav-can-top.tbx-nav-can-bottom {
+  box-shadow: inset 0 12px 10px -10px rgba(30, 50, 100, .20), inset 0 -12px 10px -10px rgba(30, 50, 100, .20);
 }
 .tbx-side-head {
   display: flex;
@@ -1511,25 +1543,24 @@ body.light #tbx-diagram .tbx-svg:hover {
 .tbx-zoom-stage {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
+  position: relative;
+  overflow: hidden;
   background: #1a1f30;
+  cursor: grab;
+  user-select: none;
+}
+.tbx-zoom-stage.tbx-zoom-dragging {
+  cursor: grabbing;
 }
 .tbx-zoom-stage .tbx-zoom-inner {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transform-origin: center center;
-  transition: transform .15s ease;
+  position: absolute;
+  left: 0;
+  top: 0;
 }
 .tbx-zoom-stage .tbx-svg {
-  width: 100%;
+  display: block;
+  max-width: none;
   max-height: none;
-  height: auto;
   border-radius: 8px;
 }
 body.light .tbx-zoom-card { background: #ffffff; border-color: rgba(90, 120, 190, .3); }

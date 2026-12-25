@@ -684,4 +684,439 @@ function assertCleanOutput(type, res) {
   }
 }
 
+// 10. 挡土墙工具箱（1层/2层地下室挡墙 + 水池池壁 + 普通悬臂/重力挡墙）与工具面板纵向手拖动验证
+{
+  const rw = require(path.join(root, "retaining_wall_toolbox.js"));
+  assert.ok(rw && typeof rw.calcRetainingWall === "function", "retaining_wall_toolbox exports calcRetainingWall");
+  assert.ok(typeof tb.calcRetainingWall === "function", "toolbox exposes calcRetainingWall");
+
+  // 10.1 矩阵位移法精确解析校核
+  // (a) 悬臂墙三角形水压力 0→40 kPa, H=4m：M底 = -qH²/6 = -106.667, V底 = qH/2 = 80
+  const sCant = rw.solveWallBeam([{ H: 4, t: 350 }], ["free", "fixed"], (z) => 10 * z, [], 31500);
+  assert.ok(Math.abs(sCant.maxNegM - 40 * 16 / 6) < 0.05, `cantilever triangular M_base expected ${40*16/6}, got ${sCant.maxNegM}`);
+  assert.ok(Math.abs(sCant.maxV - 80.0) < 0.05, `cantilever triangular V_base expected 80, got ${sCant.maxV}`);
+
+  // (b) 顶铰底固均布荷载 q=10, H=4m：M底 = -qH²/8 = -20, M跨 = 9/128 qH² = 11.25, V底 = 5/8 qH = 25
+  const sPropU = rw.solveWallBeam([{ H: 4, t: 350 }], ["pin", "fixed"], () => 10, [], 31500);
+  assert.ok(Math.abs(sPropU.maxNegM - 20.0) < 0.05, `propped uniform M_base expected 20, got ${sPropU.maxNegM}`);
+  assert.ok(Math.abs(sPropU.maxPosM - 11.25) < 0.1, `propped uniform M_pos expected 11.25, got ${sPropU.maxPosM}`);
+  assert.ok(Math.abs(sPropU.maxV - 25.0) < 0.05, `propped uniform V_base expected 25, got ${sPropU.maxV}`);
+
+  // (c) 顶铰底固三角形荷载 0→30, H=4m：M底 = -qH²/15 = -32, V底 = 2/5 qH = 48
+  const sPropT = rw.solveWallBeam([{ H: 4, t: 350 }], ["pin", "fixed"], (z) => 7.5 * z, [], 31500);
+  assert.ok(Math.abs(sPropT.maxNegM - 32.0) < 0.05, `propped triangular M_base expected 32, got ${sPropT.maxNegM}`);
+  assert.ok(Math.abs(sPropT.maxV - 48.0) < 0.05, `propped triangular V_base expected 48, got ${sPropT.maxV}`);
+
+  // (d) 土压力系数精确核查
+  assert.ok(Math.abs(rw.calcEarthCoeff("K0", 30, 0, 0, true).K - 0.5) < 1e-4, "Jaky K0(30°) = 0.5");
+  assert.ok(Math.abs(rw.calcEarthCoeff("rankine", 30, 0, 0, false).K - 1 / 3) < 1e-4, "Rankine Ka(30°) = 1/3");
+
+  // 10.2 地下室挡墙（1层 / 2层 / 水土合算 / 分层土表 / 考虑轴力）
+  const rB1 = tb.calcRetainingWall({ wallMode: "basement", nStories: 1 });
+  assert.equal(rB1.wallMode, "basement");
+  assert.equal(rB1.ok, true, `default 1-story basement wall should pass: ${JSON.stringify(rB1.checks.filter(c => !c.ok))}`);
+  assertCleanOutput("retaining", rB1);
+
+  const rB2 = tb.calcRetainingWall({ wallMode: "basement", nStories: 2, H1: 3.8, t1: 350, H2: 3.6, t2: 400, useMultiSoil: true, useAxial: true, Nk: 250 });
+  assert.equal(rB2.geom.nStories, 2);
+  assert.equal(rB2.solD.supStats.length, 3, "2-story basement wall must have 3 supports");
+  assertCleanOutput("retaining", rB2);
+
+  const rBComb = tb.calcRetainingWall({ wallMode: "basement", nStories: 1, waterSoilMode: "combined", earthMode: "Ka" });
+  assert.equal(rBComb.earth.waterSoilMode, "combined");
+  assertCleanOutput("retaining", rBComb);
+
+  // 10.3 水池池壁（单向板 / 双向板 / GB 50069 αcr=2.1 / 抗浮 / 偏心受拉）
+  const rPool1 = tb.calcRetainingWall({ wallMode: "pool", poolCalcType: "cantilever_1d", gammaW_load: 1.27, gammaG: 1.27, topBC: "free", botBC: "fixed", hWaterIn: 3.6, H1: 3.8, t1: 400 });
+  assert.equal(rPool1.secIn.crack.alphaCr, 2.1, "GB 50069 pool flexure must use αcr=2.1");
+  assertCleanOutput("retaining", rPool1);
+
+  const rPool2 = tb.calcRetainingWall({ wallMode: "pool", poolCalcType: "twoway_plate", poolLen: 6.0, H1: 4.0, t1: 350, poolBuried: true, Ntk: 60, gammaW_load: 1.27, gammaG: 1.27 });
+  assert.equal(rPool2.geom.isTwoWay, true);
+  assert.ok(rPool2.antiFloat && rPool2.antiFloat.Kuf > 0, "buried pool should report anti-float Kuf");
+  assert.ok(rPool2.secHoriz && rPool2.secHoriz.crack.alphaCr === 2.4, "horizontal tension pool wall uses αcr=2.4");
+  assertCleanOutput("retaining", rPool2);
+
+  // 水池抗浮挑趾参数 & 不满足自动伸长校验
+  const rAfShort = tb.calcRetainingWall({ wallMode: "pool", poolBuried: true, H1: 4.0, t1: 350, poolLen: 8.0, poolWid: 6.0, poolBaseT: 350, dSoil: 0.0, dWater: 0.2, poolToeExt: 0.0, autoPoolToe: false, kufAllow: 1.05 });
+  assert.equal(rAfShort.antiFloat.ok, false, "zero toe buried pool with shallow water should fail anti-float");
+  assert.equal(rAfShort.antiFloat.autoExtended, false);
+  const rAfAuto = tb.calcRetainingWall({ wallMode: "pool", poolBuried: true, H1: 4.0, t1: 350, poolLen: 8.0, poolWid: 6.0, poolBaseT: 350, dSoil: 0.0, dWater: 0.2, poolToeExt: 0.0, autoPoolToe: true, kufAllow: 1.05 });
+  assert.equal(rAfAuto.antiFloat.autoExtended, true, "autoPoolToe should extend toe automatically when Kuf < kufAllow");
+  assert.ok(rAfAuto.antiFloat.toeUsed > rAfAuto.antiFloat.toeInput, "extended toeUsed must exceed initial toeInput");
+  assert.equal(rAfAuto.antiFloat.ok, true, "auto-extended pool toe must satisfy Kuf >= kufAllow");
+  assert.ok(Math.abs(rAfAuto.antiFloat.Gtot / rAfAuto.antiFloat.Fbuoy - rAfAuto.antiFloat.Kuf) < 1e-6, "Kuf exact equilibrium");
+  assertCleanOutput("retaining", rAfAuto);
+
+  // 10.4 普通挡土墙（悬臂式 / 重力式 + 朗肯 / 库仑）
+  const rRetC = tb.calcRetainingWall({ wallMode: "retaining", retType: "cantilever", earthTheory: "rankine" });
+  assert.ok(rRetC.secStem && rRetC.secToe && rRetC.secHeel, "cantilever retaining wall must verify stem/toe/heel");
+  assertCleanOutput("retaining", rRetC);
+
+  const rRetG = tb.calcRetainingWall({ wallMode: "retaining", retType: "gravity", earthTheory: "coulomb", H_wall: 3.5, bTop: 500, bBot: 1900, deltaDeg: 15, fa: 200 });
+  assert.ok(rRetG.gravStress && rRetG.stability.Ks > 0 && rRetG.stability.Kq > 0);
+  assertCleanOutput("retaining", rRetG);
+
+  // 10.5 简洁/详细计算书完整性 & SVG 字体>=10px & 左侧工具面板溢出纵向手拖动接线核查
+  for (const [tag, res, markers] of [
+    ["basement", rB2, ["逐深度侧向土压力", "矩阵位移法", "GB 50010 §7.1.2", "ξb", "αcr", "ρte", "tbx-sign-bar"]],
+    ["pool", rPool2, ["GB 50069-2002 表4.3.2", "双向板", "αcr=2.1", "整体抗浮", "tbx-sign-bar"]],
+    ["retaining", rRetC, ["主动土压力系数与合力", "抗滑移", "抗倾覆", "基底偏心距", "悬臂式三关键截面", "tbx-sign-bar"]]
+  ]) {
+    const sHtml = tb.renderCalcHtml("retaining", res, "simple");
+    const dHtml = tb.renderCalcHtml("retaining", res, "detail");
+    assert.ok(sHtml.includes("全部验算项目汇总") && sHtml.includes("tbx-meter"), `${tag} simple report must include summary table with meters`);
+    assert.ok(!sHtml.includes("tbx-sign-bar"), `${tag} simple report should stay concise`);
+    assert.ok(sHtml.length < dHtml.length * 0.65, `${tag} simple (${sHtml.length}) should be shorter than detail (${dHtml.length})`);
+    for (const mk of markers) {
+      assert.ok(dHtml.includes(mk), `${tag} detail report missing marker: ${mk}`);
+    }
+    const svg = tb.renderSchematicSVG("retaining", res, false, "both");
+    assert.ok(!/font-size="(?:[1-9](?:\.\d+)?)"/.test(svg), `${tag} SVG should not use tiny <10px fonts`);
+  }
+
+  const idxHtml2 = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.ok(idxHtml2.includes('src="retaining_wall_toolbox.js"'), "index.html missing retaining_wall_toolbox.js");
+  const tbxJs2 = fs.readFileSync(path.join(root, "toolbox.js"), "utf8");
+  assert.ok(tbxJs2.includes('id: "retaining"') && tbxJs2.includes("initSideNavDragScroll"), "toolbox.js missing retaining tool or side nav drag scroll");
+  const tbxCss2 = fs.readFileSync(path.join(root, "toolbox.css"), "utf8");
+  assert.ok(tbxCss2.includes(".tbx-side-nav.tbx-nav-overflow") && tbxCss2.includes(".tbx-side-nav.tbx-nav-dragging"), "toolbox.css missing side nav drag scroll styles");
+}
+
+// 11. 新增五大工具验证（预埋件+后锚固 / 钢柱脚 / 钢结构节点 / 桩基承台+单桩 / 牛腿）
+{
+  const ec = require(path.join(root, "embed_corbel_toolbox.js"));
+  const sc = require(path.join(root, "steel_conn_toolbox.js"));
+  const pc = require(path.join(root, "pile_cap_toolbox.js"));
+
+  // 11.1 预埋件 (GB 50010 §9.7) & 后锚固 (JGJ 145)
+  const rEmb = tb.calcEmbedAnchor({ mode: "embed" });
+  assert.ok(rEmb.calc.alphaR === 1.0 && rEmb.calc.alphaV <= 0.7 && rEmb.calc.AsReq > 0);
+  assertCleanOutput("embed_anchor", rEmb);
+  const rEmbC = tb.calcEmbedAnchor({ mode: "embed", Nd: -100, Vd: 60, Md: 8, preventBend: true });
+  assert.equal(rEmbC.calc.alphaB, 1.0);
+  assertCleanOutput("embed_anchor", rEmbC);
+  const rPost = tb.calcEmbedAnchor({ mode: "post", anchorType: "chemical", anchorGrade: "8.8", anchorDia: 20, Nd: 40, Vd: 30, Md: 6, hef: 170, c1: 200, c2: 200 });
+  assert.ok(rPost.cap.NRdS > 0 && rPost.cap.NRdC > 0 && rPost.cap.VRdC > 0 && rPost.cap.VRdCp > 0);
+  assertCleanOutput("embed_anchor", rPost);
+
+  // 11.1b 后锚固抗震折减与剪撬破坏（JGJ 145 §7.1 / §6.2.4）
+  const rPostSeis = tb.calcEmbedAnchor({ mode: "post", isSeismic: true, seismicGrade: "g2", cracked: false, hMem: 200, hef: 170 });
+  assert.equal(rPostSeis.geom.isCr, true, "抗震区应强制按开裂混凝土考虑");
+  assert.ok(rPostSeis.cap.eqN < 1 && rPostSeis.cap.NRdS < rPost.cap.NRdS, "抗震折减应降低钢材承载力");
+  assert.equal(rPostSeis.checks[5].ok, false, "h=200 < 1.5*hef=255 应判不满足");
+  assertCleanOutput("embed_anchor", rPostSeis);
+
+  // 11.1c 植筋锚固多算法（GB 50367 §15.2 + JGJ 145）
+  const rPlant = tb.calcEmbedAnchor({ mode: "plant", plantAlgo: "full", conc: "C30", rebar: "HRB400", glueGrade: "A", plantDia: 16, nPlant: 4, cEdge: 120, sSpace: 120, hMemPlant: 500 });
+  assert.equal(rPlant.mode, "plant");
+  assert.equal(rPlant.geom.d0, 20, "d<=25 时 d0=d+4");
+  assert.equal(rPlant.geom.sMin, 80, "sMin=5d");
+  assert.equal(rPlant.geom.cMin, 80, "cMin=5d");
+  assert.equal(rPlant.geom.hMin, Math.max(100, rPlant.calc.ldUsed + 2 * 20), "hMin=ld+2d0");
+  // GB 50367 式(15.2.3): ls = 0.2 * αspt * d * fy / fbd
+  const expectedLs = 0.2 * rPlant.calc.alphaSpt * 16 * 360 / 3.8;
+  assert.ok(Math.abs(rPlant.calc.ls - expectedLs) < 0.2, `ls mismatch: ${rPlant.calc.ls} vs ${expectedLs}`);
+  assertCleanOutput("embed_anchor", rPlant);
+
+  // 算法2：不充分利用强度·配筋面积比折减（纯拉工况：计算需 4Φ8，实配 4Φ12 短锚固）
+  const rPlantRed = tb.calcEmbedAnchor({ mode: "plant", plantAlgo: "area_red", conc: "C30", rebar: "HRB400", glueGrade: "A", reqDia: 8, reqNum: 4, plantDia: 12, nPlant: 4, Nd: 40, Vd: 0, Md: 0, cEdge: 100, c1Plant: 100, sSpace: 100, hMemPlant: 200 });
+  assert.ok(rPlantRed.calc.etaStress < 0.5, `4Φ8->4Φ12 应力利用比应 < 0.5: ${rPlantRed.calc.etaStress}`);
+  assert.ok(rPlantRed.calc.ldReq < rPlantRed.calc.ldFullReq, "不充分利用折减后 ldReq 应显著小于满强度锚固深度");
+  assert.equal(rPlantRed.ok, true, "200mm 薄构件经粗筋短锚折减后应满足全部验算");
+  assertCleanOutput("embed_anchor", rPlantRed);
+
+  // 算法3：按实际拉力浅埋多破坏模式验算（JGJ 145，含拉剪复合）
+  const rPlantForce = tb.calcEmbedAnchor({ mode: "plant", plantAlgo: "force_cap", conc: "C30", rebar: "HRB400", glueGrade: "A", plantDia: 16, nPlant: 4, Nd: 50, Vd: 15, Md: 1.5, cEdge: 120, c1Plant: 160, sSpace: 120, hMemPlant: 260 });
+  assert.ok(rPlantForce.calc.NRdCTot > 0 && rPlantForce.calc.NRdPTot > 0 && rPlantForce.calc.ldReq < rPlantForce.calc.ldFullReq);
+  assertCleanOutput("embed_anchor", rPlantForce);
+
+  // 算法4：穿孔贯通 + 背面机械锚板（解决薄墙厚度不足，含弯拉剪）
+  const rPlantThru = tb.calcEmbedAnchor({ mode: "plant", plantAlgo: "through", conc: "C30", rebar: "HRB400", glueGrade: "A", plantDia: 16, nPlant: 4, Nd: 120, Vd: 15, Md: 2, cEdge: 100, c1Plant: 140, sSpace: 100, hMemPlant: 180, backPlateW: 100, backPlateT: 16 });
+  assert.equal(rPlantThru.ok, true, "180mm 薄构件采用穿孔贯通+背面锚板应满足验算");
+  assert.equal(rPlantThru.geom.backCover, 0);
+  assertCleanOutput("embed_anchor", rPlantThru);
+
+  const rPlantSeis = tb.calcEmbedAnchor({ mode: "plant", conc: "C30", rebar: "HRB400", glueGrade: "A", plantDia: 28, isSeismic: true, seismicGrade: "g1" });
+  assert.equal(rPlantSeis.geom.d0, 34, "d>25 时 d0=d+6");
+  assert.ok(rPlantSeis.calc.ldReq > rPlant.calc.ldReq, "一级抗震大直径植筋锚固深度应显著大于非抗震");
+  const rPlantBadGlue = tb.calcEmbedAnchor({ mode: "plant", conc: "C30", glueGrade: "B", plantDia: 25, isSeismic: true, isCantilever: true });
+  assert.equal(rPlantBadGlue.checks[3].ok, false, "d>22/悬挑/抗震采用B级胶应判强条不满足");
+  assertCleanOutput("embed_anchor", rPlantSeis);
+  assertCleanOutput("embed_anchor", rPlantBadGlue);
+  // 校验 3 种锚固模式 SVG 均明确绘制了弯矩/剪力与钢筋至混凝土顺/垂剪边缘距离
+  assert.ok(tb.renderSchematicSVG("embed_anchor", rPlant, true, "both").includes("c1=120") && tb.renderSchematicSVG("embed_anchor", rPlant, true, "both").includes("c2=120"), "植筋 SVG 应标注顺/垂剪边距 c1/c2");
+  assert.ok(tb.renderSchematicSVG("embed_anchor", rPlantThru, true, "both").includes("全厚贯通"), "贯通植筋 SVG 应绘制贯通标注");
+  const svgPostCheck = tb.renderSchematicSVG("embed_anchor", rPost, true, "both");
+  assert.ok(svgPostCheck.includes("c1=200") && svgPostCheck.includes("c2=200") && svgPostCheck.includes("M=6.0"), "后锚固 SVG 应绘制顺剪 c1、垂剪 c2 与弯矩 M");
+  const svgEmbCheck = tb.renderSchematicSVG("embed_anchor", rEmb, true, "both");
+  assert.ok(svgEmbCheck.includes("c=100") && svgEmbCheck.includes("c1=140") && svgEmbCheck.includes("M=2.0"), "预埋件 SVG 应绘制垂剪 c、顺剪 c1 与弯矩 M");
+
+  // 11.1d 预埋件/植筋/后锚固弯矩附加拉力、拉剪共同作用与顺剪边距 c1 ≥ 6d 校验
+  assert.ok(rEmb.forces.NM_row > 0 && rEmb.checks.length === 5, "预埋件应计算弯矩附加拉力并含 5 项验算");
+  const rEmbBadC1 = tb.calcEmbedAnchor({ mode: "embed", barDia: 20, Vd: 40, edgeDist: 80, edgeC1: 90 });
+  assert.equal(rEmbBadC1.checks[2].ok, false, "预埋件受剪时顺剪边距 c1=90 < 6d=120 应判不满足");
+  const rEmbCompBigM = tb.calcEmbedAnchor({ mode: "embed", Nd: -40, Vd: 20, Md: 25, zDist: 160 });
+  assert.equal(rEmbCompBigM.forces.hasTensBar, true, "压弯大弯矩时外排受拉应识别为受拉锚固");
+  assert.ok(rEmbCompBigM.geom.laMin > 15 * rEmbCompBigM.geom.d, "压弯大弯矩时锚固长度应按受拉 la 而非 15d");
+  const rPlantBigV = tb.calcEmbedAnchor({ mode: "plant", plantAlgo: "force_cap", plantDia: 16, nPlant: 4, Nd: 40, Md: 4, Vd: 50, cEdge: 120, c1Plant: 120, sSpace: 120, hMemPlant: 350 });
+  const rPlantZeroV = tb.calcEmbedAnchor({ mode: "plant", plantAlgo: "force_cap", plantDia: 16, nPlant: 4, Nd: 40, Md: 4, Vd: 0, cEdge: 120, c1Plant: 120, sSpace: 120, hMemPlant: 350 });
+  assert.ok(rPlantBigV.forces.NM_addP > 0 && rPlantBigV.calc.ldReq >= rPlantZeroV.calc.ldReq, "拉剪共同作用应计入弯矩附加拉力且不减小所需锚固深度");
+  assertCleanOutput("embed_anchor", rEmbBadC1);
+  assertCleanOutput("embed_anchor", rEmbCompBigM);
+  assertCleanOutput("embed_anchor", rPlantBigV);
+
+  // 11.2 钢柱脚（PKPM/YJK：靴梁式刚接 / 平板式刚接 / 平板式铰接 · H型钢 vs 矩形钢管 · 弹性/极限法 · 柱底与抗剪键焊缝）
+  const rBaseFix = tb.calcSteelBase({ baseType: "fixed" });
+  assert.ok(rBaseFix.calc.pMax > 0 && rBaseFix.geom.laMin >= 200);
+  assert.equal(rBaseFix.ok, true, "默认H型钢靴梁式刚接柱脚应全部通过");
+  assert.equal(rBaseFix.baseStyle, "boot", "默认刚接柱脚应为靴梁式");
+  assert.ok(Math.abs(rBaseFix.alphaE - 206000 / 30000) < 0.01, "C30 换算弹性模量比 αE 应为 Es/Ec=6.87");
+  assert.ok(rBaseFix.calc.panels.length >= 3 && rBaseFix.calc.stiff && rBaseFix.calc.boot && rBaseFix.calc.colWeld, "默认靴梁式刚接柱脚应输出区格明细、靴梁/顶板验算与柱底焊缝验算");
+  assert.equal(rBaseFix.calc.MbTens, 0, "靴梁式柱脚锚栓拉力由支承顶板承担，底板不再产生悬臂反弯");
+  assertCleanOutput("steel_base", rBaseFix);
+  const svgBoot = tb.renderSchematicSVG("steel_base", rBaseFix, false, "both");
+  assert.ok(svgBoot.includes("靴梁式刚接") && svgBoot.includes("h靴=") && svgBoot.includes("顶板t"), "靴梁式刚接 SVG 应明确绘制靴梁与锚栓支承顶板");
+
+  // 靴梁式柱脚 GB 51022 §10.2.15 强条：V > Vfric 且未设抗剪键必须判不满足（禁止锚栓抗剪）
+  const rBaseBootNoKey = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", N: 200, M: 120, V: 150, useShearKey: false });
+  assert.equal(rBaseBootNoKey.calc.bootAnchorShearForbid, true, "靴梁式柱脚 V>Vfric 无抗剪键应触发禁锚栓抗剪强条");
+  assert.equal(rBaseBootNoKey.ok, false);
+  // 抗剪键大剪力时应同时验算抗剪键连接角焊缝
+  const rBaseBigShear = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", N: 200, M: 120, V: 260, useShearKey: true });
+  assert.ok(rBaseBigShear.calc.tauKeyWeld > 0, "抗剪键受力时应计算抗剪键与底板连接角焊缝应力");
+
+  // 平板式刚接柱脚（有肋 / 无肋）：锚栓压底板产生真实反弯 + 垫板验算，无靴梁顶板
+  const rBasePlateRib = tb.calcSteelBase({ baseType: "fixed", baseStyle: "plate", useStiffener: true });
+  assert.equal(rBasePlateRib.useBoot, false);
+  assert.ok(rBasePlateRib.calc.MbTens > 0 && rBasePlateRib.calc.washer, "平板式刚接应计算底板受拉反弯与锚栓垫板厚度");
+  const svgPlate = tb.renderSchematicSVG("steel_base", rBasePlateRib, false, "both");
+  assert.ok(!svgPlate.includes("h靴=") && !svgPlate.includes("顶板t") && svgPlate.includes("垫板t"), "平板式刚接 SVG 不得画出靴梁与顶板，应绘制锚栓垫板");
+  assertCleanOutput("steel_base", rBasePlateRib);
+
+  const rBaseNoStiff = tb.calcSteelBase({ baseType: "fixed", useStiffener: false });
+  assert.ok(rBaseNoStiff.calc.tReq > rBaseFix.calc.tReq, "取消加劲肋后底板计算所需厚度应明显增大");
+  assert.ok(rBaseNoStiff.calc.tReq > rBasePlateRib.calc.tReq, "无肋纯平板刚接需厚应大于有肋平板刚接");
+  assertCleanOutput("steel_base", rBaseNoStiff);
+
+  // PKPM 极限平衡法（塑性矩形压区）与柱底未铣平焊缝对比
+  const rBasePlastic = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", calcMethod: "plastic" });
+  assert.ok(rBasePlastic.calc.yComp > 0 && rBasePlastic.calc.pMax > 0 && rBasePlastic.calc.NtTotal > 0, "极限平衡法应正常求解矩形压区与锚栓拉力");
+  assertCleanOutput("steel_base", rBasePlastic);
+  const rBaseUnmilled = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", colWeldType: "fillet", milledEnd: false, N: 600, M: 40 });
+  const rBaseMilled = tb.calcSteelBase({ baseType: "fixed", baseStyle: "boot", colWeldType: "fillet", milledEnd: true, N: 600, M: 40 });
+  assert.ok(rBaseUnmilled.calc.colWeld.tauEq > rBaseMilled.calc.colWeld.tauEq, "柱端未铣平时周边角焊缝应力应显著高于铣平顶紧");
+
+  // 矩形钢管靴梁式 & 无肋平板式
+  const rBaseBox = tb.calcSteelBase({ baseType: "fixed", colSecType: "box", Hc: 360, Bc: 360, tf: 14, Lbase: 600, Bbase: 600, tBase: 28, anchorLayout: "four_side", nAnchorSide: 2 });
+  assert.equal(rBaseBox.isBox, true);
+  assert.ok(rBaseBox.geom.nTotAnch === 6 && rBaseBox.calc.panels.some((pn) => pn.type === "四边支承") && rBaseBox.calc.panels.some((pn) => pn.type === "两邻边支承"), "矩形钢管柱脚应含管腔四边支承与四角两邻边区格");
+  assertCleanOutput("steel_base", rBaseBox);
+  const rBaseBoxNoStiff = tb.calcSteelBase({ baseType: "fixed", colSecType: "box", Hc: 360, Bc: 360, tf: 14, Lbase: 600, Bbase: 600, tBase: 28, anchorLayout: "four_side", useStiffener: false });
+  assert.ok(rBaseBoxNoStiff.calc.tReq > rBaseBox.calc.tReq, "矩形钢管柱脚取消加劲肋后底板需厚应显著增加");
+
+  // 平板式铰接柱脚：强制无靴梁、默认无加劲肋、H柱默认翼缘内锚、不传弯矩、SVG 绝不画靴梁与弯矩
+  const rBasePin = tb.calcSteelBase({ baseType: "pinned", N: 280, V: 90, M: 120 });
+  assert.equal(rBasePin.calc.compMode, "uniform");
+  assert.equal(rBasePin.forces.M, 0, "铰接柱脚应忽略弯矩 M=0");
+  assert.equal(rBasePin.baseStyle, "plate", "铰接柱脚必须强制为平板式");
+  assert.equal(rBasePin.useBoot, false, "铰接柱脚不得使用靴梁");
+  assert.equal(rBasePin.useStiff, false, "铰接柱脚默认应为纯平板无加劲肋");
+  assert.equal(rBasePin.layout, "inner_pin", "H型钢铰接柱脚默认应为翼缘内锚");
+  const svgPin = tb.renderSchematicSVG("steel_base", rBasePin, false, "both");
+  assert.ok(svgPin.includes("平板式铰接") && svgPin.includes("铰接(M=0)") && svgPin.includes("纯平板无肋") && !svgPin.includes("h靴=") && !svgPin.includes("顶板t") && !svgPin.includes("kN·m"), "铰接柱脚 SVG 必须为纯平板铰接详图，严禁出现靴梁或弯矩");
+  assertCleanOutput("steel_base", rBasePin);
+
+  // 11.3 钢结构节点（高强螺栓群 / 偏心角焊缝 / 刚接端板：H柱 vs 矩形钢管柱）
+  const rConnB = tb.calcSteelConn({ connMode: "bolt_group", boltType: "friction" });
+  const rConnBb = tb.calcSteelConn({ connMode: "bolt_group", boltType: "bearing", tPlate: 10 });
+  assert.ok(rConnBb.calc.NcbBear > 0 && rConnBb.checks.length === 5, "承压型螺栓群应计入板件承压 Ncb 与端/边距构造");
+  const rConnW2 = tb.calcSteelConn({ connMode: "weld_group", weldType: "double_side" });
+  const rConnW = tb.calcSteelConn({ connMode: "weld_group", weldType: "three_side" });
+  const rConnW4 = tb.calcSteelConn({ connMode: "weld_group", weldType: "four_side" });
+  assert.ok(rConnW4.calc.tauSum < rConnW.calc.tauSum && rConnW.geom.A_w > 0, "四面围焊应力应低于三面围焊");
+  const rConnE = tb.calcSteelConn({ connMode: "endplate", colSecType: "H", epType: "extended", useEpRib: true });
+  const rConnENoRib = tb.calcSteelConn({ connMode: "endplate", colSecType: "H", epType: "extended", useEpRib: false });
+  const rConnEBox = tb.calcSteelConn({ connMode: "endplate", colSecType: "box", epType: "extended", useEpRib: true, useColStiff: true });
+  const rConnEFlush = tb.calcSteelConn({ connMode: "endplate", colSecType: "H", epType: "flush", epH: 430 });
+  assert.ok(rConnENoRib.calc.tEpReq > rConnE.calc.tEpReq, "无端板加劲肋时端板需厚应大于有肋端板");
+  assert.ok(rConnEBox.calc.tauPanel < rConnE.calc.tauPanel * 0.6, "矩形钢管柱双壁节点域剪应力应约为H柱单腹板一半");
+  assert.ok(rConnEFlush.calc.NtBolt > rConnE.calc.NtBolt, "平齐端板有效力臂更小，受拉螺栓拉力应大于外伸端板");
+  for (const r of [rConnB, rConnBb, rConnW2, rConnW, rConnW4, rConnE, rConnENoRib, rConnEBox, rConnEFlush]) { assertCleanOutput("steel_conn", r); }
+
+  // 11.4 桩基承台（1/2/3/4 桩 + 单桩土表估算）
+  for (const nP of [1, 2, 3, 4]) {
+    const rPc = tb.calcPileCap({ pileCount: nP, useSoilEst: true });
+    assert.equal(rPc.geom.nP, nP);
+    assert.ok(rPc.pileEst && rPc.pileEst.Ra > 0 && rPc.pilesK.length === nP);
+    assertCleanOutput("pile_cap", rPc);
+  }
+  const rPcMan = tb.calcPileCap({ pileCount: 4, useSoilEst: false, RaManual: 1000, Nk: 3200, Mxk: 150, Myk: 120 });
+  assert.equal(rPcMan.pileEst, null);
+  assert.equal(rPcMan.forces.Ra, 1000);
+  assertCleanOutput("pile_cap", rPcMan);
+
+  // 11.5 钢筋混凝土牛腿（GB 50010 §9.3.10~9.3.13 & 图9.3.10）
+  const rCor1 = tb.calcCorbel({ corbelType: "crane" });
+  const rCor2 = tb.calcCorbel({ corbelType: "other", Fvk: 300, Fhk: 30, Fv: 400, Fh: 40 });
+  assert.equal(rCor1.geom.beta, 0.65);
+  assert.equal(rCor2.geom.beta, 0.80);
+  assert.equal(rCor1.checks.length, 8);
+  assert.equal(rCor1.geom.installDev, 20);
+  assert.equal(rCor1.geom.aRaw, rCor1.geom.a0 + 20);
+  const expFvkCap = (0.65 * (1 - 0.5 * rCor1.forces.Fhk / rCor1.forces.Fvk) * rCor1.geom.b * rCor1.geom.h0 * rCor1.cc.ftk) / (0.5 + rCor1.geom.ah0) / 1000;
+  assert.ok(Math.abs(rCor1.calc.FvkCapDiag - expFvkCap) < 0.2, `FvkCapDiag mismatch: ${rCor1.calc.FvkCapDiag} vs ${expFvkCap}`);
+  assert.ok(rCor1.calc.bentRecommended && rCor1.calc.bentUsed && rCor1.checks[5].ok);
+  assert.ok(rCor1.calc.bentGeom.sCrossRatio >= 1 / 6 - 1e-3 && rCor1.calc.bentGeom.sCrossRatio <= 0.5 + 1e-3, `bent cross ratio out of [l/6,l/2]: ${rCor1.calc.bentGeom.sCrossRatio}`);
+  assert.ok(rCor1.calc.bentGeom.upperBendAngle >= 115 && rCor1.calc.bentGeom.lowerBendAngle >= 75, `bent angles too sharp: ${rCor1.calc.bentGeom.upperBendAngle}/${rCor1.calc.bentGeom.lowerBendAngle}`);
+  // 荷载落入下柱截面内时 a = 0
+  const rCorInCol = tb.calcCorbel({ a0: -30, installDev: 20 });
+  assert.equal(rCorInCol.geom.aRaw, 0, "考虑安装偏差后仍位于下柱内时 a 应取 0");
+  // 上柱宽度不足 0.4la 时锚固验算不通过
+  const rCorNarrowCol = tb.calcCorbel({ colH: 180 });
+  assert.equal(rCorNarrowCol.checks[7].ok, false, "hc-c < 0.4la 时上柱锚固应判不满足");
+  // 陡倾角 α > 45° 截断校验
+  const rCorSteep = tb.calcCorbel({ h: 900, h1: 300, cProj: 350 });
+  assert.equal(rCorSteep.geom.alphaCapped, true, "tanα=600/350 > 1 应截断为 45°");
+  assert.equal(rCorSteep.geom.alphaDegEff, 45);
+  // 配筋率 ρv > 0.60% 超限与漏设斜弯筋判定
+  const rCorOver = tb.calcCorbel({ Fv: 2000, Fvk: 1500, b: 300, h: 650, h1: 300, a0: 320, useBent: false });
+  assert.equal(rCorOver.checks[0].ok, false, "斜裂缝控制截面应超限");
+  assert.equal(rCorOver.checks[4].ok, false, "ρv > 0.60% 应判不满足");
+  assert.equal(rCorOver.checks[5].ok, false, "a/h0>=0.30 且未设斜弯筋应判不满足");
+  // SVG 多边形内点、最小弯折角 ≥ 70° 与斜标尺寸检验
+  const corCases = [
+    ["default",  {}],
+    ["steep",    { h: 900, h1: 300, cProj: 350 }],
+    ["wide",     { h: 550, h1: 300, cProj: 550, a0: 320 }],
+    ["small_h1", { h: 750, h1: 250, cProj: 500, a0: 250 }],
+    ["rect",     { h: 500, h1: 500, cProj: 400, a0: 200 }],
+    ["huge",     { h: 1400, h1: 500, cProj: 750, a0: 400 }]
+  ];
+  const inPolyPts = (x, y, poly) => {
+    let ins = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi)) ins = !ins;
+    }
+    return ins;
+  };
+  const parseRoundedVertices = (dStr) => {
+    const pts = [];
+    const tokens = dStr.match(/[MLQ][^MLQ]*/g) || [];
+    for (const tk of tokens) {
+      const cmd = tk[0];
+      const nums = tk.slice(1).trim().split(/[\s,]+/).map(Number);
+      if (cmd === "M") pts.push([nums[0], nums[1]]);
+      else if (cmd === "Q") pts.push([nums[0], nums[1]]);
+      else if (cmd === "L") pts.push([nums[0], nums[1]]);
+    }
+    // 合并近似共线的圆弧切入点，仅保留真实控制拐点
+    const clean = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = clean[clean.length - 1], cur = pts[i], nxt = pts[i + 1];
+      const v1x = prev[0] - cur[0], v1y = prev[1] - cur[1], v2x = nxt[0] - cur[0], v2y = nxt[1] - cur[1];
+      const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+      if (l1 < 1 || l2 < 1) continue;
+      const cosA = (v1x * v2x + v1y * v2y) / (l1 * l2);
+      if (cosA > -0.995) clean.push(cur);
+    }
+    clean.push(pts[pts.length - 1]);
+    return clean;
+  };
+  for (const [cname, cp] of corCases) {
+    const rc = tb.calcCorbel(cp);
+    const svgC = tb.renderSchematicSVG("corbel", rc, true, "elev");
+    assert.ok(svgC.includes(">l/6<") && svgC.includes(">l/2<") && svgC.includes(">150<"), `corbel ${cname} missing aligned dims l/6, l/2, 150`);
+    const polyC = svgC.match(/<polygon points="([^"]+)"/)[1].trim().split(/\s+/).map(s => s.split(",").map(Number));
+    const pathsC = [...svgC.matchAll(/<path d="([^"]+)" fill="none" stroke="[^"]+" stroke-width="([0-9.]+)"/g)];
+    for (const [, dStr, sw] of pathsC) {
+      if (parseFloat(sw) < 2) continue;
+      const verts = parseRoundedVertices(dStr);
+      for (let i = 0; i < verts.length; i++) {
+        assert.ok(inPolyPts(verts[i][0], verts[i][1], polyC), `corbel ${cname} rebar vertex outside concrete: ${verts[i]}`);
+        if (i > 0 && i < verts.length - 1) {
+          const p0 = verts[i - 1], p1 = verts[i], p2 = verts[i + 1];
+          const v1x = p0[0] - p1[0], v1y = p0[1] - p1[1], v2x = p2[0] - p1[0], v2y = p2[1] - p1[1];
+          const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+          if (l1 > 2 && l2 > 2) {
+            const angDeg = Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)))) * 180 / Math.PI;
+            assert.ok(angDeg >= 70, `corbel ${cname} rebar bend angle too sharp: ${angDeg.toFixed(1)}°`);
+          }
+        }
+      }
+    }
+  }
+  assertCleanOutput("corbel", rCor1);
+  assertCleanOutput("corbel", rCor2);
+  assertCleanOutput("corbel", rCorInCol);
+  assertCleanOutput("corbel", rCorNarrowCol);
+  assertCleanOutput("corbel", rCorSteep);
+  assertCleanOutput("corbel", rCorOver);
+
+  // 11.6 接线、SVG >= 10px 与简洁/详细报告检验
+  const idxHtml3 = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  for (const f of ["embed_corbel_toolbox.js", "steel_conn_toolbox.js", "pile_cap_toolbox.js", "retro_bond_toolbox.js", "retro_section_toolbox.js"]) {
+    assert.ok(idxHtml3.includes(`src="${f}"`), `index.html missing ${f}`);
+  }
+  assert.ok(fs.existsSync(path.join(root, "加固工具箱后续工作清单.md")), "missing 加固工具箱后续工作清单.md");
+  const tbxJs3 = fs.readFileSync(path.join(root, "toolbox.js"), "utf8");
+  for (const id of ["embed_anchor", "corbel", "steel_base", "steel_conn", "pile_cap", "retro_cfrp", "retro_steelplate", "retro_enlarge", "retro_encase"]) {
+    assert.ok(tbxJs3.includes(`id: "${id}"`), `toolbox.js missing tool ${id}`);
+  }
+
+  // 12. 结构加固工具箱前四项（GB 50367-2013 / PKPM-JG / YJK-JG）
+  const rCfrpF = tb.calcRetroCfrp({ cfrpMode: "beam_flex" });
+  const rCfrpF0 = tb.calcRetroCfrp({ cfrpMode: "beam_flex", M0k: 0 });
+  const rCfrpS = tb.calcRetroCfrp({ cfrpMode: "beam_shear" });
+  const rCfrpC = tb.calcRetroCfrp({ cfrpMode: "col_confine" });
+  assert.ok(rCfrpF.calc.Mu > rCfrpF.calc.Mu0 && rCfrpF.calc.epsF0 > 0 && rCfrpF0.calc.epsF0 === 0, "碳纤维受弯应体现二次受力滞后应变与承载力提升");
+  assert.ok(rCfrpF0.calc.psiF >= rCfrpF.calc.psiF, "完全卸载(M0k=0)时碳纤维强度利用系数 ψf 应不低于带载加固");
+  assert.ok(rCfrpS.calc.Vu > rCfrpS.calc.Vb0, "碳纤维抗剪应提高斜截面承载力");
+  assert.ok(rCfrpC.calc.fcc > rCfrpC.cc.fc && rCfrpC.calc.muN1 < rCfrpC.calc.muN0, "柱环向碳布约束应提高 fcc 并改善等效轴压比");
+
+  const rSpF = tb.calcRetroSteelPlate({ spMode: "beam_flex" });
+  const rSpThickBad = tb.calcRetroSteelPlate({ spMode: "beam_flex", bondMethod: "manual", tsp: 6 });
+  const rSpS = tb.calcRetroSteelPlate({ spMode: "beam_shear" });
+  assert.ok(rSpF.calc.Mu > rSpF.calc.Mu0 && rSpF.geom.laSp >= 500, "粘钢受弯应提升承载力并输出端锚长度 la");
+  assert.equal(rSpThickBad.checks[2].ok, false, "人工涂胶钢板厚 6mm > 5mm 应判不满足 GB 50367 §9.4.2");
+  assert.ok(rSpS.calc.Vu > rSpS.calc.Vb0, "粘钢U形箍应提升斜截面抗剪承载力");
+
+  const rEnlCol = tb.calcRetroEnlarge({ enlMode: "col", colWrap: "four_side" });
+  const rEnlColBadC = tb.calcRetroEnlarge({ enlMode: "col", conc0: "C30", conc1: "C30" });
+  const rEnlBm = tb.calcRetroEnlarge({ enlMode: "beam", beamWrap: "bottom" });
+  const rEnlBmTop = tb.calcRetroEnlarge({ enlMode: "beam", beamWrap: "top" });
+  const rEnlSlab = tb.calcRetroEnlarge({ enlMode: "slab", slabSide: "top" });
+  assert.ok(rEnlCol.calc.newCol.Nmax > rEnlCol.calc.origCol.Nmax && rEnlCol.calc.muN1 < rEnlCol.calc.muN0, "柱增大截面应提高承载力并降低轴压比");
+  assert.equal(rEnlColBadC.checks[4].ok, false, "新增混凝土未比原柱高一级应判不满足 GB 50367 §5.6.1");
+  assert.ok(rEnlBm.calc.Mu > rEnlBm.calc.Mu0 && rEnlBmTop.calc.Mu > rEnlBmTop.calc.Mu0 && rEnlSlab.calc.Mu > rEnlSlab.calc.Mu0, "梁板增大截面应显著提高抗弯承载力");
+
+  const rEncCol = tb.calcRetroEncase({ encMode: "col", angleSpec: "L90x8", sBatten: 300 });
+  const rEncColBadS = tb.calcRetroEncase({ encMode: "col", angleSpec: "L75x5", sBatten: 400 });
+  const rEncBm = tb.calcRetroEncase({ encMode: "beam" });
+  assert.ok(rEncCol.calc.newCol.Nmax > rEncCol.calc.origCol.Nmax && rEncCol.calc.Vu > rEncCol.calc.Vc0, "湿式外包型钢柱应提高组合偏压与缀板抗剪承载力");
+  assert.equal(rEncColBadS.checks[3].ok, false, "L75×5(20r=298) 缀板间距 400mm 应判不满足 GB 50367 §8.3.5");
+  assert.ok(rEncBm.calc.Mu > rEncBm.calc.Mu0 && rEncBm.calc.Vu > rEncBm.calc.Vc0, "湿式外包角钢梁应提高抗弯与U缀板抗剪承载力");
+
+  for (const [mtype, res] of [
+    ["embed_anchor", rEmb], ["embed_anchor", rPlant], ["embed_anchor", rPost],
+    ["corbel", rCor1],
+    ["steel_base", rBaseFix],
+    ["steel_conn", rConnB], ["steel_conn", rConnW], ["steel_conn", rConnE],
+    ["pile_cap", tb.calcPileCap({ pileCount: 4 })],
+    ["retro_cfrp", rCfrpF], ["retro_cfrp", rCfrpS], ["retro_cfrp", rCfrpC],
+    ["retro_steelplate", rSpF], ["retro_steelplate", rSpS],
+    ["retro_enlarge", rEnlCol], ["retro_enlarge", rEnlBm], ["retro_enlarge", rEnlSlab],
+    ["retro_encase", rEncCol], ["retro_encase", rEncBm]
+  ]) {
+    assertCleanOutput(mtype, res);
+    const sHtml = tb.renderCalcHtml(mtype, res, "simple");
+    const dHtml = tb.renderCalcHtml(mtype, res, "detail");
+    assert.ok(!sHtml.includes("tbx-sign-bar") && dHtml.includes("tbx-sign-bar"), `${mtype} sign-bar separation`);
+    assert.ok(dHtml.length > sHtml.length, `${mtype} detail report should be longer than simple`);
+    const svg = tb.renderSchematicSVG(mtype, res, false, "both");
+    assert.ok(!/font-size="(?:[1-9](?:\.\d+)?)"/.test(svg), `${mtype} SVG should not use tiny <10px fonts`);
+  }
+}
+
 console.log("ALL TOOLBOX VERIFICATION TESTS PASSED ✔");

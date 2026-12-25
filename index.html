@@ -1347,6 +1347,7 @@
         <div class="cb-head"><span id="calcTitle" data-i18n="msg.calcTitle">详细计算书</span><span><button id="calcPrint" type="button" data-i18n="act.print">打印</button> <button id="calcPdf" type="button" data-i18n="act.pdf">输出PDF</button> <button id="calcClose" type="button" data-i18n="act.closeSplit">关闭分栏</button></span></div>
         <div class="cb-body" id="calcBody"></div>
       </div>
+      <div class="vsplit" id="split-calc" title="拖拽调节计算书宽度（双击恢复默认）"></div>
       <div id="stageRight">
       <div class="cvwrap" id="cvwrap">
         <div id="leftviews">
@@ -1845,6 +1846,12 @@
 <script src="crane_library.js"></script>
 <script src="pkpm_steel_toolbox.js"></script>
 <script src="stair_toolbox.js"></script>
+<script src="retaining_wall_toolbox.js"></script>
+<script src="embed_corbel_toolbox.js"></script>
+<script src="steel_conn_toolbox.js"></script>
+<script src="pile_cap_toolbox.js"></script>
+<script src="retro_bond_toolbox.js"></script>
+<script src="retro_section_toolbox.js"></script>
 <script src="second_order.js"></script>
 <script src="effective_length.js"></script>
 <script src="design.js"></script>
@@ -3495,11 +3502,48 @@
     if (D.modelMode !== "yjk" && !D.isolateStory3d) { return null; }
     return { kind: "plan", key: "planeZ", cur: D.planeZ || 0, at: function (n) { return nz(n); }, unit: "层", lab: "Z=" };
   }
+  function getYjkSupportElevs() {
+    var seen = {}, zs = [];
+    var addZ = function (z) {
+      if (!isFinite(z)) { return; }
+      var zr = Number((Math.round(Number(z) * 1000) / 1000).toFixed(3));
+      var k = zr.toFixed(3);
+      if (!seen[k]) { seen[k] = true; zs.push(zr); }
+    };
+    if (typeof model !== "undefined" && model && Array.isArray(model.nodes)) {
+      model.nodes.forEach(function (n) {
+        var bc = n && (n.bc || n.fix);
+        var sup = n && (n.sup || n.support);
+        if ((sup && sup !== "free" && sup !== "none") || (bc && (bc.ux || bc.uy || bc.uz || bc.rx || bc.ry || bc.rz || bc.z || bc.y))) {
+          addZ(nz(n));
+        }
+      });
+    }
+    if (!zs.length && typeof yjkProject !== "undefined" && yjkProject && Array.isArray(yjkProject.storyAssembly) && yjkProject.storyAssembly.length) {
+      var minB = Infinity;
+      yjkProject.storyAssembly.forEach(function (st) {
+        var zb = isFinite(st.baseElev) ? Number(st.baseElev) : 0;
+        if (zb < minB) { minB = zb; }
+      });
+      if (isFinite(minB)) { addZ(minB); }
+    }
+    zs.sort(function (a, b) { return a - b; });
+    return zs;
+  }
   function storyElevLevels() {
     if (D.modelMode === "yjk" && typeof yjkProject !== "undefined" && yjkProject && yjkProject.storyAssembly && yjkProject.storyAssembly.length) {
-      var arrY = yjkProject.storyAssembly.map(function (st) {
-        return isFinite(st.topElev) ? st.topElev : (Number(st.baseElev || 0) + Number(st.height || 3.6));
-      }).filter(function (v) { return isFinite(v); });
+      var seenY = {}, arrY = [];
+      getYjkSupportElevs().forEach(function (zs) {
+        var ks = zs.toFixed(3);
+        if (!seenY[ks]) { seenY[ks] = true; arrY.push(zs); }
+      });
+      yjkProject.storyAssembly.forEach(function (st) {
+        var zt = isFinite(st.topElev) ? st.topElev : (Number(st.baseElev || 0) + Number(st.height || 3.6));
+        if (!isFinite(zt)) { return; }
+        var zr = Number((Math.round(Number(zt) * 1000) / 1000).toFixed(3));
+        var k = zr.toFixed(3);
+        if (!seenY[k]) { seenY[k] = true; arrY.push(zr); }
+      });
       arrY.sort(function (a, b) { return a - b; });
       if (arrY.length) { return arrY; }
     }
@@ -3514,6 +3558,18 @@
         var zt = isFinite(st.topElev) ? st.topElev : (Number(st.baseElev || 0) + Number(st.height || 3.6));
         var dd = Math.abs(zt - zVal);
         if (dd < bestD) { bestD = dd; best = st; bestIdx = i; }
+      }
+      var supZs = getYjkSupportElevs();
+      if (supZs.length) {
+        var bestSupZ = supZs[0], bestSupD = Math.abs(supZs[0] - zVal);
+        for (var si = 1; si < supZs.length; si++) {
+          var sd = Math.abs(supZs[si] - zVal);
+          if (sd < bestSupD) { bestSupD = sd; bestSupZ = supZs[si]; }
+        }
+        // 若当前切面更接近支座标高（或位于首层底/地下室底附近），识别为「支座层」
+        if (bestSupD <= 0.05 || bestSupD < bestD - 1e-6) {
+          return { storyId: null, isSupportLayer: true, name: "支座层", baseElev: bestSupZ, topElev: bestSupZ, isFirstStory: true };
+        }
       }
       if (best) {
         var zb = isFinite(best.baseElev) ? best.baseElev : 0;
@@ -3606,10 +3662,12 @@
           : ("已是最低标准层（当前：" + curName + "）");
       }
       if (pk) {
-        pk.textContent = (nav.idx + 1) + "/" + nav.count;
+        pk.textContent = nav.isSupport ? "基" : ((nav.idx + 1) + "/" + nav.count);
         pk.classList.add("sf-idx");
         pk.classList.toggle("on", !!D.slicePick);
-        pk.title = "当前 " + curName + "（" + (nav.idx + 1) + "/" + nav.count + "）；点击后点选小窗口中任一节点可直达对应标准层";
+        pk.title = nav.isSupport
+          ? "当前 支座层（基础平面）；点击后点选小窗口中任一节点可直达对应标准层"
+          : ("当前 " + curName + "（" + (nav.idx + 1) + "/" + nav.count + "）；点击后点选小窗口中任一节点可直达对应标准层");
       }
       return;
     }
@@ -6343,16 +6401,31 @@
     }
     var spaceLockPick = !!(window.FrameYJKUI && FrameYJKUI.isSpaceEditActive && FrameYJKUI.isSpaceEditActive() && yjkCompileMap);
     var spaceSnapAllNodes = !!(spaceLockPick && FrameYJKUI.isSpaceNodeSnapActive && FrameYJKUI.isSpaceNodeSnapActive());
+    var isYjkSupSlicePick = !!(isSliceV && v.kind === "plan" && D.modelMode === "yjk" && (function () {
+      var sm = activeStoryMetaAtZ(D.planeZ || 0);
+      return !!(sm && sm.isSupportLayer);
+    })());
     model.nodes.forEach(function (n) {
-      if (!nodeOnSliceV(n)) { return; }
+      var isSupN = isNodeSupportForToolbox(n.id);
+      if (!nodeOnSliceV(n) && !(isYjkSupSlicePick && isSupN)) { return; }
       if (spaceLockPick && !spaceSnapAllNodes) {
         var cnP = yjkCompileMap.nodes && yjkCompileMap.nodes[n.id];
         if (!cnP || cnP.source !== "space") { return; }
       }
       var p3 = nodePosV(n);
       var pr = proj3(v.kind, p3[0], p3[1], p3[2]);
-      var d = Math.hypot(px - SX(pr[0]), py - SY(pr[1]));
-      if (d <= bd) { bd = d; best = n.id; }
+      var nsx = SX(pr[0]), nsy = SY(pr[1]);
+      var d = Math.hypot(px - nsx, py - nsy);
+      var tolN = isSupN ? 14 : 10;
+      if (isSupN && v.kind !== "plan") {
+        // 门刚/立面/透视窗支持直接点击三角形/矩形支座符号下半部
+        var dSym = Math.hypot(px - nsx, py - (nsy + 7));
+        if (dSym < d) { d = dSym; }
+      }
+      if (d <= tolN && (best === null || d < bd || (isSupN && !isNodeSupportForToolbox(best)))) {
+        bd = d;
+        best = n.id;
+      }
     });
     var bm = null, bmd = 8;
     (model.members || []).forEach(function (m) {
@@ -7014,7 +7087,17 @@
       }
     }
     draw(); updatePopup(); updateCutPanel(false);
-    if (D.view === "design" && hit3.member !== null && !isCtrlS && designRes && designRes.members && designRes.members[hit3.member]) {
+    // 反向联动：点击支座节点时高亮独基设计列表对应项（且绝不误开相连柱子的计算书）
+    if (hit3.node !== null && !isCtrlS && isNodeSupportForToolbox(hit3.node)) {
+      if (window.FrameProTools && typeof FrameProTools.syncFoundationSelection === "function") {
+        FrameProTools.syncFoundationSelection(hit3.node);
+      }
+    } else if (!hasHit3 && !isShiftS && !isCtrlS) {
+      if (window.FrameProTools && typeof FrameProTools.syncFoundationSelection === "function") {
+        FrameProTools.syncFoundationSelection(null);
+      }
+    }
+    if (D.view === "design" && hit3.node === null && hit3.member !== null && !isCtrlS && designRes && designRes.members && designRes.members[hit3.member]) {
       updateDesignBrief();
       renderCalcBookForMember(hit3.member, false);
     }
@@ -7079,12 +7162,32 @@
       if (ev.stopPropagation) { ev.stopPropagation(); }
     });
   });
-  // 主窗双击复位相机（2D 与 3D 统一）
+  // 主窗双击：若点中支座基础则直接打开对应独基计算书；否则复位相机（2D 与 3D 统一）
   (function () {
     var el = $("cv");
     if (!el || el._wired3) { return; }
     el._wired3 = true;
     el.addEventListener("dblclick", function (ev) {
+      if (D.mode === "select") {
+        var pD = canvasPos(ev);
+        var pkD = pickInView3("cv", pD.x, pD.y);
+        if (pkD && pkD.node !== null && isNodeSupportForToolbox(pkD.node)) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+          selNodes[pkD.node] = true;
+          draw(); updatePopup();
+          var openedF = !!(window.FrameProTools && typeof FrameProTools.syncFoundationSelection === "function" &&
+            FrameProTools.syncFoundationSelection(pkD.node, { openCalc: true }));
+          if (!openedF && D.view === "design" && window.FrameProTools && typeof FrameProTools.openFoundationModal === "function") {
+            FrameProTools.openFoundationModal(buildProToolsCtx(), { dock: true, selectedNodeId: pkD.node });
+            FrameProTools.syncFoundationSelection(pkD.node, { openCalc: true });
+            openedF = true;
+          }
+          if (openedF) {
+            ev.preventDefault();
+            return;
+          }
+        }
+      }
       D.cam3[0] = { z: 1, px: 0, py: 0 };
       if ((D.dim || "2d") === "3d" && viewKindOf(0) === "persp") { D.prot3 = defaultProt3(); }
       draw(); ev.preventDefault();
@@ -8695,7 +8798,38 @@
       onSelectNode: function (nid) {
         selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
         selNodes[nid] = true;
+        if (D.modelMode === "yjk" && window.FrameYJKUI) {
+          var isP2D = FrameYJKUI.isPlan2DActive && FrameYJKUI.isPlan2DActive();
+          var isSupP = FrameYJKUI.isSupportPlanActive && FrameYJKUI.isSupportPlanActive();
+          if (isP2D && !isSupP) {
+            if (FrameYJKUI.isDesignPlanActive && FrameYJKUI.isDesignPlanActive() && FrameYJKUI.setRebarTarget) {
+              var sInfo = FrameYJKUI.getSupportLayerInfo ? FrameYJKUI.getSupportLayerInfo() : null;
+              if (sInfo) {
+                D.planeZ = Number(sInfo.minZ.toFixed(3));
+                if ($("in-planeZ")) { $("in-planeZ").value = String(D.planeZ); }
+              }
+              FrameYJKUI.setRebarTarget({ kind: "support" });
+              if (typeof syncRebarPlanBar === "function") { syncRebarPlanBar(); }
+            } else if (FrameYJKUI.setViewTarget) {
+              FrameYJKUI.setViewTarget("support", "support", { keepSelection: true });
+            }
+          } else if (!isP2D && (D.dim || "2d") === "3d" && viewKindOf(0) === "plan") {
+            var stCurP = activeStoryMetaAtZ(D.planeZ || 0);
+            if (!stCurP || !stCurP.isSupportLayer) {
+              var ndSup = nodeById(nid);
+              var zSupSel = ndSup ? nz(ndSup) : (getYjkSupportElevs()[0] || 0);
+              D.planeZ = Number(zSupSel.toFixed(3));
+              if ($("in-planeZ")) { $("in-planeZ").value = String(D.planeZ); }
+              if (typeof syncRebarPlanBar === "function") { syncRebarPlanBar(); }
+            }
+          }
+        }
         draw();
+        if (typeof updatePopup === "function") { updatePopup(); }
+      },
+      onResize: function () { draw(); },
+      isFoundationCalcOpen: function () {
+        return calcPaneMode === "foundation" && $("calcPane") && !$("calcPane").classList.contains("hidden");
       },
       onOpenFoundationCalc: function (item, res, acts) {
         if (!window.FrameProTools) { return; }
@@ -10236,6 +10370,23 @@
     draw();
   }
 
+  // 钢结构项目判定：门式刚架 / 多高层钢框架 / 空间钢构等 structMat=steel 的总信息体系
+  function isSteelOverallProject() {
+    var c = D.overallCfg;
+    if (!c) { return false; }
+    if (c.structMat === "steel") { return true; }
+    return c.structSys === "portal_frame" || c.structSys === "steel_frame" || c.structSys === "steel_brace";
+  }
+  function syncDesignModeLabels() {
+    var steelProj = isSteelOverallProject();
+    var txt = steelProj ? _t("rib.dLen") : _t("rib.dReal");
+    var tip = steelProj ? _t("rib.dLenTip") : "";
+    var btns = qAll("#rib-dmodes [data-rdmode='real'], #designModes [data-dmode='real']");
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].textContent = txt;
+      if (tip) { btns[i].setAttribute("title", tip); } else { btns[i].removeAttribute("title"); }
+    }
+  }
   function syncRibbonToggles() {
     var btns = qAll("#ribbonBar [data-rchk]");
     for (var i = 0; i < btns.length; i++) {
@@ -10257,6 +10408,7 @@
     for (var k = 0; k < dmBtns.length; k++) {
       dmBtns[k].classList.toggle("active", dmBtns[k].getAttribute("data-rdmode") === (D.designMode || "rebar"));
     }
+    syncDesignModeLabels();
     var rModes = qAll("#ribbonBar [data-rmode]");
     for (var mi = 0; mi < rModes.length; mi++) {
       rModes[mi].classList.toggle("active", rModes[mi].getAttribute("data-rmode") === D.mode);
@@ -11243,6 +11395,36 @@
         function () { return lv.getBoundingClientRect().width; },
         setLeft3W,
         function () { lv.style.flex = ""; try { localStorage.removeItem("fl_left3W"); } catch (e) {} }
+      );
+    })();
+
+    (function () {
+      var cp = $("calcPane"), stg = $("stagePanel");
+      if (!cp || !stg) { return; }
+      function setCalcW(w) {
+        var stgW = stg.getBoundingClientRect().width || 1000;
+        var minW = Math.max(240, Math.floor(stgW * 0.24));
+        var maxW = Math.max(minW, Math.min(stgW - 260, Math.floor(stgW * 0.78)));
+        var nw = Math.round(clamp(w, minW, maxW));
+        stg.style.setProperty("--calc-w", nw + "px");
+        stg.classList.add("has-calc-w");
+        try { localStorage.setItem("fl_calcW", String(nw)); } catch (e) {}
+      }
+      try {
+        var savedC = parseInt(localStorage.getItem("fl_calcW"), 10);
+        if (isFinite(savedC) && savedC >= 240 && savedC <= 2400) {
+          stg.style.setProperty("--calc-w", savedC + "px");
+          stg.classList.add("has-calc-w");
+        }
+      } catch (e) {}
+      initVSplitter("split-calc",
+        function () { return cp.getBoundingClientRect().width; },
+        setCalcW,
+        function () {
+          stg.classList.remove("has-calc-w");
+          stg.style.removeProperty("--calc-w");
+          try { localStorage.removeItem("fl_calcW"); } catch (e) {}
+        }
       );
     })();
   })();
@@ -12659,6 +12841,46 @@
       getCompileMap: function () { return yjkCompileMap; },
       getCompileStats: function () { return yjkCompileStats; },
       getDesignRes: function () { return designRes; },
+      getSelNodes: function () { return selNodes; },
+      isToolboxPickMode: function () { return !!toolboxPickMode; },
+      finishToolboxPickBySupportNode: function (nid) {
+        if (!toolboxPickMode || nid == null) { return false; }
+        selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+        selNodes[nid] = true;
+        finishToolboxPick(buildFootingPayloadForToolbox(nid));
+        return true;
+      },
+      finishToolboxPickByRebarHit: function (hitR) {
+        if (!toolboxPickMode || !hitR) { return false; }
+        var pl = null;
+        if (hitR.memberId != null) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+          selMembers[hitR.memberId] = true;
+          pl = buildMemberPayloadForToolbox(hitR.memberId);
+        } else if (hitR.areaId != null) {
+          selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
+          selAreas[hitR.areaId] = true;
+          pl = buildSlabPayloadFromArea(hitR.areaId);
+        } else if (hitR.kind === "slab" && hitR.yjkSlabId != null && yjkProject && yjkCompileMap) {
+          var stIdHit = hitR.item && hitR.item.storyId;
+          if (stIdHit) {
+            selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {};
+            selYjkSlab = { storyId: stIdHit, slabId: hitR.yjkSlabId };
+            pl = buildSlabPayloadFromYjk(selYjkSlab);
+          }
+        }
+        if (!pl) { return false; }
+        finishToolboxPick(pl);
+        return true;
+      },
+      openFoundationForNode: function (nid) {
+        if (!window.FrameProTools || typeof FrameProTools.openFoundationModal !== "function") { return false; }
+        FrameProTools.openFoundationModal(buildProToolsCtx(), { dock: true, selectedNodeId: nid });
+        if (typeof FrameProTools.syncFoundationSelection === "function") {
+          return FrameProTools.syncFoundationSelection(nid, { openCalc: true });
+        }
+        return true;
+      },
       selectCompiledMemberAndOpenBook: function (mid) {
         if (mid == null) { return; }
         selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;

@@ -81,6 +81,7 @@
       pedB: 0.60, pedH: 0.80,
       allowZeroStress: "none", // 'none' | '25pct'
       limitAspect: true, maxAspect: 2.0,
+      maxUtil: 0.95,          // 自动优选目标最大利用率（默认0.95，与独基设计一致；验算限值仍为1.0）
       // 材料与地基承载力
       conc: "C30", rebar: "HRB400", cover: 40, gammaG: 20.0,
       fak: 160,
@@ -617,6 +618,7 @@
     var zetaA = Math.max(1.0, num(p.zetaA, 1.0));
     var mod = Math.max(0.05, num(p.stepSize, 0.10));
     var maxAspect = clamp(num(p.maxAspect, 2.0), 1.0, 5.0);
+    var maxUtil = clamp(num(p.maxUtil, 0.95), 0.5, 1.0);
     var loadFactor = Math.max(1.0, num(p.loadFactor, 1.35));
 
     // 荷载换算到基底（包含门刚附加荷载 + 剪力力臂弯矩 r × F）
@@ -665,21 +667,27 @@
     var B = Math.max(0.6, num(p.B, 2.2));
     var L = Math.max(0.6, num(p.L, 2.6));
     if (p.autoSize) {
+      // 与 pro_tools.js 独基设计完全一致：按 sqrt(Mx/My) 分配初始长宽比 + 单边 +mod 步进 + 按 maxUtil 控制目标余量
       var fa0 = effFaFor(2.0, 2.0);
-      var Aneed = Math.max(0.64, Nk / Math.max(fa0 - gammaG * depth, 40));
-      var aspectInit = clamp(Math.sqrt(Math.max(Math.abs(MxBaseK), 5) / Math.max(Math.abs(MyBaseK), 5)), 1 / maxAspect, maxAspect);
+      var Aneed = Math.max(0.64, Nk / Math.max(fa0 * maxUtil - gammaG * depth, 20));
+      var arLim = p.limitAspect ? maxAspect : 5.0;
+      var aspectInit = clamp(Math.sqrt(Math.max(Math.abs(MxBaseK), 5) / Math.max(Math.abs(MyBaseK), 5)), 1 / arLim, arLim);
       B = ceilMod(Math.max(pedB + 0.4, Math.sqrt(Aneed / aspectInit)), mod);
       L = ceilMod(Math.max(pedH + 0.4, B * aspectInit), mod);
       for (var iter = 0; iter < 120; iter++) {
         var st = checkBL(B, L);
-        if (st.okAvg && st.okMax && st.okZero) {
+        var okAvgT = st.Ftot > 0 && st.pr.pk <= st.fa * maxUtil + 1e-6;
+        var okMaxT = st.Ftot > 0 && st.pr.converged && st.pr.pmax <= 1.2 * st.fa * maxUtil + 1e-6;
+        if (okAvgT && okMaxT && st.okZero) {
           if (p.limitAspect && Math.max(B / L, L / B) > maxAspect + 1e-6) {
             if (B < L) { B = ceilMod(B + mod, mod); } else { L = ceilMod(L + mod, mod); }
             continue;
           }
           break;
         }
-        var growL = Math.abs(MxBaseK) / Math.max(L, 0.2) >= Math.abs(MyBaseK) / Math.max(B, 0.2);
+        var ratioL = Math.abs(MxBaseK) / Math.max(L, 0.2);
+        var ratioB = Math.abs(MyBaseK) / Math.max(B, 0.2);
+        var growL = Math.abs(ratioL - ratioB) <= 1e-4 ? (L < B) : (ratioL > ratioB);
         if (p.limitAspect) {
           if (growL && L / B >= maxAspect - 1e-4) { growL = false; }
           else if (!growL && B / L >= maxAspect - 1e-4) { growL = true; }
@@ -721,7 +729,7 @@
       H = minH;
       for (var hi = 0; hi < 50; hi++) {
         punch = evalPunchAt(H);
-        if (punch.ok) { break; }
+        if (punch.rMax <= maxUtil + 1e-6) { break; }
         H = Number((H + 0.05).toFixed(2));
       }
     }

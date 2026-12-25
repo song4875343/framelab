@@ -12,6 +12,13 @@
     var $ = function (id) { return document.getElementById(id); };
     var qAll = function (sel) { return (document && document.querySelectorAll) ? document.querySelectorAll(sel) : []; };
 
+    // 钢结构项目判定（门刚 / 多高层钢框架 / 空间钢构等 structMat=steel 的总信息体系）
+    function isSteelDesignProject() {
+      var c = (_H.D && _H.D.overallCfg) || {};
+      return c.structMat === "steel" ||
+        c.structSys === "portal_frame" || c.structSys === "steel_frame" || c.structSys === "steel_brace";
+    }
+
     function drawOneView(cvId, kind, isMain) {
       var cv = $(cvId);
       if (!cv) { return; }
@@ -86,7 +93,21 @@
         _H.T.ox = ft.X(0); _H.T.oy = ft.Y(0);
         _H.T.bx = ft.Xb(0); _H.T.by = ft.Yb(0);
       }
-      // 自由 3D 模型模式：平面切片 + 设计视图 → 交由统一平面配筋简图引擎 FrameRebarPlan 渲染
+      // 自由 3D 模型模式 / YJK 全楼模式：平面切片 + 设计视图 → 支座层优先交由支座平面渲染，否则交由统一平面配筋简图引擎 FrameRebarPlan 渲染
+      if (is3dDim && kind === "plan" && _H.D.view === "design" && _H.D.modelMode === "yjk" && window.FrameYJKUI && FrameYJKUI.drawSupportPlanView) {
+        var stSupDesign = _H.activeStoryMetaAtZ(_H.D.planeZ || 0);
+        if (stSupDesign && stSupDesign.isSupportLayer) {
+          if (isMain) { window.__lastPlanRebar = null; }
+          var drawnSupD = FrameYJKUI.drawSupportPlanView(cvId, {
+            toX: ft.X, toY: ft.Y, bs: ft.bs,
+            cw: cw, ch: ch, ctx: ctx, isMain: isMain,
+            targetZ: stSupDesign.baseElev,
+            selNodes: _H.selNodes,
+            compileMap: _H.yjkCompileMap
+          });
+          if (drawnSupD) { return; }
+        }
+      }
       if (is3dDim && kind === "plan" && _H.D.view === "design" && window.FrameRebarPlan) {
         var zSliceRP = Number(_H.D.planeZ) || 0;
         var rpLayers = _H.getRebarPlanLayers();
@@ -112,6 +133,7 @@
         if (_saKeys.length) { rpSelA = +_saKeys[0]; }
         FrameRebarPlan.drawFloorRebarPlan(ctx, rpScene, rpTf, {
           mode: _H.D.designMode || "rebar",
+          effLenMode: isSteelDesignProject(),
           light: !!_H.D.light,
           displayScale: (isMain ? (_H.D.displayScale || 1) : Math.max(0.58, (_H.D.displayScale || 1) * 0.68)) * _H.symScale("rebarPlan"),
           layers: rpLayers,
@@ -146,6 +168,16 @@
       // YJK 全楼模式下的楼层平面窗（建模 / 荷载视图）→ 复用 FrameYJKUI 同一套完善平面渲染管线（合并 L3 覆写与排除，显示方式与标准层完全一致）
       if (_H.D.modelMode === "yjk" && is3dDim && kind === "plan" && _H.D.view !== "design" && _H.D.menu !== "check" && _H.D.menu !== "result" && (_H.D.view === "model" || _H.D.menu === "model" || _H.D.menu === "load") && window.FrameYJKUI && FrameYJKUI.drawStoryPlanView) {
         var stPlanMeta = _H.activeStoryMetaAtZ(_H.D.planeZ || 0);
+        if (stPlanMeta && stPlanMeta.isSupportLayer && FrameYJKUI.drawSupportPlanView) {
+          var drawnSup = FrameYJKUI.drawSupportPlanView(cvId, {
+            toX: ft.X, toY: ft.Y, bs: ft.bs,
+            cw: cw, ch: ch, ctx: ctx, isMain: isMain,
+            targetZ: stPlanMeta.baseElev,
+            selNodes: _H.selNodes,
+            compileMap: _H.yjkCompileMap
+          });
+          if (drawnSup) { return; }
+        }
         var stPlanId = (stPlanMeta && stPlanMeta.storyId)
           ? stPlanMeta.storyId
           : (_H.yjkProject && _H.yjkProject.storyAssembly && _H.yjkProject.storyAssembly[0] ? _H.yjkProject.storyAssembly[0].id : null);
@@ -3512,6 +3544,20 @@
             : +(_H.clamp(dsFont3 * 0.85, 4.0, 22)).toFixed(1);
           var isPerspD = is3dDim && kind === "persp";
           var dMode3 = _H.D.designMode || "rebar";
+          // 钢结构项目（门刚/多高层钢框架/空间钢构）：第二显示模式「实配钢筋」语义切换为「计算长度」
+          var steelProj3 = isSteelDesignProject();
+          var lenMode3 = (dMode3 === "real" && steelProj3);
+          // 面内/面外计算长度文本：l0 单位 m，括号内为计算长度系数 μ
+          function steelLenPair3(r) {
+            var e = r && r.effLen;
+            if (!e || !isFinite(e.l0x) || e.l0x <= 0) { return null; }
+            var lx = Number(e.l0x), ly = Number(e.l0y);
+            var mx = isFinite(e.muX) ? Number(e.muX) : 1;
+            var my = isFinite(e.muY) ? Number(e.muY) : (isFinite(ly) && lx > 0 ? ly / lx : 1);
+            var inTxt = "面内 " + lx.toFixed(2) + "m(" + mx.toFixed(2) + ")";
+            var outTxt = (isFinite(ly) && ly > 0) ? ("面外 " + ly.toFixed(2) + "m(" + my.toFixed(2) + ")") : "面外 —";
+            return [inTxt, outTxt];
+          }
           var okC3 = _H.D.light ? "#15803d" : "#63e06a";
           var gC3 = _H.D.light ? "#0369a1" : "#60a5fa";
           var warnC3 = _H.D.light ? "#b45309" : "#ffd166";
@@ -3547,6 +3593,11 @@
                 var strCol3 = !strOk3 ? failC3 : (eStr3 > 0.90 ? warnC3 : (isSelM ? (_H.D.light ? "#1d4ed8" : "#93c5fd") : okC3));
                 var stCol = !stabOk3 ? failC3 : (stEta3 > 0.90 ? warnC3 : (isSelM ? (_H.D.light ? "#1d4ed8" : "#93c5fd") : okC3));
                 var lamCol = !lamOk3 ? failC3 : gC3;
+                var lenPairP = lenMode3 ? steelLenPair3(r) : null;
+                if (lenPairP) {
+                  strLn3 = lenPairP[0]; sLn1 = lenPairP[1]; sLn2 = "";
+                  strCol3 = stCol = lamCol = r.ok ? (_H.D.light ? "#1d4ed8" : "#93c5fd") : failC3;
+                }
                 var lhS3 = dsFontSm + 2;
                 ctx.textAlign = "center"; ctx.textBaseline = "middle";
                 ctx.font = "700 " + dsFont3 + "px Segoe UI, Microsoft YaHei";
@@ -3654,6 +3705,11 @@
               var strColO = !strOkO ? failC3 : (eStrO > 0.90 ? warnC3 : okC3);
               var sColO = !stabOkO ? failC3 : (eStabO > 0.90 ? warnC3 : okC3);
               var lColO = !lamOkO ? failC3 : gC3;
+              var lenPairO = lenMode3 ? steelLenPair3(r) : null;
+              if (lenPairO) {
+                sHeadO = lenPairO[0]; stabLblO = lenPairO[1]; sBotO = "";
+                strColO = sColO = lColO = r.ok ? (_H.D.light ? "#1d4ed8" : "#93c5fd") : failC3;
+              }
               var lhO = dsFontSm + 2;
               ctx.textAlign = steep ? "left" : "center"; ctx.textBaseline = "middle";
               var sx0 = steep ? _H.clamp(mid.x + 8, 4, cww - 100) : _H.clamp(mid.x, 42, cww - 42);
@@ -4069,7 +4125,7 @@
               if (_H.D.showAreaCloud && hasAna3 && _H.ana.areaElems && _H.ana.areaElems.length) { nms.push("面" + ((typeof _H.SB_NAMES !== "undefined" && _H.SB_NAMES[_H.D.cloudVar]) || _H.D.cloudVar)); }
               msg = "内力图：" + (nms.length ? nms.join(" · ") : "未选择分量");
             } else if (_H.D.view === "design") {
-              var dmMap = { rebar: "配筋简图", real: "实配钢筋", crack: "挠度裂缝", info: "总信息" };
+              var dmMap = { rebar: "配筋简图", real: isSteelDesignProject() ? "计算长度（面内/面外 l0·括号μ）" : "实配钢筋", crack: "挠度裂缝", info: "总信息" };
               msg = "设计：" + (dmMap[_H.D.designMode] || _H.D.designMode || "") + (typeof _H.designRes !== "undefined" && _H.designRes ? "" : "（未设计）");
             }
             if (msg) {

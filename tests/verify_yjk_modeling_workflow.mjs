@@ -543,10 +543,19 @@ console.log("\n## 6. index.html + yjk_ui.js 界面集成（三页签、工具栏
   const sfId0 = FL.yjk.getProject().stdFloors[0].id;
   const sfId1 = FL.yjk.getProject().stdFloors[1].id;
   YUI.setViewTarget("std", sfId0);
-  check("YJK 建模平面状态下右侧标准层导航 #slicenav 显示且显示 1/2，底/顶按钮边界禁用正确",
+  check("YJK 建模平面状态下右侧标准层导航 #slicenav 显示且显示 1/2，底/顶按钮支持下切支座层",
     sliceNav.style.display === "flex" && slicePk.textContent === "1/2" &&
-    sliceDn.disabled === true && sliceUp.disabled === false,
+    sliceDn.disabled === false && sliceUp.disabled === false,
     `display=${sliceNav.style.display}, idx=${slicePk.textContent}, dnDis=${sliceDn.disabled}, upDis=${sliceUp.disabled}`);
+  sliceDn.click();
+  check("点击主图右侧 ▼ 按钮从 1/2 切至支座层，指示显示「基」且底部禁用",
+    FL.yjk.getProject().activeViewTarget.kind === "support" && slicePk.textContent === "基" &&
+    sliceDn.disabled === true && sliceUp.disabled === false,
+    `kind=${FL.yjk.getProject().activeViewTarget.kind}, idx=${slicePk.textContent}, dnDis=${sliceDn.disabled}`);
+  sliceUp.click();
+  check("点击主图右侧 ▲ 按钮从支座层返回 1/2 标准层",
+    FL.yjk.getProject().activeViewTarget.id === sfId0 && slicePk.textContent === "1/2",
+    `active=${FL.yjk.getProject().activeViewTarget.id}, idx=${slicePk.textContent}`);
   sliceUp.click();
   check("点击主图右侧 ▲ 按钮切换至上一标准层，按钮状态与指示更新为 2/2",
     FL.yjk.getProject().activeViewTarget.id === sfId1 && slicePk.textContent === "2/2" &&

@@ -11,6 +11,13 @@
     var $ = function (id) { return document.getElementById(id); };
     var qAll = function (sel) { return (document && document.querySelectorAll) ? document.querySelectorAll(sel) : []; };
 
+    // 钢结构项目（门刚/多高层钢框架/空间钢构）：配筋导出中「实配钢筋」图模式切换为杆件计算长度
+    function isSteelProjIO() {
+      var c = (H.D && H.D.overallCfg) || {};
+      return c.structMat === "steel" ||
+        c.structSys === "portal_frame" || c.structSys === "steel_frame" || c.structSys === "steel_brace";
+    }
+
     /* ================= 工程拆分保存/打开（主模型 JSON + 同名结果文件夹） ================= */
     function pioEscHtml(s) {
       return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -880,6 +887,13 @@
       if (isYjkRP && H.yjkProject) {
         var sts = H.yjkProject.storyAssembly || H.yjkProject.stories || [];
         var curTgt = FrameYJKUI.getRebarTarget ? FrameYJKUI.getRebarTarget() : null;
+        var supInfoRP = (FrameYJKUI.getSupportLayerInfo) ? FrameYJKUI.getSupportLayerInfo() : null;
+        var zSupRP = supInfoRP ? Number(supInfoRP.minZ || 0) : 0;
+        var supCntRP = supInfoRP ? supInfoRP.count : 0;
+        opts.push({
+          val: "support:base",
+          label: "支座层 / 基础 (Z=" + zSupRP.toFixed(2) + "m" + (supCntRP ? (" · " + supCntRP + "基") : "") + ")"
+        });
         sts.forEach(function (st, idx) {
           var sf = (H.yjkProject.stdFloors || []).find(function (f) { return f.id === st.stdFloorId; });
           var zTop = st.topElev != null ? st.topElev : ((st.baseElev != null ? st.baseElev : (st.botElev || 0)) + (st.height || 3.6));
@@ -900,9 +914,10 @@
             });
           }
         });
-        if (curTgt && curTgt.kind === "envelope" && curTgt.stdFloorId) { curVal = "env:" + curTgt.stdFloorId; }
+        if (curTgt && curTgt.kind === "support") { curVal = "support:base"; }
+        else if (curTgt && curTgt.kind === "envelope" && curTgt.stdFloorId) { curVal = "env:" + curTgt.stdFloorId; }
         else if (curTgt && curTgt.kind === "story" && curTgt.storyId) { curVal = "story:" + curTgt.storyId; }
-        else if (opts.length) { curVal = opts[0].val; }
+        else if (opts.length) { curVal = (opts.length > 1 && opts[0].val === "support:base") ? opts[1].val : opts[0].val; }
       } else if (isFreeRP) {
         var mStories = FrameRebarPlan.listModelStories(H.model);
         if (!_rpAutoSnapped && Math.abs(Number(H.D.planeZ) || 0) < 1e-6 && mStories.length > 0 && mStories[0].topElev > 0.1) {
@@ -914,9 +929,25 @@
           setTimeout(function () { H.draw(); }, 0);
         }
         var zCur = Number(H.D.planeZ) || 0;
-        var hasZero = (H.model && H.model.nodes || []).some(function (n) { return Math.abs(H.nz(n)) < 0.08; });
-        if (hasZero) {
-          opts.push({ val: "z:0", label: "基础顶 (Z=0.00m)" });
+        var supMinZ = Infinity, supCntF = 0;
+        (H.model && H.model.nodes || []).forEach(function (n) {
+          var bc = n && n.bc;
+          if (bc && (bc.ux || bc.uy || bc.uz || bc.rx || bc.ry || bc.rz)) {
+            supCntF++;
+            var zn = H.nz(n);
+            if (zn < supMinZ) { supMinZ = zn; }
+          }
+        });
+        if (isFinite(supMinZ)) {
+          opts.push({
+            val: "z:" + supMinZ.toFixed(4),
+            label: (H.D.modelMode === "yjk" ? "支座层 / 基础" : "基础顶") + " (Z=" + supMinZ.toFixed(2) + "m" + (H.D.modelMode === "yjk" && supCntF ? (" · " + supCntF + "基") : "") + ")"
+          });
+        } else {
+          var hasZero = (H.model && H.model.nodes || []).some(function (n) { return Math.abs(H.nz(n)) < 0.08; });
+          if (hasZero) {
+            opts.push({ val: "z:0", label: "基础顶 (Z=0.00m)" });
+          }
         }
         mStories.forEach(function (st) {
           opts.push({ val: "z:" + st.topElev.toFixed(4), label: st.name + " (Z=" + st.topElev.toFixed(2) + "m)" });
@@ -1122,6 +1153,7 @@
             layers: activeExportLayers,
             bounds: getSharedRebarExportBounds(opts),
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             width: opts.width || 1120,
             height: opts.height || 780
           })
@@ -1129,6 +1161,7 @@
             mode: opts.mode || H.D.designMode || "rebar",
             layers: activeExportLayers,
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             width: opts.width || 1120,
             height: opts.height || 780
           });
@@ -1181,6 +1214,7 @@
             layers: activeExportLayers,
             bounds: getSharedRebarExportBounds(opts),
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             autoPrint: opts.autoPrint !== false
           })
         : FrameRebarPlan.exportSingleFloorRebarHTML(sc, {
@@ -1188,6 +1222,7 @@
             mode: opts.mode || H.D.designMode || "rebar",
             layers: activeExportLayers,
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             autoPrint: opts.autoPrint !== false
           });
       var win = window.open("", "_blank");
@@ -1214,6 +1249,7 @@
             kinds: kinds,
             layers: activeAllLayers,
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             width: opts.width || 1120,
             height: opts.height || 780
           })
@@ -1222,6 +1258,7 @@
             mode: opts.mode || H.D.designMode || "rebar",
             layers: activeAllLayers,
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             width: opts.width || 1120,
             height: opts.height || 780
           });
@@ -1270,6 +1307,7 @@
             kinds: kinds,
             layers: activeAllLayers,
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             autoPrint: !!opts.autoPrint
           })
         : FrameRebarPlan.exportAllFloorsRebarHTML(scenes, {
@@ -1277,6 +1315,7 @@
             mode: opts.mode || H.D.designMode || "rebar",
             layers: activeAllLayers,
             showAxes: false,
+            effLenMode: isSteelProjIO(),
             autoPrint: !!opts.autoPrint
           });
       if (opts.openPrint) {
@@ -1451,6 +1490,15 @@
         sel._wired = true;
         function applyStoryVal(v) {
           if (!v) { return; }
+          if (v === "support:base" && window.FrameYJKUI && FrameYJKUI.setRebarTarget) {
+            var sInfoA = FrameYJKUI.getSupportLayerInfo ? FrameYJKUI.getSupportLayerInfo() : null;
+            var zSupA = sInfoA ? Number(sInfoA.minZ || 0) : 0;
+            H.D.planeZ = Number(zSupA.toFixed(3));
+            var inpZSupA = $("in-planeZ");
+            if (inpZSupA) { inpZSupA.value = String(H.D.planeZ); }
+            FrameYJKUI.setRebarTarget({ kind: "support" });
+            return;
+          }
           if (v.indexOf("story:") === 0 && window.FrameYJKUI && FrameYJKUI.setRebarTarget) {
             var sidRP = v.slice(6);
             FrameYJKUI.setRebarTarget({ kind: "story", storyId: sidRP });

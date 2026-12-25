@@ -49,12 +49,13 @@
       pedMargin: Math.max(0.05, numOr(cfg.pedMargin, 0.15)),   // 短柱每侧外包余量 (m，用于自动估算短柱截面)
       cushionT: Math.max(0, numOr(cfg.cushionT, 100)),         // 素砼垫层厚度 (mm)
       gammaG: Math.max(15, numOr(cfg.gammaG, 20.0)),           // 基础及回填土平均重度 (kN/m³)
-      useBearingCorr: !!cfg.useBearingCorr,                    // 是否启用 GB 50007 §5.2.4 深度宽度修正
-      gammaM: Math.max(10, numOr(cfg.gammaM, 18.0)),           // 基底以上土加权平均重度 (kN/m³)
-      gammaW: Math.max(10, numOr(cfg.gammaW, 18.0)),           // 基底以下土重度 (kN/m³)
+      useBearingCorr: cfg.useBearingCorr !== false,            // 是否启用 GB 50007 §5.2.4 深度宽度修正（默认启用，与工具箱一致）
+      gammaM: Math.max(10, numOr(cfg.gammaM, 18.2)),           // 基底以上土加权平均重度 (kN/m³)
+      gammaW: Math.max(10, numOr(cfg.gammaW, 19.0)),           // 基底以下土重度 (kN/m³)
       etaB: Math.max(0, numOr(cfg.etaB, 0.3)),                 // 宽度修正系数 ηb
       etaD: Math.max(0, numOr(cfg.etaD, 1.6)),                 // 埋深修正系数 ηd
       zetaA: Math.max(1.0, numOr(cfg.zetaA, 1.0)),             // 地震承载力调整系数 ζa (GB 50011 §4.2.3)
+      maxUtil: Math.max(0.5, Math.min(1.0, numOr(cfg.maxUtil, 0.95))), // 自动选型目标最大利用率（默认0.95，验算限值仍为1.0）
       conc: CONC_FT[cfg.conc] ? cfg.conc : "C30",              // 基础混凝土等级
       rebar: REBAR_FY[cfg.rebar] ? cfg.rebar : "HRB400",       // 底板受力筋等级
       cover: Math.max(35, numOr(cfg.cover, 40)),               // 底板保护层厚度 (mm，有垫层40~50)
@@ -616,13 +617,14 @@
       }
 
       // 在给定 B×L 下逐组遍历全部 SLS-k 组合，分别包络 pk/fa、pmax/1.2fa、零应力区%、最大上拔
+      var maxUtil = gCfg.maxUtil;
       function evalAllSls(curB, curL) {
         var GkC = gammaG * depth * curB * curL;
         var faStatic = effFaFor(curB, curL, false);
         var faSeis = effFaFor(curB, curL, true);
         var rows = [];
-        var ctrlAvg = null, ctrlMax = null, ctrlZero = null, ctrlUplift = null, ctrlMain = null;
-        var allOk = true;
+        var ctrlAvg = null, ctrlMax = null, ctrlZero = null, ctrlUplift = null, ctrlMain = null, ctrlTarget = null;
+        var allOk = true, allTargetOk = true;
         slsTransferred.forEach(function (t) {
           var faUse = t.seismic ? faSeis : faStatic;
           var FtotC = t.Nk + GkC;
@@ -633,14 +635,16 @@
           var okMaxC = FtotC > 0 && pr.converged && pr.pmax <= 1.2 * faUse + 1e-6;
           var okZeroC = allowZero === "25pct" ? (FtotC > 0 && pr.zeroStressPct <= 25.0 + 1e-6) : (FtotC > 0 && (pr.fullContact || pr.zeroStressPct <= 1e-6));
           var okC = okAvgC && okMaxC && okZeroC;
+          var targetOkC = FtotC > 0 && rAvg <= maxUtil + 1e-6 && pr.converged && rMax <= maxUtil + 1e-6 && okZeroC;
           if (!okC) { allOk = false; }
+          if (!targetOkC) { allTargetOk = false; }
           var zScore = allowZero === "25pct" ? (pr.zeroStressPct / 25.0) : (pr.zeroStressPct > 1e-6 ? (1.0 + pr.zeroStressPct / 100.0) : 0);
           var govScore = Math.max(rAvg, rMax, zScore);
           var rec = {
             t: t, caseName: t.caseName, seismic: t.seismic, fa: faUse,
             Gk: GkC, Ftot: FtotC, pr: pr,
             rAvg: rAvg, rMax: rMax, govScore: govScore,
-            okAvg: okAvgC, okMax: okMaxC, okZero: okZeroC, ok: okC
+            okAvg: okAvgC, okMax: okMaxC, okZero: okZeroC, ok: okC, targetOk: targetOkC
           };
           rows.push(rec);
           if (!ctrlAvg || rAvg > ctrlAvg.rAvg) { ctrlAvg = rec; }
@@ -648,10 +652,11 @@
           if (!ctrlZero || pr.zeroStressPct > ctrlZero.pr.zeroStressPct || (Math.abs(pr.zeroStressPct - ctrlZero.pr.zeroStressPct) < 1e-6 && rMax > ctrlZero.rMax)) { ctrlZero = rec; }
           if (!ctrlUplift || FtotC < ctrlUplift.Ftot) { ctrlUplift = rec; }
           if (!ctrlMain || (okC !== ctrlMain.ok ? !okC : govScore > ctrlMain.govScore)) { ctrlMain = rec; }
+          if (!ctrlTarget || (targetOkC !== ctrlTarget.targetOk ? !targetOkC : govScore > ctrlTarget.govScore)) { ctrlTarget = rec; }
         });
         return {
-          allOk: allOk, rows: rows, Gk: GkC, faStatic: faStatic, faSeis: faSeis,
-          ctrlAvg: ctrlAvg, ctrlMax: ctrlMax, ctrlZero: ctrlZero, ctrlUplift: ctrlUplift, ctrlMain: ctrlMain
+          allOk: allOk, allTargetOk: allTargetOk, rows: rows, Gk: GkC, faStatic: faStatic, faSeis: faSeis,
+          ctrlAvg: ctrlAvg, ctrlMax: ctrlMax, ctrlZero: ctrlZero, ctrlUplift: ctrlUplift, ctrlMain: ctrlMain, ctrlTarget: ctrlTarget
         };
       }
 
@@ -685,31 +690,43 @@
         slsEnv = evalAllSls(B, L);
         okBear = slsEnv.allOk;
       } else {
+        // 与工具箱 footing_toolbox.js 完全一致的自动选型算法：按 sqrt(Mx/My) 分配初始长宽比 + 单边 +mod 步进 + 按 maxUtil 控制目标余量
         var maxNkPos = slsTransferred.reduce(function (m, t) { return Math.max(m, t.Nk); }, 10);
-        var estFa = Math.max(20, effFaFor(1.6, 1.6, false) - gammaG * depth);
-        var Areq = maxNkPos / estFa;
-        var side0 = Math.ceil(Math.max(1.0, Math.sqrt(Areq * 1.12)) / mod) * mod;
-        B = Math.max(effColB + 0.4, +side0.toFixed(2));
-        L = Math.max(effColH + 0.4, +side0.toFixed(2));
         var maxAbsMx = slsTransferred.reduce(function (m, t) { return Math.max(m, Math.abs(t.Mx)); }, 0);
         var maxAbsMy = slsTransferred.reduce(function (m, t) { return Math.max(m, Math.abs(t.My)); }, 0);
-        if (maxAbsMx > maxAbsMy * 1.5 && maxAbsMx > 5) { L = +(Math.ceil((L * 1.15) / mod) * mod).toFixed(2); }
-        else if (maxAbsMy > maxAbsMx * 1.5 && maxAbsMy > 5) { B = +(Math.ceil((B * 1.15) / mod) * mod).toFixed(2); }
+        var fa0 = effFaFor(2.0, 2.0, false);
+        var Areq = Math.max(0.64, maxNkPos / Math.max(fa0 * maxUtil - gammaG * depth, 20));
+        var arLim = gCfg.limitAspect ? gCfg.maxAspect : 5.0;
+        var aspectInit = Math.max(1 / arLim, Math.min(arLim, Math.sqrt(Math.max(maxAbsMx, 5) / Math.max(maxAbsMy, 5))));
+        B = +(Math.ceil(Math.max(effColB + 0.4, Math.sqrt(Areq / aspectInit)) / mod) * mod).toFixed(2);
+        L = +(Math.ceil(Math.max(effColH + 0.4, B * aspectInit) / mod) * mod).toFixed(2);
         var p0BL = enforceAspectStep(B, L);
         B = p0BL[0]; L = p0BL[1];
 
-        for (var iter = 0; iter < 80; iter++) {
+        for (var iter = 0; iter < 120; iter++) {
           slsEnv = evalAllSls(B, L);
           var ulsStab = evalUlsStability(B, L);
-          if (slsEnv.allOk && ulsStab.ok) { okBear = true; break; }
-          var gm = !slsEnv.allOk ? slsEnv.ctrlMain : ulsStab.bad;
-          if (gm && gm.pr && gm.pr.ey > gm.pr.ex * 1.35) { L = +(L + mod).toFixed(2); }
-          else if (gm && gm.pr && gm.pr.ex > gm.pr.ey * 1.35) { B = +(B + mod).toFixed(2); }
-          else { B = +(B + mod).toFixed(2); L = +(L + mod).toFixed(2); }
-          var nextBL = enforceAspectStep(B, L);
-          B = nextBL[0]; L = nextBL[1];
+          if (slsEnv.allTargetOk && ulsStab.ok) {
+            if (gCfg.limitAspect && Math.max(B / L, L / B) > gCfg.maxAspect + 1e-6) {
+              if (B < L) { B = +(B + mod).toFixed(2); } else { L = +(L + mod).toFixed(2); }
+              continue;
+            }
+            break;
+          }
+          var gm = !slsEnv.allTargetOk ? (slsEnv.ctrlTarget || slsEnv.ctrlMain) : ulsStab.bad;
+          var gmMx = gm && gm.t ? Math.abs(gm.t.Mx) : maxAbsMx;
+          var gmMy = gm && gm.t ? Math.abs(gm.t.My) : maxAbsMy;
+          var ratioL = gmMx / Math.max(L, 0.2);
+          var ratioB = gmMy / Math.max(B, 0.2);
+          var growL = Math.abs(ratioL - ratioB) <= 1e-4 ? (L < B) : (ratioL > ratioB);
+          if (gCfg.limitAspect) {
+            if (growL && L / B >= gCfg.maxAspect - 1e-4) { growL = false; }
+            else if (!growL && B / L >= gCfg.maxAspect - 1e-4) { growL = true; }
+          }
+          if (growL) { L = +(L + mod).toFixed(2); } else { B = +(B + mod).toFixed(2); }
         }
-        if (!slsEnv) { slsEnv = evalAllSls(B, L); }
+        slsEnv = evalAllSls(B, L);
+        okBear = slsEnv.allOk;
       }
 
       var aspectRatio = Math.max(B / Math.max(L, 1e-6), L / Math.max(B, 1e-6));
@@ -785,14 +802,15 @@
         h0 = punchDetail.h0;
         okPunch = punchRatio <= 1.0 + 1e-6 && H >= hMinConstruct - 1e-6;
       } else {
-        for (var hi = 0; hi < 36; hi++) {
+        for (var hi = 0; hi < 50; hi++) {
           ulsEnv = evalAllUlsAt(H);
           punchDetail = ulsEnv.bestPunch;
           punchRatio = punchDetail.ratio;
           h0 = punchDetail.h0;
-          if (punchRatio <= 1.0 + 1e-6 && H >= hMinConstruct - 1e-6) { okPunch = true; break; }
+          if (punchRatio <= maxUtil + 1e-6 && H >= hMinConstruct - 1e-6) { break; }
           H = +(H + 0.05).toFixed(2);
         }
+        okPunch = punchRatio <= 1.0 + 1e-6 && H >= hMinConstruct - 1e-6;
       }
       ulsRowsAtH = ulsEnv.rows;
       ulsOverturnCase = ulsEnv.overturnCase;
@@ -897,7 +915,7 @@
         Vk: Math.hypot(tMain.VxTot, tMain.VyTot), Gk: Gk, Ftot: Ftot,
         B: B, L: L, H: H, h0: h0, hMinConstruct: hMinConstruct,
         depth: depth, cushionT: gCfg.cushionT,
-        fak: fak, fa: fa, useBearingCorr: gCfg.useBearingCorr, zetaA: gCfg.zetaA,
+        fak: fak, fa: fa, useBearingCorr: gCfg.useBearingCorr, zetaA: gCfg.zetaA, maxUtil: maxUtil,
         gammaG: gammaG, loadFactor: loadFactor,
         conc: conc, rebar: rebar, ft: ft, fc: fc, fy: fy, cover: cover,
         footingType: footingType, hEdge: gCfg.hEdge,
@@ -1447,7 +1465,7 @@
     win.innerHTML =
       '<div id="fndFloatHead" style="display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--bd,#2e364e);background:var(--bg-card,rgba(255,255,255,0.05));cursor:move;user-select:none">'
       + '<b style="font-size:12.5px">🏗 柱下独立基础设计（GB 50007）</b>'
-      + '<span id="fndDragHint" style="font-size:10.5px;opacity:0.7">（可拖动标题栏 · 点击行高亮支座）</span>'
+      + '<span id="fndDragHint" style="font-size:10.5px;opacity:0.7">（可拖动标题栏 · 单击高亮联动 / 双击打开计算书）</span>'
       + '<span style="flex:1"></span>'
       + '<button type="button" id="fndWinDock" title="停靠图形区底部 / 还原浮窗" style="border:1px solid var(--bd-ctrl,#3e4866);background:transparent;color:var(--tx-1,#e6ecf8);border-radius:4px;padding:1px 7px;cursor:pointer;font-size:11px">📌 停靠底部</button>'
       + '<button type="button" id="fndWinMin" title="折叠/展开" style="border:1px solid var(--bd-ctrl,#3e4866);background:transparent;color:var(--tx-1,#e6ecf8);border-radius:4px;padding:1px 8px;cursor:pointer;font-size:12px">—</button>'
@@ -1502,7 +1520,7 @@
         win.style.borderRadius = "6px 6px 0 0";
         head.style.cursor = "default";
         if (dockBtn) { dockBtn.textContent = "🗗 还原浮窗"; }
-        if (hint) { hint.textContent = "（已停靠主图底部 · 点击行切换计算书）"; }
+        if (hint) { hint.textContent = "（已停靠主图底部 · 单击高亮联动 / 双击打开计算书）"; }
       } else {
         win.style.width = "min(940px,94vw)";
         win.style.maxHeight = "76vh";
@@ -1514,7 +1532,7 @@
         win.style.borderRadius = "8px";
         head.style.cursor = "move";
         if (dockBtn) { dockBtn.textContent = "📌 停靠底部"; }
-        if (hint) { hint.textContent = "（可拖动标题栏 · 点击行高亮支座）"; }
+        if (hint) { hint.textContent = "（可拖动标题栏 · 单击高亮联动 / 双击打开计算书）"; }
       }
     };
 
@@ -1550,11 +1568,12 @@
     var lastRes = null;
 
     var win = ensureFoundationFloatWin();
-    win.style.display = "flex";
-    if (opts.dock === true) { win._applyDockLayout(true); }
-    else if (opts.dock === false) { win._applyDockLayout(false); }
+    var dockSlotInit = document.getElementById("fndDockSlot");
+    var wantDock = opts.dock !== undefined ? !!opts.dock : !!dockSlotInit;
+    win._applyDockLayout(wantDock);
     var body = win.querySelector("#fndFloatBody");
     body.style.display = "block";
+    if (!wantDock) { win.style.display = "flex"; }
 
     var dockBtn = win.querySelector("#fndWinDock");
     if (dockBtn) {
@@ -1562,6 +1581,87 @@
         win._applyDockLayout(!win._fndDocked);
         render();
       };
+    }
+
+    function notifyResize() {
+      if (typeof ctx.onResize === "function") { ctx.onResize(); }
+    }
+
+    function syncDockCompact(dockSlot) {
+      if (!dockSlot || dockSlot.classList.contains("hidden")) { return; }
+      var w = dockSlot.clientWidth || (dockSlot.getBoundingClientRect ? dockSlot.getBoundingClientRect().width : 0) || 1000;
+      dockSlot.classList.toggle("fnd-compact", w < 860);
+    }
+
+    function ensureDockObservers(dockSlot) {
+      if (!dockSlot || dockSlot._fndObserved) { return; }
+      dockSlot._fndObserved = true;
+      if (typeof ResizeObserver === "function") {
+        var ro = new ResizeObserver(function () { syncDockCompact(dockSlot); });
+        ro.observe(dockSlot);
+        dockSlot._fndRO = ro;
+      }
+      window.addEventListener("resize", function () { syncDockCompact(dockSlot); });
+    }
+
+    function applyDockHeight(dockSlot, hasExpandedPanel) {
+      if (!dockSlot) { return; }
+      var baseH = win._fndDockHeight;
+      if (!(baseH > 0)) {
+        var rszEl = dockSlot.querySelector(".fnd-dock-resizer");
+        var headEl = dockSlot.querySelector(".fnd-dock-head");
+        var theadEl = dockSlot.querySelector("thead");
+        var firstRow = dockSlot.querySelector("tbody tr");
+        var rszH = (rszEl && rszEl.offsetHeight) ? rszEl.offsetHeight : 6;
+        var headH = (headEl && headEl.offsetHeight) ? headEl.offsetHeight : 28;
+        var theadH = (theadEl && theadEl.offsetHeight) ? theadEl.offsetHeight : 26;
+        var rowH = (firstRow && firstRow.offsetHeight) ? firstRow.offsetHeight : 26;
+        baseH = Math.max(120, Math.min(240, Math.round(rszH + headH + theadH + rowH * 3 + 2)));
+        win._fndDefaultDockHeight = baseH;
+      }
+      if (hasExpandedPanel) {
+        var parentH = (dockSlot.parentNode && dockSlot.parentNode.clientHeight) ? dockSlot.parentNode.clientHeight : (window.innerHeight || 720);
+        var expH = Math.min(Math.round(parentH * 0.68), Math.max(baseH, 360));
+        dockSlot.style.height = expH + "px";
+      } else {
+        dockSlot.style.height = baseH + "px";
+      }
+    }
+
+    function bindDockResizer(dockSlot) {
+      var resizer = dockSlot && dockSlot.querySelector(".fnd-dock-resizer");
+      if (!resizer) { return; }
+      var dragging = false, sy = 0, sh = 0, rafId = 0;
+      resizer.addEventListener("pointerdown", function (ev) {
+        ev.preventDefault();
+        dragging = true;
+        sy = ev.clientY;
+        sh = dockSlot.getBoundingClientRect ? dockSlot.getBoundingClientRect().height : (dockSlot.offsetHeight || 196);
+        resizer.classList.add("dragging");
+        if (resizer.setPointerCapture) { try { resizer.setPointerCapture(ev.pointerId); } catch (e) {} }
+      });
+      resizer.addEventListener("pointermove", function (ev) {
+        if (!dragging) { return; }
+        var parentH = (dockSlot.parentNode && dockSlot.parentNode.clientHeight) ? dockSlot.parentNode.clientHeight : (window.innerHeight || 720);
+        var maxH = Math.max(220, Math.round(parentH * 0.72));
+        var nextH = Math.max(110, Math.min(maxH, Math.round(sh + (sy - ev.clientY))));
+        dockSlot.style.height = nextH + "px";
+        win._fndDockHeight = nextH;
+        if (!rafId && typeof requestAnimationFrame === "function") {
+          rafId = requestAnimationFrame(function () {
+            rafId = 0;
+            notifyResize();
+          });
+        }
+      });
+      function endDrag() {
+        if (!dragging) { return; }
+        dragging = false;
+        resizer.classList.remove("dragging");
+        notifyResize();
+      }
+      resizer.addEventListener("pointerup", endDrag);
+      resizer.addEventListener("pointercancel", endDrag);
     }
 
     function persistCfg() {
@@ -1588,6 +1688,181 @@
       return lastRes;
     }
 
+    function renderSettingsPanelHtml(p) {
+      var sh = [];
+      sh.push('<div style="padding:8px 10px;border:1px solid #0b7fa8;border-radius:6px;background:rgba(11,127,168,0.07)">');
+      sh.push('<div style="font-weight:700;margin-bottom:6px;font-size:12px">全局独立基础设计参数设置（PKPM JCCAD / GB 50007-2011）</div>');
+      sh.push('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:7px;font-size:11px">');
+      sh.push('<label>承载力特征值 fak (kPa)<br/><input id="fs-fa" type="number" value="' + p.fa + '" min="50" max="1000" step="10" style="width:100%" /></label>');
+      sh.push('<label>基础埋深 d (m)<br/><input id="fs-d" type="number" value="' + p.depth + '" min="0.4" max="8" step="0.1" style="width:100%" /></label>');
+      sh.push('<label>室外地坪标高 (m)<br/><input id="fs-ge" type="number" value="' + p.groundElev + '" step="0.05" style="width:100%" /></label>');
+      sh.push('<label><b>短柱顶标高 (m)</b><br/><input id="fs-pt" type="number" value="' + p.pedTopElev + '" step="0.05" title="钢柱柱脚荷载作用标高，用于计算剪力附加弯矩 Vk×h臂" style="width:100%" /></label>');
+      sh.push('<label>短柱每侧外包余量 (m)<br/><input id="fs-pm" type="number" value="' + p.pedMargin + '" min="0.05" max="0.5" step="0.05" style="width:100%" /></label>');
+      sh.push('<label>土与基础重度 γG<br/><input id="fs-gg" type="number" value="' + p.gammaG + '" min="15" max="25" step="0.5" style="width:100%" /></label>');
+      sh.push('<label>混凝土等级<br/><select id="fs-conc" style="width:100%">' + Object.keys(CONC_FT).map(function (c) { return '<option value="' + c + '"' + (p.conc === c ? ' selected' : '') + '>' + c + ' (ft=' + CONC_FT[c] + ')</option>'; }).join("") + '</select></label>');
+      sh.push('<label>底板钢筋等级<br/><select id="fs-rebar" style="width:100%">' + Object.keys(REBAR_FY).map(function (r) { return '<option value="' + r + '"' + (p.rebar === r ? ' selected' : '') + '>' + r + ' (fy=' + REBAR_FY[r] + ')</option>'; }).join("") + '</select></label>');
+      sh.push('<label>保护层 c (mm)<br/><input id="fs-cov" type="number" value="' + p.cover + '" min="35" max="100" step="5" style="width:100%" /></label>');
+      sh.push('<label>垫层厚度 (mm)<br/><input id="fs-cush" type="number" value="' + p.cushionT + '" min="0" max="200" step="20" style="width:100%" /></label>');
+      sh.push('<label>基础形式<br/><select id="fs-type" style="width:100%"><option value="stepped"' + (p.footingType === "stepped" ? ' selected' : '') + '>阶梯型独基</option><option value="sloped"' + (p.footingType === "sloped" ? ' selected' : '') + '>锥型独基</option></select></label>');
+      sh.push('<label>最小基础高 Hmin (m)<br/><input id="fs-minh" type="number" value="' + p.minH + '" min="0.3" max="1.5" step="0.05" style="width:100%" /></label>');
+      sh.push('<label>荷载基本组合系数<br/><input id="fs-lf" type="number" value="' + p.loadFactor + '" min="1.0" max="1.6" step="0.05" style="width:100%" /></label>');
+      sh.push('<label>抗震承载力系数 ζa<br/><input id="fs-za" type="number" value="' + p.zetaA + '" min="1.0" max="1.6" step="0.1" style="width:100%" /></label>');
+      sh.push('<label style="grid-column:span 2">基底零应力区控制模式（GB 50007 §5.2.2）<br/><select id="fs-zero" style="width:100%">'
+        + '<option value="none"' + (p.allowZeroStress === "none" ? ' selected' : '') + '>不允许零应力区（pmin ≥ 0 / e ≤ b/6）</option>'
+        + '<option value="25pct"' + (p.allowZeroStress === "25pct" ? ' selected' : '') + '>允许 ≤25% 零应力区（三角形/双向积分重分布）</option>'
+        + '</select></label>');
+      sh.push('<label style="display:flex;align-items:center;gap:4px;align-self:end"><input id="fs-limar" type="checkbox"' + (p.limitAspect !== false ? ' checked' : '') + ' /><b>限制长宽比</b></label>');
+      sh.push('<label>最大长宽比 (:1)<br/><input id="fs-maxar" type="number" value="' + fx(p.maxAspect || 2.0, 1) + '" min="1.0" max="5.0" step="0.1" title="自动选型与验算时要求 max(B/L, L/B) ≤ 该值（默认 2:1）" style="width:100%" /></label>');
+      sh.push('<label><b>最大利用率</b> (自动选型)<br/><input id="fs-maxu" type="number" value="' + fx(p.maxUtil != null ? p.maxUtil : 0.95, 2) + '" min="0.50" max="1.00" step="0.05" title="自动选型时控制 pk/fa、pmax/1.2fa、冲切比 ≤ 该值以预留余量；锁定尺寸验算仍按 1.00 规范限值" style="width:100%" /></label>');
+      sh.push('</div>');
+      sh.push('<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--bd);display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px;font-size:11px">');
+      sh.push('<label style="grid-column:1/-1;font-weight:700">附加荷载（模拟门刚窗下坎墙 / 地梁 / 设备，全局默认值，单基可独立覆写）</label>');
+      sh.push('<label>附加竖向力 ΔNk (kN)<br/><input id="fs-enk" type="number" value="' + p.extraNk + '" step="5" style="width:100%" /></label>');
+      sh.push('<label>附加弯矩 ΔMxk<br/><input id="fs-emx" type="number" value="' + p.extraMxk + '" step="2" style="width:100%" /></label>');
+      sh.push('<label>附加弯矩 ΔMyk<br/><input id="fs-emy" type="number" value="' + p.extraMyk + '" step="2" style="width:100%" /></label>');
+      sh.push('<label>附加剪力 ΔVxk<br/><input id="fs-evx" type="number" value="' + p.extraVxk + '" step="1" style="width:100%" /></label>');
+      sh.push('<label>附加剪力 ΔVyk<br/><input id="fs-evy" type="number" value="' + p.extraVyk + '" step="1" style="width:100%" /></label>');
+      sh.push('</div>');
+      sh.push('<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--bd);display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:6px;font-size:11px;align-items:end">');
+      sh.push('<label style="display:flex;align-items:center;gap:4px;grid-column:span 2"><input id="fs-corr" type="checkbox"' + (p.useBearingCorr ? ' checked' : '') + ' /><b>启用承载力深宽修正</b> (GB 50007 §5.2.4)</label>');
+      sh.push('<label>ηb<br/><input id="fs-eb" type="number" value="' + p.etaB + '" step="0.1" style="width:100%" /></label>');
+      sh.push('<label>ηd<br/><input id="fs-ed" type="number" value="' + p.etaD + '" step="0.1" style="width:100%" /></label>');
+      sh.push('<label>γm (kN/m³)<br/><input id="fs-gm" type="number" value="' + p.gammaM + '" step="0.5" style="width:100%" /></label>');
+      sh.push('<label>γw (kN/m³)<br/><input id="fs-gw" type="number" value="' + p.gammaW + '" step="0.5" style="width:100%" /></label>');
+      sh.push('</div>');
+      sh.push('<div style="display:flex;gap:8px;margin-top:8px">');
+      sh.push('<button type="button" id="fs-apply" class="ibtn solid">应用设置并重新计算</button>');
+      sh.push('<button type="button" id="fs-reset-all" class="ibtn">恢复默认并清除单基覆写</button>');
+      sh.push('<button type="button" id="fs-hide" class="ibtn" style="margin-left:auto">收起</button>');
+      sh.push('</div></div>');
+      return sh.join("");
+    }
+
+    function renderEditPanelHtml(editItem, ovE) {
+      var eh = [];
+      eh.push('<div style="padding:8px 9px;border:1px solid #d97706;border-radius:6px;background:rgba(217,119,6,0.08)">');
+      eh.push('<div style="display:flex;align-items:center;margin-bottom:5px"><b style="font-size:12px">单独设置 · N' + editItem.nodeId + '</b><span style="margin-left:auto;font-size:10.5px;opacity:0.85">原反力 Nk=' + fx(editItem.NkRaw, 1) + 'kN · Vx=' + fx(editItem.VxkRaw, 1) + ' · h臂=' + fx(editItem.hArm, 2) + 'm</span></div>');
+      eh.push('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px;font-size:11px">');
+      eh.push('<label style="display:flex;align-items:center;gap:4px;grid-column:span 2"><input id="fe-lock" type="checkbox"' + (ovE.locked ? ' checked' : '') + ' /><b>锁定尺寸 B/L/H</b></label>');
+      eh.push('<label>宽 B (m)<br/><input id="fe-B" type="number" step="0.1" value="' + fx(ovE.B || editItem.B, 2) + '" style="width:100%" /></label>');
+      eh.push('<label>长 L (m)<br/><input id="fe-L" type="number" step="0.1" value="' + fx(ovE.L || editItem.L, 2) + '" style="width:100%" /></label>');
+      eh.push('<label>高 H (m)<br/><input id="fe-H" type="number" step="0.05" value="' + fx(ovE.H || editItem.H, 2) + '" style="width:100%" /></label>');
+      eh.push('<label>短柱宽 pedB (m)<br/><input id="fe-pb" type="number" step="0.05" placeholder="自动' + fx(editItem.pedBAuto, 2) + '" value="' + (ovE.pedB != null ? ovE.pedB : '') + '" style="width:100%" /></label>');
+      eh.push('<label>短柱长 pedH (m)<br/><input id="fe-ph" type="number" step="0.05" placeholder="自动' + fx(editItem.pedHAuto, 2) + '" value="' + (ovE.pedH != null ? ovE.pedH : '') + '" style="width:100%" /></label>');
+      eh.push('<label>短柱顶标高 (m)<br/><input id="fe-pt" type="number" step="0.05" placeholder="全局" value="' + (ovE.pedTopElev != null ? ovE.pedTopElev : '') + '" style="width:100%" /></label>');
+      eh.push('<label>附加竖向力 ΔNk<br/><input id="fe-enk" type="number" step="5" placeholder="全局" value="' + (ovE.extraNk != null ? ovE.extraNk : '') + '" style="width:100%" /></label>');
+      eh.push('<label>附加 ΔMxk<br/><input id="fe-emx" type="number" step="2" placeholder="全局" value="' + (ovE.extraMxk != null ? ovE.extraMxk : '') + '" style="width:100%" /></label>');
+      eh.push('<label>附加 ΔMyk<br/><input id="fe-emy" type="number" step="2" placeholder="全局" value="' + (ovE.extraMyk != null ? ovE.extraMyk : '') + '" style="width:100%" /></label>');
+      eh.push('<label>埋深 d (m)<br/><input id="fe-d" type="number" step="0.1" placeholder="全局" value="' + (ovE.depth != null ? ovE.depth : '') + '" style="width:100%" /></label>');
+      eh.push('<label>fak (kPa)<br/><input id="fe-fa" type="number" step="10" placeholder="全局" value="' + (ovE.fa != null ? ovE.fa : '') + '" style="width:100%" /></label>');
+      eh.push('<label>零应力区<br/><select id="fe-zero" style="width:100%"><option value="">继承全局</option><option value="none"' + (ovE.allowZeroStress === "none" ? ' selected' : '') + '>不允许(0%)</option><option value="25pct"' + (ovE.allowZeroStress === "25pct" ? ' selected' : '') + '>允许≤25%</option></select></label>');
+      eh.push('<label>混凝土<br/><select id="fe-conc" style="width:100%"><option value="">继承全局</option>' + Object.keys(CONC_FT).map(function (c) { return '<option value="' + c + '"' + (ovE.conc === c ? ' selected' : '') + '>' + c + '</option>'; }).join("") + '</select></label>');
+      eh.push('<label>基础形式<br/><select id="fe-type" style="width:100%"><option value="">继承全局</option><option value="stepped"' + (ovE.footingType === "stepped" ? ' selected' : '') + '>阶梯型</option><option value="sloped"' + (ovE.footingType === "sloped" ? ' selected' : '') + '>锥型</option></select></label>');
+      eh.push('<label style="grid-column:span 2">备注<br/><input id="fe-rem" type="text" value="' + esc(ovE.remark || '') + '" placeholder="如：靠近窗下坎墙" style="width:100%" /></label>');
+      eh.push('</div><div style="display:flex;gap:8px;margin-top:7px">');
+      eh.push('<button type="button" id="fe-save" class="ibtn solid">保存并重算 N' + editItem.nodeId + '</button>');
+      eh.push('<button type="button" id="fe-reset" class="ibtn">清除覆写</button>');
+      eh.push('<button type="button" id="fe-calc" class="ibtn pri">📄 查看详算书</button>');
+      eh.push('<button type="button" id="fe-close" class="ibtn" style="margin-left:auto">关闭</button>');
+      eh.push('</div></div>');
+      return eh.join("");
+    }
+
+    function bindSettingsAndEdit(root, openCalcFn) {
+      if (showSettings && root.querySelector("#fs-apply")) {
+        root.querySelector("#fs-hide").addEventListener("click", function () { showSettings = false; render(); });
+        root.querySelector("#fs-apply").addEventListener("click", function () {
+          gCfg = defaultFoundationConfig({
+            fa: root.querySelector("#fs-fa").value,
+            depth: root.querySelector("#fs-d").value,
+            groundElev: root.querySelector("#fs-ge").value,
+            pedTopElev: root.querySelector("#fs-pt").value,
+            pedMargin: root.querySelector("#fs-pm").value,
+            gammaG: root.querySelector("#fs-gg").value,
+            conc: root.querySelector("#fs-conc").value,
+            rebar: root.querySelector("#fs-rebar").value,
+            cover: root.querySelector("#fs-cov").value,
+            cushionT: root.querySelector("#fs-cush").value,
+            footingType: root.querySelector("#fs-type").value,
+            minH: root.querySelector("#fs-minh").value,
+            loadFactor: root.querySelector("#fs-lf").value,
+            zetaA: root.querySelector("#fs-za").value,
+            allowZeroStress: root.querySelector("#fs-zero").value,
+            limitAspect: root.querySelector("#fs-limar") ? root.querySelector("#fs-limar").checked : true,
+            maxAspect: root.querySelector("#fs-maxar") ? root.querySelector("#fs-maxar").value : 2.0,
+            maxUtil: root.querySelector("#fs-maxu") ? root.querySelector("#fs-maxu").value : 0.95,
+            extraNk: root.querySelector("#fs-enk").value,
+            extraMxk: root.querySelector("#fs-emx").value,
+            extraMyk: root.querySelector("#fs-emy").value,
+            extraVxk: root.querySelector("#fs-evx").value,
+            extraVyk: root.querySelector("#fs-evy").value,
+            useBearingCorr: root.querySelector("#fs-corr").checked,
+            etaB: root.querySelector("#fs-eb").value,
+            etaD: root.querySelector("#fs-ed").value,
+            gammaM: root.querySelector("#fs-gm").value,
+            gammaW: root.querySelector("#fs-gw").value
+          });
+          persistCfg();
+          showSettings = false;
+          render();
+        });
+        root.querySelector("#fs-reset-all").addEventListener("click", function () {
+          gCfg = defaultFoundationConfig({});
+          Object.keys(ovMap).forEach(function (k) { delete ovMap[k]; });
+          editNodeId = null;
+          persistCfg();
+          render();
+        });
+      }
+      if (editNodeId != null && root.querySelector("#fe-save")) {
+        root.querySelector("#fe-close").addEventListener("click", function () { editNodeId = null; render(); });
+        root.querySelector("#fe-calc").addEventListener("click", function () { openCalcFn(editNodeId); });
+        root.querySelector("#fe-reset").addEventListener("click", function () {
+          delete ovMap[editNodeId]; editNodeId = null; persistCfg(); render();
+        });
+        root.querySelector("#fe-save").addEventListener("click", function () {
+          var ovNew = {
+            locked: !!root.querySelector("#fe-lock").checked,
+            B: Number(root.querySelector("#fe-B").value) || undefined,
+            L: Number(root.querySelector("#fe-L").value) || undefined,
+            H: Number(root.querySelector("#fe-H").value) || undefined,
+            remark: root.querySelector("#fe-rem").value.trim()
+          };
+          var putNum = function (sel, key) { var v = root.querySelector(sel).value; if (v !== "" && v != null && isFinite(Number(v))) { ovNew[key] = Number(v); } };
+          putNum("#fe-pb", "pedB"); putNum("#fe-ph", "pedH"); putNum("#fe-pt", "pedTopElev");
+          putNum("#fe-enk", "extraNk"); putNum("#fe-emx", "extraMxk"); putNum("#fe-emy", "extraMyk");
+          putNum("#fe-d", "depth"); putNum("#fe-fa", "fa");
+          var cv = root.querySelector("#fe-conc").value; if (cv) { ovNew.conc = cv; }
+          var zv = root.querySelector("#fe-zero").value; if (zv) { ovNew.allowZeroStress = zv; }
+          var tv = root.querySelector("#fe-type").value; if (tv) { ovNew.footingType = tv; }
+          ovMap[editNodeId] = ovNew;
+          persistCfg();
+          render();
+        });
+      }
+    }
+
+    function bindCommonExports(root, res) {
+      var bRec = root.querySelector("#fnd-recalc");
+      if (bRec) { bRec.addEventListener("click", function () { render(); }); }
+      var bPrn = root.querySelector("#fnd-print-all");
+      if (bPrn) { bPrn.addEventListener("click", function () { if (res.items.length) { printHtmlDoc(buildFoundationExportHtml(res, { asWord: false }), false); } }); }
+      var bExp = root.querySelector("#fnd-exp-all-html");
+      if (bExp) { bExp.addEventListener("click", function () { if (res.items.length) { downloadTextFile("FrameLab_独立基础计算书汇总.html", buildFoundationExportHtml(res, { asWord: false }), "text/html;charset=utf-8"); } }); }
+      var bWord = root.querySelector("#fnd-exp-all-word");
+      if (bWord) { bWord.addEventListener("click", function () { if (res.items.length) { downloadTextFile("FrameLab_独立基础计算书汇总.doc", buildFoundationExportHtml(res, { asWord: true }), "application/msword;charset=utf-8"); } }); }
+      var bCsv = root.querySelector("#fnd-csv");
+      if (bCsv) {
+        bCsv.addEventListener("click", function () {
+          var rows = [["支座", "工况", "Fk总(kN)", "Vk总(kN)", "Mxk总", "Myk总", "短柱pedB", "短柱pedH", "短柱顶标高", "B(m)", "L(m)", "H(m)", "pk(kPa)", "pmax(kPa)", "零应力%", "冲切比", "X向配筋", "Y向配筋", "砼量(m3)", "结论"]];
+          res.items.forEach(function (it) {
+            rows.push(["N" + it.nodeId, it.ctrlCase, fx(it.Nk, 1), fx(it.Vk, 1), fx(it.Mxk, 1), fx(it.Myk, 1), fx(it.pedB, 2), fx(it.pedH, 2), fx(it.pedTopElev, 2), fx(it.B, 2), fx(it.L, 2), fx(it.H, 2), fx(it.pk, 1), fx(it.pmax, 1), fx(it.zeroStressPct, 1), fx(it.punchRatio, 2), it.barX, it.barY, fx(it.concVol, 2), it.ok ? "通过" : "超限"]);
+          });
+          downloadCsv("framelab_foundations.csv", rows);
+        });
+      }
+    }
+
     function render() {
       var res = compute();
       var p = res.params;
@@ -1595,32 +1870,74 @@
       var h = [];
 
       var dockSlot = document.getElementById("fndDockSlot");
-      // 停靠且存在原生嵌入槽 #fndDockSlot 时：彻底隐藏浮窗，改为极简嵌入式底栏（26px窄标题栏 + 表格，无冗余工具行）
+      // 默认嵌入式底栏（#fndDockSlot）：顶部拖拽调高条 + 单行工具栏 + 全列结果表（窄宽自动切简略列模式）+ 默认显示 5 行
       if (isDocked && dockSlot) {
+        var wasHidden = dockSlot.classList.contains("hidden");
         win.style.display = "none";
         dockSlot.classList.remove("hidden");
         var dh = [];
+        dh.push('<div class="fnd-dock-resizer" id="fnd-dock-resizer" title="上下拖拽调整基础表高度"></div>');
+        var paramsPlain = 'fa=' + p.fa + 'kPa' + (p.useBearingCorr ? '(深宽修正)' : '') + ' · 埋深 d=' + fx(p.depth, 2) + 'm · 短柱顶=' + (p.pedTopElev >= 0 ? '+' : '') + fx(p.pedTopElev, 2) + 'm · 附加 N=' + fx(p.extraNk, 0) + 'kN · ' + p.conc + '/' + p.rebar + ' · ' + (p.footingType === "sloped" ? "锥型" : "阶梯型") + ' · 零应力: ' + (p.allowZeroStress === "25pct" ? "≤25%" : "0%") + (p.limitAspect !== false ? (' · 长宽比≤' + fx(p.maxAspect || 2.0, 1) + ':1') : '') + ' · 利用率≤' + Math.round((p.maxUtil != null ? p.maxUtil : 0.95) * 100) + '%';
+        var paramsHtml = 'fa=<b>' + p.fa + 'kPa</b>' + (p.useBearingCorr ? '(深宽修正)' : '') + ' · 埋深 d=<b>' + fx(p.depth, 2) + 'm</b> · 短柱顶=<b>' + (p.pedTopElev >= 0 ? '+' : '') + fx(p.pedTopElev, 2) + 'm</b> · 附加 N=<b>' + fx(p.extraNk, 0) + 'kN</b> · '
+          + esc(p.conc) + '/' + esc(p.rebar) + ' · ' + (p.footingType === "sloped" ? "锥型" : "阶梯型") + ' · 零应力：<b>' + (p.allowZeroStress === "25pct" ? "≤25%" : "0%") + '</b>' + (p.limitAspect !== false ? (' · 长宽比≤<b>' + fx(p.maxAspect || 2.0, 1) + ':1</b>') : '') + ' · 利用率≤<b>' + Math.round((p.maxUtil != null ? p.maxUtil : 0.95) * 100) + '%</b>';
         dh.push('<div class="fnd-dock-head">');
-        dh.push('<span>独立基础（' + res.items.length + '基 · 超限 <b style="color:' + (res.failCount ? '#ef4444' : '#16a34a') + '">' + res.failCount + '</b>）</span>');
-        dh.push('<span style="display:flex;gap:4px"><button type="button" id="fnd-dock-undock" title="还原为可拖动浮窗（含全部设置与批量导出）">还原浮窗</button><button type="button" id="fnd-dock-close" title="关闭基础表">关闭</button></span>');
+        dh.push('<span class="fnd-dock-title"><b>独立基础</b>'
+          + '<span style="font-weight:400;font-size:11px;color:var(--tx-2);flex:0 0 auto">' + res.items.length + '基 · 超限 <b style="color:' + (res.failCount ? '#ef4444' : '#16a34a') + '">' + res.failCount + '</b></span>'
+          + '<span class="fnd-dock-meta">· 砼 <b>' + fx(res.totalVol, 2) + 'm³</b> · 钢 <b>' + fx(res.totalRebarKg, 0) + 'kg</b></span>'
+          + '<span class="fnd-dock-params" title="' + esc(paramsPlain) + '">' + paramsHtml + '</span>'
+          + '</span>');
+        dh.push('<span class="fnd-dock-acts">'
+          + '<button type="button" id="fnd-btn-settings" class="' + (showSettings ? 'solid' : '') + '" title="全局独立基础设计参数设置">⚙ 设置</button>'
+          + '<button type="button" id="fnd-recalc" title="重新计算所有基础">↻ 重算</button>'
+          + '<button type="button" id="fnd-print-all" class="fnd-act-opt" title="打印全部基础计算书">🖨 打印</button>'
+          + '<button type="button" id="fnd-exp-all-html" class="pri fnd-act-opt" title="导出全部独立基础 HTML 计算书">📚 导出</button>'
+          + '<button type="button" id="fnd-exp-all-word" class="fnd-act-opt" title="导出 Word 计算书">Word</button>'
+          + '<button type="button" id="fnd-csv" class="fnd-act-opt" title="导出 CSV 明细">CSV</button>'
+          + '<button type="button" id="fnd-dock-undock" title="切换为可拖动浮窗">浮窗</button>'
+          + '<button type="button" id="fnd-dock-close" title="关闭基础表">×</button>'
+          + '</span>');
         dh.push('</div>');
+        if (showSettings) {
+          dh.push('<div class="fnd-dock-panel">' + renderSettingsPanelHtml(p) + '</div>');
+        }
+        if (editNodeId != null) {
+          var editItemD = res.items.filter(function (x) { return String(x.nodeId) === String(editNodeId); })[0];
+          if (editItemD) {
+            dh.push('<div class="fnd-dock-panel">' + renderEditPanelHtml(editItemD, ovMap[editNodeId] || {}) + '</div>');
+          }
+        }
         dh.push('<div class="fnd-dock-body">');
         if (!res.items.length) {
-          dh.push('<div style="padding:10px;text-align:center;color:var(--tx-3);font-size:11px">未检出支座节点</div>');
+          dh.push('<div style="padding:14px;text-align:center;color:var(--tx-3);font-size:11px">未检出带约束的底层支座节点，请先完成静力求解。</div>');
         } else {
           dh.push('<table><thead><tr>'
-            + '<th>支座</th><th>基础尺寸 B×L×H</th><th>短柱</th><th>pmax/1.2fa</th><th>零应力</th><th>冲切</th><th>态</th><th>操作</th>'
+            + '<th>支座</th>'
+            + '<th class="fnd-col-opt">工况</th>'
+            + '<th class="fnd-col-opt">Fk / Vk</th>'
+            + '<th class="fnd-col-opt">Mx/My(含剪臂)</th>'
+            + '<th>短柱</th>'
+            + '<th>尺寸 B×L×H (m)</th>'
+            + '<th>pmax/1.2fa</th>'
+            + '<th>零应力%</th>'
+            + '<th>冲切比</th>'
+            + '<th class="fnd-col-opt">配筋 X/Y</th>'
+            + '<th>结论</th>'
+            + '<th>操作</th>'
             + '</tr></thead><tbody>');
           res.items.forEach(function (it) {
             var isSel = String(selectedNodeId) === String(it.nodeId);
             var rowBg = isSel ? "background:rgba(255,159,67,0.22);" : (!it.ok ? "background:rgba(239,68,68,0.10);" : "");
-            dh.push('<tr data-fnd-row="' + it.nodeId + '" style="' + rowBg + '">'
-              + '<td><b>N' + it.nodeId + '</b>' + (it.hasOverride ? '★' : '') + '</td>'
-              + '<td><b>' + fx(it.B, 2) + '×' + fx(it.L, 2) + '×' + fx(it.H, 2) + 'm</b></td>'
+            dh.push('<tr data-fnd-row="' + it.nodeId + '" data-fnd-ok="' + (it.ok ? '1' : '0') + '" style="' + rowBg + '">'
+              + '<td><b>N' + it.nodeId + '</b>' + (it.hasOverride ? ' <span title="已单独设置" style="color:#f59e0b">★</span>' : '') + (it.isUplift ? ' <span title="存在上拔" style="color:#ef4444">▲</span>' : '') + '</td>'
+              + '<td class="fnd-col-opt" style="font-size:10.5px">' + esc(it.ctrlCase || "CUR") + '</td>'
+              + '<td class="fnd-col-opt" style="text-align:right">' + fx(it.Nk, 0) + ' / ' + fx(it.Vk, 1) + '</td>'
+              + '<td class="fnd-col-opt" style="text-align:right">' + fx(it.Mxk, 1) + '/' + fx(it.Myk, 1) + '</td>'
               + '<td>' + Math.round(it.pedB * 1000) + '×' + Math.round(it.pedH * 1000) + '</td>'
-              + '<td>' + fx(it.pmax, 0) + '/' + fx(it.fa * 1.2, 0) + '</td>'
-              + '<td>' + fx(it.zeroStressPct, 1) + '%</td>'
-              + '<td>' + fx(it.punchRatio, 2) + '</td>'
+              + '<td><b>' + fx(it.B, 2) + '×' + fx(it.L, 2) + '×' + fx(it.H, 2) + '</b></td>'
+              + '<td style="text-align:right">' + fx(it.pmax, 1) + '/' + fx(it.fa * 1.2, 0) + '</td>'
+              + '<td style="color:' + (it.okZero ? 'inherit' : '#ef4444') + ';font-weight:' + (it.zeroStressPct > 0.1 ? '700' : '400') + '">' + fx(it.zeroStressPct, 1) + '%</td>'
+              + '<td style="color:' + (it.okPunch ? 'inherit' : '#ef4444') + '">' + fx(it.punchRatio, 2) + '</td>'
+              + '<td class="fnd-col-opt">' + esc(it.barX) + ' / ' + esc(it.barY) + '</td>'
               + '<td style="color:' + (it.ok ? '#16a34a' : '#ef4444') + ';font-weight:700">' + (it.ok ? '✔' : '✘') + '</td>'
               + '<td><button type="button" class="fnd-mini-btn" data-fnd-edit="' + it.nodeId + '">设</button> <button type="button" class="fnd-mini-btn" data-fnd-calc="' + it.nodeId + '">书</button></td>'
               + '</tr>');
@@ -1629,6 +1946,15 @@
         }
         dh.push('</div>');
         dockSlot.innerHTML = dh.join("");
+        syncDockCompact(dockSlot);
+        ensureDockObservers(dockSlot);
+        applyDockHeight(dockSlot, showSettings || editNodeId != null);
+        bindDockResizer(dockSlot);
+        if (wasHidden) { notifyResize(); }
+
+        var bSetD = dockSlot.querySelector("#fnd-btn-settings");
+        if (bSetD) { bSetD.addEventListener("click", function () { showSettings = !showSettings; render(); }); }
+        bindCommonExports(dockSlot, res);
         var bUndock = dockSlot.querySelector("#fnd-dock-undock");
         if (bUndock) {
           bUndock.addEventListener("click", function () {
@@ -1636,6 +1962,7 @@
             win._applyDockLayout(false);
             win.style.display = "flex";
             render();
+            notifyResize();
           });
         }
         var bClose = dockSlot.querySelector("#fnd-dock-close");
@@ -1644,45 +1971,49 @@
             dockSlot.classList.add("hidden");
             win._fndDocked = false;
             win.style.display = "none";
+            notifyResize();
           });
         }
-        var bindDockActions = function () {
-          dockSlot.querySelectorAll("tr[data-fnd-row]").forEach(function (tr) {
-            tr.addEventListener("click", function (ev) {
-              if (ev.target && ev.target.tagName === "BUTTON") { return; }
-              var nidRaw = this.getAttribute("data-fnd-row");
-              var nid = isNaN(+nidRaw) ? nidRaw : +nidRaw;
-              openCalc(nid);
-            });
+        dockSlot.querySelectorAll("tr[data-fnd-row]").forEach(function (tr) {
+          tr.addEventListener("click", function (ev) {
+            if (ev.target && ev.target.tagName === "BUTTON") { return; }
+            var nidRaw = this.getAttribute("data-fnd-row");
+            var nid = isNaN(+nidRaw) ? nidRaw : +nidRaw;
+            highlightNode(nid);
+            paintSelectedFndRow(dockSlot, nid, true, false);
           });
-          dockSlot.querySelectorAll("button[data-fnd-edit]").forEach(function (btn) {
-            btn.addEventListener("click", function (ev) {
-              ev.stopPropagation();
-              var nidRaw = this.getAttribute("data-fnd-edit");
-              editNodeId = isNaN(+nidRaw) ? nidRaw : +nidRaw;
-              dockSlot.classList.add("hidden");
-              win._applyDockLayout(false);
-              win.style.display = "flex";
-              highlightNode(editNodeId);
-              render();
-            });
+          tr.addEventListener("dblclick", function (ev) {
+            if (ev.target && ev.target.tagName === "BUTTON") { return; }
+            var nidRaw = this.getAttribute("data-fnd-row");
+            var nid = isNaN(+nidRaw) ? nidRaw : +nidRaw;
+            openCalc(nid);
           });
-          dockSlot.querySelectorAll("button[data-fnd-calc]").forEach(function (btn) {
-            btn.addEventListener("click", function (ev) {
-              ev.stopPropagation();
-              var nidRaw = this.getAttribute("data-fnd-calc");
-              openCalc(isNaN(+nidRaw) ? nidRaw : +nidRaw);
-            });
+        });
+        dockSlot.querySelectorAll("button[data-fnd-edit]").forEach(function (btn) {
+          btn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var nidRaw = this.getAttribute("data-fnd-edit");
+            editNodeId = isNaN(+nidRaw) ? nidRaw : +nidRaw;
+            highlightNode(editNodeId);
+            render();
           });
-        };
-        bindDockActions();
+        });
+        dockSlot.querySelectorAll("button[data-fnd-calc]").forEach(function (btn) {
+          btn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var nidRaw = this.getAttribute("data-fnd-calc");
+            openCalc(isNaN(+nidRaw) ? nidRaw : +nidRaw);
+          });
+        });
+        bindSettingsAndEdit(dockSlot, openCalc);
+        registerFndCtrl();
         return;
       }
 
       if (dockSlot) { dockSlot.classList.add("hidden"); }
       win.style.display = "flex";
 
-      // 顶部工具栏（停靠无槽回退时保持单行极简）
+      // 顶部工具栏（浮窗模式）
       h.push('<div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:6px;padding:4px 6px;border:1px solid var(--bd,#2e364e);border-radius:6px;background:rgba(128,128,128,0.06)">');
       h.push('<button type="button" id="fnd-btn-settings" class="ibtn ' + (showSettings ? 'solid' : '') + '">⚙ 基础设置</button>');
       h.push('<button type="button" id="fnd-recalc" class="ibtn">↻ 重算</button>');
@@ -1698,92 +2029,20 @@
       if (!isDocked) {
         h.push('<div style="font-size:11px;opacity:0.9;margin-bottom:6px;padding:3px 7px;border-left:3px solid #0b7fa8;background:rgba(11,127,168,0.08)">'
           + 'fa=<b>' + p.fa + 'kPa</b>' + (p.useBearingCorr ? '(深宽修正)' : '') + ' · 埋深 d=<b>' + fx(p.depth, 2) + 'm</b> · 短柱顶=<b>' + (p.pedTopElev >= 0 ? '+' : '') + fx(p.pedTopElev, 2) + 'm</b> · 附加荷载 N=<b>' + fx(p.extraNk, 0) + 'kN</b> · '
-          + esc(p.conc) + '/' + esc(p.rebar) + ' · ' + (p.footingType === "sloped" ? "锥型" : "阶梯型") + ' · 零应力：<b>' + (p.allowZeroStress === "25pct" ? "允许≤25%" : "0%") + '</b>' + (p.limitAspect !== false ? (' · 长宽比≤<b>' + fx(p.maxAspect || 2.0, 1) + ':1</b>') : '')
+          + esc(p.conc) + '/' + esc(p.rebar) + ' · ' + (p.footingType === "sloped" ? "锥型" : "阶梯型") + ' · 零应力：<b>' + (p.allowZeroStress === "25pct" ? "允许≤25%" : "0%") + '</b>' + (p.limitAspect !== false ? (' · 长宽比≤<b>' + fx(p.maxAspect || 2.0, 1) + ':1</b>') : '') + ' · 目标利用率≤<b>' + Math.round((p.maxUtil != null ? p.maxUtil : 0.95) * 100) + '%</b>'
           + '</div>');
       }
 
       // 全局「基础设置」面板（补齐 PKPM JCCAD 核心参数）
       if (showSettings) {
-        h.push('<div style="margin-bottom:8px;padding:9px 10px;border:1px solid #0b7fa8;border-radius:6px;background:rgba(11,127,168,0.07)">');
-        h.push('<div style="font-weight:700;margin-bottom:6px;font-size:12px">全局独立基础设计参数设置（PKPM JCCAD / GB 50007-2011）</div>');
-        h.push('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:7px;font-size:11px">');
-        h.push('<label>承载力特征值 fak (kPa)<br/><input id="fs-fa" type="number" value="' + p.fa + '" min="50" max="1000" step="10" style="width:100%" /></label>');
-        h.push('<label>基础埋深 d (m)<br/><input id="fs-d" type="number" value="' + p.depth + '" min="0.4" max="8" step="0.1" style="width:100%" /></label>');
-        h.push('<label>室外地坪标高 (m)<br/><input id="fs-ge" type="number" value="' + p.groundElev + '" step="0.05" style="width:100%" /></label>');
-        h.push('<label><b>短柱顶标高 (m)</b><br/><input id="fs-pt" type="number" value="' + p.pedTopElev + '" step="0.05" title="钢柱柱脚荷载作用标高，用于计算剪力附加弯矩 Vk×h臂" style="width:100%" /></label>');
-        h.push('<label>短柱每侧外包余量 (m)<br/><input id="fs-pm" type="number" value="' + p.pedMargin + '" min="0.05" max="0.5" step="0.05" style="width:100%" /></label>');
-        h.push('<label>土与基础重度 γG<br/><input id="fs-gg" type="number" value="' + p.gammaG + '" min="15" max="25" step="0.5" style="width:100%" /></label>');
-        h.push('<label>混凝土等级<br/><select id="fs-conc" style="width:100%">' + Object.keys(CONC_FT).map(function (c) { return '<option value="' + c + '"' + (p.conc === c ? ' selected' : '') + '>' + c + ' (ft=' + CONC_FT[c] + ')</option>'; }).join("") + '</select></label>');
-        h.push('<label>底板钢筋等级<br/><select id="fs-rebar" style="width:100%">' + Object.keys(REBAR_FY).map(function (r) { return '<option value="' + r + '"' + (p.rebar === r ? ' selected' : '') + '>' + r + ' (fy=' + REBAR_FY[r] + ')</option>'; }).join("") + '</select></label>');
-        h.push('<label>保护层 c (mm)<br/><input id="fs-cov" type="number" value="' + p.cover + '" min="35" max="100" step="5" style="width:100%" /></label>');
-        h.push('<label>垫层厚度 (mm)<br/><input id="fs-cush" type="number" value="' + p.cushionT + '" min="0" max="200" step="20" style="width:100%" /></label>');
-        h.push('<label>基础形式<br/><select id="fs-type" style="width:100%"><option value="stepped"' + (p.footingType === "stepped" ? ' selected' : '') + '>阶梯型独基</option><option value="sloped"' + (p.footingType === "sloped" ? ' selected' : '') + '>锥型独基</option></select></label>');
-        h.push('<label>最小基础高 Hmin (m)<br/><input id="fs-minh" type="number" value="' + p.minH + '" min="0.3" max="1.5" step="0.05" style="width:100%" /></label>');
-        h.push('<label>荷载基本组合系数<br/><input id="fs-lf" type="number" value="' + p.loadFactor + '" min="1.0" max="1.6" step="0.05" style="width:100%" /></label>');
-        h.push('<label>抗震承载力系数 ζa<br/><input id="fs-za" type="number" value="' + p.zetaA + '" min="1.0" max="1.6" step="0.1" style="width:100%" /></label>');
-        h.push('<label style="grid-column:span 2">基底零应力区控制模式（GB 50007 §5.2.2）<br/><select id="fs-zero" style="width:100%">'
-          + '<option value="none"' + (p.allowZeroStress === "none" ? ' selected' : '') + '>不允许零应力区（pmin ≥ 0 / e ≤ b/6）</option>'
-          + '<option value="25pct"' + (p.allowZeroStress === "25pct" ? ' selected' : '') + '>允许 ≤25% 零应力区（三角形/双向积分重分布）</option>'
-          + '</select></label>');
-        h.push('<label style="display:flex;align-items:center;gap:4px;align-self:end"><input id="fs-limar" type="checkbox"' + (p.limitAspect !== false ? ' checked' : '') + ' /><b>限制长宽比</b></label>');
-        h.push('<label>最大长宽比 (:1)<br/><input id="fs-maxar" type="number" value="' + fx(p.maxAspect || 2.0, 1) + '" min="1.0" max="5.0" step="0.1" title="自动选型与验算时要求 max(B/L, L/B) ≤ 该值（默认 2:1）" style="width:100%" /></label>');
-        h.push('</div>');
-
-        // 附加荷载与深宽修正子行
-        h.push('<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--bd);display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px;font-size:11px">');
-        h.push('<label style="grid-column:1/-1;font-weight:700">附加荷载（模拟门刚窗下坎墙 / 地梁 / 设备，全局默认值，单基可独立覆写）</label>');
-        h.push('<label>附加竖向力 ΔNk (kN)<br/><input id="fs-enk" type="number" value="' + p.extraNk + '" step="5" style="width:100%" /></label>');
-        h.push('<label>附加弯矩 ΔMxk<br/><input id="fs-emx" type="number" value="' + p.extraMxk + '" step="2" style="width:100%" /></label>');
-        h.push('<label>附加弯矩 ΔMyk<br/><input id="fs-emy" type="number" value="' + p.extraMyk + '" step="2" style="width:100%" /></label>');
-        h.push('<label>附加剪力 ΔVxk<br/><input id="fs-evx" type="number" value="' + p.extraVxk + '" step="1" style="width:100%" /></label>');
-        h.push('<label>附加剪力 ΔVyk<br/><input id="fs-evy" type="number" value="' + p.extraVyk + '" step="1" style="width:100%" /></label>');
-        h.push('</div>');
-
-        h.push('<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--bd);display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:6px;font-size:11px;align-items:end">');
-        h.push('<label style="display:flex;align-items:center;gap:4px;grid-column:span 2"><input id="fs-corr" type="checkbox"' + (p.useBearingCorr ? ' checked' : '') + ' /><b>启用承载力深宽修正</b> (GB 50007 §5.2.4)</label>');
-        h.push('<label>ηb<br/><input id="fs-eb" type="number" value="' + p.etaB + '" step="0.1" style="width:100%" /></label>');
-        h.push('<label>ηd<br/><input id="fs-ed" type="number" value="' + p.etaD + '" step="0.1" style="width:100%" /></label>');
-        h.push('<label>γm (kN/m³)<br/><input id="fs-gm" type="number" value="' + p.gammaM + '" step="0.5" style="width:100%" /></label>');
-        h.push('<label>γw (kN/m³)<br/><input id="fs-gw" type="number" value="' + p.gammaW + '" step="0.5" style="width:100%" /></label>');
-        h.push('</div>');
-
-        h.push('<div style="display:flex;gap:8px;margin-top:8px">');
-        h.push('<button type="button" id="fs-apply" class="ibtn solid">应用设置并重新计算</button>');
-        h.push('<button type="button" id="fs-reset-all" class="ibtn">恢复默认并清除单基覆写</button>');
-        h.push('<button type="button" id="fs-hide" class="ibtn" style="margin-left:auto">收起</button>');
-        h.push('</div></div>');
+        h.push('<div style="margin-bottom:8px">' + renderSettingsPanelHtml(p) + '</div>');
       }
 
       // 单个基础独立设置面板（含短柱尺寸/标高/附加荷载）
       if (editNodeId != null) {
         var editItem = res.items.filter(function (x) { return String(x.nodeId) === String(editNodeId); })[0];
-        var ovE = ovMap[editNodeId] || {};
         if (editItem) {
-          h.push('<div style="margin-bottom:8px;padding:9px;border:1px solid #d97706;border-radius:6px;background:rgba(217,119,6,0.08)">');
-          h.push('<div style="display:flex;align-items:center;margin-bottom:5px"><b style="font-size:12px">单独设置 · N' + editItem.nodeId + '</b><span style="margin-left:auto;font-size:10.5px;opacity:0.85">原反力 Nk=' + fx(editItem.NkRaw, 1) + 'kN · Vx=' + fx(editItem.VxkRaw, 1) + ' · h臂=' + fx(editItem.hArm, 2) + 'm</span></div>');
-          h.push('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px;font-size:11px">');
-          h.push('<label style="display:flex;align-items:center;gap:4px;grid-column:span 2"><input id="fe-lock" type="checkbox"' + (ovE.locked ? ' checked' : '') + ' /><b>锁定尺寸 B/L/H</b></label>');
-          h.push('<label>宽 B (m)<br/><input id="fe-B" type="number" step="0.1" value="' + fx(ovE.B || editItem.B, 2) + '" style="width:100%" /></label>');
-          h.push('<label>长 L (m)<br/><input id="fe-L" type="number" step="0.1" value="' + fx(ovE.L || editItem.L, 2) + '" style="width:100%" /></label>');
-          h.push('<label>高 H (m)<br/><input id="fe-H" type="number" step="0.05" value="' + fx(ovE.H || editItem.H, 2) + '" style="width:100%" /></label>');
-          h.push('<label>短柱宽 pedB (m)<br/><input id="fe-pb" type="number" step="0.05" placeholder="自动' + fx(editItem.pedBAuto, 2) + '" value="' + (ovE.pedB != null ? ovE.pedB : '') + '" style="width:100%" /></label>');
-          h.push('<label>短柱长 pedH (m)<br/><input id="fe-ph" type="number" step="0.05" placeholder="自动' + fx(editItem.pedHAuto, 2) + '" value="' + (ovE.pedH != null ? ovE.pedH : '') + '" style="width:100%" /></label>');
-          h.push('<label>短柱顶标高 (m)<br/><input id="fe-pt" type="number" step="0.05" placeholder="全局" value="' + (ovE.pedTopElev != null ? ovE.pedTopElev : '') + '" style="width:100%" /></label>');
-          h.push('<label>附加竖向力 ΔNk<br/><input id="fe-enk" type="number" step="5" placeholder="全局" value="' + (ovE.extraNk != null ? ovE.extraNk : '') + '" style="width:100%" /></label>');
-          h.push('<label>附加 ΔMxk<br/><input id="fe-emx" type="number" step="2" placeholder="全局" value="' + (ovE.extraMxk != null ? ovE.extraMxk : '') + '" style="width:100%" /></label>');
-          h.push('<label>附加 ΔMyk<br/><input id="fe-emy" type="number" step="2" placeholder="全局" value="' + (ovE.extraMyk != null ? ovE.extraMyk : '') + '" style="width:100%" /></label>');
-          h.push('<label>埋深 d (m)<br/><input id="fe-d" type="number" step="0.1" placeholder="全局" value="' + (ovE.depth != null ? ovE.depth : '') + '" style="width:100%" /></label>');
-          h.push('<label>fak (kPa)<br/><input id="fe-fa" type="number" step="10" placeholder="全局" value="' + (ovE.fa != null ? ovE.fa : '') + '" style="width:100%" /></label>');
-          h.push('<label>零应力区<br/><select id="fe-zero" style="width:100%"><option value="">继承全局</option><option value="none"' + (ovE.allowZeroStress === "none" ? ' selected' : '') + '>不允许(0%)</option><option value="25pct"' + (ovE.allowZeroStress === "25pct" ? ' selected' : '') + '>允许≤25%</option></select></label>');
-          h.push('<label>混凝土<br/><select id="fe-conc" style="width:100%"><option value="">继承全局</option>' + Object.keys(CONC_FT).map(function (c) { return '<option value="' + c + '"' + (ovE.conc === c ? ' selected' : '') + '>' + c + '</option>'; }).join("") + '</select></label>');
-          h.push('<label>基础形式<br/><select id="fe-type" style="width:100%"><option value="">继承全局</option><option value="stepped"' + (ovE.footingType === "stepped" ? ' selected' : '') + '>阶梯型</option><option value="sloped"' + (ovE.footingType === "sloped" ? ' selected' : '') + '>锥型</option></select></label>');
-          h.push('<label style="grid-column:span 2">备注<br/><input id="fe-rem" type="text" value="' + esc(ovE.remark || '') + '" placeholder="如：靠近窗下坎墙" style="width:100%" /></label>');
-          h.push('</div><div style="display:flex;gap:8px;margin-top:7px">');
-          h.push('<button type="button" id="fe-save" class="ibtn solid">保存并重算 N' + editItem.nodeId + '</button>');
-          h.push('<button type="button" id="fe-reset" class="ibtn">清除覆写</button>');
-          h.push('<button type="button" id="fe-calc" class="ibtn pri">📄 查看详算书</button>');
-          h.push('<button type="button" id="fe-close" class="ibtn" style="margin-left:auto">关闭</button>');
-          h.push('</div></div>');
+          h.push('<div style="margin-bottom:8px">' + renderEditPanelHtml(editItem, ovMap[editNodeId] || {}) + '</div>');
         }
       }
 
@@ -1804,7 +2063,7 @@
         res.items.forEach(function (it) {
           var isSel = String(selectedNodeId) === String(it.nodeId);
           var rowBg = isSel ? "rgba(255,159,67,0.22)" : (!it.ok ? "rgba(239,68,68,0.10)" : "");
-          h.push('<tr data-fnd-row="' + it.nodeId + '" style="cursor:pointer;' + (rowBg ? ('background:' + rowBg + ';') : '') + '">');
+          h.push('<tr data-fnd-row="' + it.nodeId + '" data-fnd-ok="' + (it.ok ? '1' : '0') + '" style="cursor:pointer;' + (rowBg ? ('background:' + rowBg + ';') : '') + '">');
           h.push('<td style="padding:3px 4px;border:1px solid var(--bd);text-align:center"><b>N' + it.nodeId + '</b>' + (it.hasOverride ? '★' : '') + '</td>');
           h.push('<td style="padding:3px 4px;border:1px solid var(--bd);text-align:center"><b>' + fx(it.B, 2) + '×' + fx(it.L, 2) + '×' + fx(it.H, 2) + 'm</b></td>');
           h.push('<td style="padding:3px 4px;border:1px solid var(--bd);text-align:center">' + Math.round(it.pedB * 1000) + '×' + Math.round(it.pedH * 1000) + '</td>');
@@ -1835,7 +2094,7 @@
         res.items.forEach(function (it) {
           var isSel = String(selectedNodeId) === String(it.nodeId);
           var rowBg = isSel ? "rgba(255,159,67,0.20)" : (!it.ok ? "rgba(239,68,68,0.10)" : "");
-          h.push('<tr data-fnd-row="' + it.nodeId + '" style="cursor:pointer;' + (rowBg ? ('background:' + rowBg + ';') : '') + '">');
+          h.push('<tr data-fnd-row="' + it.nodeId + '" data-fnd-ok="' + (it.ok ? '1' : '0') + '" style="cursor:pointer;' + (rowBg ? ('background:' + rowBg + ';') : '') + '">');
           h.push('<td style="padding:4px 5px;border:1px solid var(--bd);text-align:center"><b>N' + it.nodeId + '</b>' + (it.hasOverride ? ' <span title="已单独设置" style="color:#f59e0b">★</span>' : '') + (it.isUplift ? ' <span title="存在上拔" style="color:#ef4444">▲</span>' : '') + '</td>');
           h.push('<td style="padding:4px 4px;border:1px solid var(--bd);text-align:center;font-size:10.5px">' + esc(it.ctrlCase || "CUR") + '</td>');
           h.push('<td style="padding:4px 5px;border:1px solid var(--bd);text-align:right">' + fx(it.Nk, 0) + ' / ' + fx(it.Vk, 1) + '</td>');
@@ -1857,18 +2116,68 @@
 
       body.innerHTML = h.join("");
 
+      function paintSelectedFndRow(container, nid, isDockBg, scrollInto) {
+        if (!container) { return false; }
+        var matched = null;
+        container.querySelectorAll("tr[data-fnd-row]").forEach(function (r2) {
+          var rowNid = r2.getAttribute("data-fnd-row");
+          var isMatch = nid != null && String(rowNid) === String(nid);
+          if (isMatch) {
+            r2.style.background = isDockBg ? "rgba(255,159,67,0.22)" : "rgba(255,159,67,0.20)";
+            matched = r2;
+          } else {
+            r2.style.background = r2.getAttribute("data-fnd-ok") === "0" ? "rgba(239,68,68,0.10)" : "";
+          }
+        });
+        if (matched && scrollInto) {
+          var scroller = (container.querySelector && container.querySelector(".fnd-dock-body")) || container;
+          var scrolled = false;
+          if (scroller && scroller.getBoundingClientRect && matched.getBoundingClientRect) {
+            var scrR = scroller.getBoundingClientRect();
+            var rowR = matched.getBoundingClientRect();
+            if (scrR && rowR && scrR.height > 0 && rowR.height > 0) {
+              var thead = scroller.querySelector ? scroller.querySelector("thead") : null;
+              var theadH = (thead && thead.getBoundingClientRect) ? (thead.getBoundingClientRect().height || 0) : 0;
+              var visTop = scrR.top + theadH;
+              var visBot = scrR.bottom;
+              var visH = Math.max(rowR.height, visBot - visTop);
+              if (rowR.top < visTop + 1 || rowR.bottom > visBot - 1) {
+                var delta = (rowR.top + rowR.height * 0.5) - (visTop + visH * 0.5);
+                var nextTop = Math.max(0, (scroller.scrollTop || 0) + delta);
+                var maxTop = (scroller.scrollHeight > scroller.clientHeight) ? (scroller.scrollHeight - scroller.clientHeight) : nextTop;
+                nextTop = Math.min(nextTop, maxTop);
+                if (typeof scroller.scrollTo === "function") {
+                  try { scroller.scrollTo({ top: nextTop, behavior: "smooth" }); } catch (eTo) { scroller.scrollTop = nextTop; }
+                } else {
+                  scroller.scrollTop = nextTop;
+                }
+              }
+              scrolled = true;
+            }
+          }
+          if (!scrolled && typeof matched.scrollIntoView === "function") {
+            try { matched.scrollIntoView({ block: "center" }); } catch (eScr) {
+              try { matched.scrollIntoView(); } catch (eScr2) {}
+            }
+          }
+        }
+        return !!matched;
+      }
+
       function highlightNode(nid) {
         selectedNodeId = nid;
         if (typeof ctx.onSelectNode === "function") { ctx.onSelectNode(nid); }
       }
 
-      function openCalc(nid) {
-        highlightNode(nid);
+      function openCalc(nid, calcOpts) {
+        calcOpts = calcOpts || {};
+        selectedNodeId = nid;
+        if (!calcOpts.skipHighlightNode) { highlightNode(nid); }
         var item = res.items.filter(function (x) { return String(x.nodeId) === String(nid); })[0];
         if (!item) { return; }
         if (typeof ctx.onOpenFoundationCalc === "function") {
           ctx.onOpenFoundationCalc(item, res, {
-            onBackTable: function () { openFoundationModal(ctx, { dock: false, selectedNodeId: nid }); },
+            onBackTable: function () { openFoundationModal(ctx, { dock: !!document.getElementById("fndDockSlot"), selectedNodeId: nid }); },
             onPrintOne: function () { printHtmlDoc(buildFoundationExportHtml(res, { nodeId: item.nodeId }), false); },
             onExportOneHtml: function () { downloadTextFile("FrameLab_独基计算书_N" + item.nodeId + ".html", buildFoundationExportHtml(res, { nodeId: item.nodeId, asWord: false }), "text/html;charset=utf-8"); },
             onExportOneWord: function () { downloadTextFile("FrameLab_独基计算书_N" + item.nodeId + ".doc", buildFoundationExportHtml(res, { nodeId: item.nodeId, asWord: true }), "application/msword;charset=utf-8"); },
@@ -1898,107 +2207,43 @@
         }
       }
 
-      // 工具栏事件
+      function registerFndCtrl() {
+        win._fndCtrl = {
+          getLastRes: function () { return lastRes; },
+          getSelectedNodeId: function () { return selectedNodeId; },
+          isOpen: function () {
+            var ds = document.getElementById("fndDockSlot");
+            var dockVis = !!(win._fndDocked && ds && !ds.classList.contains("hidden"));
+            var winVis = win.style.display !== "none";
+            return dockVis || winVis;
+          },
+          syncSelection: function (nid, sOpts) {
+            sOpts = sOpts || {};
+            if (!this.isOpen()) { return false; }
+            var ds = document.getElementById("fndDockSlot");
+            var dockVis = !!(win._fndDocked && ds && !ds.classList.contains("hidden"));
+            selectedNodeId = nid;
+            var hit = paintSelectedFndRow(dockVis ? ds : body, nid, dockVis, true);
+            if (hit && dockVis && nid != null && typeof ctx.onOpenFoundationCalc === "function" && sOpts.openCalc === true) {
+              openCalc(nid, { skipHighlightNode: true });
+              var dsAfter = document.getElementById("fndDockSlot");
+              paintSelectedFndRow(dsAfter || ds, nid, true, true);
+            }
+            return hit;
+          }
+        };
+      }
+
+      registerFndCtrl();
+
+      // 工具栏事件（浮窗模式）
       body.querySelector("#fnd-btn-settings").addEventListener("click", function () {
         if (win._fndDocked) { win._applyDockLayout(false); }
         showSettings = !showSettings;
         render();
       });
-      body.querySelector("#fnd-recalc").addEventListener("click", function () { render(); });
-      body.querySelector("#fnd-print-all").addEventListener("click", function () {
-        if (res.items.length) { printHtmlDoc(buildFoundationExportHtml(res, { asWord: false }), false); }
-      });
-      body.querySelector("#fnd-exp-all-html").addEventListener("click", function () {
-        if (res.items.length) { downloadTextFile("FrameLab_独立基础计算书汇总.html", buildFoundationExportHtml(res, { asWord: false }), "text/html;charset=utf-8"); }
-      });
-      var bWord = body.querySelector("#fnd-exp-all-word");
-      if (bWord) {
-        bWord.addEventListener("click", function () {
-          if (res.items.length) { downloadTextFile("FrameLab_独立基础计算书汇总.doc", buildFoundationExportHtml(res, { asWord: true }), "application/msword;charset=utf-8"); }
-        });
-      }
-      var bCsv = body.querySelector("#fnd-csv");
-      if (bCsv) {
-        bCsv.addEventListener("click", function () {
-          var rows = [["支座", "工况", "Fk总(kN)", "Vk总(kN)", "Mxk总", "Myk总", "短柱pedB", "短柱pedH", "短柱顶标高", "B(m)", "L(m)", "H(m)", "pk(kPa)", "pmax(kPa)", "零应力%", "冲切比", "X向配筋", "Y向配筋", "砼量(m3)", "结论"]];
-          res.items.forEach(function (it) {
-            rows.push(["N" + it.nodeId, it.ctrlCase, fx(it.Nk, 1), fx(it.Vk, 1), fx(it.Mxk, 1), fx(it.Myk, 1), fx(it.pedB, 2), fx(it.pedH, 2), fx(it.pedTopElev, 2), fx(it.B, 2), fx(it.L, 2), fx(it.H, 2), fx(it.pk, 1), fx(it.pmax, 1), fx(it.zeroStressPct, 1), fx(it.punchRatio, 2), it.barX, it.barY, fx(it.concVol, 2), it.ok ? "通过" : "超限"]);
-          });
-          downloadCsv("framelab_foundations.csv", rows);
-        });
-      }
-
-      if (showSettings) {
-        body.querySelector("#fs-hide").addEventListener("click", function () { showSettings = false; render(); });
-        body.querySelector("#fs-apply").addEventListener("click", function () {
-          gCfg = defaultFoundationConfig({
-            fa: body.querySelector("#fs-fa").value,
-            depth: body.querySelector("#fs-d").value,
-            groundElev: body.querySelector("#fs-ge").value,
-            pedTopElev: body.querySelector("#fs-pt").value,
-            pedMargin: body.querySelector("#fs-pm").value,
-            gammaG: body.querySelector("#fs-gg").value,
-            conc: body.querySelector("#fs-conc").value,
-            rebar: body.querySelector("#fs-rebar").value,
-            cover: body.querySelector("#fs-cov").value,
-            cushionT: body.querySelector("#fs-cush").value,
-            footingType: body.querySelector("#fs-type").value,
-            minH: body.querySelector("#fs-minh").value,
-            loadFactor: body.querySelector("#fs-lf").value,
-            zetaA: body.querySelector("#fs-za").value,
-            allowZeroStress: body.querySelector("#fs-zero").value,
-            limitAspect: body.querySelector("#fs-limar") ? body.querySelector("#fs-limar").checked : true,
-            maxAspect: body.querySelector("#fs-maxar") ? body.querySelector("#fs-maxar").value : 2.0,
-            extraNk: body.querySelector("#fs-enk").value,
-            extraMxk: body.querySelector("#fs-emx").value,
-            extraMyk: body.querySelector("#fs-emy").value,
-            extraVxk: body.querySelector("#fs-evx").value,
-            extraVyk: body.querySelector("#fs-evy").value,
-            useBearingCorr: body.querySelector("#fs-corr").checked,
-            etaB: body.querySelector("#fs-eb").value,
-            etaD: body.querySelector("#fs-ed").value,
-            gammaM: body.querySelector("#fs-gm").value,
-            gammaW: body.querySelector("#fs-gw").value
-          });
-          persistCfg();
-          showSettings = false;
-          render();
-        });
-        body.querySelector("#fs-reset-all").addEventListener("click", function () {
-          gCfg = defaultFoundationConfig({});
-          Object.keys(ovMap).forEach(function (k) { delete ovMap[k]; });
-          editNodeId = null;
-          persistCfg();
-          render();
-        });
-      }
-
-      if (editNodeId != null && body.querySelector("#fe-save")) {
-        body.querySelector("#fe-close").addEventListener("click", function () { editNodeId = null; render(); });
-        body.querySelector("#fe-calc").addEventListener("click", function () { openCalc(editNodeId); });
-        body.querySelector("#fe-reset").addEventListener("click", function () {
-          delete ovMap[editNodeId]; editNodeId = null; persistCfg(); render();
-        });
-        body.querySelector("#fe-save").addEventListener("click", function () {
-          var ovNew = {
-            locked: !!body.querySelector("#fe-lock").checked,
-            B: Number(body.querySelector("#fe-B").value) || undefined,
-            L: Number(body.querySelector("#fe-L").value) || undefined,
-            H: Number(body.querySelector("#fe-H").value) || undefined,
-            remark: body.querySelector("#fe-rem").value.trim()
-          };
-          var putNum = function (sel, key) { var v = body.querySelector(sel).value; if (v !== "" && v != null && isFinite(Number(v))) { ovNew[key] = Number(v); } };
-          putNum("#fe-pb", "pedB"); putNum("#fe-ph", "pedH"); putNum("#fe-pt", "pedTopElev");
-          putNum("#fe-enk", "extraNk"); putNum("#fe-emx", "extraMxk"); putNum("#fe-emy", "extraMyk");
-          putNum("#fe-d", "depth"); putNum("#fe-fa", "fa");
-          var cv = body.querySelector("#fe-conc").value; if (cv) { ovNew.conc = cv; }
-          var zv = body.querySelector("#fe-zero").value; if (zv) { ovNew.allowZeroStress = zv; }
-          var tv = body.querySelector("#fe-type").value; if (tv) { ovNew.footingType = tv; }
-          ovMap[editNodeId] = ovNew;
-          persistCfg();
-          render();
-        });
-      }
+      bindCommonExports(body, res);
+      bindSettingsAndEdit(body, openCalc);
 
       body.querySelectorAll("tr[data-fnd-row]").forEach(function (tr) {
         tr.addEventListener("click", function (ev) {
@@ -2006,12 +2251,13 @@
           var nidRaw = this.getAttribute("data-fnd-row");
           var nid = isNaN(+nidRaw) ? nidRaw : +nidRaw;
           highlightNode(nid);
-          if (win._fndDocked && typeof ctx.onOpenFoundationCalc === "function") {
-            openCalc(nid);
-          } else {
-            body.querySelectorAll("tr[data-fnd-row]").forEach(function (r2) { r2.style.background = ""; });
-            this.style.background = "rgba(255,159,67,0.20)";
-          }
+          paintSelectedFndRow(body, nid, false, false);
+        });
+        tr.addEventListener("dblclick", function (ev) {
+          if (ev.target && ev.target.tagName === "BUTTON") { return; }
+          var nidRaw = this.getAttribute("data-fnd-row");
+          var nid = isNaN(+nidRaw) ? nidRaw : +nidRaw;
+          openCalc(nid);
         });
       });
       body.querySelectorAll("button[data-fnd-edit]").forEach(function (btn) {
@@ -2293,6 +2539,18 @@
     render();
   }
 
+  function syncFoundationSelection(nid, opts) {
+    var win = document.getElementById("fndFloatWin");
+    if (!win || !win._fndCtrl || typeof win._fndCtrl.syncSelection !== "function") { return false; }
+    return win._fndCtrl.syncSelection(nid, opts);
+  }
+
+  function getLastFoundationRes() {
+    var win = document.getElementById("fndFloatWin");
+    if (!win || !win._fndCtrl || typeof win._fndCtrl.getLastRes !== "function") { return null; }
+    return win._fndCtrl.getLastRes();
+  }
+
   var _ptApi = {
     defaultFoundationConfig: defaultFoundationConfig,
     solveBasePressure: solveBasePressure,
@@ -2304,6 +2562,8 @@
     renderAllFoundationsBodyHtml: renderAllFoundationsBodyHtml,
     buildFoundationExportHtml: buildFoundationExportHtml,
     openFoundationModal: openFoundationModal,
+    syncFoundationSelection: syncFoundationSelection,
+    getLastFoundationRes: getLastFoundationRes,
     getRankedMembers: getRankedMembers,
     renderOverlimitList: renderOverlimitList,
     openTableEditor: openTableEditor,
