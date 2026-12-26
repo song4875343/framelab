@@ -1,0 +1,423 @@
+diff --git a/headless.js b/headless.js
+index 29d2574..d12bd3e 100644
+--- a/headless.js
++++ b/headless.js
+@@ -29,6 +29,7 @@ const CORE_MODULES = [
+   "model_check.js",
+   "rebar_plan.js",
+   "project_io.js",
++  "raft_mesher.js",
+   "raft_model.js"
+ ];
+ 
+@@ -56,6 +57,7 @@ const FrameSteelToolbox = globalThis.FrameSteelToolbox;
+ const FrameSecondOrder = globalThis.FrameSecondOrder;
+ const FrameEffectiveLength = globalThis.FrameEffectiveLength;
+ const FrameProjectIO = globalThis.FrameProjectIO;
++const RaftMesher = globalThis.RaftMesher;
+ const FrameRaft = globalThis.FrameRaft;
+ 
+ // 标准材料库（E 单位 kN/m² = kPa，与 index.html 完全一致）
+@@ -744,6 +746,7 @@ const api = {
+   FrameSecondOrder,
+   FrameEffectiveLength,
+   FrameProjectIO,
++  RaftMesher,
+   FrameRaft,
+   MATERIALS,
+   DEF_STIFF,
+diff --git a/index.html b/index.html
+index e1eec2c..6de9467 100644
+--- a/index.html
++++ b/index.html
+@@ -1948,6 +1948,7 @@
+ <script src="analysis_ui.js"></script>
+ <script src="webgl3d.js"></script>
+ <script src="render3d.js"></script>
++<script src="raft_mesher.js"></script>
+ <script src="raft_model.js"></script>
+ <script src="raft_ui.js"></script>
+ <script>
+diff --git a/raft_model.js b/raft_model.js
+index 6ad7b31..4055638 100644
+--- a/raft_model.js
++++ b/raft_model.js
+@@ -608,6 +608,27 @@
+     return out;
+   }
+ 
++  function isSimpleAxisAlignedRectRafts(fnd) {
++    var rafts = fnd.rafts || [];
++    if (!rafts.length) { return false; }
++    for (var i = 0; i < rafts.length; i++) {
++      var r = rafts[i];
++      if ((r.holes || []).length > 0) { return false; }
++      var pts = r.pts || [];
++      if (pts.length !== 4) { return false; }
++      for (var k = 0; k < 4; k++) {
++        var a = pts[k], b = pts[(k + 1) % 4];
++        if (Math.abs(a[0] - b[0]) > 1e-4 && Math.abs(a[1] - b[1]) > 1e-4) { return false; }
++      }
++    }
++    var beams = fnd.beams || [];
++    for (var bi = 0; bi < beams.length; bi++) {
++      var bm = beams[bi];
++      if (Math.abs(bm.x1 - bm.x2) > 1e-4 && Math.abs(bm.y1 - bm.y2) > 1e-4) { return false; }
++    }
++    return true;
++  }
++
+   function generateMesh(fnd, opts) {
+     opts = opts || {};
+     var rafts = fnd.rafts || [];
+@@ -618,6 +639,24 @@
+     var forceCol = (fnd.mesh && fnd.mesh.forceColNodes !== false);
+     if (fnd.mesh) { fnd.mesh.size = targetSize; }
+ 
++    var reqMode = opts.mode || (fnd.mesh && fnd.mesh.mode) || "auto";
++    var useMesher = !!opts.unstructured || (reqMode !== "auto" && reqMode !== "structured") || !isSimpleAxisAlignedRectRafts(fnd);
++    var Mesher = global.RaftMesher || (typeof require === "function" ? (function () { try { return require("./raft_mesher.js"); } catch (_e) { return null; } })() : null);
++    if (useMesher && Mesher && typeof Mesher.generateMesh === "function") {
++      var effMode = (reqMode === "auto" || reqMode === "structured") ? "all-quad" : reqMode;
++      var mOpts = Object.assign({}, opts, {
++        size: targetSize,
++        mode: effMode,
++        queryLocalProps: queryLocalProps
++      });
++      var mRes = Mesher.generateMesh(fnd, mOpts);
++      if (mRes && mRes.ok) {
++        if (fnd.mesh) { fnd.mesh.mode = reqMode; }
++        markDirty(fnd, 5);
++        return mRes;
++      }
++    }
++
+     var keyX = [], keyY = [], forcedX = [], forcedY = [];
+     rafts.forEach(function (r) {
+       (r.pts || []).forEach(function (p) { keyX.push(p[0]); keyY.push(p[1]); });
+@@ -1161,8 +1200,8 @@
+           var qa = num(ex.q, 0);
+           mElems.forEach(function (el) {
+             if (!ex.pts || !ex.pts.length || pointInPoly(el.cx, el.cy, ex.pts, true)) {
+-              var f4 = -qa * el.area * 0.25;
+-              el.nodes.forEach(function (nidA) { addNodeLoad(nl, nidA, 0, 0, f4, 0, 0); });
++              var fN = -qa * el.area / Math.max(1, el.nodes.length);
++              el.nodes.forEach(function (nidA) { addNodeLoad(nl, nidA, 0, 0, fN, 0, 0); });
+             }
+           });
+         }
+@@ -1173,8 +1212,8 @@
+         if (swOn || ob > 0) {
+           mElems.forEach(function (el) {
+             var qSw = swOn ? 25.0 * el.h : 0;
+-            var f4 = -(qSw + ob) * el.area * 0.25;
+-            el.nodes.forEach(function (nidS) { addNodeLoad(nl, nidS, 0, 0, f4, 0, 0); });
++            var fN = -(qSw + ob) * el.area / Math.max(1, el.nodes.length);
++            el.nodes.forEach(function (nidS) { addNodeLoad(nl, nidS, 0, 0, fN, 0, 0); });
+           });
+         }
+       }
+@@ -1192,9 +1231,10 @@
+     if (qBuoy > 0) {
+       mElems.forEach(function (el) {
+         var wh = Math.max(0, num(p.waterLevel, -1.5) - el.zBottom);
+-        var f4 = 10.0 * wh * el.area * 0.25;
+-        totalBuoyancy += 4 * f4;
+-        el.nodes.forEach(function (nidB) { addNodeLoad(buoyNL, nidB, 0, 0, f4, 0, 0); });
++        var nnB = Math.max(1, el.nodes.length);
++        var fN = 10.0 * wh * el.area / nnB;
++        totalBuoyancy += nnB * fN;
++        el.nodes.forEach(function (nidB) { addNodeLoad(buoyNL, nidB, 0, 0, fN, 0, 0); });
+       });
+     }
+ 
+@@ -1224,11 +1264,13 @@
+         var ae = aeByAid[el.id];
+         var s = (ae && ae.s) || {};
+         var wC = 0, pC = 0, kC = 0;
+-        for (var c = 0; c < 4; c++) {
++        var nnE = Math.max(1, el.nodes.length);
++        for (var c = 0; c < nnE; c++) {
+           var ni = nodeIdxById[el.nodes[c]];
+           wC += wNodes[ni]; pC += pNodes[ni]; kC += kNodeArr[ni];
+         }
+-        wC *= 0.25; pC *= 0.25; kC *= 0.25;
++        var invNnE = 1 / nnE;
++        wC *= invNnE; pC *= invNnE; kC *= invNnE;
+         var mxV = num(s.mx, 0), myV = num(s.my, 0), mxyV = num(s.mxy, 0);
+         var abMxy = Math.abs(mxyV);
+         elemRes[e] = {
+diff --git a/raft_ui.js b/raft_ui.js
+index 8f578bf..3b62191 100644
+--- a/raft_ui.js
++++ b/raft_ui.js
+@@ -721,6 +721,12 @@
+       return '' +
+         '<div class="raft-card"><div class="raft-card-ttl">网格参数与统计</div><div class="raft-form-grid">' +
+           '<label>目标单元尺寸</label><input type="number" data-rmesh="size" value="' + (fnd.mesh.size || 1.0) + '" step="0.1" min="0.25" max="3"/><span class="rf-unit">m</span>' +
++          '<label>网格划分模式</label><select data-rmesh="mode" style="grid-column:span 2">' +
++            '<option value="auto"' + ((!fnd.mesh.mode || fnd.mesh.mode === "auto") ? " selected" : "") + '>自动 (矩形结构化 / 异形全四边形)</option>' +
++            '<option value="all-quad"' + (fnd.mesh.mode === "all-quad" ? " selected" : "") + '>全四边形 (All-Quad)</option>' +
++            '<option value="quad-dominant"' + (fnd.mesh.mode === "quad-dominant" ? " selected" : "") + '>四边形主导 (Quad+少量T3)</option>' +
++            '<option value="tri"' + (fnd.mesh.mode === "tri" ? " selected" : "") + '>全三角形 (Tri)</option>' +
++          '</select>' +
+         '</div><div style="margin-top:6px">' + statHtml + '</div></div>' +
+         '<div class="raft-card"><div class="raft-card-ttl"><span>模型检查规则</span>' +
+           (chk ? '<span class="raft-pill ' + (chk.nErr ? "err" : "ok") + '">' + chk.nErr + ' 错 / ' + chk.nWarn + ' 警</span>' : '') + '</div>' +
+@@ -1046,55 +1052,72 @@
+       var checkPkExceed = (ui.contourVar === "pk" && ui.showOverlay && fnd.results && fnd.results.verifications && fnd.results.verifications.bearing);
+       var faMax = checkPkExceed ? fnd.results.verifications.bearing.faMax : Infinity;
+ 
+-      for (var e = 0; e < md.elems.length; e++) {
+-        var el = md.elems[e];
+-        var n0 = nodeById[el.nodes[0]], n1 = nodeById[el.nodes[1]], n2 = nodeById[el.nodes[2]], n3 = nodeById[el.nodes[3]];
+-        if (!n0 || !n1 || !n2 || !n3) { continue; }
+-        var pTL = w2s(n3.x, n3.y), pBR = w2s(n1.x, n1.y);
+-        var sx0 = pTL[0], sy0 = pTL[1], sx1 = pBR[0], sy1 = pBR[1];
+-        if (sx1 <= 0 || sx0 >= iw || sy1 <= 0 || sy0 >= ih) { continue; }
+-        var ix0 = Math.max(0, Math.round(sx0));
+-        var ix1 = Math.min(iw - 1, Math.max(ix0, Math.round(sx1) - 1));
+-        var iy0 = Math.max(0, Math.round(sy0));
+-        var iy1 = Math.min(ih - 1, Math.max(iy0, Math.round(sy1) - 1));
+-        var invW = 1 / Math.max(1e-6, sx1 - sx0);
+-        var invH = 1 / Math.max(1e-6, sy1 - sy0);
+-        var v00 = nodeVal[n0.id], v10 = nodeVal[n1.id], v11 = nodeVal[n2.id], v01 = nodeVal[n3.id];
+-
+-        for (var py = iy0; py <= iy1; py++) {
+-          var v = clamp01((sy1 - (py + 0.5)) * invH);
+-          var vL = v00 + (v01 - v00) * v;
+-          var vR = v10 + (v11 - v10) * v;
++      function writeContourPixel(off, val) {
++        if (checkPkExceed && val > faMax) {
++          data[off] = 220; data[off + 1] = 38; data[off + 2] = 38; data[off + 3] = 224;
++          return;
++        }
++        if (isDiv) {
++          var qVal = val;
++          if (isBanded) {
++            var stepD = Math.max(50, Math.max(Math.abs(lo), Math.abs(hi)) / 6);
++            qVal = Math.floor(val / stepD) * stepD;
++          }
++          var mc = marginRGB(qVal, lo, hi);
++          data[off] = mc[0]; data[off + 1] = mc[1]; data[off + 2] = mc[2]; data[off + 3] = 204;
++        } else {
++          var t = clamp01((val - lo) * invSpan);
++          if (isBanded) {
++            t = Math.min(nBands - 1, Math.floor(t * nBands)) / (nBands - 1);
++          }
++          var r = clamp01(1.5 - Math.abs(4 * t - 3)) * 255;
++          var g = clamp01(1.5 - Math.abs(4 * t - 2)) * 255;
++          var b = clamp01(1.5 - Math.abs(4 * t - 1)) * 255;
++          data[off] = r | 0; data[off + 1] = g | 0; data[off + 2] = b | 0; data[off + 3] = 204;
++        }
++      }
++      function rasterTri(p0, p1, p2, v0, v1, v2) {
++        var x0 = p0[0], y0 = p0[1], x1 = p1[0], y1 = p1[1], x2 = p2[0], y2 = p2[1];
++        var minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
++        var maxX = Math.min(iw - 1, Math.ceil(Math.max(x0, x1, x2)));
++        var minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
++        var maxY = Math.min(ih - 1, Math.ceil(Math.max(y0, y1, y2)));
++        if (minX > maxX || minY > maxY) { return; }
++        var den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
++        if (Math.abs(den) < 1e-6) { return; }
++        var invDen = 1 / den;
++        var a0 = y1 - y2, b0 = x2 - x1;
++        var a1 = y2 - y0, b1 = x0 - x2;
++        for (var py = minY; py <= maxY; py++) {
++          var fy = py + 0.5 - y2;
+           var rowBase = py * iw;
+-          for (var px = ix0; px <= ix1; px++) {
+-            var u = clamp01((px + 0.5 - sx0) * invW);
+-            var val = vL + (vR - vL) * u;
+-            var off = (rowBase + px) * 4;
+-            if (checkPkExceed && val > faMax) {
+-              data[off] = 220; data[off + 1] = 38; data[off + 2] = 38; data[off + 3] = 224;
+-              continue;
+-            }
+-            if (isDiv) {
+-              var qVal = val;
+-              if (isBanded) {
+-                var stepD = Math.max(50, Math.max(Math.abs(lo), Math.abs(hi)) / 6);
+-                qVal = val < 0 ? (Math.floor(val / stepD) * stepD) : (Math.floor(val / stepD) * stepD);
+-              }
+-              var mc = marginRGB(qVal, lo, hi);
+-              data[off] = mc[0]; data[off + 1] = mc[1]; data[off + 2] = mc[2]; data[off + 3] = 204;
+-            } else {
+-              var t = clamp01((val - lo) * invSpan);
+-              if (isBanded) {
+-                t = Math.min(nBands - 1, Math.floor(t * nBands)) / (nBands - 1);
+-              }
+-              var r = clamp01(1.5 - Math.abs(4 * t - 3)) * 255;
+-              var g = clamp01(1.5 - Math.abs(4 * t - 2)) * 255;
+-              var b = clamp01(1.5 - Math.abs(4 * t - 1)) * 255;
+-              data[off] = r | 0; data[off + 1] = g | 0; data[off + 2] = b | 0; data[off + 3] = 204;
++          for (var px = minX; px <= maxX; px++) {
++            var fx = px + 0.5 - x2;
++            var w0 = (a0 * fx + b0 * fy) * invDen;
++            var w1 = (a1 * fx + b1 * fy) * invDen;
++            var w2 = 1 - w0 - w1;
++            if (w0 >= -1e-3 && w1 >= -1e-3 && w2 >= -1e-3) {
++              writeContourPixel((rowBase + px) * 4, w0 * v0 + w1 * v1 + w2 * v2);
+             }
+           }
+         }
+       }
++      for (var e = 0; e < md.elems.length; e++) {
++        var el = md.elems[e];
++        var nn = el.nodes ? el.nodes.length : 0;
++        if (nn < 3) { continue; }
++        var n0 = nodeById[el.nodes[0]], n1 = nodeById[el.nodes[1]], n2 = nodeById[el.nodes[2]];
++        if (!n0 || !n1 || !n2) { continue; }
++        var p0 = w2s(n0.x, n0.y), p1 = w2s(n1.x, n1.y), p2 = w2s(n2.x, n2.y);
++        var v0 = nodeVal[n0.id], v1 = nodeVal[n1.id], v2 = nodeVal[n2.id];
++        rasterTri(p0, p1, p2, v0, v1, v2);
++        if (nn >= 4) {
++          var n3 = nodeById[el.nodes[3]];
++          if (n3) {
++            rasterTri(p0, p2, w2s(n3.x, n3.y), v0, v2, nodeVal[n3.id]);
++          }
++        }
++      }
+       contourOffCtx.putImageData(img, 0, 0);
+       ctx.drawImage(contourOffCanvas, 0, 0, cw, ch);
+     }
+@@ -1245,15 +1268,18 @@
+             var labelCount = 0;
+             for (var ei = 0; ei < md.elems.length; ei++) {
+               var elI = md.elems[ei];
+-              var cn = [
+-                nodeById[elI.nodes[0]], nodeById[elI.nodes[1]],
+-                nodeById[elI.nodes[2]], nodeById[elI.nodes[3]]
+-              ];
+-              if (!cn[0] || !cn[1] || !cn[2] || !cn[3]) { continue; }
+-              var cv = [nodeVal[cn[0].id], nodeVal[cn[1].id], nodeVal[cn[2].id], nodeVal[cn[3].id]];
++              var nnI = elI.nodes ? elI.nodes.length : 0;
++              if (nnI < 3) { continue; }
++              var cn = [], cv = [], okIso = true;
++              for (var ci = 0; ci < nnI; ci++) {
++                var ndI = nodeById[elI.nodes[ci]];
++                if (!ndI) { okIso = false; break; }
++                cn.push(ndI); cv.push(nodeVal[ndI.id]);
++              }
++              if (!okIso) { continue; }
+               var ptsIso = [];
+-              for (var pi = 0; pi < 4; pi++) {
+-                var pj = (pi + 1) % 4;
++              for (var pi = 0; pi < nnI; pi++) {
++                var pj = (pi + 1) % nnI;
+                 var va = cv[pi], vb = cv[pj];
+                 if ((va <= iso && vb > iso) || (vb <= iso && va > iso)) {
+                   var f = (iso - va) / (vb - va);
+@@ -2222,7 +2248,9 @@
+             var dz = showDeform ? -(combo.data.wNodes[nodeIdx[nid]] / 1000) * ui.deformScale3d : 0;
+             return project3d(n.x, n.y, dz);
+           });
+-          var avgD = (ptsTop[0][2] + ptsTop[1][2] + ptsTop[2][2] + ptsTop[3][2]) * 0.25;
++          var avgD = 0;
++          for (var di = 0; di < ptsTop.length; di++) { avgD += ptsTop[di][2]; }
++          avgD /= Math.max(1, ptsTop.length);
+           var val = showDeform ? getElemScalar(idx) : el.h;
+           return { el: el, pts: ptsTop, depth: avgD, val: val };
+         });
+@@ -3284,9 +3312,18 @@
+       var md = fnd.mesh && fnd.mesh.data;
+       if (!md || ui.view3d) { hb.classList.add("hidden"); return; }
+       var hitIdx = -1;
++      var nodeMapH = null;
+       for (var i = 0; i < md.elems.length; i++) {
+         var el = md.elems[i];
+-        if (Math.abs(wx - el.cx) <= el.dx * 0.5 && Math.abs(wy - el.cy) <= el.dy * 0.5) { hitIdx = i; break; }
++        if (Math.abs(wx - el.cx) <= el.dx * 0.52 && Math.abs(wy - el.cy) <= el.dy * 0.52) {
++          if (!md.unstructured) { hitIdx = i; break; }
++          if (!nodeMapH) {
++            nodeMapH = {};
++            md.nodes.forEach(function (nd) { nodeMapH[nd.id] = nd; });
++          }
++          var ePts = el.nodes.map(function (nid) { var nd = nodeMapH[nid]; return nd ? [nd.x, nd.y] : [0, 0]; });
++          if (RF.pointInPoly(wx, wy, ePts, true)) { hitIdx = i; break; }
++        }
+       }
+       if (hitIdx < 0) { hb.classList.add("hidden"); return; }
+       var el = md.elems[hitIdx];
+@@ -3412,7 +3449,7 @@
+               refreshAll();
+             }
+           } else if (rmesh) {
+-            fnd.mesh[rmesh] = Number(t.value) || 1.0;
++            fnd.mesh[rmesh] = (rmesh === "mode") ? t.value : (Number(t.value) || 1.0);
+           } else if (t.getAttribute("data-rview")) {
+             var vk = t.getAttribute("data-rview");
+             ui[vk] = t.value;
+diff --git a/solver.js b/solver.js
+index d3197ed..0cb3101 100644
+--- a/solver.js
++++ b/solver.js
+@@ -1289,6 +1289,7 @@
+         J[1][0] += dNet[i] * coords[i][0]; J[1][1] += dNet[i] * coords[i][1];
+       }
+       var det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
++      if (Math.abs(det) < 1e-12) { return { N: N, Nx: [0, 0, 0, 0], Ny: [0, 0, 0, 0], det: 0 }; }
+       var inv = [[J[1][1] / det, -J[0][1] / det], [-J[1][0] / det, J[0][0] / det]];
+       var Nx = new Array(4), Ny = new Array(4);
+       for (i = 0; i < 4; i++) {
+diff --git a/tests/verify_raft.mjs b/tests/verify_raft.mjs
+index 4a68a1e..acdf4a7 100644
+--- a/tests/verify_raft.mjs
++++ b/tests/verify_raft.mjs
+@@ -379,6 +379,56 @@ check("交互式编辑/删除附加筋区实时重算差值 + 分层 CAD DXF 导
+   return `dxfBytes=${dxf.length}, impSize=${bb.w}x${bb.h}m, holes=${fndImp.rafts[0].holes.length}`;
+ });
+ 
++console.log("\n## 8. 异形筏板非结构化网格（RaftMesher: all-quad / quad-dominant）与 3 节点三角形全链路兼容验收");
++check("L形凹多边形筏板自动启用 RaftMesher (all-quad)，含自重/覆土/水浮力求解与配筋零 NaN", () => {
++  const fL = RF.createFoundation({
++    params: { conc: "C35", rebar: "HRB400", k: 20000, fak: 180, embedDepth: 2.0, zBottom: -2.0, waterLevel: -1.0, includeSelfWeight: true, overburden: 10 }
++  });
++  fL.rafts = [{ id: "R1", pts: [[0, 0], [18, 0], [18, 9], [9, 9], [9, 18], [0, 18]], holes: [], h: 0.8, zBottom: -2.0, conc: "C35" }];
++  fL.loads.superPoints = [
++    { id: "C1", x: 3, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1200 }, L: { N: 300 } } },
++    { id: "C2", x: 15, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1200 }, L: { N: 300 } } },
++    { id: "C3", x: 3, y: 15, bx: 0.6, by: 0.6, cases: { D: { N: 1200 }, L: { N: 300 } } },
++    { id: "C4", x: 7, y: 7, bx: 0.6, by: 0.6, cases: { D: { N: 1500 }, L: { N: 400 } } }
++  ];
++  const mr = RF.generateMesh(fL, { size: 1.5 });
++  assert.ok(mr.ok && mr.mesh.unstructured);
++  assert.equal(mr.mesh.stats.nTris, 0, "自动异形模式应为全四边形 all-quad");
++  assert.ok(mr.mesh.stats.areaErrPct < 0.5, "面积误差应 < 0.5%");
++  const sr = RF.solveRaft(fL);
++  assert.ok(sr.ok, sr.error || "L形求解失败");
++  assert.ok(sr.combos.SLS.data.eqErrPct < 0.5, "L形平衡误差超限");
++  assert.ok(sr.combos.SLS.data.elems.every((e) => Number.isFinite(e.w) && Number.isFinite(e.pk) && Number.isFinite(e.mx)));
++  return `Q4=${mr.mesh.stats.nQuads}, minJ=${mr.mesh.stats.minJacobian}, eqErr=${sr.combos.SLS.data.eqErrPct}%`;
++});
++
++check("U形带洞口筏板 quad-dominant 混合网格（含原生3节点T3）荷载分摊/后处理/验算/配筋零 NaN", () => {
++  const fU = RF.createFoundation({
++    params: { conc: "C35", rebar: "HRB400", k: 20000, fak: 180, embedDepth: 2.0, zBottom: -2.0, waterLevel: -1.2, includeSelfWeight: true, overburden: 12 }
++  });
++  fU.rafts = [{
++    id: "R1",
++    pts: [[0, 0], [20, 0], [20, 14], [14, 14], [14, 6], [6, 6], [6, 14], [0, 14]],
++    holes: [{ id: "H1", pts: [[8, 1.5], [12, 1.5], [12, 4.5], [8, 4.5]] }],
++    h: 0.8, zBottom: -2.0, conc: "C35"
++  }];
++  fU.loads.superPoints = [
++    { id: "C1", x: 3, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } },
++    { id: "C2", x: 17, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } },
++    { id: "C3", x: 3, y: 11, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } },
++    { id: "C4", x: 17, y: 11, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } }
++  ];
++  fU.loads.extra = [{ id: "A1", type: "area", caseId: "L", q: 15, pts: [] }];
++  const mr = RF.generateMesh(fU, { size: 1.5, mode: "quad-dominant" });
++  assert.ok(mr.ok && mr.mesh.stats.nTris > 0, "quad-dominant 应产生原生 3 节点三角形");
++  const sr = RF.solveRaft(fU);
++  assert.ok(sr.ok, sr.error || "U形混合网格求解失败");
++  assert.ok(sr.combos.SLS.data.eqErrPct < 0.5, "含T3混合网格平衡误差超限: " + sr.combos.SLS.data.eqErrPct);
++  assert.ok(sr.combos.SLS.data.elems.every((e) => Number.isFinite(e.w) && Number.isFinite(e.pk) && Number.isFinite(e.kEff)));
++  assert.ok(sr.rebar && Number.isFinite(sr.rebar.grouped.steelSummary.totalKg));
++  return `Q4=${mr.mesh.stats.nQuads}, T3=${mr.mesh.stats.nTris}, eqErr=${sr.combos.SLS.data.eqErrPct}%, steel=${sr.rebar.grouped.steelSummary.totalKg}kg`;
++});
++
+ console.log("\n========================================");
+ console.log(`结果：${passCount} PASS / ${failCount} FAIL`);
+ if (failCount > 0) process.exit(1);
