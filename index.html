@@ -272,14 +272,11 @@
           <span class="rib-badge" id="rib-code-badge">GB50017 / GB50010</span>
         </div>
 
-        <!-- 5.5 筏板基础命令条（左半固定通用 + 右半随步骤切换） -->
+        <!-- 5.5 筏板基础命令条（右侧动态区随步骤切换；选择/适应复用顶部全局工具栏） -->
         <div class="rib-strip" data-rib="raft">
           <div class="rib-group" id="raftRibFixed">
-            <button type="button" class="rbtn active" data-raft-fixed="select" title="选择/编辑模式">▸ 选择</button>
-            <button type="button" class="rbtn" data-raft-fixed="undo" title="撤销 (Ctrl+Z)">↶</button>
-            <button type="button" class="rbtn" data-raft-fixed="redo" title="重做 (Ctrl+Y)">↷</button>
-            <button type="button" class="rbtn" data-raft-fixed="fit" title="适应视图">⊞ 适应</button>
             <button type="button" class="rbtn toggle" data-raft-fixed="view3d" title="切换平面 2D / 3D 视图">3D</button>
+            <button type="button" class="rbtn toggle" data-raft-fixed="extrude3d" title="切换 3D 实际尺寸拉伸显示（柱与筏板按真实截面与厚度实体显示）">3D拉伸</button>
             <button type="button" class="rbtn toggle on" data-raft-fixed="axes" title="显示/隐藏坐标网格">轴网</button>
             <button type="button" class="rbtn toggle on" data-raft-fixed="mesh" title="显示/隐藏有限元网格">网格</button>
             <button type="button" class="rbtn toggle on" data-raft-fixed="loads" title="显示/隐藏柱荷载圆点">荷载</button>
@@ -1377,35 +1374,37 @@
           <div id="raftHoverBox" class="hidden"></div>
           <div id="raftPunchCard" class="hidden"></div>
           <div id="raftLegend" class="hidden">
-            <div id="rlTitle" style="font-weight:600">基底反力 pk (kPa)</div>
-            <div class="rl-bar"></div>
-            <div class="rl-ends"><span id="rlMin">0</span><span id="rlMax">100</span></div>
-            <div class="rl-ctrl">
-              <input type="number" id="rlInLo" placeholder="下限"/>
-              <input type="number" id="rlInHi" placeholder="上限"/>
-              <button type="button" class="ibtn" id="rlApply">应用</button>
-              <button type="button" class="ibtn ghost" id="rlReset">自动</button>
+            <div class="cb-title" id="rlTitle">基底反力 pk (kPa)</div>
+            <div class="cb-wrap">
+              <span class="cb-end cb-end-lo" id="rlMin">—</span>
+              <div class="cb-track" id="rlTrack" title="拖动左右滑块调节云图色标上下限（双击重置为自动量程）">
+                <canvas id="rlCanvas"></canvas>
+                <div class="cb-grip" id="rlGripLo"><i></i></div>
+                <div class="cb-grip" id="rlGripHi"><i></i></div>
+              </div>
+              <span class="cb-end" id="rlMax">—</span>
+              <button class="cb-fit" id="rlReset" type="button" title="重置色标范围为自动全量程">自动</button>
             </div>
           </div>
           <div id="raftCutPopup" class="hidden">
             <div class="rcp-head">
-              <span>剖切线结果曲线</span>
+              <span id="rcpTitle">剖切线结果曲线</span>
               <span class="rcp-head-acts">
                 <select id="rcpVar" style="width:auto;height:22px;padding:0 5px;font-size:11px;background:var(--bg-input);color:var(--tx-1);border:1px solid var(--bd-ctrl);border-radius:3px;flex:0 0 auto">
                   <option value="pk">基底反力 pk (kPa)</option>
                   <option value="w">竖向沉降 w (mm)</option>
                   <option value="mx">板弯矩 Mx (kN·m/m)</option>
                   <option value="my">板弯矩 My (kN·m/m)</option>
+                  <option value="asXBot">X向板底配筋 As (需/实配)</option>
+                  <option value="asYBot">Y向板底配筋 As (需/实配)</option>
+                  <option value="asXTop">X向板顶配筋 As (需/实配)</option>
+                  <option value="asYTop">Y向板顶配筋 As (需/实配)</option>
                 </select>
                 <button type="button" class="ibtn ghost" id="rcpClose">✕</button>
               </span>
             </div>
             <canvas id="raftCutCanvas"></canvas>
           </div>
-        </div>
-        <div class="raft-statusbar">
-          <span class="rs-cmd" id="raftStatusCmd">就绪</span>
-          <span id="raftStatusCoord">X=0.00m, Y=0.00m</span>
         </div>
       </div>
 
@@ -1523,7 +1522,13 @@
       <label data-i18n="lab.secX">Y剖面X<input type="number" id="in-secX" step="0.5" value="0" /></label>
     </div>
     <div class="sb-right">
-      <div class="sb-coord" id="status-coord">X —　Y —</div>
+      <span class="sb-snap hidden" id="status-snap" title="当前捕捉对象"></span>
+      <div class="sb-coord" id="status-coord">
+        <span class="sb-ax"><span class="sb-ax-k" id="sc-x-k">X</span><span class="sb-ax-v" id="sc-x-v">—</span><span class="sb-ax-u" id="sc-x-u"></span></span>
+        <span class="sb-ax"><span class="sb-ax-k" id="sc-y-k">Y</span><span class="sb-ax-v" id="sc-y-v">—</span><span class="sb-ax-u" id="sc-y-u"></span></span>
+        <span class="sb-ax hidden" id="sc-z"><span class="sb-ax-k">Z</span><span class="sb-ax-v" id="sc-z-v">—</span><span class="sb-ax-u" id="sc-z-u"></span></span>
+        <span class="sb-coord-u" id="sc-units" style="visibility:hidden"></span>
+      </div>
       <button type="button" class="sb-colormode" id="sb-colormode-btn" aria-haspopup="true" aria-expanded="false" title="显示选项与构件显色（点击或悬停打开：节点 / 轴线 / 轴线尺寸 / 双线梁 / 参考层 / 显色模式）"><span class="sb-cm-dots"><i style="background:#f59e0b"></i><i style="background:#38bdf8"></i><i style="background:#34d399"></i></span><span id="sb-colormode-lbl">显色: 默认(云图)</span><span class="sb-cm-caret">▴</span></button>
     </div>
   </div>
@@ -5515,14 +5520,64 @@
   }
 
   function updateStatusCoord(mx, my, mz, snapLabel) {
+    var snapEl = $("status-snap");
+    if (snapEl) {
+      if (mx != null && snapLabel) {
+        snapEl.textContent = "⌖ " + snapLabel;
+        snapEl.classList.remove("hidden");
+      } else {
+        snapEl.textContent = "";
+        snapEl.classList.add("hidden");
+      }
+    }
     var el = $("status-coord"); if (!el) { return; }
-    if (mx == null) { el.textContent = ((D.dim || "2d") === "3d") ? "X —　Y —　Z —" : "X —　Z —"; return; }
-    var pfx = snapLabel ? ("⌖ " + snapLabel + " · ") : "";
+    el.classList.toggle("len-mm", D.lenUnit === "mm");
     var is3dCoord = ((D.dim || "2d") === "3d") || (mz != null && isFinite(mz));
-    var t = pfx + "X " + fmtCoord(mx) + " " + D.lenUnit + "　" + (is3dCoord ? "Y" : "Z") + " " + fmtCoord(my) + " " + D.lenUnit;
-    if (is3dCoord && mz != null && isFinite(mz)) { t += "　Z " + fmtCoord(mz) + " " + D.lenUnit; }
-    t += "　｜　" + forceU() + " · " + momU() + " · " + stressU();
-    el.textContent = t;
+    var xk = $("sc-x-k"), xv = $("sc-x-v"), xu = $("sc-x-u");
+    var yk = $("sc-y-k"), yv = $("sc-y-v"), yu = $("sc-y-u");
+    var zWrap = $("sc-z"), zv = $("sc-z-v"), zu = $("sc-z-u");
+    var uEl = $("sc-units");
+    if (!xv || !yv) {
+      // 兜底：若结构被替换仍保持纯文本更新
+      if (mx == null) { el.textContent = is3dCoord ? "X —　Y —　Z —" : "X —　Z —"; return; }
+      var t = "X " + fmtCoord(mx) + " " + D.lenUnit + "　" + (is3dCoord ? "Y" : "Z") + " " + fmtCoord(my) + " " + D.lenUnit;
+      if (is3dCoord && mz != null && isFinite(mz)) { t += "　Z " + fmtCoord(mz) + " " + D.lenUnit; }
+      t += "　｜　" + forceU() + " · " + momU() + " · " + stressU();
+      el.textContent = t;
+      return;
+    }
+    var hasZ = is3dCoord;
+    if (xk) { xk.textContent = "X"; }
+    if (yk) { yk.textContent = is3dCoord ? "Y" : "Z"; }
+    if (zWrap) { zWrap.classList.toggle("hidden", !hasZ); }
+    var uTxt = mx == null ? "" : D.lenUnit;
+    if (mx == null) {
+      xv.textContent = "—";
+      yv.textContent = "—";
+      if (zv) { zv.textContent = "—"; }
+      if (xu) { xu.textContent = ""; }
+      if (yu) { yu.textContent = ""; }
+      if (zu) { zu.textContent = ""; }
+      if (uEl) { uEl.style.visibility = "hidden"; }
+    } else {
+      xv.textContent = fmtCoord(mx);
+      yv.textContent = fmtCoord(my);
+      if (xu) { xu.textContent = uTxt; }
+      if (yu) { yu.textContent = uTxt; }
+      if (hasZ && zv) {
+        if (mz != null && isFinite(mz)) {
+          zv.textContent = fmtCoord(mz);
+          if (zu) { zu.textContent = uTxt; }
+        } else {
+          zv.textContent = "—";
+          if (zu) { zu.textContent = ""; }
+        }
+      }
+      if (uEl) {
+        uEl.textContent = forceU() + " · " + momU() + " · " + stressU();
+        uEl.style.visibility = "visible";
+      }
+    }
   }
 
   /* ================= 检查 / 反应谱 / 设计流程 / 组合管理桥接（实现位于 analysis_ui.js） ================= */
@@ -10619,13 +10674,20 @@
     if (D.menu === "result") { updateDispPanel(); drawForceCharts(); updateAreaForce(); }
     if (D.menu === "design") { updateDesignBrief(); updateDesignSummary(); }
     if (D.menu === "raft" && window.FrameRaftUI) {
-      FrameRaftUI.init({ getSuperContext: function () { return { model: model, caseAna: caseAnas, ana: ana, memSec: memSec, areaSec: areaSec, yjkProject: yjkProject }; } });
+      FrameRaftUI.init({
+        getSuperContext: function () { return { model: model, caseAna: caseAnas, ana: ana, memSec: memSec, areaSec: areaSec, yjkProject: yjkProject }; },
+        updateStatusCoord: function (x, y, z, snapTag) { updateStatusCoord(x, y, z, snapTag); },
+        setStatusHelp: function (txt) { var el = $("status-help"); if (el) { el.textContent = txt; } }
+      });
       FrameRaftUI.onActivate();
+    } else if (typeof updateStatusHelp === "function") {
+      updateStatusHelp();
     }
   }
 
   function syncViewOpts() {
     var m = D.menu || "result";
+    document.body.classList.toggle("raft-mode", m === "raft");
     ["model", "load", "check", "analyze", "result", "design", "raft", "settings"].forEach(function (k) {
       var p = $("pane-" + k);
       if (p) { p.classList.toggle("hidden", k !== m); }
@@ -11151,7 +11213,14 @@
           return;
         }
         var rm = b.getAttribute("data-rmode");
-        if (rm) { setMode(rm); return; }
+        if (rm) {
+          if (D.menu === "raft" && rm === "select" && window.FrameRaftUI && FrameRaftUI.setTool) {
+            FrameRaftUI.setTool("select");
+            return;
+          }
+          setMode(rm);
+          return;
+        }
         var rc = b.getAttribute("data-rclick");
         if (rc && $(rc)) { $(rc).click(); syncRibbonToggles(); return; }
         var rsub = b.getAttribute("data-rsub");
@@ -11511,7 +11580,13 @@
       updateStation(); updateDispPanel(); draw();
     });
   }
-  $("fitview").addEventListener("click", function () { D.zoom = 1; D.px = 0; D.py = 0; resetCam3(); draw(); });
+  $("fitview").addEventListener("click", function () {
+    if (D.menu === "raft" && window.FrameRaftUI && FrameRaftUI.fitView) {
+      FrameRaftUI.fitView();
+      return;
+    }
+    D.zoom = 1; D.px = 0; D.py = 0; resetCam3(); draw();
+  });
 
   // 将 D 的显示参数同步到各控件（读取模型 / 切换主题 / 单位后调用）
   function applyDToUI() {

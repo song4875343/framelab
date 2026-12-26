@@ -1265,12 +1265,61 @@
   .statusbar .sb-unit { display: flex; align-items: center; gap: 4px; color: var(--tx-2); white-space: nowrap; }
   .statusbar .sb-unit select { width: auto; padding: 0 5px; height: 20px; font-size: 11px; }
   .statusbar .sb-help { flex: 1 1 auto; min-width: 0; color: var(--tx-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .statusbar .sb-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-  .statusbar .sb-coord { flex: 0 0 auto; color: var(--accent-tx); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .sb-planes { display: none; gap: 10px; align-items: center; font-size: 11px; color: var(--tx-2); white-space: nowrap; flex: 0 0 auto; margin: 0 auto; }
+  .statusbar .sb-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
+  .statusbar .sb-coord {
+    flex: 0 0 auto;
+    display: inline-flex; align-items: center; gap: 5px;
+    color: var(--accent-tx);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .statusbar .sb-ax { display: inline-flex; align-items: baseline; gap: 2px; flex: 0 0 auto; }
+  .statusbar .sb-ax.hidden { display: none; }
+  .statusbar .sb-ax-k { flex: 0 0 9px; width: 9px; text-align: right; color: var(--tx-2); }
+  .statusbar .sb-ax-v {
+    flex: 0 0 46px; width: 46px;
+    text-align: right; overflow: hidden; white-space: nowrap;
+    font-family: Consolas, "Cascadia Mono", ui-monospace, "Courier New", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .statusbar .sb-ax-u {
+    flex: 0 0 12px; width: 12px;
+    text-align: left; overflow: hidden; white-space: nowrap;
+    font-size: 10.5px; color: var(--tx-3);
+  }
+  .statusbar .sb-coord.len-mm .sb-ax-v { flex: 0 0 58px; width: 58px; }
+  .statusbar .sb-coord.len-mm .sb-ax-u { flex: 0 0 21px; width: 21px; }
+  .statusbar .sb-coord-u {
+    flex: 0 0 auto;
+    border-left: 1px solid var(--bd-ctrl);
+    padding-left: 7px;
+    margin-left: 2px;
+    overflow: hidden; white-space: nowrap;
+    color: var(--tx-3);
+    text-align: left;
+  }
+  .statusbar .sb-coord-u.hidden { display: none; }
+  .sb-planes {
+    display: none; gap: 10px; align-items: center;
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    z-index: 1; padding: 0 8px; background: var(--bg-status);
+    font-size: 11px; color: var(--tx-2); white-space: nowrap; flex: 0 0 auto;
+  }
   body.mode3d .sb-planes { display: flex; }
   body.mode3d #status-help { display: none; }
-  body.mode3d .sb-right { margin-left: 0; }
+  body.raft-mode #sb-planes { display: none !important; }
+  body.raft-mode #status-help { display: block !important; }
+  .statusbar .sb-snap {
+    flex: 0 0 auto;
+    display: inline-flex; align-items: center;
+    height: 18px; padding: 0 6px;
+    font-size: 11px; line-height: 1; white-space: nowrap;
+    color: var(--accent-tx);
+    background: var(--accent-bg);
+    border: 1px solid var(--accent-bd);
+    border-radius: 3px;
+  }
+  .statusbar .sb-snap.hidden { display: none; }
   .sb-autosave { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sb-planes label { display: flex; align-items: center; gap: 3px; }
   .sb-planes input { width: 54px; height: 20px; padding: 0 4px; font-size: 11px; }

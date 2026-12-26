@@ -24,6 +24,48 @@
   flex: 0 0 auto;
 }
 
+/* 筏板配筋三态互斥切换组（云图 / 板带 / 均匀补强） */
+.raft-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-input);
+  flex: 0 0 auto;
+}
+.raft-mode-seg button {
+  appearance: none;
+  border: none;
+  border-right: 1px solid var(--bd-hair);
+  background: transparent;
+  color: var(--tx-2);
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 0 9px;
+  height: 24px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s, color .12s;
+}
+.raft-mode-seg button:last-child { border-right: none; }
+.raft-mode-seg button:hover { background: var(--bg-btn-hover); color: var(--tx-1); }
+.raft-mode-seg button.active {
+  background: var(--accent-solid);
+  color: #ffffff;
+  font-weight: 600;
+}
+.raft-mode-seg.full {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+}
+.raft-mode-seg.full button {
+  height: 26px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
 #pane-raft {
   display: flex;
   flex-direction: column;
@@ -214,21 +256,6 @@
   cursor: crosshair;
 }
 
-/* 底部状态栏（当前命令提示 + 坐标 + 快捷统计） */
-.raft-statusbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 10px;
-  font-size: 11.5px;
-  background: var(--bg-status);
-  border-top: 1px solid var(--bd-hair);
-  color: var(--tx-2);
-  flex-shrink: 0;
-}
-.raft-statusbar .rs-cmd { color: var(--accent-tx); font-weight: 600; }
-
 /* 悬停读数框 */
 #raftHoverBox {
   position: absolute;
@@ -250,39 +277,33 @@ body.light #raftHoverBox {
 }
 #raftHoverBox.hidden { display: none !important; }
 
-/* 色带图例条 */
+/* 底部居中彩虹色带图例条（与结果页 #cloudbar 外观/位置/交互完全一致） */
 #raftLegend {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 15;
-  width: 220px;
-  padding: 7px 9px;
-  background: rgba(26, 29, 35, 0.92);
-  border: 1px solid var(--bd-ctrl);
-  border-radius: 5px;
-  font-size: 11px;
-  color: var(--tx-1);
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
 }
-body.light #raftLegend { background: rgba(255, 255, 255, 0.94); }
 #raftLegend.hidden { display: none !important; }
-.rl-bar {
-  height: 12px;
-  border-radius: 3px;
-  margin: 5px 0 3px;
-  background: linear-gradient(90deg, #1d4ed8 0%, #06b6d4 25%, #22c55e 50%, #eab308 75%, #ef4444 100%);
+#raftLegend .cb-title { font-size: 11px; color: var(--tx-2); white-space: nowrap; }
+#raftLegend .cb-wrap { display: flex; align-items: center; gap: 6px; }
+#raftLegend .cb-end { font-size: 11px; color: var(--tx-2); font-variant-numeric: tabular-nums; min-width: 38px; white-space: nowrap; }
+#raftLegend .cb-end-lo { text-align: right; }
+#raftLegend .cb-track { position: relative; width: 240px; height: 13px; cursor: ew-resize; }
+#raftLegend #rlCanvas { display: block; width: 100%; height: 100%; border-radius: 2px; border: 1px solid var(--bd-strong); box-sizing: border-box; }
+#raftLegend .cb-grip { position: absolute; top: -4px; width: 14px; height: 21px; margin-left: -7px; cursor: ew-resize; }
+#raftLegend .cb-grip i { position: absolute; left: 6px; top: 0; width: 2px; height: 21px; background: var(--tx-1); border-radius: 1px; }
+#raftLegend .cb-fit {
+  height: 22px; padding: 0 9px; font-size: 11px; border-radius: 3px;
+  border: 1px solid var(--bd-ctrl); background: var(--bg-bar); color: var(--tx-1);
+  cursor: pointer; font-family: inherit; white-space: nowrap;
 }
-.rl-ends { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--tx-2); }
-.rl-ctrl { display: flex; gap: 4px; margin-top: 5px; align-items: center; }
-.rl-ctrl input {
-  width: 56px;
-  padding: 2px 4px;
-  font-size: 10.5px;
-  background: var(--bg-input);
-  color: var(--tx-1);
-  border: 1px solid var(--bd-ctrl);
-  border-radius: 3px;
-}
+#raftLegend .cb-fit:hover { background: var(--accent-solid); border-color: var(--accent-solid); color: #ffffff; }
 
 /* 剖切线曲线弹窗 */
 #raftCutPopup {

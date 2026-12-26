@@ -7414,14 +7414,15 @@
       ? ui.pendingSlabPts[ui.pendingSlabPts.length - 1]
       : ui.pendingPt;
     ui.hoverPt = snapPlanPoint(proj, sf, wx, wy, ev.shiftKey ? orthoBase : null);
-    var coord = $("status-coord");
-    if (coord) {
+    if (host && typeof host.updateStatusCoord === "function") {
+      var snapTag = "";
       if (ui.hoverPt.snapKind === "node" && ui.hoverPt.stdNodeId) {
-        coord.textContent = "⌖ " + ui.hoverPt.stdNodeId + " · X " + ui.hoverPt.x.toFixed(3) + "m　Y " + ui.hoverPt.y.toFixed(3) + "m [节点]";
+        snapTag = ui.hoverPt.stdNodeId + " 节点";
       } else {
-        var tagMap = { grid: " [轴交点]", node: " [节点]", mid: " [中点]", axis: " [轴线]" };
-        coord.textContent = "X " + ui.hoverPt.x.toFixed(2) + "m　Y " + ui.hoverPt.y.toFixed(2) + "m" + (tagMap[ui.hoverPt.snapKind] || "");
+        var tagMap = { grid: "轴交点", node: "节点", mid: "中点", axis: "轴线" };
+        snapTag = tagMap[ui.hoverPt.snapKind] || "";
       }
+      host.updateStatusCoord(ui.hoverPt.x, ui.hoverPt.y, null, snapTag);
     }
     if (ui.tool === "select") {
       ui.hoverSlabFace = null;
