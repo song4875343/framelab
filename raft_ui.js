@@ -721,6 +721,12 @@
       return '' +
         '<div class="raft-card"><div class="raft-card-ttl">网格参数与统计</div><div class="raft-form-grid">' +
           '<label>目标单元尺寸</label><input type="number" data-rmesh="size" value="' + (fnd.mesh.size || 1.0) + '" step="0.1" min="0.25" max="3"/><span class="rf-unit">m</span>' +
+          '<label>网格划分模式</label><select data-rmesh="mode" style="grid-column:span 2">' +
+            '<option value="auto"' + ((!fnd.mesh.mode || fnd.mesh.mode === "auto") ? " selected" : "") + '>自动 (矩形结构化 / 异形全四边形)</option>' +
+            '<option value="all-quad"' + (fnd.mesh.mode === "all-quad" ? " selected" : "") + '>全四边形 (All-Quad)</option>' +
+            '<option value="quad-dominant"' + (fnd.mesh.mode === "quad-dominant" ? " selected" : "") + '>四边形主导 (Quad+少量T3)</option>' +
+            '<option value="tri"' + (fnd.mesh.mode === "tri" ? " selected" : "") + '>全三角形 (Tri)</option>' +
+          '</select>' +
         '</div><div style="margin-top:6px">' + statHtml + '</div></div>' +
         '<div class="raft-card"><div class="raft-card-ttl"><span>模型检查规则</span>' +
           (chk ? '<span class="raft-pill ' + (chk.nErr ? "err" : "ok") + '">' + chk.nErr + ' 错 / ' + chk.nWarn + ' 警</span>' : '') + '</div>' +
@@ -1046,52 +1052,69 @@
       var checkPkExceed = (ui.contourVar === "pk" && ui.showOverlay && fnd.results && fnd.results.verifications && fnd.results.verifications.bearing);
       var faMax = checkPkExceed ? fnd.results.verifications.bearing.faMax : Infinity;
 
+      function writeContourPixel(off, val) {
+        if (checkPkExceed && val > faMax) {
+          data[off] = 220; data[off + 1] = 38; data[off + 2] = 38; data[off + 3] = 224;
+          return;
+        }
+        if (isDiv) {
+          var qVal = val;
+          if (isBanded) {
+            var stepD = Math.max(50, Math.max(Math.abs(lo), Math.abs(hi)) / 6);
+            qVal = Math.floor(val / stepD) * stepD;
+          }
+          var mc = marginRGB(qVal, lo, hi);
+          data[off] = mc[0]; data[off + 1] = mc[1]; data[off + 2] = mc[2]; data[off + 3] = 204;
+        } else {
+          var t = clamp01((val - lo) * invSpan);
+          if (isBanded) {
+            t = Math.min(nBands - 1, Math.floor(t * nBands)) / (nBands - 1);
+          }
+          var r = clamp01(1.5 - Math.abs(4 * t - 3)) * 255;
+          var g = clamp01(1.5 - Math.abs(4 * t - 2)) * 255;
+          var b = clamp01(1.5 - Math.abs(4 * t - 1)) * 255;
+          data[off] = r | 0; data[off + 1] = g | 0; data[off + 2] = b | 0; data[off + 3] = 204;
+        }
+      }
+      function rasterTri(p0, p1, p2, v0, v1, v2) {
+        var x0 = p0[0], y0 = p0[1], x1 = p1[0], y1 = p1[1], x2 = p2[0], y2 = p2[1];
+        var minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+        var maxX = Math.min(iw - 1, Math.ceil(Math.max(x0, x1, x2)));
+        var minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+        var maxY = Math.min(ih - 1, Math.ceil(Math.max(y0, y1, y2)));
+        if (minX > maxX || minY > maxY) { return; }
+        var den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+        if (Math.abs(den) < 1e-6) { return; }
+        var invDen = 1 / den;
+        var a0 = y1 - y2, b0 = x2 - x1;
+        var a1 = y2 - y0, b1 = x0 - x2;
+        for (var py = minY; py <= maxY; py++) {
+          var fy = py + 0.5 - y2;
+          var rowBase = py * iw;
+          for (var px = minX; px <= maxX; px++) {
+            var fx = px + 0.5 - x2;
+            var w0 = (a0 * fx + b0 * fy) * invDen;
+            var w1 = (a1 * fx + b1 * fy) * invDen;
+            var w2 = 1 - w0 - w1;
+            if (w0 >= -1e-3 && w1 >= -1e-3 && w2 >= -1e-3) {
+              writeContourPixel((rowBase + px) * 4, w0 * v0 + w1 * v1 + w2 * v2);
+            }
+          }
+        }
+      }
       for (var e = 0; e < md.elems.length; e++) {
         var el = md.elems[e];
-        var n0 = nodeById[el.nodes[0]], n1 = nodeById[el.nodes[1]], n2 = nodeById[el.nodes[2]], n3 = nodeById[el.nodes[3]];
-        if (!n0 || !n1 || !n2 || !n3) { continue; }
-        var pTL = w2s(n3.x, n3.y), pBR = w2s(n1.x, n1.y);
-        var sx0 = pTL[0], sy0 = pTL[1], sx1 = pBR[0], sy1 = pBR[1];
-        if (sx1 <= 0 || sx0 >= iw || sy1 <= 0 || sy0 >= ih) { continue; }
-        var ix0 = Math.max(0, Math.round(sx0));
-        var ix1 = Math.min(iw - 1, Math.max(ix0, Math.round(sx1) - 1));
-        var iy0 = Math.max(0, Math.round(sy0));
-        var iy1 = Math.min(ih - 1, Math.max(iy0, Math.round(sy1) - 1));
-        var invW = 1 / Math.max(1e-6, sx1 - sx0);
-        var invH = 1 / Math.max(1e-6, sy1 - sy0);
-        var v00 = nodeVal[n0.id], v10 = nodeVal[n1.id], v11 = nodeVal[n2.id], v01 = nodeVal[n3.id];
-
-        for (var py = iy0; py <= iy1; py++) {
-          var v = clamp01((sy1 - (py + 0.5)) * invH);
-          var vL = v00 + (v01 - v00) * v;
-          var vR = v10 + (v11 - v10) * v;
-          var rowBase = py * iw;
-          for (var px = ix0; px <= ix1; px++) {
-            var u = clamp01((px + 0.5 - sx0) * invW);
-            var val = vL + (vR - vL) * u;
-            var off = (rowBase + px) * 4;
-            if (checkPkExceed && val > faMax) {
-              data[off] = 220; data[off + 1] = 38; data[off + 2] = 38; data[off + 3] = 224;
-              continue;
-            }
-            if (isDiv) {
-              var qVal = val;
-              if (isBanded) {
-                var stepD = Math.max(50, Math.max(Math.abs(lo), Math.abs(hi)) / 6);
-                qVal = val < 0 ? (Math.floor(val / stepD) * stepD) : (Math.floor(val / stepD) * stepD);
-              }
-              var mc = marginRGB(qVal, lo, hi);
-              data[off] = mc[0]; data[off + 1] = mc[1]; data[off + 2] = mc[2]; data[off + 3] = 204;
-            } else {
-              var t = clamp01((val - lo) * invSpan);
-              if (isBanded) {
-                t = Math.min(nBands - 1, Math.floor(t * nBands)) / (nBands - 1);
-              }
-              var r = clamp01(1.5 - Math.abs(4 * t - 3)) * 255;
-              var g = clamp01(1.5 - Math.abs(4 * t - 2)) * 255;
-              var b = clamp01(1.5 - Math.abs(4 * t - 1)) * 255;
-              data[off] = r | 0; data[off + 1] = g | 0; data[off + 2] = b | 0; data[off + 3] = 204;
-            }
+        var nn = el.nodes ? el.nodes.length : 0;
+        if (nn < 3) { continue; }
+        var n0 = nodeById[el.nodes[0]], n1 = nodeById[el.nodes[1]], n2 = nodeById[el.nodes[2]];
+        if (!n0 || !n1 || !n2) { continue; }
+        var p0 = w2s(n0.x, n0.y), p1 = w2s(n1.x, n1.y), p2 = w2s(n2.x, n2.y);
+        var v0 = nodeVal[n0.id], v1 = nodeVal[n1.id], v2 = nodeVal[n2.id];
+        rasterTri(p0, p1, p2, v0, v1, v2);
+        if (nn >= 4) {
+          var n3 = nodeById[el.nodes[3]];
+          if (n3) {
+            rasterTri(p0, p2, w2s(n3.x, n3.y), v0, v2, nodeVal[n3.id]);
           }
         }
       }
@@ -1245,15 +1268,18 @@
             var labelCount = 0;
             for (var ei = 0; ei < md.elems.length; ei++) {
               var elI = md.elems[ei];
-              var cn = [
-                nodeById[elI.nodes[0]], nodeById[elI.nodes[1]],
-                nodeById[elI.nodes[2]], nodeById[elI.nodes[3]]
-              ];
-              if (!cn[0] || !cn[1] || !cn[2] || !cn[3]) { continue; }
-              var cv = [nodeVal[cn[0].id], nodeVal[cn[1].id], nodeVal[cn[2].id], nodeVal[cn[3].id]];
+              var nnI = elI.nodes ? elI.nodes.length : 0;
+              if (nnI < 3) { continue; }
+              var cn = [], cv = [], okIso = true;
+              for (var ci = 0; ci < nnI; ci++) {
+                var ndI = nodeById[elI.nodes[ci]];
+                if (!ndI) { okIso = false; break; }
+                cn.push(ndI); cv.push(nodeVal[ndI.id]);
+              }
+              if (!okIso) { continue; }
               var ptsIso = [];
-              for (var pi = 0; pi < 4; pi++) {
-                var pj = (pi + 1) % 4;
+              for (var pi = 0; pi < nnI; pi++) {
+                var pj = (pi + 1) % nnI;
                 var va = cv[pi], vb = cv[pj];
                 if ((va <= iso && vb > iso) || (vb <= iso && va > iso)) {
                   var f = (iso - va) / (vb - va);
@@ -2222,7 +2248,9 @@
             var dz = showDeform ? -(combo.data.wNodes[nodeIdx[nid]] / 1000) * ui.deformScale3d : 0;
             return project3d(n.x, n.y, dz);
           });
-          var avgD = (ptsTop[0][2] + ptsTop[1][2] + ptsTop[2][2] + ptsTop[3][2]) * 0.25;
+          var avgD = 0;
+          for (var di = 0; di < ptsTop.length; di++) { avgD += ptsTop[di][2]; }
+          avgD /= Math.max(1, ptsTop.length);
           var val = showDeform ? getElemScalar(idx) : el.h;
           return { el: el, pts: ptsTop, depth: avgD, val: val };
         });
@@ -3284,9 +3312,18 @@
       var md = fnd.mesh && fnd.mesh.data;
       if (!md || ui.view3d) { hb.classList.add("hidden"); return; }
       var hitIdx = -1;
+      var nodeMapH = null;
       for (var i = 0; i < md.elems.length; i++) {
         var el = md.elems[i];
-        if (Math.abs(wx - el.cx) <= el.dx * 0.5 && Math.abs(wy - el.cy) <= el.dy * 0.5) { hitIdx = i; break; }
+        if (Math.abs(wx - el.cx) <= el.dx * 0.52 && Math.abs(wy - el.cy) <= el.dy * 0.52) {
+          if (!md.unstructured) { hitIdx = i; break; }
+          if (!nodeMapH) {
+            nodeMapH = {};
+            md.nodes.forEach(function (nd) { nodeMapH[nd.id] = nd; });
+          }
+          var ePts = el.nodes.map(function (nid) { var nd = nodeMapH[nid]; return nd ? [nd.x, nd.y] : [0, 0]; });
+          if (RF.pointInPoly(wx, wy, ePts, true)) { hitIdx = i; break; }
+        }
       }
       if (hitIdx < 0) { hb.classList.add("hidden"); return; }
       var el = md.elems[hitIdx];
@@ -3412,7 +3449,7 @@
               refreshAll();
             }
           } else if (rmesh) {
-            fnd.mesh[rmesh] = Number(t.value) || 1.0;
+            fnd.mesh[rmesh] = (rmesh === "mode") ? t.value : (Number(t.value) || 1.0);
           } else if (t.getAttribute("data-rview")) {
             var vk = t.getAttribute("data-rview");
             ui[vk] = t.value;

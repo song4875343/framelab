@@ -1289,6 +1289,7 @@
         J[1][0] += dNet[i] * coords[i][0]; J[1][1] += dNet[i] * coords[i][1];
       }
       var det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
+      if (Math.abs(det) < 1e-12) { return { N: N, Nx: [0, 0, 0, 0], Ny: [0, 0, 0, 0], det: 0 }; }
       var inv = [[J[1][1] / det, -J[0][1] / det], [-J[1][0] / det, J[0][0] / det]];
       var Nx = new Array(4), Ny = new Array(4);
       for (i = 0; i < 4; i++) {

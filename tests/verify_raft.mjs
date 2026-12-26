@@ -379,6 +379,56 @@ check("交互式编辑/删除附加筋区实时重算差值 + 分层 CAD DXF 导
   return `dxfBytes=${dxf.length}, impSize=${bb.w}x${bb.h}m, holes=${fndImp.rafts[0].holes.length}`;
 });
 
+console.log("\n## 8. 异形筏板非结构化网格（RaftMesher: all-quad / quad-dominant）与 3 节点三角形全链路兼容验收");
+check("L形凹多边形筏板自动启用 RaftMesher (all-quad)，含自重/覆土/水浮力求解与配筋零 NaN", () => {
+  const fL = RF.createFoundation({
+    params: { conc: "C35", rebar: "HRB400", k: 20000, fak: 180, embedDepth: 2.0, zBottom: -2.0, waterLevel: -1.0, includeSelfWeight: true, overburden: 10 }
+  });
+  fL.rafts = [{ id: "R1", pts: [[0, 0], [18, 0], [18, 9], [9, 9], [9, 18], [0, 18]], holes: [], h: 0.8, zBottom: -2.0, conc: "C35" }];
+  fL.loads.superPoints = [
+    { id: "C1", x: 3, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1200 }, L: { N: 300 } } },
+    { id: "C2", x: 15, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1200 }, L: { N: 300 } } },
+    { id: "C3", x: 3, y: 15, bx: 0.6, by: 0.6, cases: { D: { N: 1200 }, L: { N: 300 } } },
+    { id: "C4", x: 7, y: 7, bx: 0.6, by: 0.6, cases: { D: { N: 1500 }, L: { N: 400 } } }
+  ];
+  const mr = RF.generateMesh(fL, { size: 1.5 });
+  assert.ok(mr.ok && mr.mesh.unstructured);
+  assert.equal(mr.mesh.stats.nTris, 0, "自动异形模式应为全四边形 all-quad");
+  assert.ok(mr.mesh.stats.areaErrPct < 0.5, "面积误差应 < 0.5%");
+  const sr = RF.solveRaft(fL);
+  assert.ok(sr.ok, sr.error || "L形求解失败");
+  assert.ok(sr.combos.SLS.data.eqErrPct < 0.5, "L形平衡误差超限");
+  assert.ok(sr.combos.SLS.data.elems.every((e) => Number.isFinite(e.w) && Number.isFinite(e.pk) && Number.isFinite(e.mx)));
+  return `Q4=${mr.mesh.stats.nQuads}, minJ=${mr.mesh.stats.minJacobian}, eqErr=${sr.combos.SLS.data.eqErrPct}%`;
+});
+
+check("U形带洞口筏板 quad-dominant 混合网格（含原生3节点T3）荷载分摊/后处理/验算/配筋零 NaN", () => {
+  const fU = RF.createFoundation({
+    params: { conc: "C35", rebar: "HRB400", k: 20000, fak: 180, embedDepth: 2.0, zBottom: -2.0, waterLevel: -1.2, includeSelfWeight: true, overburden: 12 }
+  });
+  fU.rafts = [{
+    id: "R1",
+    pts: [[0, 0], [20, 0], [20, 14], [14, 14], [14, 6], [6, 6], [6, 14], [0, 14]],
+    holes: [{ id: "H1", pts: [[8, 1.5], [12, 1.5], [12, 4.5], [8, 4.5]] }],
+    h: 0.8, zBottom: -2.0, conc: "C35"
+  }];
+  fU.loads.superPoints = [
+    { id: "C1", x: 3, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } },
+    { id: "C2", x: 17, y: 3, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } },
+    { id: "C3", x: 3, y: 11, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } },
+    { id: "C4", x: 17, y: 11, bx: 0.6, by: 0.6, cases: { D: { N: 1000 }, L: { N: 200 } } }
+  ];
+  fU.loads.extra = [{ id: "A1", type: "area", caseId: "L", q: 15, pts: [] }];
+  const mr = RF.generateMesh(fU, { size: 1.5, mode: "quad-dominant" });
+  assert.ok(mr.ok && mr.mesh.stats.nTris > 0, "quad-dominant 应产生原生 3 节点三角形");
+  const sr = RF.solveRaft(fU);
+  assert.ok(sr.ok, sr.error || "U形混合网格求解失败");
+  assert.ok(sr.combos.SLS.data.eqErrPct < 0.5, "含T3混合网格平衡误差超限: " + sr.combos.SLS.data.eqErrPct);
+  assert.ok(sr.combos.SLS.data.elems.every((e) => Number.isFinite(e.w) && Number.isFinite(e.pk) && Number.isFinite(e.kEff)));
+  assert.ok(sr.rebar && Number.isFinite(sr.rebar.grouped.steelSummary.totalKg));
+  return `Q4=${mr.mesh.stats.nQuads}, T3=${mr.mesh.stats.nTris}, eqErr=${sr.combos.SLS.data.eqErrPct}%, steel=${sr.rebar.grouped.steelSummary.totalKg}kg`;
+});
+
 console.log("\n========================================");
 console.log(`结果：${passCount} PASS / ${failCount} FAIL`);
 if (failCount > 0) process.exit(1);

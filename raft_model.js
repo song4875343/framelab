@@ -608,6 +608,27 @@
     return out;
   }
 
+  function isSimpleAxisAlignedRectRafts(fnd) {
+    var rafts = fnd.rafts || [];
+    if (!rafts.length) { return false; }
+    for (var i = 0; i < rafts.length; i++) {
+      var r = rafts[i];
+      if ((r.holes || []).length > 0) { return false; }
+      var pts = r.pts || [];
+      if (pts.length !== 4) { return false; }
+      for (var k = 0; k < 4; k++) {
+        var a = pts[k], b = pts[(k + 1) % 4];
+        if (Math.abs(a[0] - b[0]) > 1e-4 && Math.abs(a[1] - b[1]) > 1e-4) { return false; }
+      }
+    }
+    var beams = fnd.beams || [];
+    for (var bi = 0; bi < beams.length; bi++) {
+      var bm = beams[bi];
+      if (Math.abs(bm.x1 - bm.x2) > 1e-4 && Math.abs(bm.y1 - bm.y2) > 1e-4) { return false; }
+    }
+    return true;
+  }
+
   function generateMesh(fnd, opts) {
     opts = opts || {};
     var rafts = fnd.rafts || [];
@@ -617,6 +638,24 @@
     var targetSize = clamp(num(opts.size != null ? opts.size : (fnd.mesh && fnd.mesh.size), 1.0), 0.25, 4.0);
     var forceCol = (fnd.mesh && fnd.mesh.forceColNodes !== false);
     if (fnd.mesh) { fnd.mesh.size = targetSize; }
+
+    var reqMode = opts.mode || (fnd.mesh && fnd.mesh.mode) || "auto";
+    var useMesher = !!opts.unstructured || (reqMode !== "auto" && reqMode !== "structured") || !isSimpleAxisAlignedRectRafts(fnd);
+    var Mesher = global.RaftMesher || (typeof require === "function" ? (function () { try { return require("./raft_mesher.js"); } catch (_e) { return null; } })() : null);
+    if (useMesher && Mesher && typeof Mesher.generateMesh === "function") {
+      var effMode = (reqMode === "auto" || reqMode === "structured") ? "all-quad" : reqMode;
+      var mOpts = Object.assign({}, opts, {
+        size: targetSize,
+        mode: effMode,
+        queryLocalProps: queryLocalProps
+      });
+      var mRes = Mesher.generateMesh(fnd, mOpts);
+      if (mRes && mRes.ok) {
+        if (fnd.mesh) { fnd.mesh.mode = reqMode; }
+        markDirty(fnd, 5);
+        return mRes;
+      }
+    }
 
     var keyX = [], keyY = [], forcedX = [], forcedY = [];
     rafts.forEach(function (r) {
@@ -1161,8 +1200,8 @@
           var qa = num(ex.q, 0);
           mElems.forEach(function (el) {
             if (!ex.pts || !ex.pts.length || pointInPoly(el.cx, el.cy, ex.pts, true)) {
-              var f4 = -qa * el.area * 0.25;
-              el.nodes.forEach(function (nidA) { addNodeLoad(nl, nidA, 0, 0, f4, 0, 0); });
+              var fN = -qa * el.area / Math.max(1, el.nodes.length);
+              el.nodes.forEach(function (nidA) { addNodeLoad(nl, nidA, 0, 0, fN, 0, 0); });
             }
           });
         }
@@ -1173,8 +1212,8 @@
         if (swOn || ob > 0) {
           mElems.forEach(function (el) {
             var qSw = swOn ? 25.0 * el.h : 0;
-            var f4 = -(qSw + ob) * el.area * 0.25;
-            el.nodes.forEach(function (nidS) { addNodeLoad(nl, nidS, 0, 0, f4, 0, 0); });
+            var fN = -(qSw + ob) * el.area / Math.max(1, el.nodes.length);
+            el.nodes.forEach(function (nidS) { addNodeLoad(nl, nidS, 0, 0, fN, 0, 0); });
           });
         }
       }
@@ -1192,9 +1231,10 @@
     if (qBuoy > 0) {
       mElems.forEach(function (el) {
         var wh = Math.max(0, num(p.waterLevel, -1.5) - el.zBottom);
-        var f4 = 10.0 * wh * el.area * 0.25;
-        totalBuoyancy += 4 * f4;
-        el.nodes.forEach(function (nidB) { addNodeLoad(buoyNL, nidB, 0, 0, f4, 0, 0); });
+        var nnB = Math.max(1, el.nodes.length);
+        var fN = 10.0 * wh * el.area / nnB;
+        totalBuoyancy += nnB * fN;
+        el.nodes.forEach(function (nidB) { addNodeLoad(buoyNL, nidB, 0, 0, fN, 0, 0); });
       });
     }
 
@@ -1224,11 +1264,13 @@
         var ae = aeByAid[el.id];
         var s = (ae && ae.s) || {};
         var wC = 0, pC = 0, kC = 0;
-        for (var c = 0; c < 4; c++) {
+        var nnE = Math.max(1, el.nodes.length);
+        for (var c = 0; c < nnE; c++) {
           var ni = nodeIdxById[el.nodes[c]];
           wC += wNodes[ni]; pC += pNodes[ni]; kC += kNodeArr[ni];
         }
-        wC *= 0.25; pC *= 0.25; kC *= 0.25;
+        var invNnE = 1 / nnE;
+        wC *= invNnE; pC *= invNnE; kC *= invNnE;
         var mxV = num(s.mx, 0), myV = num(s.my, 0), mxyV = num(s.mxy, 0);
         var abMxy = Math.abs(mxyV);
         elemRes[e] = {

@@ -29,6 +29,7 @@ const CORE_MODULES = [
   "model_check.js",
   "rebar_plan.js",
   "project_io.js",
+  "raft_mesher.js",
   "raft_model.js"
 ];
 
@@ -56,6 +57,7 @@ const FrameSteelToolbox = globalThis.FrameSteelToolbox;
 const FrameSecondOrder = globalThis.FrameSecondOrder;
 const FrameEffectiveLength = globalThis.FrameEffectiveLength;
 const FrameProjectIO = globalThis.FrameProjectIO;
+const RaftMesher = globalThis.RaftMesher;
 const FrameRaft = globalThis.FrameRaft;
 
 // 标准材料库（E 单位 kN/m² = kPa，与 index.html 完全一致）
@@ -744,6 +746,7 @@ const api = {
   FrameSecondOrder,
   FrameEffectiveLength,
   FrameProjectIO,
+  RaftMesher,
   FrameRaft,
   MATERIALS,
   DEF_STIFF,
