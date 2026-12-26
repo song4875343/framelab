@@ -854,7 +854,7 @@
 
 
     /* ================= 平面配筋简图总览控制条与矢量导出 ================= */
-    var rebarPlanLayers = { grid: true, beams: true, columns: true, walls: true, joints: true, slabs: false };
+    var rebarPlanLayers = { grid: true, beams: true, columns: true, walls: true, joints: true, slabs: false, beamDir: "both" };
     var rebarPlanPrevFrame = { beams: true, columns: true, walls: true, joints: true };
     var _rpAutoSnapped = false;
     var _rpLastSig = "";
@@ -977,11 +977,16 @@
       }
       if (curVal && sel.value !== curVal) { sel.value = curVal; }
 
-      // 同步图层按钮状态
+      // 同步图层与梁方向过滤按钮状态
       var activeLayers = (isYjkRP && FrameYJKUI.getRebarLayers) ? FrameYJKUI.getRebarLayers() : rebarPlanLayers;
       qAll("#rebarPlanBar [data-rplayer]").forEach(function (btn) {
         var k = btn.getAttribute("data-rplayer");
         btn.classList.toggle("on", activeLayers[k] !== false);
+      });
+      var curDir = activeLayers.beamDir || rebarPlanLayers.beamDir || "both";
+      qAll("#rebarPlanBar [data-rpdir]").forEach(function (btn) {
+        var d = btn.getAttribute("data-rpdir");
+        btn.classList.toggle("on", d === curDir);
       });
     }
 
@@ -1564,7 +1569,8 @@
                 columns: !!active.columns,
                 walls: !!active.walls,
                 joints: !!active.joints,
-                slabs: !!active.slabs
+                slabs: !!active.slabs,
+                beamDir: active.beamDir || rebarPlanLayers.beamDir || "both"
               };
             }
           } else if (window.FrameRebarPlan && FrameRebarPlan.toggleRebarLayer) {
@@ -1580,6 +1586,22 @@
           qAll("#rebarPlanBar [data-rplayer]").forEach(function (b2) {
             var k2 = b2.getAttribute("data-rplayer");
             b2.classList.toggle("on", !!active[k2]);
+          });
+        });
+      });
+      qAll("#rebarPlanBar [data-rpdir]").forEach(function (btn) {
+        if (btn._wired) { return; }
+        btn._wired = true;
+        btn.addEventListener("click", function () {
+          var dir = btn.getAttribute("data-rpdir") || "both";
+          rebarPlanLayers.beamDir = dir;
+          if (window.FrameYJKUI && FrameYJKUI.setRebarBeamDir) {
+            FrameYJKUI.setRebarBeamDir(dir);
+          } else {
+            H.draw();
+          }
+          qAll("#rebarPlanBar [data-rpdir]").forEach(function (b2) {
+            b2.classList.toggle("on", b2.getAttribute("data-rpdir") === dir);
           });
         });
       });

@@ -147,7 +147,16 @@
   }
   function rebarOf(grade) { return REBAR[grade] || REBAR.HRB400; }
   function envOf(envId) { return ENV_INFO[envId] || ENV_INFO["1"]; }
-  function seismicOf(sid) { return SEISMIC_COL[sid] || SEISMIC_COL.none; }
+  function normSeismicId(sid) {
+    if (!sid || sid === "none") { return "none"; }
+    var s = String(sid).toLowerCase().trim();
+    if (s === "g1" || s === "1" || s === "grade1") { return "g1"; }
+    if (s === "g2" || s === "2" || s === "grade2") { return "g2"; }
+    if (s === "g3" || s === "3" || s === "grade3") { return "g3"; }
+    if (s === "g4" || s === "4" || s === "grade4") { return "g4"; }
+    return SEISMIC_COL[s] ? s : "none";
+  }
+  function seismicOf(sid) { return SEISMIC_COL[normSeismicId(sid)] || SEISMIC_COL.none; }
   function steelF(matLabel, codeSteel, matObj) {
     if (matObj && Number(matObj.f) > 0) { return Number(matObj.f); }
     var tab = STEEL_F[codeSteel] || STEEL_F["GB50017-2017"];
@@ -637,24 +646,45 @@
     return [nearest];
   }
 
-  // 计算梁钢筋排布（最多 3 排、最多 50 根，始终外排优先排满 r0>=r1>=r2，自动校验 GB50010 §9.2.1 最紧排净距）
+  // 计算梁钢筋排布（最多 3 排、最多 50 根，严格遵循 22G101-1 / GB 50010 §9.2.1：
+  // 外排优先排满 r0>=r1>=r2，且每排至少 2 根、绝不出现 4/1 或 3/1 单根内排！）
   function layoutBeamBars(n, d, b, c, dStir, isTop) {
     n = clamp(Math.round(n || 2), 2, 50);
     d = Math.max(8, Math.round(d || 16));
     var snMin = isTop ? Math.max(30, 1.5 * d) : Math.max(25, d);
     var avail = Math.max(40, b - 2 * c - 2 * dStir);
     var maxPerRow = Math.max(2, Math.floor((avail + snMin) / (d + snMin)));
-    var rows;
+    var rows, rowRuleOk = true;
     if (n <= maxPerRow) {
       rows = [n];
     } else if (n <= 2 * maxPerRow) {
-      rows = [maxPerRow, n - maxPerRow];
+      if (n >= 4) {
+        var r0_2 = Math.min(maxPerRow, n - 2);
+        var r1_2 = n - r0_2;
+        if (r1_2 > r0_2) { r0_2 = Math.ceil(n / 2); r1_2 = n - r0_2; }
+        rows = [r0_2, r1_2];
+      } else {
+        // n=3 且 maxPerRow=2 时无法满足每排≥2根，标记 rowRuleOk=false 让选筋跳过
+        rows = [2, 1];
+        rowRuleOk = false;
+      }
     } else if (n <= 3 * maxPerRow) {
-      rows = [maxPerRow, maxPerRow, n - 2 * maxPerRow];
+      if (n >= 6) {
+        var r0_3 = Math.min(maxPerRow, n - 4);
+        var rem3 = n - r0_3;
+        var r1_3 = Math.min(r0_3, rem3 - 2);
+        var r2_3 = rem3 - r1_3;
+        if (r2_3 > r1_3) { r1_3 = Math.ceil(rem3 / 2); r2_3 = rem3 - r1_3; }
+        rows = [r0_3, r1_3, r2_3];
+      } else {
+        rows = [maxPerRow, n - maxPerRow];
+        rowRuleOk = rows[1] >= 2;
+      }
     } else {
-      // 超 3 排上限时仍按外排优先排满（r0 >= r1 >= r2），绝不出现外排少内排多
-      var base3 = Math.floor(n / 3), rem3 = n % 3;
-      rows = [base3 + (rem3 > 0 ? 1 : 0), base3 + (rem3 > 1 ? 1 : 0), base3];
+      // 超 3 排上限时仍按外排优先排满（r0 >= r1 >= r2 >= 2）
+      var base3 = Math.floor(n / 3), remX = n % 3;
+      rows = [base3 + (remX > 0 ? 1 : 0), base3 + (remX > 1 ? 1 : 0), base3];
+      if (rows[2] < 2) { rowRuleOk = false; }
     }
     var n1 = rows[0], n2 = rows[1] || 0, n3 = rows[2] || 0;
     var maxInRow = Math.max(n1, n2, n3);
@@ -664,22 +694,205 @@
     var y2 = y1 + d + rowGap;
     var y3 = y2 + d + rowGap;
     var asDist = (n1 * y1 + n2 * y2 + n3 * y3) / Math.max(1, n1 + n2 + n3);
-    var spacingOk = (snActual >= snMin - 1e-6) && (maxInRow <= maxPerRow);
+    var spacingOk = rowRuleOk && (snActual >= snMin - 1e-6) && (maxInRow <= maxPerRow);
+    var pingfaRows = isTop ? rows.join("/") : rows.slice().reverse().join("/");
     return {
-      n: n, d: d, rows: rows, rowCount: rows.length, maxPerRow: maxPerRow,
+      n: n, d: d, dMax: d, dMin: d, deq: d,
+      rows: rows, rowCount: rows.length, maxPerRow: maxPerRow,
       sn: snActual, snMin: snMin, asDist: asDist,
-      spacingOk: spacingOk,
-      rowText: rows.join("/")
+      rowRuleOk: rowRuleOk, spacingOk: spacingOk,
+      rowText: pingfaRows, pingfaRows: pingfaRows
     };
   }
 
   function makeBeamBarSpec(n, d, tag, b, c, dStir, isTop) {
     var lay = layoutBeamBars(n, d, b, c, dStir, isTop);
     var area = Math.PI * lay.d * lay.d / 4 * lay.n;
-    var text = lay.n + tag + lay.d + (lay.rowCount > 1 ? (" " + lay.rowText) : "");
+    var text = lay.n + tag + lay.d + (lay.rowCount > 1 ? (" " + lay.pingfaRows) : "");
+    var rowItems = lay.rows.map(function (cnt) { return [{ n: cnt, d: lay.d, role: "main" }]; });
     return Object.assign(lay, {
-      area: area, tag: tag, text: text, shortText: lay.n + tag + lay.d
+      area: area, tag: tag, text: text,
+      shortText: lay.rowCount > 1 ? text : (lay.n + tag + lay.d),
+      isMixed: false,
+      rowItems: rowItems,
+      contMatch: null
     });
+  }
+
+  // 22G101-1 同排/多排大小直径搭配纵筋构造与精确截面参数（支持 2C20+2C22、2C20+2C22/2C22、2C18/4C20 等）
+  // rowSpecList：按 外排(贴近受拉边缘) → 内排 顺序排列；每排为 [{ n, d, role: "cont"|"add" }]
+  function makeMixedBeamBarSpec(rowSpecList, tag, b, c, dStir, isTop, meta) {
+    tag = tag || "C";
+    var avail = Math.max(40, b - 2 * c - 2 * dStir);
+    var cleanRows = [];
+    for (var ri = 0; ri < (rowSpecList || []).length; ri++) {
+      var segs = (rowSpecList[ri] || []).filter(function (sg) { return sg && sg.n > 0 && sg.d > 0; });
+      if (segs.length) { cleanRows.push(segs); }
+    }
+    if (!cleanRows.length) {
+      return makeBeamBarSpec(2, 16, tag, b, c, dStir, isTop);
+    }
+
+    var rows = [], rowDMax = [], rowSn = [], rowSnMin = [];
+    var totalN = 0, totalArea = 0, sumND2 = 0, sumND = 0;
+    var dMaxAll = 0, dMinAll = 999;
+    var allSpacingOk = true, rowRuleOk = true;
+
+    for (var rIdx = 0; rIdx < cleanRows.length; rIdx++) {
+      var rSegs = cleanRows[rIdx];
+      var rk = 0, rSumD = 0, rDMax = 0;
+      for (var si = 0; si < rSegs.length; si++) {
+        var sg = rSegs[si];
+        var sn_ = Math.round(sg.n), sd_ = Math.round(sg.d);
+        rk += sn_;
+        rSumD += sn_ * sd_;
+        if (sd_ > rDMax) { rDMax = sd_; }
+        if (sd_ > dMaxAll) { dMaxAll = sd_; }
+        if (sd_ < dMinAll) { dMinAll = sd_; }
+        totalN += sn_;
+        totalArea += sn_ * Math.PI * sd_ * sd_ * 0.25;
+        sumND2 += sn_ * sd_ * sd_;
+        sumND += sn_ * sd_;
+      }
+      rows.push(rk);
+      rowDMax.push(rDMax);
+      if (rk < 2) { rowRuleOk = false; }
+      if (rIdx > 0 && rk > rows[rIdx - 1]) { rowRuleOk = false; }
+      var snMinR = isTop ? Math.max(30, 1.5 * rDMax) : Math.max(25, rDMax);
+      var snActR = rk > 1 ? (avail - rSumD) / (rk - 1) : avail;
+      rowSn.push(snActR);
+      rowSnMin.push(snMinR);
+      if (snActR < snMinR - 1e-6) { allSpacingOk = false; }
+    }
+    if (cleanRows.length > 3) { rowRuleOk = false; }
+
+    // 精确按各排面积加权重心计算 asDist（第 1 排各筋外缘紧贴箍筋内皮）
+    var yRowBottom = []; // 各排底边（距受拉边缘）
+    var yCurEdge = c + dStir;
+    var areaYSum = 0;
+    for (var rj = 0; rj < cleanRows.length; rj++) {
+      if (rj > 0) {
+        var vGap = Math.max(25, Math.max(rowDMax[rj - 1], rowDMax[rj]));
+        yCurEdge += rowDMax[rj - 1] + vGap;
+      }
+      yRowBottom.push(yCurEdge);
+      var rSegsJ = cleanRows[rj];
+      for (var sj = 0; sj < rSegsJ.length; sj++) {
+        var sgj = rSegsJ[sj];
+        var aSeg = sgj.n * Math.PI * sgj.d * sgj.d * 0.25;
+        var yBar = (rj === 0) ? (c + dStir + sgj.d * 0.5) : (yCurEdge + sgj.d * 0.5);
+        areaYSum += aSeg * yBar;
+      }
+    }
+    var asDist = totalArea > 1e-9 ? (areaYSum / totalArea) : (c + dStir + 10);
+    var deq = sumND > 1e-9 ? (sumND2 / sumND) : dMaxAll;
+    var snMinAll = Math.max.apply(null, rowSnMin);
+    var snActualAll = Math.min.apply(null, rowSn);
+    var isMixed = (dMaxAll !== dMinAll);
+
+    // 严格 22G101-1 §4.2.4 文本格式化：
+    // - 同直径：单排 4C20；多排 6C20 4/2（上铁 外/内）或 6C20 2/4（下铁 内/外）
+    // - 异直径：每排角部通长筋在前用 "+" 联结（如 2C20+2C22），多排按自上而下用 "/" 分隔（上铁 2C20+2C22/2C22，下铁 2C22/2C20+2C22）
+    var pingfaRows = isTop ? rows.join("/") : rows.slice().reverse().join("/");
+    var text;
+    if (!isMixed) {
+      text = totalN + tag + dMaxAll + (rows.length > 1 ? (" " + pingfaRows) : "");
+    } else {
+      var fmtRowSegs = cleanRows.map(function (rSegs) {
+        // 合并同排内相同直径（保持角部通长筋在首项）
+        var merged = [];
+        for (var k = 0; k < rSegs.length; k++) {
+          var it = rSegs[k];
+          if (merged.length && merged[merged.length - 1].d === it.d) {
+            merged[merged.length - 1].n += it.n;
+          } else {
+            merged.push({ n: it.n, d: it.d });
+          }
+        }
+        return merged.map(function (m) { return m.n + tag + m.d; }).join("+");
+      });
+      var orderedRowStrs = isTop ? fmtRowSegs : fmtRowSegs.slice().reverse();
+      text = orderedRowStrs.join("/");
+    }
+
+    var primaryDia = (cleanRows[0] && cleanRows[0][0] && cleanRows[0][0].d) || dMaxAll;
+    var maxPerRowEst = Math.max(2, Math.floor((avail + snMinAll) / (dMaxAll + snMinAll)));
+    return {
+      n: totalN,
+      d: primaryDia,
+      dMax: dMaxAll,
+      dMin: dMinAll,
+      deq: deq,
+      area: totalArea,
+      tag: tag,
+      rows: rows,
+      rowCount: rows.length,
+      maxPerRow: maxPerRowEst,
+      sn: snActualAll,
+      snMin: snMinAll,
+      asDist: asDist,
+      rowRuleOk: rowRuleOk,
+      spacingOk: rowRuleOk && allSpacingOk,
+      rowText: pingfaRows,
+      pingfaRows: pingfaRows,
+      text: text,
+      shortText: text,
+      isMixed: isMixed,
+      rowItems: cleanRows,
+      contMatch: meta || null
+    };
+  }
+
+  // 解析任意 22G101-1 梁纵筋平法表达式（支持 6C22 4/2、2C20+2C22、2C20+2C22/2C22、2C20+(2C12)、6C25 2(-2)/4）
+  function parsePingfaBarExpr(txt) {
+    var empty = { totalArea: 0, mainArea: 0, erectArea: 0, totalN: 0, mainN: 0, erectN: 0, firstBar: null, dMax: 0, dMin: 0, hasErect: false, rowsCount: 0, bars: [] };
+    if (!txt) { return empty; }
+    var s = String(txt).trim();
+    if (!s || s === "—") { return empty; }
+    var erectArea = 0, erectN = 0, hasErect = false;
+    // 提取括号内架立筋如 +(2C12)，区分于 (-2) 不伸入支座负号标记
+    var mainPart = s.replace(/\(\s*(\d+)\s*[ΦφCcAaBbDd]\s*(\d+)\s*\)/g, function (_, ns, ds) {
+      var nn = Number(ns), dd = Number(ds);
+      if (isFinite(nn) && isFinite(dd) && nn > 0 && dd > 0) {
+        erectN += nn;
+        erectArea += nn * Math.PI * dd * dd * 0.25;
+        hasErect = true;
+      }
+      return "";
+    });
+    // 去掉 (-2) 这类不伸入支座标记，以及末尾纯排布后缀如 " 4/2" / " 2/4" / " 4/3/2"
+    mainPart = mainPart.replace(/\(\s*-\s*\d+\s*\)/g, "");
+    var rowSuffixMatch = mainPart.match(/\s+(\d+(?:\/\d+)+)\s*$/);
+    var rowsFromSuffix = rowSuffixMatch ? rowSuffixMatch[1].split("/").length : 0;
+    mainPart = mainPart.replace(/\s+\d+(?:\/\d+)+\s*$/, "");
+
+    var bars = [], mainArea = 0, mainN = 0, dMax = 0, dMin = 999;
+    var re = /(\d+)\s*[ΦφCcAaBbDd]\s*(\d+)/g, m;
+    while ((m = re.exec(mainPart)) !== null) {
+      var n = Number(m[1]), d = Number(m[2]);
+      if (isFinite(n) && isFinite(d) && n > 0 && d > 0) {
+        bars.push({ n: n, d: d });
+        mainN += n;
+        mainArea += n * Math.PI * d * d * 0.25;
+        if (d > dMax) { dMax = d; }
+        if (d < dMin) { dMin = d; }
+      }
+    }
+    var slashRows = mainPart.indexOf("/") >= 0 ? mainPart.split("/").length : 1;
+    return {
+      totalArea: mainArea + erectArea,
+      mainArea: mainArea,
+      erectArea: erectArea,
+      totalN: mainN + erectN,
+      mainN: mainN,
+      erectN: erectN,
+      firstBar: bars.length ? bars[0] : null,
+      dMax: dMax,
+      dMin: dMin < 999 ? dMin : 0,
+      hasErect: hasErect,
+      rowsCount: Math.max(rowsFromSuffix, slashRows, bars.length ? 1 : 0),
+      bars: bars
+    };
   }
 
   // 自动梁选筋：优先单排 → 双排 → 三排满足净距（最多 50 根），且面积最经济（受总信息 minBarDia/maxBarDia 约束）
@@ -700,7 +913,10 @@
             if (spec.rowCount === 1 && better(spec, bestRow1)) { bestRow1 = spec; }
             else if (spec.rowCount === 2 && better(spec, bestRow2)) { bestRow2 = spec; }
             else if (spec.rowCount === 3 && better(spec, bestRow3)) { bestRow3 = spec; }
+            break;
           }
+          // 若因 n=3 且 maxPerRow=2 导致单根内排违规，继续试 n=4
+          if (!spec.rowRuleOk && n < 6) { continue; }
           break;
         }
       }
@@ -713,6 +929,259 @@
     return makeBeamBarSpec(nFb, dMaxUse, tag, b, c, dStir, isTop);
   }
 
+  // YJK / GB 50010 §9.2.9-4 单排纵筋工程合理根数上限（防 2 肢箍单排超 4 根或 400 宽梁单排塞 8 根细筋）
+  function practicalMaxBarsPerRow(b, legs, isTop) {
+    var l = legs || 2;
+    if (l <= 2 && b <= 400) { return 4; }
+    if (b <= 300) { return 4; }
+    if (b <= 350) { return 5; }
+    if (b <= 450) { return 6; }
+    if (b <= 600) { return 7; }
+    return Math.max(8, Math.floor(b / 75));
+  }
+
+  // YJK 平法通长筋匹配选筋器：
+  // 严格保证选出的原位纵筋包含集中标注通长筋（角部 nCont 根 dCont），
+  // 遵循同直径优先、允许大小直径搭配（级差≤maxDiaStep 且 ≤6mm）、每排≥2根且外排≥内排、
+  // 精确净距与多排重心、受弯/抗震受压区/最大配筋率/裂缝/挠度全项校核！
+  function pickMatchedBeamBars(asNeedMm2, contSpec, opts) {
+    opts = opts || {};
+    var nCont = Math.max(2, Math.round((contSpec && contSpec.n) || 2));
+    var dCont = Math.round((contSpec && contSpec.d) || 16);
+    var tag = opts.tag || "C";
+    var b = opts.b || 300, h = opts.h || 500, c = opts.c || 25, dStir = opts.dStir || 8;
+    var isTop = !!opts.isTop;
+    var allowMixed = opts.allowMixedDia !== false;
+    var maxDiaStep = Math.max(1, Math.min(3, Number(opts.maxDiaStep) || 2));
+    var stirLegs = Math.max(2, Math.round(opts.stirLegs || 2));
+    var rowCap = practicalMaxBarsPerRow(b, stirLegs, isTop);
+    var minOuterBars = Math.max(nCont, Math.round(opts.minOuterBars || nCont));
+    var rhoLim = Math.min((opts.maxRho && opts.maxRho > 0.005) ? opts.maxRho : 0.025, 0.025);
+    var dias = filterBarDias(BEAM_DIAS, opts.diaOpts);
+    var stdIdx = {};
+    BEAM_DIAS.forEach(function (dv, i) { stdIdx[dv] = i; });
+    var idxCont = stdIdx[dCont] != null ? stdIdx[dCont] : 3;
+
+    // 校验候选方案是否满足承载力、最大配筋率、抗震受压区、裂缝、挠度
+    var cc = opts.cc || null, rb = opts.rb || null, env = opts.env || null;
+    var Md = Math.abs(opts.Md || 0), Mq = Math.abs(opts.Mq || 0);
+    var xiLim = opts.xiLim || 0;
+    var asCompReal = opts.asCompReal || 0, aspComp = opts.aspComp || Math.max(25, c + dStir + 10);
+    var slsControl = opts.slsControl !== false;
+    var deflCtx = opts.deflCtx || null;
+
+    function evalCandidate(spec, nAdd, dAdd, diaStepDiff, preferOuterOk) {
+      if (!spec || !spec.spacingOk) { return null; }
+      if (spec.area + 1e-6 < asNeedMm2) { return null; }
+      // GB 50010 §9.2.9-4 & YJK 工程单排根数上限校验（防止 2 肢箍单排>4根或 400宽梁单排8根细筋）
+      var maxRowCnt = Math.max.apply(null, spec.rows || [spec.n]);
+      var rowCapOk = (maxRowCnt <= rowCap);
+      var h0c = Math.max(50, h - spec.asDist);
+      var rhoEff = spec.area / Math.max(b * h0c, 1);
+      var rhoOk = (rhoEff <= rhoLim + 1e-6);
+      var capOk = true, xiOk = true, crackOk = true, deflOk = true;
+      if (cc && rb && Md > 1e-4) {
+        var xRawC = (rb.fy * spec.area - rb.fyp * asCompReal) / Math.max(cc.a1 * cc.fc * b, 1e-9);
+        var xLimC = (xiLim > 0 ? xiLim : xiBOf(cc, rb.fy, rb.Es)) * h0c;
+        xiOk = (xRawC <= xLimC + 0.5);
+        var MuC;
+        if (xRawC >= 2 * aspComp) {
+          var xUseC = Math.min(xRawC, xLimC);
+          MuC = (cc.a1 * cc.fc * b * xUseC * (h0c - 0.5 * xUseC) + rb.fyp * asCompReal * (h0c - aspComp)) * 1e-6;
+        } else {
+          var xS = Math.min(xLimC, (rb.fy * spec.area) / Math.max(cc.a1 * cc.fc * b, 1e-9));
+          var MuS = cc.a1 * cc.fc * b * xS * (h0c - 0.5 * xS) * 1e-6;
+          var MuA = asCompReal > 1e-6 ? (rb.fy * spec.area * Math.max(h0c - aspComp, 0) * 1e-6) : 0;
+          MuC = Math.max(MuS, MuA);
+        }
+        capOk = (MuC + 1e-6 >= Md);
+      }
+      if (slsControl && cc && rb && env && Mq > 1e-4) {
+        var cr = calcCrackWidth(Mq, b, h, h0c, c, spec, cc, rb, env.wLim);
+        crackOk = !!cr.ok;
+      }
+      if (slsControl && deflCtx && cc && rb && !isTop) {
+        var mockMid = {
+          bot: { h0: h0c, bar: spec },
+          top: deflCtx.topSide,
+          forces: deflCtx.forces
+        };
+        var df = calcBeamDeflection(deflCtx.L_m, deflCtx.geom, mockMid, cc, rb,
+          deflCtx.forces.bot.Mk, deflCtx.forces.bot.Mq, deflCtx.elasticDeflK_mm);
+        deflOk = !!df.ok;
+      }
+      var allOk = rhoOk && capOk && xiOk && crackOk && deflOk && rowCapOk && preferOuterOk;
+      var dColLim = (opts.dMaxCol && opts.dMaxCol > 0) ? opts.dMaxCol : 999;
+      var colDiaOk = (spec.dMax <= dColLim);
+      // YJK 上下排纵筋对齐原则：二排根数 r1=2（贴角）或 r1=r0 或奇偶相同（如 4/2、3/2、4/4、5/3、6/4）便于振捣；4/3 错位给予惩罚
+      var rowAlignOk = true;
+      if (spec.rows && spec.rows.length >= 2) {
+        var r0_al = spec.rows[0], r1_al = spec.rows[1];
+        rowAlignOk = (r1_al === 2) || (r1_al === r0_al) || ((r0_al % 2) === (r1_al % 2));
+      }
+      var allOkFull = allOk && colDiaOk;
+      var rowPen = spec.rowCount === 1 ? 0 : (spec.rowCount === 2 ? 0.18 : 0.45);
+      // YJK 习惯：优先同直径整洁配筋；仅当大小直径搭配能显著省钢（>10%）或减少排数时才混配
+      var mixedPen = spec.isMixed ? (nAdd === 1 ? 0.12 : 0.085) : 0;
+      var stepPen = diaStepDiff > 1 ? (0.025 * (diaStepDiff - 1)) : 0;
+      var upDiaPen = (spec.isMixed && dAdd > dCont) ? 0.020 : 0;
+      var densePen = spec.n > 6 ? (0.018 * (spec.n - 6)) : 0;
+      var alignPen = rowAlignOk ? 0 : 0.06;
+      var colDiaPen = colDiaOk ? 0 : 0.45;
+      var outerPen = preferOuterOk ? 0 : 0.25;
+      var capPen = rowCapOk ? 0 : 0.35;
+      var score = spec.area * (1 + rowPen + mixedPen + stepPen + upDiaPen + densePen + alignPen + colDiaPen + outerPen + capPen) + spec.n * 1.2;
+      return {
+        spec: spec,
+        allOk: allOkFull,
+        colDiaOk: colDiaOk,
+        rowAlignOk: rowAlignOk,
+        rhoOk: rhoOk,
+        capOk: capOk,
+        xiOk: xiOk,
+        crackOk: crackOk,
+        deflOk: deflOk,
+        score: score
+      };
+    }
+
+    var bestStrict = null, bestRelax = null;
+    function consider(cand) {
+      if (!cand) { return; }
+      if (cand.allOk) {
+        if (!bestStrict || cand.score < bestStrict.score - 1e-6) { bestStrict = cand; }
+      }
+      if (!bestRelax ||
+          (cand.capOk && !bestRelax.capOk) ||
+          (cand.capOk === bestRelax.capOk && cand.rhoOk && !bestRelax.rhoOk) ||
+          (cand.capOk === bestRelax.capOk && cand.rhoOk === bestRelax.rhoOk && cand.score < bestRelax.score - 1e-6)) {
+        bestRelax = cand;
+      }
+    }
+
+    // 1. 纯同直径方案：n = nCont .. maxN（严格包含 nCont 根 dCont 角筋，并同时支持受 rowCap 约束的合理多排）
+    var layProbe = layoutBeamBars(nCont, dCont, b, c, dStir, isTop);
+    var effMaxPerRowSame = Math.min(layProbe.maxPerRow, rowCap);
+    var maxSameN = Math.min(36, Math.max(nCont, effMaxPerRowSame * 3));
+    for (var nSame = nCont; nSame <= maxSameN; nSame++) {
+      var spSame;
+      if (nSame <= effMaxPerRowSame) {
+        spSame = makeBeamBarSpec(nSame, dCont, tag, b, c, dStir, isTop);
+      } else if (nSame <= 2 * effMaxPerRowSame && nSame >= 4) {
+        var r0S = Math.min(effMaxPerRowSame, nSame - 2), r1S = nSame - r0S;
+        if (r1S > r0S) { r0S = Math.ceil(nSame / 2); r1S = nSame - r0S; }
+        spSame = makeMixedBeamBarSpec([[{ n: r0S, d: dCont, role: "cont" }], [{ n: r1S, d: dCont, role: "add" }]], tag, b, c, dStir, isTop, null);
+      } else if (nSame <= 3 * effMaxPerRowSame && nSame >= 6) {
+        var r0S3 = Math.min(effMaxPerRowSame, nSame - 4), remS3 = nSame - r0S3;
+        var r1S3 = Math.min(r0S3, remS3 - 2), r2S3 = remS3 - r1S3;
+        if (r2S3 > r1S3) { r1S3 = Math.ceil(remS3 / 2); r2S3 = remS3 - r1S3; }
+        spSame = makeMixedBeamBarSpec([[{ n: r0S3, d: dCont, role: "cont" }], [{ n: r1S3, d: dCont, role: "add" }], [{ n: r2S3, d: dCont, role: "add" }]], tag, b, c, dStir, isTop, null);
+      } else {
+        continue;
+      }
+      if (!spSame.spacingOk) { continue; }
+      spSame.contMatch = {
+        nCont: nCont, dCont: dCont,
+        nAdd: nSame - nCont, dAdd: dCont,
+        isMixed: false, diaStepDiff: 0, matched: true,
+        isContOnly: (nSame === nCont)
+      };
+      // 若为纯通长筋（无额外增配）且在上部，架立筋可补齐箍筋肢数；若有增配或在下部，外排应满足 minOuterBars
+      var outerOkSame = (isTop && nSame === nCont) || (spSame.rows[0] >= minOuterBars) || (minOuterBars > effMaxPerRowSame);
+      consider(evalCandidate(spSame, nSame - nCont, dCont, 0, outerOkSame));
+    }
+
+    // 2. 大小直径搭配方案（22G101-1 §4.2.4 & YJK 构造规定：
+    //    - 角部通长筋在前，级差 ≤ maxDiaStep 且 ≤ 6mm；
+    //    - 中部筋至多比角筋大 1 级（绝不出现细角筋配粗中部筋跨 2 级）；
+    //    - 内排钢筋直径不得大于外排钢筋直径（d_row2 <= d_row1_min，发挥外排更大力臂 h0）！）
+    if (allowMixed) {
+      var avail = Math.max(40, b - 2 * c - 2 * dStir);
+      for (var di = 0; di < dias.length; di++) {
+        var dAdd = dias[di];
+        if (dAdd === dCont) { continue; }
+        var idxAdd = stdIdx[dAdd] != null ? stdIdx[dAdd] : idxCont;
+        var stepDiff = Math.abs(idxAdd - idxCont);
+        if (stepDiff > maxDiaStep || Math.abs(dAdd - dCont) > 6) { continue; }
+        // 中部筋比角筋粗时最多大 1 级（例如 2C20+2C22 合法，2C18+2C25 禁止）
+        if (dAdd > dCont && (idxAdd - idxCont) > 1) { continue; }
+
+        var dMaxPair = Math.max(dCont, dAdd);
+        var snMinPair = isTop ? Math.max(30, 1.5 * dMaxPair) : Math.max(25, dMaxPair);
+        var snMinAdd = isTop ? Math.max(30, 1.5 * dAdd) : Math.max(25, dAdd);
+        var maxRowAdd = Math.min(rowCap, Math.max(2, Math.floor((avail + snMinAdd) / (dAdd + snMinAdd))));
+        var maxAddInRow1 = Math.min(rowCap - nCont, Math.max(0, Math.floor((avail - nCont * dCont - (nCont - 1) * snMinPair) / (dAdd + snMinPair))));
+
+        // 2a. 单排搭配：nCont C dCont + nAdd1 C dAdd
+        for (var nAdd1 = 1; nAdd1 <= maxAddInRow1; nAdd1++) {
+          var meta1 = { nCont: nCont, dCont: dCont, nAdd: nAdd1, dAdd: dAdd, isMixed: true, diaStepDiff: stepDiff, matched: true, isContOnly: false };
+          var spM1 = makeMixedBeamBarSpec([[{ n: nCont, d: dCont, role: "cont" }, { n: nAdd1, d: dAdd, role: "add" }]], tag, b, c, dStir, isTop, meta1);
+          if (!spM1.spacingOk) { break; }
+          var outerOk1 = (spM1.rows[0] >= minOuterBars) || (minOuterBars > nCont + maxAddInRow1);
+          consider(evalCandidate(spM1, nAdd1, dAdd, stepDiff, outerOk1));
+        }
+
+        // 2b. 双排 Type A：外排同径 r0 C dCont（r0 >= nCont），内排 r1 C dAdd（要求 dAdd <= dCont，严禁内排粗于外排！）
+        if (dAdd <= dCont) {
+          for (var r0A = nCont; r0A <= effMaxPerRowSame; r0A++) {
+            var r1MaxA = Math.min(r0A, maxRowAdd);
+            for (var r1A = 2; r1A <= r1MaxA; r1A++) {
+              var meta2A = { nCont: nCont, dCont: dCont, nAdd: (r0A - nCont) + r1A, dAdd: dAdd, isMixed: true, diaStepDiff: stepDiff, matched: true, isContOnly: false };
+              var spM2A = makeMixedBeamBarSpec([[{ n: r0A, d: dCont, role: "cont" }], [{ n: r1A, d: dAdd, role: "add" }]], tag, b, c, dStir, isTop, meta2A);
+              if (!spM2A.spacingOk) { continue; }
+              var outerOk2A = (r0A >= minOuterBars) || (minOuterBars > effMaxPerRowSame);
+              consider(evalCandidate(spM2A, (r0A - nCont) + r1A, dAdd, stepDiff, outerOk2A));
+            }
+          }
+        }
+
+        // 2c. 双排 Type B：外排搭配 nCont C dCont + nAdd1 C dAdd，内排 r1 C dAdd（当 dAdd <= dCont 时内排≤外排；若 dAdd > dCont 仅允许内排用 dCont 或不粗于外排最大径）
+        for (var nAdd1B = 1; nAdd1B <= maxAddInRow1; nAdd1B++) {
+          var r0B = nCont + nAdd1B;
+          var dRow2B = (dAdd <= dCont) ? dAdd : dCont;
+          var snMinR2B = isTop ? Math.max(30, 1.5 * dRow2B) : Math.max(25, dRow2B);
+          var maxRowR2B = Math.min(rowCap, Math.max(2, Math.floor((avail + snMinR2B) / (dRow2B + snMinR2B))));
+          var r1MaxB = Math.min(r0B, maxRowR2B);
+          for (var r1B = 2; r1B <= r1MaxB; r1B++) {
+            var meta2B = { nCont: nCont, dCont: dCont, nAdd: nAdd1B + r1B, dAdd: dAdd, isMixed: true, diaStepDiff: stepDiff, matched: true, isContOnly: false };
+            var spM2B = makeMixedBeamBarSpec(
+              [[{ n: nCont, d: dCont, role: "cont" }, { n: nAdd1B, d: dAdd, role: "add" }], [{ n: r1B, d: dRow2B, role: "add" }]],
+              tag, b, c, dStir, isTop, meta2B
+            );
+            if (!spM2B.spacingOk) { continue; }
+            var outerOk2B = (r0B >= minOuterBars) || (minOuterBars > nCont + maxAddInRow1);
+            consider(evalCandidate(spM2B, nAdd1B + r1B, dAdd, stepDiff, outerOk2B));
+          }
+        }
+
+        // 2d. 三排兜底（仅在 1~2 排无法满足面积时尝试，保持 d_row2/d_row3 <= d_row1）
+        if (!bestStrict && maxAddInRow1 >= 1 && dAdd <= dCont) {
+          var r0C = nCont + maxAddInRow1;
+          var r1C = Math.min(r0C, maxRowAdd);
+          if (r1C >= 2) {
+            for (var r2C = 2; r2C <= r1C; r2C++) {
+              var meta3 = { nCont: nCont, dCont: dCont, nAdd: maxAddInRow1 + r1C + r2C, dAdd: dAdd, isMixed: true, diaStepDiff: stepDiff, matched: true, isContOnly: false };
+              var spM3 = makeMixedBeamBarSpec(
+                [[{ n: nCont, d: dCont, role: "cont" }, { n: maxAddInRow1, d: dAdd, role: "add" }], [{ n: r1C, d: dAdd, role: "add" }], [{ n: r2C, d: dAdd, role: "add" }]],
+                tag, b, c, dStir, isTop, meta3
+              );
+              if (!spM3.spacingOk) { continue; }
+              consider(evalCandidate(spM3, maxAddInRow1 + r1C + r2C, dAdd, stepDiff, r0C >= minOuterBars));
+            }
+          }
+        }
+      }
+    }
+
+    if (bestStrict) { return bestStrict.spec; }
+    if (bestRelax) { return bestRelax.spec; }
+    // 兜底返回同直径通长筋扩展
+    var nFbM = clamp(Math.max(nCont, Math.ceil(asNeedMm2 / (Math.PI * dCont * dCont / 4))), nCont, 50);
+    var spFb = makeBeamBarSpec(nFbM, dCont, tag, b, c, dStir, isTop);
+    spFb.contMatch = { nCont: nCont, dCont: dCont, nAdd: nFbM - nCont, dAdd: dCont, isMixed: false, diaStepDiff: 0, matched: true, isContOnly: (nFbM === nCont) };
+    return spFb;
+  }
+
   function makeStirrupSpec(legs, d, s, tag) {
     legs = Math.max(2, Math.round(legs || 2));
     d = Math.max(6, Math.round(d || 8));
@@ -720,24 +1189,109 @@
     var a1 = Math.PI * d * d / 4;
     var asv = legs * a1;
     var asv_s = asv / s; // mm²/mm
-    var sTag = (d >= 10 && tag === "C") ? "C" : "A";
+    var sTag = (d >= 10 && tag === "C") ? "C" : (tag === "C" && d >= 8 ? "C" : "A");
     return {
       legs: legs, d: d, s: s, g: s, a1: a1, asv: asv, v: asv_s, asv_s: asv_s,
       tag: sTag, text: sTag + d + "@" + s + "(" + legs + ")"
     };
   }
 
-  // 按梁宽自适应多肢箍选筋（b<350: 2/4肢; 350~450: 4/2/6肢; 450~650: 4/6/2肢; >=650: 6/8/4肢），优先常规间距再加密至 80mm
-  function pickStirrupSmart(asvNeed, b, isEndZone, tag) {
+  // GB 50010 §8.3.1 & 22G101-1 基本锚固长度 lab、抗震锚固长度 laE 与柱宽直/弯锚及贯通中柱直径限值
+  function calcAnchorageLengths(cc, rb, seismic, d) {
+    if (typeof cc === "string") { cc = CONC[cc] || CONC.C30; }
+    if (typeof rb === "string") { rb = REBAR[rb] || REBAR.HRB400; }
+    if (typeof seismic === "string") { seismic = seismicOf(seismic); }
+    d = Math.max(8, Number(d) || 16);
+    var alpha = (rb && rb.tag === "A") ? 0.16 : 0.14;
+    var fy = (rb && rb.fy) || 360;
+    var ft = (cc && cc.ft) || 1.43;
+    var lab = Math.max(200, Math.ceil((alpha * (fy / Math.max(ft, 0.5)) * d) / 5) * 5);
+    var sid = (seismic && seismic.id) || "none";
+    var zetaE = (sid === "g1" || sid === "g2") ? 1.15 : (sid === "g3" ? 1.05 : 1.00);
+    var zetaA = d > 25 ? 1.10 : 1.00;
+    var labE = Math.ceil((lab * zetaE) / 5) * 5;
+    var laE = Math.max(200, Math.ceil((lab * zetaE * zetaA) / 5) * 5);
+    var bendStraight = Math.ceil((0.4 * labE) / 5) * 5;
+    return { d: d, lab: lab, labE: labE, laE: laE, bendStraight: bendStraight, zetaE: zetaE, zetaA: zetaA };
+  }
+
+  function calcMaxBarDiaForColumn(hcIntMm, hcEndMm, cCol, cc, rb, seismic, isNonFrame) {
+    if (typeof cc === "string") { cc = CONC[cc] || CONC.C30; }
+    if (typeof rb === "string") { rb = REBAR[rb] || REBAR.HRB400; }
+    if (typeof seismic === "string") { seismic = seismicOf(seismic); }
+    var sid = (seismic && seismic.id) || "none";
+    var isSeis12 = !isNonFrame && (sid === "g1" || sid === "g2");
+    var dMax = 32;
+    var reason = "";
+    // 1) GB 50011 §6.3.4-3：一、二级抗震框架梁贯通中柱纵筋直径不应大于柱该方向截面尺寸的 1/20
+    if (isSeis12 && hcIntMm > 0) {
+      var limInt = hcIntMm / 20;
+      var bestInt = 12;
+      for (var i = 0; i < BEAM_DIAS.length; i++) {
+        if (BEAM_DIAS[i] <= limInt + 1e-6) { bestInt = BEAM_DIAS[i]; }
+      }
+      if (bestInt < dMax) { dMax = bestInt; reason = "贯通中柱 hc=" + Math.round(hcIntMm) + "mm → d≤hc/20=" + Math.round(limInt) + "mm"; }
+    }
+    // 2) 22G101-1 端支座弯锚平直段要求：hc - c_col >= 0.4 * labE
+    if (!isNonFrame && hcEndMm > 0) {
+      var availEnd = Math.max(120, hcEndMm - (cCol || 25));
+      var bestEnd = 12;
+      for (var j = 0; j < BEAM_DIAS.length; j++) {
+        var an = calcAnchorageLengths(cc, rb, seismic, BEAM_DIAS[j]);
+        if (an.bendStraight <= availEnd + 1e-6) { bestEnd = BEAM_DIAS[j]; }
+      }
+      if (bestEnd < dMax) { dMax = bestEnd; reason = "端支座 hc=" + Math.round(hcEndMm) + "mm 弯锚 0.4labE → d≤" + bestEnd + "mm"; }
+    }
+    return { dMax: dMax, hcInt: hcIntMm || 0, hcEnd: hcEndMm || 0, reason: reason };
+  }
+
+  // GB 50011 §6.3.3 抗震最小配箍率系数（一级 0.30、二级 0.28、三四级 0.26、非抗震 0.24；非框架梁按非抗震 0.24）
+  function beamRhoSvMinCoef(seismic, isNonFrame) {
+    if (isNonFrame) { return 0.24; }
+    var sid = (seismic && seismic.id) || "none";
+    if (sid === "g1") { return 0.30; }
+    if (sid === "g2") { return 0.28; }
+    if (sid === "g3" || sid === "g4") { return 0.26; }
+    return 0.24;
+  }
+
+  // 按梁宽与抗震等级自适应多肢箍选筋（GB 50010 §9.2.9 & GB 50011 表6.3.3：
+  // 一级 d>=10, s_enc<=min(h/4,6d,100)；二级 d>=8, s_enc<=min(h/4,8d,100)；三四级 s_enc<=min(h/4,8d,150)；非加密区<=2*s_enc）
+  function pickStirrupSmart(asvNeed, b, isEndZone, tag, stirCtx) {
+    stirCtx = stirCtx || {};
+    var seismic = stirCtx.seismic || SEISMIC_COL.none;
+    var sid = seismic.id || "none";
+    var isSeis = (sid !== "none") && !stirCtx.isNonFrame;
+    var h = stirCtx.h || 500;
+    var dLongMin = stirCtx.dLongMin || 14;
     var legOpts = b >= 650 ? [6, 8, 4, 2]
       : (b >= 450 ? [4, 6, 2]
-      : (b >= 350 ? [4, 2, 6] : [2, 4]));
-    var stdGaps = isEndZone ? [100, 120, 150, 200] : [200, 150, 120, 100];
-    // 阶梯优选：1) 常用直径 [8,10,12] + 常规间距（按梁宽多肢箍优先） -> 2) 直径14 + 常规间距 -> 3) 加密至 @80
+      : (b >= 350 ? (isSeis ? [4, 6, 2] : [4, 2, 6]) : [2, 4]));
+    var minDia = (isSeis && sid === "g1") ? 10 : 8;
+    var maxGap = isEndZone ? 200 : 200;
+    if (isSeis) {
+      var dLongEff = Math.max(dLongMin, (sid === "g1" || sid === "g2") ? 14 : 12);
+      var sEncLim = sid === "g1" ? Math.min(Math.floor(h / 4), 6 * dLongEff, 100)
+        : (sid === "g2" ? Math.min(Math.floor(h / 4), 8 * dLongEff, 100)
+        : Math.min(Math.floor(h / 4), 8 * dLongEff, 150));
+      // 归整到常用工程模数间距（80 / 100 / 120 / 150 / 200），绝不出现 @90/180
+      sEncLim = sEncLim >= 150 ? 150 : (sEncLim >= 120 ? 120 : (sEncLim >= 100 ? 100 : 80));
+      maxGap = isEndZone ? sEncLim : Math.min(200, Math.max(150, sEncLim * 2));
+    } else if (stirCtx.isCantilever || stirCtx.isCoupling) {
+      maxGap = 100;
+    } else if (h <= 300) {
+      maxGap = 150;
+    }
+    var baseGaps = isEndZone ? [100, 120, 150, 200] : [200, 150, 120, 100];
+    var stdGaps = baseGaps.filter(function (g) { return g <= maxGap; });
+    if (!stdGaps.length) { stdGaps = [80]; }
+    var dTier1 = [8, 10, 12].filter(function (d) { return d >= minDia; });
+    if (!dTier1.length) { dTier1 = [10, 12]; }
+    var dTier3 = [10, 12, 14].filter(function (d) { return d >= minDia; });
     var tiers = [
-      { dias: [8, 10, 12], gaps: stdGaps },
+      { dias: dTier1, gaps: stdGaps },
       { dias: [14], gaps: stdGaps },
-      { dias: [10, 12, 14], gaps: [80] }
+      { dias: dTier3, gaps: [80] }
     ];
     for (var ti = 0; ti < tiers.length; ti++) {
       var dias = tiers[ti].dias, gaps = tiers[ti].gaps;
@@ -971,7 +1525,8 @@
     var psiRaw = 1.1 - 0.65 * cc.ftk / Math.max(rhoTe * sigmaSq, 1e-9);
     var psi = clamp(psiRaw, 0.2, 1.0);
     var cs = clamp(c, 20, 65);
-    var deq = bar.d / Math.max(rb.nu || 1.0, 0.7);
+    var dBase = (bar.deq && bar.deq > 0) ? bar.deq : bar.d;
+    var deq = dBase / Math.max(rb.nu || 1.0, 0.7);
     var alphaCr = 1.9; // 受弯构件
     var wmax = alphaCr * psi * (sigmaSq / rb.Es) * (1.9 * cs + 0.08 * deq / rhoTe);
     return {
@@ -1085,7 +1640,7 @@
     var b = geom.b, h = geom.h, c = geom.c, dStir = (overrideZone && overrideZone.stirD) || 8;
     var ovTop = overrideZone && overrideZone.topN > 0 ? { n: overrideZone.topN, d: overrideZone.topD } : null;
     var ovBot = overrideZone && overrideZone.botN > 0 ? { n: overrideZone.botN, d: overrideZone.botD } : null;
-    var seismic = geom.seismic || SEISMIC_COL.none;
+    var seismic = geom.isNonFrame ? SEISMIC_COL.none : (geom.seismic || SEISMIC_COL.none);
     var diaOpts = { minBarDia: geom.minBarDia, maxBarDia: geom.maxBarDia };
     var flexBase = { seismic: seismic, isEndZone: !!isEndZone, beamMaxRho: geom.beamMaxRho };
 
@@ -1128,8 +1683,9 @@
 
     solveFlexPair(dStir);
 
-    // 斜截面受剪（GB 50010 §6.3.1 & §6.3.4）
+    // 斜截面受剪（GB 50010 §6.3.1 & §6.3.4 & GB 50011 表6.3.3）
     var h0v, Vd, hwRatio, secCoef, Vlim, secShearOk, Vc, fyv, asvTor, asvCalc, rhoSvMin, asvMin, asvNeed, stir;
+    var rhoSvCoef = beamRhoSvMinCoef(seismic, !!geom.isNonFrame);
     function solveShear() {
       h0v = Math.min(top.h0, bot.h0);
       Vd = Math.abs(zInput.shear.Vd || 0);
@@ -1139,33 +1695,35 @@
       secShearOk = Vd <= Vlim + 1e-6;
       Vc = 0.7 * cc.ft * b * h0v / 1000; // kN
       fyv = Math.min(rb.fy, 360); // 箍筋设计强度（HRB400 取 360，HPB300 取 270）
-      if (dStir <= 8 && !overrideZone) { fyv = 270; } // 默认 A8 用 HPB300
+      if (dStir <= 8 && rb.tag !== "C" && !overrideZone) { fyv = 270; }
       asvTor = (geom.torsionAst1_s && geom.torsionAst1_s > 0) ? (2 * geom.torsionAst1_s) : 0; // GB 50010 §6.4.4 受扭外圈双肢箍需求
       asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0; // mm²/mm
-      rhoSvMin = 0.24 * cc.ft / fyv;
+      rhoSvMin = rhoSvCoef * cc.ft / fyv;
       asvMin = rhoSvMin * b; // mm²/mm
       asvNeed = Math.max(asvCalc + asvTor, asvMin);
+      var dLongMinZ = Math.min((top && top.bar && top.bar.dMin) || 14, (bot && bot.bar && bot.bar.dMin) || 14);
+      var stirCtxZ = { seismic: seismic, h: h, dLongMin: dLongMinZ, isNonFrame: !!geom.isNonFrame, isCantilever: !!geom.isCantilever, isCoupling: !!geom.isCoupling };
 
       if (overrideZone && overrideZone.stirD > 0 && overrideZone.stirS > 0) {
         stir = makeStirrupSpec(overrideZone.stirLegs || 2, overrideZone.stirD, overrideZone.stirS, rb.tag);
-        fyv = (stir.d <= 8 && stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
+        fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
         asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
-        rhoSvMin = 0.24 * cc.ft / fyv;
+        rhoSvMin = rhoSvCoef * cc.ft / fyv;
         asvMin = rhoSvMin * b;
         asvNeed = Math.max(asvCalc + asvTor, asvMin);
       } else {
-        stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
+        stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag, stirCtxZ);
         fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
         // 同步按实选箍筋强度重核 asvCalc/asvMin
         asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
-        rhoSvMin = 0.24 * cc.ft / fyv;
+        rhoSvMin = rhoSvCoef * cc.ft / fyv;
         asvMin = rhoSvMin * b;
         asvNeed = Math.max(asvCalc + asvTor, asvMin);
         if (stir.asv_s + 1e-9 < asvNeed) {
-          stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag);
+          stir = pickStirrupSmart(asvNeed, b, isEndZone, rb.tag, stirCtxZ);
           fyv = (stir.tag === "A") ? 270 : Math.min(rb.fy, 360);
           asvCalc = Vd > Vc ? ((Vd - Vc) * 1000 / Math.max(fyv * h0v, 1e-9)) : 0;
-          rhoSvMin = 0.24 * cc.ft / fyv;
+          rhoSvMin = rhoSvCoef * cc.ft / fyv;
           asvMin = rhoSvMin * b;
           asvNeed = Math.max(asvCalc + asvTor, asvMin);
         }
@@ -2238,7 +2796,16 @@
     var h = (wh2.h || 0.5) * 1000;
     if (wh2.circle) { b = (sec.d || 0.4) * 1000 * 0.8; h = (sec.d || 0.4) * 1000; }
     var cCov = (ov.cover != null && ov.cover >= 15) ? ov.cover : (kind === "beam" ? env.cBeam : env.cCol);
-    var geom = { b: b, h: h, c: cCov, circle: !!wh2.circle, minBarDia: opts.minBarDia, maxBarDia: opts.maxBarDia, slsControlRebar: opts.slsControlRebar !== false, beamMaxRho: (opts.beamMaxRho > 0 ? Number(opts.beamMaxRho) / 100 : 0.025), seismic: seismic };
+    var geom = {
+      b: b, h: h, c: cCov, circle: !!wh2.circle,
+      minBarDia: opts.minBarDia, maxBarDia: opts.maxBarDia,
+      slsControlRebar: opts.slsControlRebar !== false,
+      beamMaxRho: (opts.beamMaxRho > 0 ? Number(opts.beamMaxRho) / 100 : 0.025),
+      seismic: seismic,
+      isNonFrame: !!opts.isNonFrame,
+      isCantilever: !!opts.isCantilever,
+      isCoupling: !!(opts.isCoupling || (mObj && (mObj.isCouplingBeam || mObj.kind === "coupling")) || opts.manualKind === "coupling")
+    };
     var A_m2 = sectionA(sec) || (b * h / 1e6);
 
     /* ========== C. 混凝土柱 / 斜撑 三区段设计 ========== */
@@ -2419,7 +2986,7 @@
     var marginB = Math.min(1 - Math.max(worstEtaM, worstEtaV), deflRes.ok ? (deflRes.lim / Math.max(deflRes.val, 1e-9) - 1) : -1);
     if (!isFinite(marginB)) { marginB = 1; }
 
-    return {
+    var resBeam = {
       mid: mid, type: "conc", mat: matLabel, kind: kind, cls: cls, L: L,
       sec: sec, geom: geom, cc: cc, rb: rb, env: env, seismic: seismic,
       codeConc: codeConc, codeSteel: codeSteel,
@@ -2449,7 +3016,2133 @@
       shearOk: shearOk, bendOk: bendOk, bendCapOk: bendCapOk, crackOk: crackOk, deflOk: deflRes.ok,
       ok: okB, margin: marginB,
       concVol: A_m2 * L,
-      overrides: ov
+      overrides: ov,
+      _elasticDeflK_mm: opts.elasticDeflK_mm || 0,
+      _pingfaOpts: extractPingfaOpts(opts),
+      isNonFrame: !!opts.isNonFrame,
+      isCantilever: !!opts.isCantilever
+    };
+    if (!opts._deferChainPingfa) {
+      coordinateBeamChainPingfa([{
+        mid: mid, r: resBeam, rev: false, lenM: L,
+        isCantilever: !!opts.isCantilever,
+        isCoupling: !!resBeam.isCouplingBeam,
+        isNonFrame: !!opts.isNonFrame,
+        hSlab: inferBeamSlabThick(mObj, opts.model, opts.nodesMap, opts.areaSec, opts)
+      }], {
+        prefix: resBeam.isCouplingBeam ? "LL" : (opts.isNonFrame ? "L" : "KL"),
+        code: (resBeam.isCouplingBeam ? "LL" : (opts.isNonFrame ? "L" : "KL")) + (mid != null ? mid : ""),
+        spanTag: "",
+        isNonFrame: !!opts.isNonFrame,
+        pingfaOpts: resBeam._pingfaOpts
+      });
+    } else {
+      resBeam.pingfa = buildBeamPingfa(resBeam);
+    }
+    return resBeam;
+  }
+
+  /* ---------- 22G101-1 & YJK 梁平法集中标注 + 原位标注协调选筋引擎 ---------- */
+
+  function extractPingfaOpts(opts) {
+    opts = opts || {};
+    var mfRaw = (opts.pingfaMergeFactor != null && isFinite(Number(opts.pingfaMergeFactor))) ? Number(opts.pingfaMergeFactor) : 0.15;
+    var stRaw = (opts.pingfaMergeSpanTol != null && isFinite(Number(opts.pingfaMergeSpanTol))) ? Number(opts.pingfaMergeSpanTol) : 0.20;
+    return {
+      topContCount: opts.pingfaTopContCount === "auto" ? "auto" : 2,
+      botContMode: opts.pingfaBotContMode === "inSitu" ? "inSitu" : "both",
+      allowMixedDia: opts.pingfaAllowMixedDia !== false,
+      maxDiaStep: Math.max(1, Math.min(3, Number(opts.pingfaMaxDiaStep) || 2)),
+      mergeSupport: opts.pingfaMergeSupport !== false,
+      erectDia: Math.max(10, Math.min(16, Number(opts.pingfaErectDia) || 12)),
+      waistAuto: opts.pingfaWaistAuto !== false,
+      colDiaLimit: opts.pingfaColDiaLimit !== false,
+      botCutoff: !!opts.pingfaBotCutoff,
+      mergeEnable: opts.pingfaMergeEnable !== false,
+      mergeFactor: clamp(mfRaw, 0, 0.50),
+      mergeSpanTol: clamp(stRaw, 0, 0.50),
+      mergeCompactDup: opts.pingfaMergeCompactDup !== false,
+      slabThick: (opts.pingfaSlabThick != null && isFinite(Number(opts.pingfaSlabThick))) ? Math.max(0, Number(opts.pingfaSlabThick)) : null
+    };
+  }
+
+  // 自动识别梁侧相连楼板厚度（mm）：优先读相连水平面单元厚；YJK楼层模型默认 120mm；纯单根/2D框架无楼板时按 0（矩形梁全高）
+  function inferBeamSlabThick(mObj, model, nodesMap, areaSec, opts) {
+    if (opts && opts.pingfaSlabThick != null && isFinite(Number(opts.pingfaSlabThick))) {
+      return Math.max(0, Number(opts.pingfaSlabThick));
+    }
+    if (model && Array.isArray(model.areas) && model.areas.length && nodesMap && mObj) {
+      var na = nodesMap[mObj.a], nb = nodesMap[mObj.b];
+      if (na && nb) {
+        var zb = 0.5 * ((isFinite(na.z) ? na.z : (na.y || 0)) + (isFinite(nb.z) ? nb.z : (nb.y || 0)));
+        var bestT = 0;
+        for (var ai = 0; ai < model.areas.length; ai++) {
+          var ar = model.areas[ai];
+          if (!ar || ar.role === "wall" || ar.isWall || !Array.isArray(ar.nodes) || ar.nodes.length < 3) { continue; }
+          var zSum = 0, zCnt = 0;
+          for (var ni = 0; ni < ar.nodes.length; ni++) {
+            var nd = nodesMap[ar.nodes[ni]];
+            if (nd) { zSum += (isFinite(nd.z) ? nd.z : (nd.y || 0)); zCnt++; }
+          }
+          if (!zCnt) { continue; }
+          if (Math.abs(zSum / zCnt - zb) < 0.25) {
+            var aSec = (areaSec && areaSec[ar.id]) || null;
+            var tMm = Math.round(((aSec && aSec.t) || ar.t || 0.12) * 1000);
+            if (tMm > bestT) { bestT = tMm; }
+          }
+        }
+        if (bestT > 0) { return bestT; }
+      }
+    }
+    if (model && model.storyMeta && Array.isArray(model.storyMeta.stories) && model.storyMeta.stories.length) {
+      return 120;
+    }
+    return 0;
+  }
+
+  // GB 50010 §9.2.13 构造腰筋 G 与 §6.4 抗扭腰筋 N 统一计算（含 22G101-1 拉筋间距 = 2×非加密区箍筋间距）
+  function calcBeamWaistRebar(b, h, hSlab, torsionRes, rb, pfOpts, sMidStir) {
+    pfOpts = pfOpts || {};
+    var tag = (rb && rb.tag) || "C";
+    var hw = Math.max(0, h - (hSlab || 0));
+    var needConstr = (pfOpts.waistAuto !== false) && (hw >= 450 - 1e-6);
+    var minPerSideBySpace = needConstr ? Math.max(1, Math.ceil(hw / 200) - 1) : 1;
+    var minAreaPerSideConstr = needConstr ? (0.001 * b * hw) : 0;
+    var tieGap = Math.max(200, Math.min(400, (sMidStir || 200) * 2));
+    var tieTextStr = (b > 350 ? "A8" : "A6") + "@" + tieGap;
+
+    if (torsionRes && !torsionRes.isMinor && torsionRes.Astl > 0) {
+      var astlNeed = torsionRes.Astl;
+      var bestN = null;
+      var diasN = [12, 14, 16, 18, 20];
+      for (var di = 0; di < diasN.length; di++) {
+        var d = diasN[di];
+        if (d < 14 && astlNeed > 450) { continue; }
+        var a1 = Math.PI * d * d / 4;
+        var nPerSide = Math.max(minPerSideBySpace, Math.ceil(astlNeed / (2 * a1)), Math.ceil(minAreaPerSideConstr / a1));
+        var sp = hw > 0 ? (hw / (nPerSide + 1)) : 180;
+        if (hw >= 450 && sp > 200 + 1e-6) { continue; }
+        var totArea = 2 * nPerSide * a1;
+        if (!bestN || totArea < bestN.area - 1e-6) {
+          bestN = {
+            kind: "N", n: 2 * nPerSide, nPerSide: nPerSide, d: d, tag: tag,
+            hw: Math.round(hw), spacing: Math.round(sp), area: totArea,
+            text: "N" + (2 * nPerSide) + tag + d,
+            tieText: tieTextStr
+          };
+        }
+      }
+      if (bestN) { return bestN; }
+    }
+
+    if (needConstr) {
+      var diasG = [12, 14, 16];
+      var bestG = null;
+      for (var gi = 0; gi < diasG.length; gi++) {
+        var dg = diasG[gi];
+        var a1g = Math.PI * dg * dg / 4;
+        var nSideG = Math.max(minPerSideBySpace, Math.ceil(minAreaPerSideConstr / a1g));
+        var spG = hw / (nSideG + 1);
+        var totAreaG = 2 * nSideG * a1g;
+        if (!bestG || totAreaG < bestG.area - 1e-6) {
+          bestG = {
+            kind: "G", n: 2 * nSideG, nPerSide: nSideG, d: dg, tag: tag,
+            hw: Math.round(hw), spacing: Math.round(spG), area: totAreaG,
+            text: "G" + (2 * nSideG) + tag + dg,
+            tieText: tieTextStr
+          };
+        }
+      }
+      return bestG;
+    }
+    return null;
+  }
+
+  function fmtPingfaBar(bar, isTop) {
+    if (!bar) { return ""; }
+    if (bar.isMixed && bar.text) { return bar.text; }
+    if (bar.text && bar.rowCount > 1 && bar.pingfaRows) {
+      return bar.text;
+    }
+    var base = bar.shortText || ((bar.n || "") + (bar.tag || "C") + (bar.d || ""));
+    if (!base) { return bar.text || ""; }
+    if (bar.rows && bar.rows.length > 1 && base.indexOf("/") < 0) {
+      // 22G101-1 排布书写规则：上部纵筋 外排/内排；下部纵筋 内排/外排（如 6C25 2/4）
+      var rArr = isTop ? bar.rows : bar.rows.slice().reverse();
+      return base + " " + rArr.join("/");
+    }
+    return base;
+  }
+
+  // 辅助：格式化单跨箍筋平法字符串（C8@100/200(2) 或全长加密 C8@100(2)）
+  function formatSpanStirrupPingfa(r, isCantilever, isNonFrame) {
+    var zs = (r && r.zones) || [];
+    var isCoupling = !!r.isCouplingBeam;
+    var hMm = (r.geom && r.geom.h) || 500;
+    var shortBeam = (r.L && hMm > 0) ? ((r.L * 1000) / hMm <= 4.0) : false;
+    var fullEnc = isCoupling || !!isCantilever || shortBeam;
+    if (zs.length >= 3 && zs[0].shear && zs[1].shear && zs[2].shear) {
+      var st0 = zs[0].shear.stir, st1 = zs[1].shear.stir, st2 = zs[2].shear.stir;
+      if (st0 && st1 && st2) {
+        var stEnd = (st2.asv_s > st0.asv_s) ? st2 : st0;
+        var sEnd = Math.min(st0.s, st2.s);
+        var sMid = st1.s;
+        var legs = Math.max(stEnd.legs || 2, st1.legs || 2);
+        var dSt = Math.max(stEnd.d || 8, st1.d || 8);
+        var stTag = (stEnd.tag === "C" || st1.tag === "C") ? "C" : (stEnd.tag || "A");
+        // GB 50011 §6.3.3：抗震框架梁非加密区最大间距不应大于加密区间距的 2 倍
+        var isSeisFrame = !isNonFrame && r.seismic && r.seismic.id && r.seismic.id !== "none";
+        if (isSeisFrame && sMid > sEnd * 2) { sMid = sEnd * 2; }
+        var text = (!fullEnc && sEnd < sMid)
+          ? (stTag + dSt + "@" + sEnd + "/" + sMid + "(" + legs + ")")
+          : (stTag + dSt + "@" + Math.min(sEnd, sMid) + "(" + legs + ")");
+        return { text: text, legs: legs, d: dSt, sEnd: sEnd, sMid: fullEnc ? Math.min(sEnd, sMid) : sMid, tag: stTag, fullEnc: fullEnc };
+      }
+    }
+    var stFb = r.stirrup || { legs: 2, d: 8, s: 150, tag: "C", text: "C8@150(2)" };
+    return { text: stFb.text || "", legs: stFb.legs || 2, d: stFb.d || 8, sEnd: stFb.s || 150, sMid: stFb.s || 150, tag: stFb.tag || "C", fullEnc: fullEnc };
+  }
+
+  // 反算写回后重新同步单根梁全部校核指标（承载力、裂缝、挠度、底顶比、ok）
+  function refreshBeamAfterPingfa(r) {
+    if (!r || !r.zones || r.zones.length < 3) { return; }
+    var geom = r.geom, cc = r.cc, rb = r.rb, env = r.env, seismic = r.seismic || SEISMIC_COL.none;
+    var b = geom.b, h = geom.h, c = geom.c;
+    r.zones.forEach(function (z) {
+      z.top.asDist = z.top.bar.asDist;
+      z.top.h0 = Math.max(50, h - z.top.bar.asDist);
+      z.top.rhoReal = z.top.bar.area / Math.max(b * h, 1e-9);
+      z.bot.asDist = z.bot.bar.asDist;
+      z.bot.h0 = Math.max(50, h - z.bot.bar.asDist);
+      z.bot.rhoReal = z.bot.bar.area / Math.max(b * h, 1e-9);
+      evalBeamCapacity(z.top, z.bot.bar.area, z.bot.bar.asDist, b, cc, rb);
+      evalBeamCapacity(z.bot, z.top.bar.area, z.top.bar.asDist, b, cc, rb);
+      z.crackTop = calcCrackWidth(z.forces.top.Mq, b, h, z.top.h0, c, z.top.bar, cc, rb, env.wLim);
+      z.crackBot = calcCrackWidth(z.forces.bot.Mq, b, h, z.bot.h0, c, z.bot.bar, cc, rb, env.wLim);
+      z.crack = z.crackTop.wmax >= z.crackBot.wmax ? Object.assign({ side: "top" }, z.crackTop) : Object.assign({ side: "bot" }, z.crackBot);
+      var botTopMin = (z.isEndZone && seismic && seismic.beamBotTopMin > 0 && z.forces.top.Md > 1e-4) ? seismic.beamBotTopMin : 0;
+      z.botTopMin = botTopMin;
+      z.botTopRatio = z.bot.bar.area / Math.max(z.top.bar.area, 1e-9);
+      z.botTopOk = !(botTopMin > 0) || (z.botTopRatio + 1e-6 >= botTopMin);
+      z.ok = z.top.ok && z.bot.ok && z.botTopOk && z.shear.ok && z.crackTop.ok && z.crackBot.ok;
+    });
+    var deflRes = calcBeamDeflection(r.L, geom, r.zones[1], cc, rb,
+      r.zones[1].forces.bot.Mk, r.zones[1].forces.bot.Mq, r._elasticDeflK_mm || (r.deflDetail && r.deflDetail.elasticDeflK) || 0);
+    r.deflDetail = deflRes;
+    r.defl = deflRes.val;
+    r.deflAllow = deflRes.lim;
+    r.deflOk = deflRes.ok;
+
+    var topBars3 = r.zones.map(function (z) { return z.top.bar; });
+    var botBars3 = r.zones.map(function (z) { return z.bot.bar; });
+    var realTop = topBars3.reduce(function (a, b2) { return b2.area > a.area ? b2 : a; }, topBars3[0]);
+    var realBot = botBars3.reduce(function (a, b2) { return b2.area > a.area ? b2 : a; }, botBars3[0]);
+    var worstCrack = r.zones.map(function (z) { return z.crack; }).reduce(function (a, b2) { return b2.wmax > a.wmax ? b2 : a; }, r.zones[0].crack);
+    var worstEtaM = Math.max.apply(null, r.zones.map(function (z) { return Math.max(z.top.etaM, z.bot.etaM); }));
+    var worstEtaV = Math.max.apply(null, r.zones.map(function (z) { return z.shear.etaV; }));
+
+    r.topBars3 = topBars3;
+    r.botBars3 = botBars3;
+    r.asRealTop = realTop;
+    r.asRealBot = realBot;
+    r.asReal = { text: realBot.text, area: realTop.area + realBot.area, n: realBot.n, d: realBot.d };
+    r.h0 = r.zones[1].bot.h0;
+    r.over = r.zones.some(function (z) { return z.top.overLimit || z.bot.overLimit; });
+    r.crack = worstCrack.wmax;
+    r.bendCapOk = r.zones.every(function (z) { return z.top.capOk && z.bot.capOk; });
+    r.bendOk = r.zones.every(function (z) { return z.top.ok && z.bot.ok && z.botTopOk !== false; });
+    r.shearOk = r.zones.every(function (z) { return z.shear.ok; });
+    r.crackOk = r.zones.every(function (z) { return z.crackTop.ok && z.crackBot.ok; });
+    r.torsionOk = !r.torsion || !!r.torsion.ok;
+    var cplOk = !(r.couplingInfo && r.couplingInfo.overShear);
+    r.ok = r.bendOk && r.shearOk && r.crackOk && r.deflOk && r.torsionOk && cplOk;
+    var marginB = Math.min(1 - Math.max(worstEtaM, worstEtaV), deflRes.ok ? (deflRes.lim / Math.max(deflRes.val, 1e-9) - 1) : -1);
+    r.margin = isFinite(marginB) ? marginB : 1;
+  }
+
+  /**
+   * YJK 级连续梁（含单跨梁）22G101-1 平法全链协调选筋算法
+   * 核心保证：
+   *  1. 集中标注上部通长筋（默认 2 根角筋 + 多肢箍自动配架立筋 +(nCd)）与全部原位支座/跨中上部纵筋严格匹配；
+   *  2. 集中标注下部通长筋（默认 2 根角筋；或切换逐跨原位模式）与全部跨下部纵筋严格匹配，并满足箍筋肢数与梁端底顶比；
+   *  3. 抗震一、二级框架梁严格满足 GB 50011 §6.3.4 通长筋 ≥ 2C14 且 ≥ 1/4 两端最大配筋面积；
+   *  4. 同排大小直径搭配级差 ≤ maxDiaStep（默认 2 级且 ≤ 6mm），角筋在前用 "+" 联结，多排每排 ≥ 2 根且外排 ≥ 内排；
+   *  5. 中间支座默认取大拉通归并（可配置非对称分标）；腹板高度 hw ≥ 450mm 自动配置构造腰筋 G，受扭配置 N；
+   *  6. 协调选筋结果写回全部跨截面，实时反算 Mu / 裂缝(deq) / 挠度 / 受压区高度 / 底顶比，图算 100% 一致！
+   */
+  function coordinateBeamChainPingfa(chainItems, chainMeta) {
+    if (!chainItems || !chainItems.length) { return null; }
+    chainMeta = chainMeta || {};
+    var pfOpts = Object.assign(extractPingfaOpts({}), chainMeta.pingfaOpts || {});
+    var nSpans = chainItems.length;
+    var firstR = chainItems[0].r;
+    var rb = firstR.rb || REBAR.HRB400;
+    var tag = rb.tag || "C";
+    var seismic = firstR.seismic || SEISMIC_COL.none;
+    var isCoupling = !!chainItems[0].isCoupling || !!firstR.isCouplingBeam;
+    var isPureCant = (chainMeta.prefix === "XL");
+    var isNonFrame = !!chainMeta.isNonFrame || chainMeta.prefix === "L" || isPureCant;
+    var isSeis12 = !isNonFrame && (seismic.id === "g1" || seismic.id === "g2");
+    var isSeisAny = !isNonFrame && seismic.id && seismic.id !== "none";
+    var colAncInfo = calcMaxBarDiaForColumn(
+      chainMeta.hcIntMm || 0, chainMeta.hcEndMm || 0,
+      (firstR.env && firstR.env.cCol) || 25,
+      firstR.cc, rb, seismic, isNonFrame
+    );
+    var dMaxColUse = (pfOpts.colDiaLimit !== false && colAncInfo.dMax > 0) ? colAncInfo.dMax : 32;
+    var userMaxDia = (firstR.geom && firstR.geom.maxBarDia > 0) ? Number(firstR.geom.maxBarDia) : 32;
+    var diaOpts = {
+      minBarDia: Math.max(Number((firstR.geom && firstR.geom.minBarDia) || 12), isSeis12 ? 14 : 12),
+      maxBarDia: userMaxDia
+    };
+    var allowedDias = filterBarDias(BEAM_DIAS, diaOpts);
+    var colLimitedDias = allowedDias.filter(function (d) { return d <= dMaxColUse; });
+    if (!colLimitedDias.length) { colLimitedDias = allowedDias; }
+
+    // 1. 各跨箍筋规格与整梁集中标注箍筋（众数，同频取更密/更大肢数）
+    var spanStirs = chainItems.map(function (it) {
+      return formatSpanStirrupPingfa(it.r, it.isCantilever, isNonFrame);
+    });
+    var stirFreq = {}, cenStirObj = spanStirs[0], bestStirF = 0;
+    spanStirs.forEach(function (st) {
+      stirFreq[st.text] = (stirFreq[st.text] || 0) + 1;
+      if (stirFreq[st.text] > bestStirF || (stirFreq[st.text] === bestStirF && st.legs > cenStirObj.legs)) {
+        bestStirF = stirFreq[st.text];
+        cenStirObj = st;
+      }
+    });
+    var cenStir = cenStirObj.text;
+
+    // 辅助：按链方向取跨首/跨中/跨尾的原始 zone 引用（处理 rev 翻转）
+    function getSpanZone(si, pos) {
+      var it = chainItems[si];
+      var zs = it.r.zones;
+      if (pos === "mid") { return zs[1]; }
+      if (pos === "start") { return it.rev ? zs[2] : zs[0]; }
+      return it.rev ? zs[0] : zs[2];
+    }
+    function hasManualZone(si, pos, sideKey) {
+      var it = chainItems[si];
+      var ov = it.r.overrides || {};
+      var z = getSpanZone(si, pos);
+      var ovZ = ov.zones && z && ov.zones[z.key];
+      if (!ovZ) { return false; }
+      return sideKey === "top" ? (ovZ.topN > 0 && ovZ.topD > 0) : (ovZ.botN > 0 && ovZ.botD > 0);
+    }
+
+    // 1B. 专项分支：剪力墙连梁 LL（22G101-1 & JGJ 3 §7.2.26：全长贯通纵筋、无支座截断原位标注、全长加密箍筋、腰筋与交叉斜筋）
+    if (isCoupling && nSpans === 1) {
+      var itLL = chainItems[0], rLL = itLL.r, zsLL = rLL.zones;
+      var maxTopLL = Math.max(zsLL[0].top.asNeed || 0, zsLL[1].top.asNeed || 0, zsLL[2].top.asNeed || 0);
+      var maxBotLL = Math.max(zsLL[0].bot.asNeed || 0, zsLL[1].bot.asNeed || 0, zsLL[2].bot.asNeed || 0);
+      // 抗震连梁上下受力往复对称，若差值在 25% 内按对称纵筋统一选配
+      if (Math.max(maxTopLL, maxBotLL) <= Math.max(1, Math.min(maxTopLL, maxBotLL)) * 1.25) {
+        maxTopLL = maxBotLL = Math.max(maxTopLL, maxBotLL);
+      }
+      var dStirLL = (zsLL[0].shear && zsLL[0].shear.stir && zsLL[0].shear.stir.d) || 8;
+      var legsLL = Math.max(cenStirObj.legs || 2, 2);
+      function pickFullSpanBar(asNeedF, isTopF) {
+        var bestF = null;
+        for (var diF = 0; diF < allowedDias.length; diF++) {
+          var candF = pickMatchedBeamBars(asNeedF, { n: 2, d: allowedDias[diF] }, {
+            tag: tag, b: rLL.geom.b, h: rLL.geom.h, c: rLL.geom.c, dStir: dStirLL, isTop: isTopF,
+            stirLegs: legsLL, minOuterBars: legsLL >= 4 ? legsLL : 2,
+            allowMixedDia: pfOpts.allowMixedDia, maxDiaStep: pfOpts.maxDiaStep,
+            diaOpts: diaOpts, maxRho: rLL.geom.beamMaxRho,
+            cc: rLL.cc, rb: rLL.rb, env: rLL.env,
+            Md: Math.max.apply(null, zsLL.map(function (z) { return (isTopF ? z.forces.top.Md : z.forces.bot.Md) || 0; })),
+            Mq: Math.max.apply(null, zsLL.map(function (z) { return (isTopF ? z.forces.top.Mq : z.forces.bot.Mq) || 0; })),
+            xiLim: zsLL[0][isTopF ? "top" : "bot"].xiLim,
+            slsControl: rLL.geom.slsControlRebar !== false
+          });
+          if (!bestF || (candF.spacingOk && !bestF.spacingOk) ||
+              (candF.spacingOk === bestF.spacingOk && candF.area * (1 + (candF.rowCount - 1) * 0.18 + (candF.isMixed ? 0.08 : 0)) < bestF.area * (1 + (bestF.rowCount - 1) * 0.18 + (bestF.isMixed ? 0.08 : 0)))) {
+            bestF = candF;
+          }
+        }
+        return bestF || pickBeamBars(asNeedF, tag, rLL.geom.b, rLL.geom.c, dStirLL, isTopF, diaOpts);
+      }
+      var topBarLL = hasManualZone(0, "mid", "top") ? zsLL[1].top.bar : pickFullSpanBar(maxTopLL, true);
+      var botBarLL = hasManualZone(0, "mid", "bot") ? zsLL[1].bot.bar : pickFullSpanBar(maxBotLL, false);
+      zsLL.forEach(function (z) {
+        var ovZ = (rLL.overrides && rLL.overrides.zones && rLL.overrides.zones[z.key]) || null;
+        if (!(ovZ && ovZ.topN > 0)) { z.top.bar = topBarLL; }
+        if (!(ovZ && ovZ.botN > 0)) { z.bot.bar = botBarLL; }
+      });
+      refreshBeamAfterPingfa(rLL);
+      var wLL = calcBeamWaistRebar(rLL.geom.b, rLL.geom.h, itLL.hSlab || 0, rLL.torsion, rLL.rb, pfOpts, cenStirObj.sMid);
+      rLL.waist = wLL;
+      var dimLL = Math.round(rLL.geom.b) + "×" + Math.round(rLL.geom.h);
+      var codeLL = chainMeta.code || ("LL" + (rLL.mid != null ? rLL.mid : "") + "(1)");
+      var topTxtLL = fmtPingfaBar(topBarLL, true), botTxtLL = fmtPingfaBar(botBarLL, false);
+      var contLL = topTxtLL + "; " + botTxtLL;
+      var diagLL = (rLL.couplingInfo && rLL.couplingInfo.needDiagRebar && rLL.couplingInfo.diagText) ? rLL.couplingInfo.diagText : "";
+      var waistLL = wLL ? wLL.text : "";
+      var extraLL = [waistLL, diagLL].filter(Boolean).join(" ");
+      var cenLinesLL = [{ text: codeLL + " " + dimLL, role: "head" }];
+      if (cenStir) { cenLinesLL.push({ text: cenStir, role: "stir" }); }
+      cenLinesLL.push({ text: contLL, role: "cont" });
+      if (extraLL) { cenLinesLL.push({ text: extraLL, role: "extra" }); }
+      var ancLL = calcAnchorageLengths(rLL.cc, rb, seismic, Math.max(topBarLL.dMax || 16, botBarLL.dMax || 16));
+      var detLL = {
+        lne: "全长加密（连梁）", lab: ancLL.lab, laE: Math.max(600, ancLL.laE),
+        bendStraight: ancLL.bendStraight, negLen1: "全长贯通伸入墙肢≥max(laE,600)", negLen2: "—",
+        erectLap: "—", waistTie: wLL ? wLL.tieText : "—", colAnchorage: { ok: true, note: "连梁纵筋直锚入剪力墙肢 ≥ max(laE, 600mm)" }
+      };
+      var chLL = {
+        chainId: chainMeta.chainId || ("CH_" + codeLL), code: codeLL, prefix: "LL", spanTag: chainMeta.spanTag || "(1)",
+        dim: dimLL, cenStirrup: cenStir, topCont: topTxtLL, topContMain: topTxtLL,
+        topContSpec: { n: topBarLL.n, d: topBarLL.d, area: topBarLL.area }, topErect: "",
+        botCont: botTxtLL, botContSpec: { n: botBarLL.n, d: botBarLL.d, area: botBarLL.area },
+        contLine: contLL, cenWaist: waistLL, cenDiag: diagLL, cenExtra: extraLL,
+        centralLines: cenLinesLL, supportTops: ["", ""],
+        supportDetails: [{ merged: true, text: "", left: "", right: "" }, { merged: true, text: "", left: "", right: "" }],
+        spanInSitu: [{ midTop: "", midBot: "", stirrup: "", waist: "", dim: "", extra: "" }],
+        intersections: [], detailing: detLL, memberIds: [itLL.mid],
+        checks: { topContMatched: true, botContMatched: true, topQuarterRuleOk: true, botQuarterRuleOk: true, erectBarsAdded: false, colAnchorageOk: true, rowRuleOk: topBarLL.rowRuleOk !== false && botBarLL.rowRuleOk !== false }
+      };
+      rLL.pingfa = {
+        chainId: chLL.chainId, chainSpanIndex: 0, chainSpanCount: 1, chainRev: false,
+        code: codeLL, prefix: "LL", spanTag: chLL.spanTag, dim: dimLL, head: codeLL + " " + dimLL,
+        stirrup: cenStir, cenStirrup: cenStir, topCont: topTxtLL, topContMain: topTxtLL, topContSpec: chLL.topContSpec, topErect: "",
+        botCont: botTxtLL, botContSpec: chLL.botContSpec, contLine: contLL,
+        leftTop: "", midTop: "", rightTop: "", midBot: "", leftBot: "", rightBot: "",
+        waist: waistLL, waistDetail: wLL, diag: diagLL, extraLine: extraLL,
+        centerLine: [codeLL + " " + dimLL, cenStir, contLL, extraLL].filter(Boolean).join("  "),
+        inSituText: "", summary: [codeLL + " " + dimLL, cenStir, contLL, extraLL].filter(Boolean).join("  "),
+        intersections: [], detailing: detLL, checks: chLL.checks, chain: chLL
+      };
+      return chLL;
+    }
+
+    // 2. 构建支座上部需求站位（vi = 0 .. nSpans）与各跨跨中上部需求站位
+    //    注意：悬挑跨自由端（leftCant 的 vi=0 或 rightCant 的 vi=nSpans）绝不标注支座负筋！
+    var isLeftFreeTip = !!(chainMeta.leftCant || (isPureCant && chainMeta.freeTipSide === "left"));
+    var isRightFreeTip = !!(chainMeta.rightCant || (isPureCant && chainMeta.freeTipSide === "right"));
+    var supportStations = [];
+    for (var vi = 0; vi <= nSpans; vi++) {
+      var lSpan = vi > 0 ? (vi - 1) : -1;
+      var rSpan = vi < nSpans ? vi : -1;
+      var isFreeTip = (vi === 0 && isLeftFreeTip) || (vi === nSpans && isRightFreeTip);
+      var lZ = lSpan >= 0 ? getSpanZone(lSpan, "end") : null;
+      var rZ = rSpan >= 0 ? getSpanZone(rSpan, "start") : null;
+      var lMan = lSpan >= 0 ? hasManualZone(lSpan, "end", "top") : false;
+      var rMan = rSpan >= 0 ? hasManualZone(rSpan, "start", "top") : false;
+      var lNeed = lZ ? Math.max(lZ.top.asNeed || 0, lMan ? lZ.top.bar.area : 0) : 0;
+      var rNeed = rZ ? Math.max(rZ.top.asNeed || 0, rMan ? rZ.top.bar.area : 0) : 0;
+
+      // 中间支座合并判别：YJK 默认取大拉通归并；关闭时仅在两侧需求相差 > 1.35 倍且均非零时分两侧标注
+      var isInterior = (lSpan >= 0 && rSpan >= 0);
+      var canMerge = isInterior && !lMan && !rMan && (
+        pfOpts.mergeSupport ||
+        Math.max(lNeed, rNeed) <= Math.max(1, Math.min(lNeed, rNeed)) * 1.35
+      );
+      supportStations.push({
+        vi: vi,
+        isFreeTip: isFreeTip,
+        isInterior: isInterior,
+        merged: canMerge,
+        lSpan: lSpan, rSpan: rSpan,
+        lZ: lZ, rZ: rZ,
+        lMan: lMan, rMan: rMan,
+        lNeed: lNeed, rNeed: rNeed
+      });
+    }
+
+    // 3. 联合寻优上部通长筋（默认 2 根角筋 2C dT）与全部支座/跨中上部匹配纵筋
+    var dTMinCode = isSeis12 ? 14 : 12;
+    var candDTs = allowedDias.filter(function (d) { return d >= dTMinCode; });
+    if (!candDTs.length) { candDTs = [allowedDias[allowedDias.length - 1] || 14]; }
+    var nTopCont = 2;
+    if (pfOpts.topContCount === "auto") {
+      var minBChain = Math.min.apply(null, chainItems.map(function (it) { return it.r.geom.b; }));
+      var minMidTopNeed = Math.min.apply(null, chainItems.map(function (it) { return it.r.zones[1].top.asNeed || 0; }));
+      var dTopMaxAllow = allowedDias[allowedDias.length - 1] || 25;
+      if (minBChain >= 550 && minMidTopNeed > 2 * Math.PI * dTopMaxAllow * dTopMaxAllow * 0.25) {
+        nTopCont = 4;
+      }
+    }
+
+    var totalChainLen = chainItems.reduce(function (s, it) { return s + Math.max(0.5, it.lenM || it.r.L || 4); }, 0);
+    var bestTopPlan = null;
+
+    function solveZoneTopWithCont(spanIdx, z, contSpec) {
+      var it = chainItems[spanIdx];
+      var r = it.r;
+      var dStirZ = (z.shear && z.shear.stir && z.shear.stir.d) || 8;
+      var legsZ = Math.max((z.shear && z.shear.stir && z.shear.stir.legs) || 2, cenStirObj.legs || 2);
+      return pickMatchedBeamBars(z.top.asNeed || 0, contSpec, {
+        tag: tag, b: r.geom.b, h: r.geom.h, c: r.geom.c, dStir: dStirZ, isTop: true,
+        stirLegs: legsZ,
+        dMaxCol: dMaxColUse,
+        minOuterBars: (legsZ >= 4) ? legsZ : 2,
+        allowMixedDia: pfOpts.allowMixedDia,
+        maxDiaStep: pfOpts.maxDiaStep,
+        diaOpts: diaOpts,
+        maxRho: r.geom.beamMaxRho,
+        cc: r.cc, rb: r.rb, env: r.env,
+        Md: z.forces.top.Md, Mq: z.forces.top.Mq,
+        xiLim: z.top.xiLim,
+        asCompReal: z.bot.bar.area, aspComp: z.bot.bar.asDist,
+        slsControl: r.geom.slsControlRebar !== false
+      });
+    }
+
+    for (var ti = 0; ti < candDTs.length; ti++) {
+      var dT = candDTs[ti];
+      var contTopSpec = { n: nTopCont, d: dT };
+      var aTopCont = nTopCont * Math.PI * dT * dT * 0.25;
+      var supBars = [];
+      var midTopBars = [];
+      var maxEndTopArea = aTopCont;
+      var allFeasible = true;
+      var extraSteelVol = 0; // mm²·m
+      var mixCount = 0, row2Count = 0, row3Count = 0, upDiaCount = 0;
+
+      // 3a. 求解全部支座上部纵筋
+      for (var svi = 0; svi < supportStations.length; svi++) {
+        var st = supportStations[svi];
+        var resSup = { merged: st.merged, leftBar: null, rightBar: null };
+        if (st.merged) {
+          var refSpan = st.lNeed >= st.rNeed ? st.lSpan : st.rSpan;
+          var refR = chainItems[refSpan].r;
+          var bMinSup = Math.min(chainItems[st.lSpan].r.geom.b, chainItems[st.rSpan].r.geom.b);
+          var hMinSup = Math.min(chainItems[st.lSpan].r.geom.h, chainItems[st.rSpan].r.geom.h);
+          var dStirSup = Math.max((st.lZ.shear.stir && st.lZ.shear.stir.d) || 8, (st.rZ.shear.stir && st.rZ.shear.stir.d) || 8);
+          var needSup = Math.max(st.lNeed, st.rNeed);
+          var MdSup = Math.max(st.lZ.forces.top.Md || 0, st.rZ.forces.top.Md || 0);
+          var MqSup = Math.max(st.lZ.forces.top.Mq || 0, st.rZ.forces.top.Mq || 0);
+          var xiSup = Math.min(st.lZ.top.xiLim || 0.5, st.rZ.top.xiLim || 0.5);
+          var compSup = Math.min(st.lZ.bot.bar.area, st.rZ.bot.bar.area);
+          var legsSup = Math.max((st.lZ.shear.stir && st.lZ.shear.stir.legs) || 2, (st.rZ.shear.stir && st.rZ.shear.stir.legs) || 2, cenStirObj.legs || 2);
+          var barM = pickMatchedBeamBars(needSup, contTopSpec, {
+            tag: tag, b: bMinSup, h: hMinSup, c: refR.geom.c, dStir: dStirSup, isTop: true,
+            stirLegs: legsSup,
+            dMaxCol: dMaxColUse,
+            minOuterBars: (legsSup >= 4) ? legsSup : 2,
+            allowMixedDia: pfOpts.allowMixedDia, maxDiaStep: pfOpts.maxDiaStep,
+            diaOpts: diaOpts, maxRho: refR.geom.beamMaxRho,
+            cc: refR.cc, rb: refR.rb, env: refR.env,
+            Md: MdSup, Mq: MqSup, xiLim: xiSup,
+            asCompReal: compSup, aspComp: Math.max(st.lZ.bot.bar.asDist, st.rZ.bot.bar.asDist),
+            slsControl: refR.geom.slsControlRebar !== false
+          });
+          resSup.leftBar = barM;
+          resSup.rightBar = barM;
+          if (!barM.spacingOk || barM.area + 1e-6 < needSup) { allFeasible = false; }
+          if (barM.area > maxEndTopArea) { maxEndTopArea = barM.area; }
+          var lLen = chainItems[st.lSpan].lenM || 4, rLen = chainItems[st.rSpan].lenM || 4;
+          extraSteelVol += Math.max(0, barM.area - aTopCont) * (0.33 * (lLen + rLen));
+          if (barM.isMixed) { mixCount++; if (barM.contMatch && barM.contMatch.dAdd > dT) { upDiaCount++; } }
+          if (barM.rowCount === 2) { row2Count++; }
+          else if (barM.rowCount >= 3) { row3Count++; }
+        } else {
+          if (st.lSpan >= 0) {
+            var bL = st.lMan ? st.lZ.top.bar : solveZoneTopWithCont(st.lSpan, st.lZ, contTopSpec);
+            resSup.leftBar = bL;
+            if (!st.lMan && (!bL.spacingOk || bL.area + 1e-6 < st.lNeed)) { allFeasible = false; }
+            if (bL.area > maxEndTopArea) { maxEndTopArea = bL.area; }
+            extraSteelVol += Math.max(0, bL.area - aTopCont) * (0.36 * (chainItems[st.lSpan].lenM || 4));
+            if (bL.isMixed) { mixCount++; if (bL.contMatch && bL.contMatch.dAdd > dT) { upDiaCount++; } }
+            if (bL.rowCount === 2) { row2Count++; } else if (bL.rowCount >= 3) { row3Count++; }
+          }
+          if (st.rSpan >= 0) {
+            var bR = st.rMan ? st.rZ.top.bar : solveZoneTopWithCont(st.rSpan, st.rZ, contTopSpec);
+            resSup.rightBar = bR;
+            if (!st.rMan && (!bR.spacingOk || bR.area + 1e-6 < st.rNeed)) { allFeasible = false; }
+            if (bR.area > maxEndTopArea) { maxEndTopArea = bR.area; }
+            extraSteelVol += Math.max(0, bR.area - aTopCont) * (0.36 * (chainItems[st.rSpan].lenM || 4));
+            if (bR.isMixed) { mixCount++; if (bR.contMatch && bR.contMatch.dAdd > dT) { upDiaCount++; } }
+            if (bR.rowCount === 2) { row2Count++; } else if (bR.rowCount >= 3) { row3Count++; }
+          }
+        }
+        supBars.push(resSup);
+      }
+
+      // 3b. 求解各跨跨中上部纵筋（悬挑跨按 22G101-1 §8.9 由根部支座负筋贯通至悬挑端，不另设冲突跨中上筋）
+      for (var msi = 0; msi < nSpans; msi++) {
+        var zMid = getSpanZone(msi, "mid");
+        var midMan = hasManualZone(msi, "mid", "top");
+        var bMidT = midMan ? zMid.top.bar : solveZoneTopWithCont(msi, zMid, contTopSpec);
+        if (!midMan && chainItems[msi].isCantilever) {
+          var cantRootBar = (msi === 0 && isLeftFreeTip) ? (supBars[1] && supBars[1].leftBar)
+            : (supBars[msi] && supBars[msi].rightBar);
+          if (cantRootBar && cantRootBar.area + 1e-6 >= (zMid.top.asNeed || 0)) {
+            bMidT = cantRootBar;
+          }
+        }
+        midTopBars.push(bMidT);
+        if (!midMan && (!bMidT.spacingOk || bMidT.area + 1e-6 < (zMid.top.asNeed || 0))) { allFeasible = false; }
+        extraSteelVol += Math.max(0, bMidT.area - aTopCont) * (0.50 * (chainItems[msi].lenM || 4));
+        if (bMidT.isMixed) { mixCount++; }
+        if (bMidT.rowCount === 2) { row2Count++; } else if (bMidT.rowCount >= 3) { row3Count++; }
+      }
+
+      // 3c. GB 50011 §6.3.4-1：一、二级抗震框架梁沿梁全长顶面通长筋 >= max(2C14, 1/4 * maxEndTopArea)
+      //     GB 50011 §6.3.4-3 & 22G101-1：同时检验贯通中柱 d <= hc/20 与端支座弯锚 0.4*labE <= hc - c_col
+      var quarterOk = !isSeis12 || (aTopCont + 1e-6 >= 0.25 * maxEndTopArea);
+      var colAncTopOk = (dT <= dMaxColUse) && supBars.every(function (sb) {
+        return (!sb.leftBar || sb.leftBar.dMax <= dMaxColUse) && (!sb.rightBar || sb.rightBar.dMax <= dMaxColUse);
+      });
+      var totalSteelVol = aTopCont * totalChainLen + extraSteelVol;
+      var costT = totalSteelVol * (1 + 0.025 * mixCount + 0.06 * row2Count + 0.18 * row3Count + 0.015 * upDiaCount + (colAncTopOk ? 0 : 0.45));
+      var planT = {
+        nCont: nTopCont, dCont: dT, areaCont: aTopCont,
+        supBars: supBars, midTopBars: midTopBars,
+        maxEndTopArea: maxEndTopArea,
+        quarterOk: quarterOk, colAncOk: colAncTopOk, allFeasible: allFeasible,
+        cost: costT
+      };
+      var planTScoreOk = planT.allFeasible && planT.quarterOk && planT.colAncOk;
+      var bestTScoreOk = bestTopPlan && bestTopPlan.allFeasible && bestTopPlan.quarterOk && bestTopPlan.colAncOk;
+      if (!bestTopPlan ||
+          (planTScoreOk && !bestTScoreOk) ||
+          (planTScoreOk === bestTScoreOk &&
+           ((planT.quarterOk && !bestTopPlan.quarterOk) ||
+            (planT.quarterOk === bestTopPlan.quarterOk && planT.cost < bestTopPlan.cost - 1e-6)))) {
+        bestTopPlan = planT;
+      }
+    }
+
+    // 3d. 先把上部纵筋写回各跨支座/跨中（跳过手改截面），用于精确计算梁端抗震底顶比与受压区高度需求
+    for (var swi = 0; swi < supportStations.length; swi++) {
+      var stW = supportStations[swi], sbW = bestTopPlan.supBars[swi];
+      if (stW.lSpan >= 0 && !stW.lMan && sbW.leftBar) { stW.lZ.top.bar = sbW.leftBar; }
+      if (stW.rSpan >= 0 && !stW.rMan && sbW.rightBar) { stW.rZ.top.bar = sbW.rightBar; }
+    }
+    for (var mwi = 0; mwi < nSpans; mwi++) {
+      if (!hasManualZone(mwi, "mid", "top") && bestTopPlan.midTopBars[mwi]) {
+        getSpanZone(mwi, "mid").top.bar = bestTopPlan.midTopBars[mwi];
+      }
+    }
+
+    // 3e. 多肢箍架立筋（22G101-1 §4.2.3）：当箍筋肢数 > 通长筋根数时自动配置 +(nErect C dErect)
+    var nErect = Math.max(0, (cenStirObj.legs || 2) - bestTopPlan.nCont);
+    var dErect = Math.min(bestTopPlan.dCont, Math.max(12, pfOpts.erectDia || 12));
+    var topContMainStr = bestTopPlan.nCont + tag + bestTopPlan.dCont;
+    var topErectStr = nErect > 0 ? ("(" + nErect + tag + dErect + ")") : "";
+    var topContStr = topErectStr ? (topContMainStr + "+" + topErectStr) : topContMainStr;
+
+    // 4. 联合寻优下部通长筋（默认 2 根角筋 2C dB）与各跨通长下部纵筋
+    //    先基于最终上部支座实配面积重算各跨下部包络需求（满足跨中正弯矩、支座反转正弯矩、抗震梁端底顶比、受压筋需求、裂缝与挠度）
+    var spanBotDemands = chainItems.map(function (it, si) {
+      var r = it.r;
+      var zs = r.zones;
+      var needMax = 0, MdMax = 0, MqMax = 0, xiMinB = 1.0;
+      zs.forEach(function (z) {
+        var topAreaNow = z.top.bar.area;
+        var h0TopNow = Math.max(50, r.geom.h - z.top.bar.asDist);
+        var compForXi = (z.forces.top.Md > 1e-4)
+          ? Math.max(0, (r.rb.fy * topAreaNow - r.cc.a1 * r.cc.fc * r.geom.b * z.top.xiLim * h0TopNow) / Math.max(r.rb.fyp, 1e-9))
+          : 0;
+        var seisBotMin = (z.isEndZone && !isNonFrame && seismic && seismic.beamBotTopMin > 0 && z.forces.top.Md > 1e-4)
+          ? (seismic.beamBotTopMin * topAreaNow) : 0;
+        var zNeed = Math.max(z.bot.asNeed || 0, z.top.asCompReq || 0, compForXi, seisBotMin);
+        if (zNeed > needMax) { needMax = zNeed; }
+        if ((z.forces.bot.Md || 0) > MdMax) { MdMax = z.forces.bot.Md || 0; }
+        if ((z.forces.bot.Mq || 0) > MqMax) { MqMax = z.forces.bot.Mq || 0; }
+        if (z.bot.xiLim && z.bot.xiLim < xiMinB) { xiMinB = z.bot.xiLim; }
+      });
+      var dStirMid = (zs[1].shear && zs[1].shear.stir && zs[1].shear.stir.d) || 8;
+      var minOuterBot = (spanStirs[si].legs >= 4) ? spanStirs[si].legs : 2;
+      return {
+        asNeed: needMax,
+        Md: MdMax,
+        Mq: MqMax,
+        xiLim: xiMinB < 1.0 ? xiMinB : zs[1].bot.xiLim,
+        dStir: dStirMid,
+        minOuterBars: minOuterBot,
+        deflCtx: {
+          L_m: r.L,
+          geom: r.geom,
+          topSide: zs[1].top,
+          forces: zs[1].forces,
+          elasticDeflK_mm: r._elasticDeflK_mm || (r.deflDetail && r.deflDetail.elasticDeflK) || 0
+        }
+      };
+    });
+
+    var botContStr = "", botContMainSpec = null, spanBotBars = [], botQuarterOk = true;
+    var dBMinCode = isSeis12 ? 14 : 12;
+    var candDBs = allowedDias.filter(function (d) { return d >= dBMinCode; });
+    if (!candDBs.length) { candDBs = [allowedDias[allowedDias.length - 1] || 14]; }
+
+    if (pfOpts.botContMode === "both") {
+      var nBotCont = 2;
+      var bestBotPlan = null;
+      for (var bi = 0; bi < candDBs.length; bi++) {
+        var dB = candDBs[bi];
+        var contBotSpec = { n: nBotCont, d: dB };
+        var aBotCont = nBotCont * Math.PI * dB * dB * 0.25;
+        var curBars = [];
+        var maxBotEndArea = aBotCont;
+        var allOkB = true, steelVolB = 0, mixB = 0, r2B = 0, r3B = 0, upB = 0;
+        for (var sbi = 0; sbi < nSpans; sbi++) {
+          var itB = chainItems[sbi], rB = itB.r, dmB = spanBotDemands[sbi];
+          var manMidB = hasManualZone(sbi, "mid", "bot");
+          var barB = manMidB ? rB.zones[1].bot.bar : pickMatchedBeamBars(dmB.asNeed, contBotSpec, {
+            tag: tag, b: rB.geom.b, h: rB.geom.h, c: rB.geom.c, dStir: dmB.dStir, isTop: false,
+            stirLegs: spanStirs[sbi].legs || 2,
+            dMaxCol: dMaxColUse,
+            allowMixedDia: pfOpts.allowMixedDia, maxDiaStep: pfOpts.maxDiaStep,
+            minOuterBars: dmB.minOuterBars,
+            diaOpts: diaOpts, maxRho: rB.geom.beamMaxRho,
+            cc: rB.cc, rb: rB.rb, env: rB.env,
+            Md: dmB.Md, Mq: dmB.Mq, xiLim: dmB.xiLim,
+            asCompReal: rB.zones[1].top.bar.area, aspComp: rB.zones[1].top.bar.asDist,
+            slsControl: rB.geom.slsControlRebar !== false,
+            deflCtx: dmB.deflCtx
+          });
+          curBars.push(barB);
+          if (!manMidB && (!barB.spacingOk || barB.area + 1e-6 < dmB.asNeed)) { allOkB = false; }
+          if (barB.area > maxBotEndArea) { maxBotEndArea = barB.area; }
+          steelVolB += barB.area * (itB.lenM || rB.L || 4);
+          if (barB.isMixed) { mixB++; if (barB.contMatch && barB.contMatch.dAdd > dB) { upB++; } }
+          if (barB.rowCount === 2) { r2B++; } else if (barB.rowCount >= 3) { r3B++; }
+        }
+        var qOkB = !isSeis12 || (aBotCont + 1e-6 >= 0.25 * maxBotEndArea);
+        var colAncBotOk = (dB <= dMaxColUse) && curBars.every(function (cb) { return !cb || cb.dMax <= dMaxColUse; });
+        var costB = steelVolB * (1 + 0.025 * mixB + 0.06 * r2B + 0.18 * r3B + 0.015 * upB + (colAncBotOk ? 0 : 0.45));
+        var planB = { nCont: nBotCont, dCont: dB, areaCont: aBotCont, bars: curBars, quarterOk: qOkB, colAncOk: colAncBotOk, allFeasible: allOkB, cost: costB };
+        var planBScoreOk = planB.allFeasible && planB.quarterOk && planB.colAncOk;
+        var bestBScoreOk = bestBotPlan && bestBotPlan.allFeasible && bestBotPlan.quarterOk && bestBotPlan.colAncOk;
+        if (!bestBotPlan ||
+            (planBScoreOk && !bestBScoreOk) ||
+            (planBScoreOk === bestBScoreOk &&
+             ((planB.quarterOk && !bestBotPlan.quarterOk) ||
+              (planB.quarterOk === bestBotPlan.quarterOk && planB.cost < bestBotPlan.cost - 1e-6)))) {
+          bestBotPlan = planB;
+        }
+      }
+      botContMainSpec = { n: bestBotPlan.nCont, d: bestBotPlan.dCont, area: bestBotPlan.areaCont };
+      botContStr = bestBotPlan.nCont + tag + bestBotPlan.dCont;
+      spanBotBars = bestBotPlan.bars;
+      botQuarterOk = bestBotPlan.quarterOk;
+    } else {
+      // 逐跨原位下部模式（集中标注仅写上部通长筋，每跨在跨中原位标注下部纵筋）
+      spanBotBars = chainItems.map(function (itB, sbi) {
+        var rB = itB.r, dmB = spanBotDemands[sbi];
+        if (hasManualZone(sbi, "mid", "bot")) { return rB.zones[1].bot.bar; }
+        var bestSingleB = null;
+        for (var di2 = 0; di2 < candDBs.length; di2++) {
+          var candB = pickMatchedBeamBars(dmB.asNeed, { n: 2, d: candDBs[di2] }, {
+            tag: tag, b: rB.geom.b, h: rB.geom.h, c: rB.geom.c, dStir: dmB.dStir, isTop: false,
+            allowMixedDia: pfOpts.allowMixedDia, maxDiaStep: pfOpts.maxDiaStep,
+            minOuterBars: dmB.minOuterBars,
+            diaOpts: diaOpts, maxRho: rB.geom.beamMaxRho,
+            cc: rB.cc, rb: rB.rb, env: rB.env,
+            Md: dmB.Md, Mq: dmB.Mq, xiLim: dmB.xiLim,
+            asCompReal: rB.zones[1].top.bar.area, aspComp: rB.zones[1].top.bar.asDist,
+            slsControl: rB.geom.slsControlRebar !== false,
+            deflCtx: dmB.deflCtx
+          });
+          if (!bestSingleB || (candB.spacingOk && !bestSingleB.spacingOk) ||
+              (candB.spacingOk === bestSingleB.spacingOk && candB.area * (1 + (candB.rowCount - 1) * 0.16 + (candB.isMixed ? 0.045 : 0)) < bestSingleB.area * (1 + (bestSingleB.rowCount - 1) * 0.16 + (bestSingleB.isMixed ? 0.045 : 0)))) {
+            bestSingleB = candB;
+          }
+        }
+        return bestSingleB || rB.zones[1].bot.bar;
+      });
+    }
+
+    // 4b. 将各跨通长下部纵筋写回该跨 L/M/R 三区段（跳过手改截面），并依据最终纵筋最小直径闭环复核箍筋加密间距（GB 50011 表6.3.3）
+    for (var wbi = 0; wbi < nSpans; wbi++) {
+      var itW = chainItems[wbi], rW = itW.r, botBarW = spanBotBars[wbi];
+      var ovW = rW.overrides || {};
+      rW.zones.forEach(function (z) {
+        var manB = ovW.zones && ovW.zones[z.key] && ovW.zones[z.key].botN > 0 && ovW.zones[z.key].botD > 0;
+        if (!manB && botBarW) { z.bot.bar = botBarW; }
+      });
+      // 按最终实配纵筋最小直径 dLongMin 同步复核各区段箍筋加密/非加密间距（跳过手改箍筋）
+      var dLongMinFinal = 32;
+      rW.zones.forEach(function (z) {
+        if (z.top && z.top.bar && z.top.bar.dMin < dLongMinFinal) { dLongMinFinal = z.top.bar.dMin; }
+        if (z.bot && z.bot.bar && z.bot.bar.dMin < dLongMinFinal) { dLongMinFinal = z.bot.bar.dMin; }
+      });
+      rW.zones.forEach(function (z) {
+        var manS = ovW.zones && ovW.zones[z.key] && ovW.zones[z.key].stirD > 0 && ovW.zones[z.key].stirS > 0;
+        if (!manS && z.shear) {
+          var newStir = pickStirrupSmart(z.shear.asvNeed, rW.geom.b, z.isEndZone || itW.isCantilever, tag, {
+            seismic: seismic, h: rW.geom.h, dLongMin: dLongMinFinal,
+            isNonFrame: isNonFrame, isCantilever: !!itW.isCantilever, isCoupling: isCoupling
+          });
+          if (newStir && newStir.text !== z.shear.stir.text) {
+            z.shear.stir = newStir;
+            var fyvN = (newStir.tag === "A") ? 270 : Math.min(rb.fy, 360);
+            z.shear.fyv = fyvN;
+            z.shear.Vs = fyvN * newStir.asv_s * z.shear.h0 / 1000;
+            z.shear.Vu = z.shear.Vc + z.shear.Vs;
+            z.shear.rhoSvReal = newStir.asv_s / rW.geom.b;
+            z.shear.etaV = z.shear.Vd > 1e-6 ? z.shear.Vd / Math.max(z.shear.Vu, 1e-9) : 0;
+            z.shear.ok = z.shear.secOk && (z.shear.Vu + 1e-6 >= z.shear.Vd) && (z.shear.rhoSvReal + 1e-9 >= z.shear.rhoSvMin);
+          }
+        }
+      });
+      rW.stirrup = rW.zones.map(function (z) { return z.shear.stir; }).reduce(function (a, b2) { return b2.asv_s > a.asv_s ? b2 : a; }, rW.zones[0].shear.stir);
+      refreshBeamAfterPingfa(rW);
+    }
+
+    // 4c. 箍筋闭环复核后刷新整链集中标注箍筋与架立筋
+    spanStirs = chainItems.map(function (it) {
+      return formatSpanStirrupPingfa(it.r, it.isCantilever, isNonFrame);
+    });
+    stirFreq = {}; cenStirObj = spanStirs[0]; bestStirF = 0;
+    spanStirs.forEach(function (st) {
+      stirFreq[st.text] = (stirFreq[st.text] || 0) + 1;
+      if (stirFreq[st.text] > bestStirF || (stirFreq[st.text] === bestStirF && st.legs > cenStirObj.legs)) {
+        bestStirF = stirFreq[st.text];
+        cenStirObj = st;
+      }
+    });
+    cenStir = cenStirObj.text;
+    nErect = Math.max(0, (cenStirObj.legs || 2) - bestTopPlan.nCont);
+    dErect = Math.min(bestTopPlan.dCont, Math.max(12, pfOpts.erectDia || 12));
+    topErectStr = nErect > 0 ? ("(" + nErect + tag + dErect + ")") : "";
+    topContStr = topErectStr ? (topContMainStr + "+" + topErectStr) : topContMainStr;
+
+    // 5. 各跨腰筋计算（抗扭 N 优先；否则 hw >= 450mm 自动配置构造腰筋 G，拉筋间距严格 = 2×非加密区箍筋间距）
+    var spanWaists = chainItems.map(function (it, si) {
+      var r = it.r;
+      var sMidSp = (spanStirs[si] && spanStirs[si].sMid) || 200;
+      var wObj = calcBeamWaistRebar(r.geom.b, r.geom.h, it.hSlab || 0, r.torsion, r.rb, pfOpts, sMidSp);
+      r.waist = wObj;
+      if (wObj && wObj.kind === "N" && r.torsion) { r.torsion.waistText = wObj.text; }
+      return wObj ? wObj.text : "";
+    });
+    var waistValid = spanWaists.filter(Boolean);
+    var waistFreq = {}, cenWaist = "", bestWF = 0;
+    waistValid.forEach(function (wt) {
+      waistFreq[wt] = (waistFreq[wt] || 0) + 1;
+      if (waistFreq[wt] > bestWF) { bestWF = waistFreq[wt]; cenWaist = wt; }
+    });
+    if (waistValid.length < Math.max(1, Math.ceil(nSpans * 0.5))) { cenWaist = ""; }
+
+    var diagValid = chainItems.map(function (it) {
+      return (it.r.couplingInfo && it.r.couplingInfo.needDiagRebar && it.r.couplingInfo.diagText) ? it.r.couplingInfo.diagText : "";
+    }).filter(Boolean);
+    var cenDiag = diagValid.length ? diagValid[0] : "";
+    var cenExtra = [cenWaist, cenDiag].filter(Boolean).join(" ");
+
+    // 6. 组装整条连续梁 22G101-1 集中标注（含第 5 项标高高差）+ 逐支座/逐跨原位标注（含纯悬挑 XL、自由悬挑端、非抗震二排底筋不伸入支座）
+    var bMm0 = Math.round(firstR.geom.b || 300), hMm0 = Math.round(firstR.geom.h || 500);
+    var dim0 = bMm0 + "×" + hMm0;
+    var chainCode = chainMeta.code || ((chainMeta.prefix || (isCoupling ? "LL" : "KL")) + (firstR.mid != null ? firstR.mid : "") + (chainMeta.spanTag || ""));
+    // 纯悬挑梁 XL：直接以根部受力筋作为集中标注上部纵筋，自由端不标原位负筋
+    if (isPureCant && nSpans === 1) {
+      var rootVi = isLeftFreeTip ? 1 : 0;
+      var rootBarXL = (rootVi === 0 ? bestTopPlan.supBars[0].rightBar : bestTopPlan.supBars[1].leftBar) || bestTopPlan.midTopBars[0];
+      if (rootBarXL) {
+        topContMainStr = fmtPingfaBar(rootBarXL, true);
+        topContStr = topContMainStr;
+        bestTopPlan.areaCont = rootBarXL.area;
+        bestTopPlan.nCont = rootBarXL.n;
+        bestTopPlan.dCont = rootBarXL.d;
+      }
+    }
+    var contLine = (topContStr && botContStr) ? (topContStr + "; " + botContStr) : (topContStr || botContStr || "—");
+
+    // 22G101-1 §4.2.3 第 5 项：梁顶面标高高差 (±0.xxx)
+    function fmtElevDiff(dz) {
+      if (!isFinite(dz) || Math.abs(dz) < 0.01) { return ""; }
+      return "(" + (dz > 0 ? "+" : "") + dz.toFixed(3) + ")";
+    }
+    var spanElevTags = chainItems.map(function (it) { return fmtElevDiff(it.elevDiff || 0); });
+    var nonEmptyElevs = spanElevTags.filter(Boolean);
+    var cenElevTag = (nonEmptyElevs.length === nSpans && nonEmptyElevs.every(function (e) { return e === nonEmptyElevs[0]; })) ? nonEmptyElevs[0] : "";
+
+    var centralLines = [{ text: chainCode + " " + dim0, role: "head" }];
+    if (cenStir) { centralLines.push({ text: cenStir, role: "stir" }); }
+    centralLines.push({ text: contLine, role: "cont" });
+    if (cenExtra) { centralLines.push({ text: cenExtra, role: "extra" }); }
+    if (cenElevTag) { centralLines.push({ text: cenElevTag, role: "elev" }); }
+
+    // 支座上部原位标注数组（长度 = nSpans + 1；合并支座用字符串，非对称支座用 { left, right }，悬挑自由端绝不标支座负筋）
+    var chainSupportTops = [];
+    var chainSupportDetails = [];
+    for (var pvi = 0; pvi <= nSpans; pvi++) {
+      var stP = supportStations[pvi], sbP = bestTopPlan.supBars[pvi];
+      if (stP.isFreeTip || isPureCant) {
+        chainSupportTops.push("");
+        chainSupportDetails.push({ merged: true, text: "", left: "", right: "" });
+        continue;
+      }
+      var lBar = sbP.leftBar, rBar = sbP.rightBar;
+      var lIsExtra = !!(lBar && (lBar.area > bestTopPlan.areaCont + 1e-3 || lBar.n > bestTopPlan.nCont || lBar.d !== bestTopPlan.dCont));
+      var rIsExtra = !!(rBar && (rBar.area > bestTopPlan.areaCont + 1e-3 || rBar.n > bestTopPlan.nCont || rBar.d !== bestTopPlan.dCont));
+      var txtSup = "";
+      var detailSup = { merged: true, text: "", left: "", right: "" };
+      if (pvi === 0) {
+        txtSup = rIsExtra ? fmtPingfaBar(rBar, true) : "";
+        detailSup = { merged: true, text: txtSup, left: "", right: txtSup };
+      } else if (pvi === nSpans) {
+        txtSup = lIsExtra ? fmtPingfaBar(lBar, true) : "";
+        detailSup = { merged: true, text: txtSup, left: txtSup, right: "" };
+      } else if (stP.merged) {
+        txtSup = (lIsExtra || rIsExtra) ? fmtPingfaBar(lBar || rBar, true) : "";
+        detailSup = { merged: true, text: txtSup, left: txtSup, right: txtSup };
+      } else {
+        var lt = lIsExtra ? fmtPingfaBar(lBar, true) : "";
+        var rt = rIsExtra ? fmtPingfaBar(rBar, true) : "";
+        if (lt && rt && lt === rt) {
+          txtSup = lt;
+          detailSup = { merged: true, text: lt, left: lt, right: rt };
+        } else if (lt || rt) {
+          txtSup = lt && rt ? (lt + " | " + rt) : (lt || rt);
+          detailSup = { merged: false, text: txtSup, left: lt, right: rt };
+        }
+      }
+      chainSupportTops.push(txtSup);
+      chainSupportDetails.push(detailSup);
+    }
+
+    // 22G101-1 §4.2.4 可选非抗震下部二排纵筋不伸入支座 (-n) 标注（如 6C20 2(-2)/4）
+    function fmtBotWithOptionalCutoff(botBar, rSpan) {
+      if (!botBar) { return ""; }
+      var baseTxt = fmtPingfaBar(botBar, false);
+      if (!(pfOpts.botCutoff && isNonFrame && !botBar.isMixed && botBar.rowCount === 2 && botBar.rows.length === 2)) {
+        return baseTxt;
+      }
+      var r0 = botBar.rows[0], r1 = botBar.rows[1];
+      var aOuter = r0 * Math.PI * botBar.d * botBar.d * 0.25;
+      var endNeedMax = Math.max((rSpan.zones[0].bot.asNeed || 0), (rSpan.zones[2].bot.asNeed || 0), botBar.area / 3);
+      if (r0 >= 2 && r1 >= 2 && aOuter + 1e-3 >= endNeedMax) {
+        return botBar.n + (botBar.tag || tag) + botBar.d + " " + r1 + "(-" + r1 + ")/" + r0;
+      }
+      return baseTxt;
+    }
+
+    // 各跨原位标注数组（跨中上部、跨中下部、局部差异箍筋/腰筋/截面/标高高差）
+    var chainSpanInSitu = chainItems.map(function (it, si) {
+      var r = it.r;
+      var midT = bestTopPlan.midTopBars[si];
+      var midTopTxt = (!isPureCant && !it.isCantilever && midT && (midT.area > bestTopPlan.areaCont + 1e-3 || midT.n > bestTopPlan.nCont || midT.d !== bestTopPlan.dCont))
+        ? fmtPingfaBar(midT, true) : "";
+      var botB = spanBotBars[si];
+      var midBotTxt = "";
+      if (pfOpts.botContMode === "inSitu") {
+        midBotTxt = fmtBotWithOptionalCutoff(botB, r);
+      } else if (botB && botContMainSpec && (botB.area > botContMainSpec.area + 1e-3 || botB.n > botContMainSpec.n || botB.d !== botContMainSpec.d)) {
+        midBotTxt = fmtBotWithOptionalCutoff(botB, r);
+      }
+      var ovStir = (spanStirs[si].text && spanStirs[si].text !== cenStir) ? spanStirs[si].text : "";
+      var ovWaist = (spanWaists[si] && spanWaists[si] !== cenWaist) ? spanWaists[si] : "";
+      var bS = Math.round(r.geom.b || 300), hS = Math.round(r.geom.h || 500);
+      var dimS = bS + "×" + hS;
+      var ovDim = (dimS !== dim0) ? dimS : "";
+      var ovElev = (spanElevTags[si] && spanElevTags[si] !== cenElevTag) ? spanElevTags[si] : "";
+      return {
+        midTop: midTopTxt,
+        midBot: midBotTxt,
+        stirrup: ovStir,
+        waist: ovWaist,
+        dim: ovDim,
+        elev: ovElev,
+        extra: [ovDim, ovStir, ovWaist, ovElev].filter(Boolean).join(" ")
+      };
+    });
+
+    // 6B. 规范施工详图构造参数汇总（22G101-1：加密区长度、锚固长度、截断长度、柱宽锚固校验、拉筋）
+    var maxDiaChain = bestTopPlan.dCont;
+    chainItems.forEach(function (it) {
+      it.r.zones.forEach(function (z) {
+        if (z.top && z.top.bar && z.top.bar.dMax > maxDiaChain) { maxDiaChain = z.top.bar.dMax; }
+        if (z.bot && z.bot.bar && z.bot.bar.dMax > maxDiaChain) { maxDiaChain = z.bot.bar.dMax; }
+      });
+    });
+    var ancMax = calcAnchorageLengths(firstR.cc, rb, isNonFrame ? SEISMIC_COL.none : seismic, maxDiaChain);
+    var colAncOkFinal = !(pfOpts.colDiaLimit !== false && colAncInfo.dMax > 0) || (maxDiaChain <= colAncInfo.dMax);
+    var lneTxt = isPureCant ? "全长加密（悬挑梁）"
+      : (isNonFrame ? "非框架梁（无抗震加密区）"
+      : (seismic.id === "g1" ? ("max(2.0h, 500) = " + Math.max(2 * hMm0, 500) + "mm")
+      : (isSeisAny ? ("max(1.5h, 500) = " + Math.max(Math.round(1.5 * hMm0), 500) + "mm") : "非抗震")));
+    var firstWaistObj = chainItems.map(function (it) { return it.r.waist; }).filter(Boolean)[0] || null;
+    var detailingObj = {
+      lne: lneTxt,
+      lab: ancMax.lab,
+      laE: ancMax.laE,
+      bendStraight: ancMax.bendStraight,
+      maxDia: maxDiaChain,
+      negLen1: "支座边起 ln/3（一排负筋）",
+      negLen2: "支座边起 ln/4（二排负筋）",
+      erectLap: nErect > 0 ? "架立筋与支座负筋搭接 150mm" : "无架立筋",
+      waistTie: firstWaistObj ? firstWaistObj.tieText : "—",
+      colAnchorage: {
+        hcInt: colAncInfo.hcInt,
+        hcEnd: colAncInfo.hcEnd,
+        dMaxByCol: colAncInfo.dMax,
+        actualMaxDia: maxDiaChain,
+        ok: colAncOkFinal,
+        note: colAncInfo.reason
+          ? (colAncInfo.reason + (colAncOkFinal ? "（满足）" : ("（当前最大径 C" + maxDiaChain + " 超限，需加大柱宽或采用机械锚固）")))
+          : ("锚固长度 laE=" + ancMax.laE + "mm，弯锚平直段 0.4labE=" + ancMax.bendStraight + "mm")
+      }
+    };
+
+    var chainSummaryObj = {
+      chainId: chainMeta.chainId || ("CH_" + chainCode),
+      code: chainCode,
+      prefix: chainMeta.prefix || (isCoupling ? "LL" : "KL"),
+      spanTag: chainMeta.spanTag || "",
+      isNonFrame: isNonFrame,
+      isCoupling: isCoupling,
+      isPureCant: isPureCant,
+      dim: dim0,
+      cenStirrup: cenStir,
+      topCont: topContStr,
+      topContMain: topContMainStr,
+      topContSpec: { n: bestTopPlan.nCont, d: bestTopPlan.dCont, area: bestTopPlan.areaCont },
+      topErect: topErectStr,
+      botCont: botContStr,
+      botContSpec: botContMainSpec,
+      contLine: contLine,
+      cenWaist: cenWaist,
+      cenDiag: cenDiag,
+      cenElev: cenElevTag,
+      cenExtra: cenExtra,
+      centralLines: centralLines,
+      supportTops: chainSupportTops,
+      supportDetails: chainSupportDetails,
+      spanInSitu: chainSpanInSitu,
+      intersections: chainMeta.intersections || [],
+      detailing: detailingObj,
+      memberIds: chainItems.map(function (it) { return it.mid; }),
+      checks: {
+        topContMatched: true,
+        botContMatched: true,
+        topQuarterRuleOk: bestTopPlan.quarterOk,
+        botQuarterRuleOk: botQuarterOk,
+        erectBarsAdded: nErect > 0,
+        colAnchorageOk: colAncOkFinal,
+        rowRuleOk: chainItems.every(function (it) {
+          return it.r.zones.every(function (z) { return z.top.bar.rowRuleOk !== false && z.bot.bar.rowRuleOk !== false; });
+        })
+      }
+    };
+
+    // 7. 为每跨构件生成完整的 r.pingfa 对象（与整链集中/原位标注严格一致！）
+    chainItems.forEach(function (it, si) {
+      var r = it.r;
+      r.isNonFrame = isNonFrame;
+      r.isCantilever = !!it.isCantilever;
+      var isRev = !!it.rev;
+      var startSupDetail = chainSupportDetails[si];
+      var endSupDetail = chainSupportDetails[si + 1];
+      var startTopTxt = startSupDetail.merged ? startSupDetail.text : startSupDetail.right;
+      var endTopTxt = endSupDetail.merged ? endSupDetail.text : endSupDetail.left;
+      var leftTopM = isRev ? endTopTxt : startTopTxt;
+      var rightTopM = isRev ? startTopTxt : endTopTxt;
+      var spIn = chainSpanInSitu[si];
+      var midTopM = spIn.midTop;
+      var midBotM = spIn.midBot;
+      var bMm = Math.round(r.geom.b || 300), hMm = Math.round(r.geom.h || 500);
+      var dimM = bMm + "×" + hMm;
+      var stirM = spanStirs[si].text || cenStir;
+      var waistM = spanWaists[si] || "";
+      var diagM = (r.couplingInfo && r.couplingInfo.needDiagRebar && r.couplingInfo.diagText) ? r.couplingInfo.diagText : "";
+      var extraM = [waistM, diagM].filter(Boolean).join(" ");
+      var spanInters = (chainSummaryObj.intersections || []).filter(function (ix) { return ix.spanIdx === si; });
+
+      var inSituParts = [];
+      if (leftTopM) { inSituParts.push("左支座 " + leftTopM); }
+      if (midTopM) { inSituParts.push("跨中上 " + midTopM); }
+      if (rightTopM) { inSituParts.push("右支座 " + rightTopM); }
+      if (midBotM) { inSituParts.push("跨中下 " + midBotM); }
+      if (spIn.stirrup) { inSituParts.push("本跨箍筋 " + spIn.stirrup); }
+      if (spIn.waist) { inSituParts.push("本跨腰筋 " + spIn.waist); }
+      if (spIn.elev) { inSituParts.push("标高 " + spIn.elev); }
+      if (spanInters.length) {
+        inSituParts.push("次梁交点 " + spanInters.map(function (ix) { return ix.label; }).join("/"));
+      }
+
+      var headM = chainCode + " " + dimM;
+      var centerLineM = [headM, stirM, contLine, extraM, cenElevTag].filter(Boolean).join("  ");
+      var summaryM = inSituParts.length ? (centerLineM + " ｜ " + inSituParts.join(" · ")) : centerLineM;
+
+      r.pingfa = {
+        chainId: chainSummaryObj.chainId,
+        chainSpanIndex: si,
+        chainSpanCount: nSpans,
+        chainRev: isRev,
+        code: chainCode,
+        prefix: chainSummaryObj.prefix,
+        spanTag: chainSummaryObj.spanTag,
+        dim: dimM,
+        head: headM,
+        stirrup: stirM,
+        cenStirrup: cenStir,
+        topCont: topContStr,
+        topContMain: topContMainStr,
+        topContSpec: chainSummaryObj.topContSpec,
+        topErect: topErectStr,
+        botCont: botContStr,
+        botContSpec: chainSummaryObj.botContSpec,
+        contLine: contLine,
+        leftTop: leftTopM,
+        midTop: midTopM,
+        rightTop: rightTopM,
+        midBot: midBotM,
+        leftBot: "",
+        rightBot: "",
+        waist: waistM,
+        waistDetail: r.waist || null,
+        diag: diagM,
+        elev: spanElevTags[si] || cenElevTag || "",
+        extraLine: extraM,
+        centerLine: centerLineM,
+        inSituText: inSituParts.join(" · "),
+        summary: summaryM,
+        intersections: spanInters,
+        detailing: detailingObj,
+        checks: chainSummaryObj.checks,
+        chain: chainSummaryObj
+      };
+    });
+
+    return chainSummaryObj;
+  }
+
+  // 预识别全楼混凝土梁结构角色（KL/WKL/L/XL/LL、悬挑与标高高差），使非框架次梁 L 从首轮设计即严格按非抗震构造执行
+  function preclassifyModelBeams(model, nodesMap, args) {
+    var roleMap = {};
+    if (!model || !Array.isArray(model.members) || !nodesMap) { return roleMap; }
+    var colPts = [], wallSegs = [], beamPre = [];
+    (model.members || []).forEach(function (m) {
+      if (m.isWallEmbed) { return; }
+      var na = nodesMap[m.a], nb = nodesMap[m.b];
+      if (!na || !nb) { return; }
+      var za = isFinite(na.z) ? na.z : (na.y || 0), zb = isFinite(nb.z) ? nb.z : (nb.y || 0);
+      var ya = isFinite(na.z) ? (na.y || 0) : 0, yb = isFinite(nb.z) ? (nb.y || 0) : 0;
+      var manualK = (args.memDesignKind || {})[m.id] || "auto";
+      var cls = classifyMember(m, nodesMap, manualK);
+      var matLabel = ((args.memMat || {})[m.id] || {}).label || "C30";
+      var matObj = (args.memMat || {})[m.id] || null;
+      var sec = (args.memSec || {})[m.id] || { type: "rect", b: 0.3, h: 0.5 };
+      if (cls.kind === "col") {
+        var rad = Math.max(0.45, Math.max(Number(sec.b || sec.d || 0.5), Number(sec.h || sec.d || 0.5)) * 0.65);
+        colPts.push({ x: 0.5 * (na.x + nb.x), y: 0.5 * (ya + yb), zTop: Math.max(za, zb), zBot: Math.min(za, zb), rad: rad });
+      } else if (cls.kind === "beam" && isConcrete(matLabel, matObj) && Math.abs(za - zb) < 0.35) {
+        var dx = nb.x - na.x, dy = yb - ya, L2 = Math.hypot(dx, dy);
+        if (L2 < 0.05) { return; }
+        beamPre.push({
+          mid: m.id, x1: na.x, y1: ya, x2: nb.x, y2: yb, z: 0.5 * (za + zb),
+          ux: dx / L2, uy: dy / L2, b: (sec.b || 0.3) * 1000, h: (sec.h || 0.5) * 1000,
+          isCoupling: !!(m.isCouplingBeam || m.kind === "coupling" || manualK === "coupling")
+        });
+      }
+    });
+    (model.areas || []).forEach(function (ar) {
+      if (!ar || !(ar.role === "wall" || ar.isWall) || !Array.isArray(ar.nodes) || ar.nodes.length < 3) { return; }
+      var pts = ar.nodes.map(function (nid) { return nodesMap[nid]; }).filter(Boolean);
+      if (pts.length < 3) { return; }
+      var zs = pts.map(function (p) { return isFinite(p.z) ? p.z : (p.y || 0); });
+      var zTop = Math.max.apply(null, zs), zBot = Math.min.apply(null, zs);
+      var topPts = pts.filter(function (p) { return Math.abs((isFinite(p.z) ? p.z : (p.y || 0)) - zTop) < 0.35; });
+      if (topPts.length >= 2) {
+        var p0 = topPts[0], p1 = topPts[topPts.length - 1], bestD = -1;
+        for (var i = 0; i < topPts.length; i++) {
+          for (var j = i + 1; j < topPts.length; j++) {
+            var d = Math.hypot(topPts[i].x - topPts[j].x, (topPts[i].y || 0) - (topPts[j].y || 0));
+            if (d > bestD) { bestD = d; p0 = topPts[i]; p1 = topPts[j]; }
+          }
+        }
+        var wSec = (args.areaSec && args.areaSec[ar.id]) || {};
+        wallSegs.push({ x1: p0.x, y1: isFinite(p0.z) ? (p0.y || 0) : 0, x2: p1.x, y2: isFinite(p1.z) ? (p1.y || 0) : 0, zTop: zTop, zBot: zBot, t: Number(wSec.t || ar.t || 0.25) });
+      }
+    });
+    function ptSeg(px, py, ax, ay, bx, by) {
+      var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      if (l2 < 1e-9) { return Math.hypot(px - ax, py - ay); }
+      var t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    }
+    var END_TOL = 0.18, COS_COL = Math.cos(8 * Math.PI / 180), COS_X = Math.cos(25 * Math.PI / 180);
+    // 按楼层聚类
+    var buckets = [];
+    beamPre.forEach(function (br) {
+      var bk = null;
+      for (var i = 0; i < buckets.length; i++) { if (Math.abs(buckets[i].z - br.z) < 0.35) { bk = buckets[i]; break; } }
+      if (!bk) { bk = { z: br.z, beams: [] }; buckets.push(bk); }
+      bk.beams.push(br);
+    });
+    buckets.forEach(function (bk) {
+      var fz = bk.z, fb = bk.beams, used = {};
+      function hasPri(px, py) {
+        for (var i = 0; i < colPts.length; i++) {
+          var c = colPts[i];
+          if ((Math.abs(c.zTop - fz) < 0.45 || Math.abs(c.zBot - fz) < 0.45) && Math.hypot(px - c.x, py - c.y) <= c.rad) { return true; }
+        }
+        for (var j = 0; j < wallSegs.length; j++) {
+          var w = wallSegs[j];
+          if ((Math.abs(w.zTop - fz) < 0.45 || Math.abs(w.zBot - fz) < 0.45) && ptSeg(px, py, w.x1, w.y1, w.x2, w.y2) <= Math.max(0.35, w.t * 0.8 + 0.15)) { return true; }
+        }
+        for (var k = 0; k < (model.nodes || []).length; k++) {
+          var nd = model.nodes[k];
+          if (!nd || !nd.bc) { continue; }
+          var nz = isFinite(nd.z) ? nd.z : (nd.y || 0), ny = isFinite(nd.z) ? (nd.y || 0) : 0;
+          if (Math.abs(nz - fz) < 0.35 && Math.hypot(px - nd.x, py - ny) <= END_TOL && (nd.bc.uz || nd.bc.uy || nd.bc.ux)) { return true; }
+        }
+        return false;
+      }
+      function hasCross(px, py, ux, uy, idSet) {
+        for (var i = 0; i < fb.length; i++) {
+          var ob = fb[i];
+          if (idSet[ob.mid]) { continue; }
+          if (Math.abs(ux * ob.ux + uy * ob.uy) > COS_X) { continue; }
+          if (ptSeg(px, py, ob.x1, ob.y1, ob.x2, ob.y2) <= END_TOL) { return true; }
+        }
+        return false;
+      }
+      function findN(px, py, dx, dy, ref) {
+        var best = null, bd = COS_COL;
+        for (var i = 0; i < fb.length; i++) {
+          var c = fb[i];
+          if (used[c.mid] || c.isCoupling !== ref.isCoupling) { continue; }
+          if (Math.abs(c.b - ref.b) > 50 || Math.abs(c.h - ref.h) > 150) { continue; }
+          if (Math.hypot(c.x1 - px, c.y1 - py) <= END_TOL) {
+            var d1 = dx * c.ux + dy * c.uy; if (d1 >= bd) { bd = d1; best = { rec: c, rev: false }; }
+          } else if (Math.hypot(c.x2 - px, c.y2 - py) <= END_TOL) {
+            var d2 = dx * (-c.ux) + dy * (-c.uy); if (d2 >= bd) { bd = d2; best = { rec: c, rev: true }; }
+          }
+        }
+        return best;
+      }
+      for (var bi = 0; bi < fb.length; bi++) {
+        var seed = fb[bi]; if (used[seed.mid]) { continue; }
+        used[seed.mid] = true;
+        var run = [{ rec: seed, rev: false }];
+        while (true) {
+          var tl = run[run.length - 1];
+          var nx = findN(tl.rev ? tl.rec.x1 : tl.rec.x2, tl.rev ? tl.rec.y1 : tl.rec.y2, tl.rev ? -tl.rec.ux : tl.rec.ux, tl.rev ? -tl.rec.uy : tl.rec.uy, seed);
+          if (!nx) { break; } used[nx.rec.mid] = true; run.push(nx);
+        }
+        while (true) {
+          var hd = run[0];
+          var pr = findN(hd.rev ? hd.rec.x2 : hd.rec.x1, hd.rev ? hd.rec.y2 : hd.rec.y1, hd.rev ? hd.rec.ux : -hd.rec.ux, hd.rev ? hd.rec.uy : -hd.rec.uy, seed);
+          if (!pr) { break; } used[pr.rec.mid] = true; run.unshift({ rec: pr.rec, rev: !pr.rev });
+        }
+        var verts = [{ x: run[0].rev ? run[0].rec.x2 : run[0].rec.x1, y: run[0].rev ? run[0].rec.y2 : run[0].rec.y1 }];
+        run.forEach(function (it) { verts.push({ x: it.rev ? it.rec.x1 : it.rec.x2, y: it.rev ? it.rec.y1 : it.rec.y2 }); });
+        var idSet = {}; run.forEach(function (it) { idSet[it.rec.mid] = true; });
+        var cux = verts[verts.length - 1].x - verts[0].x, cuy = verts[verts.length - 1].y - verts[0].y;
+        var cl = Math.hypot(cux, cuy) || 1; cux /= cl; cuy /= cl;
+        var hp = verts.map(function (v) { return hasPri(v.x, v.y); });
+        var ha = verts.map(function (v, vi) { return hp[vi] || hasCross(v.x, v.y, cux, cuy, idSet); });
+        var nSp = run.length;
+        var lCant = nSp >= 2 && !ha[0] && ha[1];
+        var rCant = nSp >= 2 && !ha[nSp] && ha[nSp - 1];
+        var sCant = nSp === 1 && ha[0] !== ha[1];
+        var nPri = hp.filter(Boolean).length;
+        var isNF = !seed.isCoupling && (sCant || nPri < 2);
+        run.forEach(function (it, si) {
+          var isC = sCant || (lCant && si === 0) || (rCant && si === nSp - 1);
+          roleMap[it.rec.mid] = { isNonFrame: isNF, isCantilever: isC, isCoupling: seed.isCoupling };
+        });
+      }
+    });
+    return roleMap;
+  }
+
+  // 全楼连续梁识别 + 22G101-1 平法整链协调配筋（含柱宽锚固校验、悬挑/次梁/连梁专项规则、主次梁附加箍筋与吊筋）
+  function coordinateAllBeamChainsPingfa(model, nodesMap, members, args) {
+    if (!model || !Array.isArray(model.members) || !nodesMap || !members) { return []; }
+    var pfOpts = extractPingfaOpts(args);
+    var beamRecs = [];
+    var colPts = [];
+    var wallSegs = [];
+    var maxFloorZ = -Infinity;
+
+    (model.nodes || []).forEach(function (nd) {
+      var zv = isFinite(nd.z) ? nd.z : (nd.y || 0);
+      if (zv > maxFloorZ) { maxFloorZ = zv; }
+    });
+    var minFloorZ = Infinity;
+    (model.nodes || []).forEach(function (nd) {
+      var zv = isFinite(nd.z) ? nd.z : (nd.y || 0);
+      if (zv < minFloorZ) { minFloorZ = zv; }
+    });
+    var isMultiStory = (maxFloorZ - minFloorZ) > 1.5;
+
+    // 收集柱支座（含 X/Y 向截面尺寸 bx/hy，用于精准计算沿梁方向的柱宽 hc）与剪力墙支座
+    (model.members || []).forEach(function (m) {
+      if (m.isWallEmbed) { return; }
+      var r = members[m.id];
+      if (!r) { return; }
+      var na = nodesMap[m.a], nb = nodesMap[m.b];
+      if (!na || !nb) { return; }
+      var za = isFinite(na.z) ? na.z : (na.y || 0);
+      var zb = isFinite(nb.z) ? nb.z : (nb.y || 0);
+      var ya = isFinite(na.z) ? (na.y || 0) : 0;
+      var yb = isFinite(nb.z) ? (nb.y || 0) : 0;
+
+      if (r.kind === "col") {
+        var topZ = Math.max(za, zb);
+        var botZ = Math.min(za, zb);
+        var secC = (args.memSec && args.memSec[m.id]) || r.sec || {};
+        var bxMm = Math.round(Number(secC.b || secC.d || 0.5) * 1000);
+        var hyMm = Math.round(Number(secC.h || secC.d || 0.5) * 1000);
+        var radC = Math.max(0.45, Math.max(bxMm, hyMm) * 0.001 * 0.65);
+        colPts.push({ x: 0.5 * (na.x + nb.x), y: 0.5 * (ya + yb), zTop: topZ, zBot: botZ, rad: radC, bxMm: bxMm, hyMm: hyMm });
+      } else if (r.type === "conc" && r.kind === "beam" && Math.abs(za - zb) < 0.35) {
+        var dx = nb.x - na.x, dy = yb - ya;
+        var len2D = Math.hypot(dx, dy);
+        if (len2D < 0.05) { return; }
+        beamRecs.push({
+          mid: m.id, m: m, r: r,
+          x1: na.x, y1: ya, x2: nb.x, y2: yb, z: 0.5 * (za + zb),
+          ux: dx / len2D, uy: dy / len2D, lenM: len2D,
+          b: (r.geom && r.geom.b) || 300,
+          h: (r.geom && r.geom.h) || 500,
+          isCoupling: !!r.isCouplingBeam,
+          hSlab: inferBeamSlabThick(m, model, nodesMap, args.areaSec, args)
+        });
+      }
+    });
+
+    (model.areas || []).forEach(function (ar) {
+      if (!ar || !(ar.role === "wall" || ar.isWall) || !Array.isArray(ar.nodes) || ar.nodes.length < 3) { return; }
+      var pts = ar.nodes.map(function (nid) { return nodesMap[nid]; }).filter(Boolean);
+      if (pts.length < 3) { return; }
+      var zs = pts.map(function (p) { return isFinite(p.z) ? p.z : (p.y || 0); });
+      var zTop = Math.max.apply(null, zs), zBot = Math.min.apply(null, zs);
+      var topPts = pts.filter(function (p) { return Math.abs((isFinite(p.z) ? p.z : (p.y || 0)) - zTop) < 0.35; });
+      if (topPts.length >= 2) {
+        var p0 = topPts[0], p1 = topPts[topPts.length - 1];
+        var bestD = -1;
+        for (var i = 0; i < topPts.length; i++) {
+          for (var j = i + 1; j < topPts.length; j++) {
+            var d = Math.hypot(topPts[i].x - topPts[j].x, (topPts[i].y || 0) - (topPts[j].y || 0));
+            if (d > bestD) { bestD = d; p0 = topPts[i]; p1 = topPts[j]; }
+          }
+        }
+        var wSec = (args.areaSec && args.areaSec[ar.id]) || {};
+        wallSegs.push({
+          x1: p0.x, y1: isFinite(p0.z) ? (p0.y || 0) : 0,
+          x2: p1.x, y2: isFinite(p1.z) ? (p1.y || 0) : 0,
+          zTop: zTop, zBot: zBot, t: Number(wSec.t || ar.t || 0.25)
+        });
+      }
+    });
+
+    function ptToSeg2D(px, py, ax, ay, bx, by) {
+      var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      if (l2 < 1e-9) { return Math.hypot(px - ax, py - ay); }
+      var t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    }
+
+    // 按楼层标高分组识别连续梁（允许 ±0.35m 内降板梁同层归组并计算标高高差）
+    var floorBuckets = [];
+    beamRecs.forEach(function (br) {
+      var bk = null;
+      for (var i = 0; i < floorBuckets.length; i++) {
+        if (Math.abs(floorBuckets[i].z - br.z) < 0.35) { bk = floorBuckets[i]; break; }
+      }
+      if (!bk) { bk = { z: br.z, beams: [] }; floorBuckets.push(bk); }
+      bk.beams.push(br);
+    });
+    floorBuckets.sort(function (a, b) { return a.z - b.z; });
+
+    var allChains = [];
+    var END_TOL = 0.18;
+    var COS_COLLINEAR = Math.cos(8 * Math.PI / 180);
+    var COS_CROSS = Math.cos(25 * Math.PI / 180);
+
+    floorBuckets.forEach(function (bucket, floorIdx) {
+      var fz = bucket.z;
+      var fBeams = bucket.beams;
+      // 计算该层众数标高作为基准楼面标高，用于识别降板/抬高梁高差 (±0.xxx)
+      var zCounts = {}, nomZ = fz, maxZC = 0;
+      fBeams.forEach(function (br) {
+        var zk = br.z.toFixed(3);
+        zCounts[zk] = (zCounts[zk] || 0) + 1;
+        if (zCounts[zk] > maxZC) { maxZC = zCounts[zk]; nomZ = br.z; }
+      });
+      var isRoofFloor = isMultiStory && Math.abs(nomZ - maxFloorZ) < 0.35;
+
+      function getColWidthAlong(px, py, ux, uy) {
+        var bestHc = 0;
+        for (var i = 0; i < colPts.length; i++) {
+          var c = colPts[i];
+          if (Math.abs(c.zTop - nomZ) < 0.55 || Math.abs(c.zBot - nomZ) < 0.55) {
+            if (Math.hypot(px - c.x, py - c.y) <= c.rad) {
+              var hcDir = Math.abs(ux) * c.bxMm + Math.abs(uy) * c.hyMm;
+              if (hcDir > bestHc) { bestHc = hcDir; }
+            }
+          }
+        }
+        return Math.round(bestHc);
+      }
+
+      function hasPrimarySup(px, py) {
+        for (var i = 0; i < colPts.length; i++) {
+          var c = colPts[i];
+          if (Math.abs(c.zTop - nomZ) < 0.55 || Math.abs(c.zBot - nomZ) < 0.55) {
+            if (Math.hypot(px - c.x, py - c.y) <= c.rad) { return true; }
+          }
+        }
+        for (var j = 0; j < wallSegs.length; j++) {
+          var w = wallSegs[j];
+          if (Math.abs(w.zTop - nomZ) < 0.55 || Math.abs(w.zBot - nomZ) < 0.55) {
+            if (ptToSeg2D(px, py, w.x1, w.y1, w.x2, w.y2) <= Math.max(0.35, w.t * 0.8 + 0.15)) { return true; }
+          }
+        }
+        for (var k = 0; k < (model.nodes || []).length; k++) {
+          var nd = model.nodes[k];
+          if (!nd || !nd.bc) { continue; }
+          var nz = isFinite(nd.z) ? nd.z : (nd.y || 0);
+          var ny = isFinite(nd.z) ? (nd.y || 0) : 0;
+          if (Math.abs(nz - nomZ) < 0.45 && Math.hypot(px - nd.x, py - ny) <= END_TOL) {
+            if (nd.bc.uz || nd.bc.uy || nd.bc.ux || nd.bc.rx || nd.bc.ry || nd.bc.rz) { return true; }
+          }
+        }
+        return false;
+      }
+
+      function hasCrossBeamSup(px, py, ux, uy, idSet) {
+        for (var i = 0; i < fBeams.length; i++) {
+          var ob = fBeams[i];
+          if (idSet[ob.mid]) { continue; }
+          if (Math.abs(ux * ob.ux + uy * ob.uy) > COS_CROSS) { continue; }
+          if (ptToSeg2D(px, py, ob.x1, ob.y1, ob.x2, ob.y2) <= END_TOL) { return true; }
+        }
+        return false;
+      }
+
+      var used = {};
+      var floorChains = [];
+      function findNext(px, py, dx, dy, ref) {
+        var best = null, bestDot = COS_COLLINEAR;
+        for (var i = 0; i < fBeams.length; i++) {
+          var cand = fBeams[i];
+          if (used[cand.mid]) { continue; }
+          if (cand.isCoupling !== ref.isCoupling) { continue; }
+          // 允许同宽度且梁高相近（差值 ≤ 150mm，例如悬挑变高或走廊跨）归并到同一连续梁并在原位标差异截面
+          if (Math.abs(cand.b - ref.b) > 50 || Math.abs(cand.h - ref.h) > 150) { continue; }
+          var d1 = Math.hypot(cand.x1 - px, cand.y1 - py);
+          var d2 = Math.hypot(cand.x2 - px, cand.y2 - py);
+          if (d1 <= END_TOL) {
+            var dot1 = dx * cand.ux + dy * cand.uy;
+            if (dot1 >= bestDot) { bestDot = dot1; best = { rec: cand, rev: false }; }
+          } else if (d2 <= END_TOL) {
+            var dot2 = dx * (-cand.ux) + dy * (-cand.uy);
+            if (dot2 >= bestDot) { bestDot = dot2; best = { rec: cand, rev: true }; }
+          }
+        }
+        return best;
+      }
+
+      for (var bi = 0; bi < fBeams.length; bi++) {
+        var seed = fBeams[bi];
+        if (used[seed.mid]) { continue; }
+        used[seed.mid] = true;
+        var run = [{ rec: seed, rev: false }];
+        while (true) {
+          var tail = run[run.length - 1];
+          var tx = tail.rev ? tail.rec.x1 : tail.rec.x2;
+          var ty = tail.rev ? tail.rec.y1 : tail.rec.y2;
+          var tdx = tail.rev ? -tail.rec.ux : tail.rec.ux;
+          var tdy = tail.rev ? -tail.rec.uy : tail.rec.uy;
+          var nxt = findNext(tx, ty, tdx, tdy, seed);
+          if (!nxt) { break; }
+          used[nxt.rec.mid] = true;
+          run.push(nxt);
+        }
+        while (true) {
+          var head = run[0];
+          var hx = head.rev ? head.rec.x2 : head.rec.x1;
+          var hy = head.rev ? head.rec.y2 : head.rec.y1;
+          var hdx = head.rev ? head.rec.ux : -head.rec.ux;
+          var hdy = head.rev ? head.rec.uy : -head.rec.uy;
+          var prv = findNext(hx, hy, hdx, hdy, seed);
+          if (!prv) { break; }
+          used[prv.rec.mid] = true;
+          run.unshift({ rec: prv.rec, rev: !prv.rev });
+        }
+
+        // 统一平法阅读方向：水平左→右，竖直下→上
+        var sx0 = run[0].rev ? run[0].rec.x2 : run[0].rec.x1;
+        var sy0 = run[0].rev ? run[0].rec.y2 : run[0].rec.y1;
+        var ex0 = run[run.length - 1].rev ? run[run.length - 1].rec.x1 : run[run.length - 1].rec.x2;
+        var ey0 = run[run.length - 1].rev ? run[run.length - 1].rec.y1 : run[run.length - 1].rec.y2;
+        var isHoriz = Math.abs(ex0 - sx0) >= Math.abs(ey0 - sy0);
+        if (isHoriz ? (ex0 < sx0 - 1e-4) : (ey0 < sy0 - 1e-4)) {
+          run.reverse();
+          run = run.map(function (it) { return { rec: it.rec, rev: !it.rev }; });
+        }
+
+        var cx1 = run[0].rev ? run[0].rec.x2 : run[0].rec.x1;
+        var cy1 = run[0].rev ? run[0].rec.y2 : run[0].rec.y1;
+        var cx2 = run[run.length - 1].rev ? run[run.length - 1].rec.x1 : run[run.length - 1].rec.x2;
+        var cy2 = run[run.length - 1].rev ? run[run.length - 1].rec.y1 : run[run.length - 1].rec.y2;
+        var cLen = Math.hypot(cx2 - cx1, cy2 - cy1) || 1;
+        var cux = (cx2 - cx1) / cLen, cuy = (cy2 - cy1) / cLen;
+        var idSet = {};
+        run.forEach(function (it) { idSet[it.rec.mid] = true; });
+
+        var verts = [{ x: cx1, y: cy1 }];
+        run.forEach(function (it) {
+          verts.push({ x: it.rev ? it.rec.x1 : it.rec.x2, y: it.rev ? it.rec.y1 : it.rec.y2 });
+        });
+        var hasPri = verts.map(function (v) { return hasPrimarySup(v.x, v.y); });
+        var hasAny = verts.map(function (v, vi) { return hasPri[vi] || hasCrossBeamSup(v.x, v.y, cux, cuy, idSet); });
+        var nSp = run.length;
+        var leftCant = (nSp >= 2 && !hasAny[0] && hasAny[1]);
+        var rightCant = (nSp >= 2 && !hasAny[nSp] && hasAny[nSp - 1]);
+        var singleCant = (nSp === 1 && hasAny[0] !== hasAny[1]);
+        var freeTipSide = singleCant ? (!hasAny[0] ? "left" : "right") : null;
+        var nPri = hasPri.filter(Boolean).length;
+        var prefix = seed.isCoupling ? "LL" : (singleCant ? "XL" : (nPri >= 2 ? (isRoofFloor ? "WKL" : "KL") : "L"));
+        var nCant = (leftCant ? 1 : 0) + (rightCant ? 1 : 0) + (singleCant ? 1 : 0);
+        var nMain = Math.max(0, nSp - nCant);
+        var cantSuf = nCant === 1 ? "A" : (nCant >= 2 ? "B" : "");
+        var spanTag = (prefix === "XL") ? "" : ("(" + nMain + cantSuf + ")");
+
+        // 统计沿梁方向的中柱/端柱最小柱宽 hcInt / hcEnd（用于 GB 50011 §6.3.4-3 d≤hc/20 与弯锚 0.4labE 限制）
+        var hcIntMin = 0, hcEndMin = 0;
+        verts.forEach(function (v, vi) {
+          var hc = getColWidthAlong(v.x, v.y, cux, cuy);
+          if (!(hc > 0)) { return; }
+          if (vi === 0 || vi === nSp) {
+            if (!hcEndMin || hc < hcEndMin) { hcEndMin = hc; }
+          } else {
+            if (!hcIntMin || hc < hcIntMin) { hcIntMin = hc; }
+          }
+        });
+
+        floorChains.push({
+          prefix: prefix, spanTag: spanTag, isHoriz: isHoriz,
+          x1: cx1, y1: cy1, z: nomZ, cux: cux, cuy: cuy,
+          leftCant: leftCant, rightCant: rightCant, singleCant: singleCant, freeTipSide: freeTipSide,
+          hcIntMm: hcIntMin, hcEndMm: hcEndMin,
+          verts: verts, idSet: idSet,
+          run: run
+        });
+      }
+
+      var typeRank = { WKL: 0, KL: 0, L: 1, XL: 2, LL: 3 };
+      floorChains.sort(function (a, b) {
+        if ((typeRank[a.prefix] || 0) !== (typeRank[b.prefix] || 0)) { return (typeRank[a.prefix] || 0) - (typeRank[b.prefix] || 0); }
+        if (a.isHoriz !== b.isHoriz) { return a.isHoriz ? -1 : 1; }
+        if (a.isHoriz) {
+          if (Math.abs(a.y1 - b.y1) > 0.2) { return b.y1 - a.y1; }
+          return a.x1 - b.x1;
+        }
+        if (Math.abs(a.x1 - b.x1) > 0.2) { return a.x1 - b.x1; }
+        return a.y1 - b.y1;
+      });
+
+      // 检测同层主次梁相交处附加箍筋与吊筋（GB 50010 §9.2.11；同时兼容未打断跨内交点与自动打断后的主梁中间节点）
+      function detectChainIntersections(fc) {
+        var interMap = {};
+        var chStart = fc.verts[0], chEnd = fc.verts[fc.verts.length - 1];
+        fc.run.forEach(function (it, si) {
+          var bm = it.rec;
+          var ax = it.rev ? bm.x2 : bm.x1, ay = it.rev ? bm.y2 : bm.y1;
+          var bx = it.rev ? bm.x1 : bm.x2, by = it.rev ? bm.y1 : bm.y2;
+          var sdx = bx - ax, sdy = by - ay, sl2 = sdx * sdx + sdy * sdy;
+          if (sl2 < 1e-6) { return; }
+          for (var j = 0; j < fBeams.length; j++) {
+            var ob = fBeams[j];
+            if (fc.idSet[ob.mid]) { continue; }
+            if (Math.abs(fc.cux * ob.ux + fc.cuy * ob.uy) > COS_CROSS) { continue; }
+            // 判断交叉次梁 ob 的某端点是否落在主梁本链内部（含自动打断的中间节点，不含主梁链两端柱支座）
+            var ends = [
+              { x: ob.x1, y: ob.y1, Vd: (ob.r.zones && ob.r.zones[0] && ob.r.zones[0].shear && ob.r.zones[0].shear.Vd) || Math.abs((ob.r.ctrl && ob.r.ctrl.V) || 0) },
+              { x: ob.x2, y: ob.y2, Vd: (ob.r.zones && ob.r.zones[2] && ob.r.zones[2].shear && ob.r.zones[2].shear.Vd) || Math.abs((ob.r.ctrl && ob.r.ctrl.V) || 0) }
+            ];
+            for (var ei = 0; ei < 2; ei++) {
+              var ep = ends[ei];
+              var t = ((ep.x - ax) * sdx + (ep.y - ay) * sdy) / sl2;
+              if (t < -0.02 || t > 1.02) { continue; }
+              var tClamp = Math.max(0, Math.min(1, t));
+              var px = ax + tClamp * sdx, py = ay + tClamp * sdy;
+              if (Math.hypot(ep.x - px, ep.y - py) > END_TOL) { continue; }
+              // 落在整个梁链的首尾端点处不属于跨内主次梁相交（该处可能是本梁搭在对方主梁上的端点）
+              if (Math.hypot(px - chStart.x, py - chStart.y) <= END_TOL || Math.hypot(px - chEnd.x, py - chEnd.y) <= END_TOL) { continue; }
+              if (hasPrimarySup(px, py)) { continue; } // 有柱/墙直接支承则不需要主梁吊筋
+              // 次梁高度 <= 主梁高度，避免次梁反向给更高的主梁配吊筋
+              if (ob.h > bm.h + 20) { continue; }
+              var key = Math.round(px * 10) + "_" + Math.round(py * 10);
+              if (!interMap[key]) {
+                interMap[key] = { x: px, y: py, spanIdx: si, t: tClamp, F_kN: 0, secMids: [], seenMids: {}, mainR: bm.r };
+              }
+              if (!interMap[key].seenMids[ob.mid]) {
+                interMap[key].seenMids[ob.mid] = true;
+                interMap[key].F_kN += Math.abs(ep.Vd || 0);
+                interMap[key].secMids.push(ob.mid);
+              }
+            }
+          }
+        });
+        var out = [];
+        Object.keys(interMap).forEach(function (k) {
+          var ix = interMap[k];
+          var mr = ix.mainR;
+          var stM = (mr.zones && mr.zones[1] && mr.zones[1].shear && mr.zones[1].shear.stir) || mr.stirrup || makeStirrupSpec(2, 8, 150, "C");
+          var fyvM = (stM.tag === "A") ? 270 : Math.min((mr.rb && mr.rb.fy) || 360, 360);
+          var nAddStir = 6; // YJK 标准：次梁每侧各加 3 道 @50mm，共 6 道同规格附加箍筋
+          var fStirCap = nAddStir * stM.asv * fyvM / 1000; // kN
+          var addStirTxt = nAddStir + stM.tag + stM.d + "@50";
+          var hangerTxt = "", hangerAs = 0;
+          if (ix.F_kN > fStirCap + 1e-3) {
+            var hMmM = (mr.geom && mr.geom.h) || 500;
+            var sinA = hMmM > 800 ? Math.sin(Math.PI / 3) : Math.sin(Math.PI / 4); // h>800 取 60°, 否则 45°
+            var fyH = (mr.rb && mr.rb.fy) || 360;
+            hangerAs = ((ix.F_kN - fStirCap) * 1000) / Math.max(2 * fyH * sinA, 1);
+            var hDias = [14, 16, 18, 20, 22, 25];
+            var dH = 25;
+            for (var hi = 0; hi < hDias.length; hi++) {
+              if (2 * Math.PI * hDias[hi] * hDias[hi] * 0.25 + 1e-3 >= hangerAs) { dH = hDias[hi]; break; }
+            }
+            hangerTxt = "2" + ((mr.rb && mr.rb.tag) || "C") + dH;
+          }
+          out.push({
+            x: ix.x, y: ix.y, spanIdx: ix.spanIdx, t: ix.t,
+            secMids: ix.secMids,
+            F_kN: Math.round(ix.F_kN * 10) / 10,
+            fStirCap_kN: Math.round(fStirCap * 10) / 10,
+            nAddStir: nAddStir,
+            addStirText: addStirTxt,
+            stirText: addStirTxt,
+            hangerText: hangerTxt,
+            hangerAs: Math.round(hangerAs),
+            label: hangerTxt ? (addStirTxt + "+吊" + hangerTxt) : ("附箍" + addStirTxt),
+            ok: true
+          });
+        });
+        return out;
+      }
+
+      var rawEntries = [];
+      floorChains.forEach(function (fc, fcIdx) {
+        var tmpCode = fc.prefix + (fcIdx + 1) + fc.spanTag;
+        var items = fc.run.map(function (it, si) {
+          var isCantSp = fc.singleCant || (fc.leftCant && si === 0) || (fc.rightCant && si === fc.run.length - 1);
+          return {
+            mid: it.rec.mid,
+            r: it.rec.r,
+            rev: it.rev,
+            lenM: it.rec.lenM,
+            isCantilever: isCantSp,
+            isCoupling: it.rec.isCoupling,
+            isNonFrame: (fc.prefix === "L" || fc.prefix === "XL"),
+            hSlab: it.rec.hSlab,
+            elevDiff: Math.round((it.rec.z - nomZ) * 1000) / 1000
+          };
+        });
+        var inters = detectChainIntersections(fc);
+        var meta = {
+          chainId: "F" + (floorIdx + 1) + "_RAW_" + (fcIdx + 1),
+          prefix: fc.prefix,
+          code: tmpCode,
+          spanTag: fc.spanTag,
+          isNonFrame: (fc.prefix === "L" || fc.prefix === "XL"),
+          leftCant: fc.leftCant,
+          rightCant: fc.rightCant,
+          freeTipSide: fc.freeTipSide,
+          hcIntMm: fc.hcIntMm,
+          hcEndMm: fc.hcEndMm,
+          intersections: inters,
+          pingfaOpts: pfOpts
+        };
+        var chRes = coordinateBeamChainPingfa(items, meta);
+        if (chRes) {
+          rawEntries.push({ fc: fc, items: items, meta: meta, chRes: chRes });
+        }
+      });
+
+      var mergedFloorChains = mergeBeamChainEntries(rawEntries, pfOpts, "F" + (floorIdx + 1));
+      mergedFloorChains.forEach(function (ch) { allChains.push(ch); });
+    });
+
+    return allChains;
+  }
+
+  // YJK 梁归并编号与归并系数包络重选筋引擎（完整连接防漂移 + 取大包络绝不降配 + 图算一致写回）
+  function mergeBeamChainEntries(rawEntries, pfOpts, floorTag) {
+    if (!Array.isArray(rawEntries) || !rawEntries.length) { return []; }
+    pfOpts = pfOpts || extractPingfaOpts({});
+    var mergeEnable = pfOpts.mergeEnable !== false;
+    var kMerge = clamp(Number(pfOpts.mergeFactor != null ? pfOpts.mergeFactor : 0.15), 0, 0.50);
+    var spanTol = clamp(Number(pfOpts.mergeSpanTol != null ? pfOpts.mergeSpanTol : 0.20), 0, 0.50);
+    var fTag = floorTag || "F1";
+
+    function chainZoneAt(item, pos) {
+      var zs = (item && item.r && item.r.zones) || [];
+      if (zs.length < 3) { return zs[0] || null; }
+      if (pos === 1) { return zs[1]; }
+      if (pos === 0) { return item.rev ? zs[2] : zs[0]; }
+      return item.rev ? zs[0] : zs[2];
+    }
+
+    function hasAnyManualOv(items) {
+      return items.some(function (it) {
+        var ov = it && it.r && it.r.overrides;
+        if (!ov || !ov.zones) { return false; }
+        return Object.keys(ov.zones).some(function (zk) {
+          var oz = ov.zones[zk];
+          return oz && ((oz.topN > 0 && oz.topD > 0) || (oz.botN > 0 && oz.botD > 0) || (oz.stirD > 0 && oz.stirS > 0));
+        });
+      });
+    }
+
+    function buildSig(entry) {
+      var ch = entry.chRes, items = entry.items;
+      var r0 = items[0] && items[0].r;
+      var spans = items.map(function (it, si) {
+        var r = it.r;
+        var z0 = chainZoneAt(it, 0), z1 = chainZoneAt(it, 1), z2 = chainZoneAt(it, 2);
+        var zList = [z0, z1, z2];
+        var bMm = Math.round((r.geom && r.geom.b) || 300);
+        var hMm = Math.round((r.geom && r.geom.h) || 500);
+        var minRefA = Math.max(308, 0.002 * bMm * hMm);
+        return {
+          b: bMm,
+          h: hMm,
+          lenM: Number(it.lenM) || 4,
+          isCant: !!it.isCantilever,
+          elev: Math.round((Number(it.elevDiff) || 0) * 1000) / 1000,
+          waistKind: (r.waist && r.waist.kind) || "",
+          legs: (z1 && z1.shear && z1.shear.stir && z1.shear.stir.legs) || (r.stirrup && r.stirrup.legs) || 2,
+          minRefA: minRefA,
+          topNeed: zList.map(function (z) { return (z && z.top && z.top.asNeed) || 0; }),
+          botNeed: zList.map(function (z) { return (z && z.bot && z.bot.asNeed) || 0; }),
+          topArea: zList.map(function (z) { return (z && z.top && z.top.bar && z.top.bar.area) || 0; }),
+          botArea: zList.map(function (z) { return (z && z.bot && z.bot.bar && z.bot.bar.area) || 0; }),
+          asvNeed: zList.map(function (z) { return (z && z.shear && z.shear.asvNeed) || 0; }),
+          stirReal: zList.map(function (z) { return (z && z.shear && z.shear.stir && z.shear.stir.asv_s) || 0; }),
+          torNeed: (r.torsion && !r.torsion.isMinor) ? (r.torsion.Astl || 0) : 0
+        };
+      });
+      var exactKey = JSON.stringify({
+        prefix: ch.prefix,
+        spanTag: ch.spanTag,
+        dim: ch.dim,
+        cenStirrup: ch.cenStirrup,
+        contLine: ch.contLine,
+        cenExtra: ch.cenExtra,
+        cenElev: ch.cenElev || "",
+        sup: ch.supportTops,
+        sp: ch.spanInSitu.map(function (x) { return [x.midTop || "", x.midBot || "", x.extra || ""]; }),
+        dims: spans.map(function (s) { return s.b + "x" + s.h + "@" + s.elev + (s.isCant ? "C" : ""); })
+      });
+      return {
+        prefix: ch.prefix,
+        spanTag: ch.spanTag,
+        nSpans: items.length,
+        fcu: (r0 && r0.cc && r0.cc.fcu) || 30,
+        rebarName: (r0 && r0.rb && r0.rb.name) || "HRB400",
+        hasManual: hasAnyManualOv(items),
+        spans: spans,
+        exactKey: exactKey
+      };
+    }
+
+    var sigs = rawEntries.map(buildSig);
+
+    // 校验候选梁 candIdx 加入组 grpIdxs 后，全组是否严格满足 YJK 归并前提与归并系数 kMerge（完整连接，杜绝链式漂移）
+    function checkCanJoin(grpIdxs, candIdx) {
+      var aSig = sigs[grpIdxs[0]], cSig = sigs[candIdx];
+      if (aSig.prefix !== cSig.prefix || aSig.spanTag !== cSig.spanTag || aSig.nSpans !== cSig.nSpans) { return null; }
+      if (aSig.fcu !== cSig.fcu || aSig.rebarName !== cSig.rebarName) { return null; }
+      var allIdxs = grpIdxs.concat([candIdx]);
+      // 手改构件仅允许与完全相同的配筋结果归并，绝不被归并包络覆盖手改
+      if (aSig.hasManual || cSig.hasManual) {
+        var allExactMan = allIdxs.every(function (idx) { return sigs[idx].exactKey === aSig.exactKey; });
+        return allExactMan ? { ok: true, exact: true, maxDiff: 0 } : null;
+      }
+      // 逐跨硬性几何/构造前提检查
+      for (var si = 0; si < aSig.nSpans; si++) {
+        var sa0 = aSig.spans[si], sc0 = cSig.spans[si];
+        if (Math.abs(sa0.b - sc0.b) > 1 || Math.abs(sa0.h - sc0.h) > 1) { return null; }
+        if (sa0.isCant !== sc0.isCant) { return null; }
+        if (Math.abs(sa0.elev - sc0.elev) >= 0.01) { return null; }
+        if ((sa0.waistKind === "N") !== (sc0.waistKind === "N")) { return null; }
+        if (sa0.legs !== sc0.legs) { return null; }
+        var lMin = Infinity, lMax = 0;
+        for (var gi = 0; gi < allIdxs.length; gi++) {
+          var lV = sigs[allIdxs[gi]].spans[si].lenM;
+          if (lV < lMin) { lMin = lV; }
+          if (lV > lMax) { lMax = lV; }
+        }
+        if (lMax > 1e-6 && (lMax - lMin) / lMax > spanTol + 1e-6) { return null; }
+      }
+      // 完全一致快速通道（kMerge === 0 时仅走此通道）
+      var allExact = allIdxs.every(function (idx) { return sigs[idx].exactKey === aSig.exactKey; });
+      if (allExact) { return { ok: true, exact: true, maxDiff: 0 }; }
+      if (kMerge <= 1e-6) { return null; }
+
+      // 按 YJK 归并系数校核全组每一跨每一控制截面的最大-最小相对差异 <= kMerge
+      var maxDiff = 0;
+      for (var s2 = 0; s2 < aSig.nSpans; s2++) {
+        var refA = aSig.spans[s2].minRefA;
+        var minStirRef = Math.max(0.15, 0.0012 * aSig.spans[s2].b);
+        for (var zi = 0; zi < 3; zi++) {
+          var metrics = [
+            { field: "topNeed", floor: refA, lim: kMerge },
+            { field: "botNeed", floor: refA, lim: kMerge },
+            { field: "topArea", floor: refA, lim: kMerge },
+            { field: "botArea", floor: refA, lim: kMerge },
+            { field: "asvNeed", floor: minStirRef, lim: kMerge }
+          ];
+          for (var mi = 0; mi < metrics.length; mi++) {
+            var mf = metrics[mi];
+            var vMin = Infinity, vMax = 0;
+            for (var g2 = 0; g2 < allIdxs.length; g2++) {
+              var v = sigs[allIdxs[g2]].spans[s2][mf.field][zi];
+              if (v < vMin) { vMin = v; }
+              if (v > vMax) { vMax = v; }
+            }
+            var den = Math.max(vMax, mf.floor);
+            var rd = den > 1e-9 ? ((vMax - vMin) / den) : 0;
+            if (rd > mf.lim + 1e-6) { return null; }
+            if (mf.field !== "asvNeed" && rd > maxDiff) { maxDiff = rd; }
+          }
+        }
+        // 受扭纵筋差异校核
+        if (aSig.spans[s2].waistKind === "N") {
+          var tMin = Infinity, tMax = 0;
+          for (var g3 = 0; g3 < allIdxs.length; g3++) {
+            var tv = sigs[allIdxs[g3]].spans[s2].torNeed;
+            if (tv < tMin) { tMin = tv; }
+            if (tv > tMax) { tMax = tv; }
+          }
+          var td = (tMax - tMin) / Math.max(tMax, 100);
+          if (td > kMerge + 1e-6) { return null; }
+          if (td > maxDiff) { maxDiff = td; }
+        }
+      }
+      return { ok: true, exact: false, maxDiff: maxDiff };
+    }
+
+    // 完整连接聚类：保持首梁阅读顺序稳定编号
+    var groups = [];
+    for (var i = 0; i < rawEntries.length; i++) {
+      var placed = false;
+      if (mergeEnable) {
+        var bestGrp = null, bestDiff = Infinity, bestExact = false;
+        for (var gi = 0; gi < groups.length; gi++) {
+          var resChk = checkCanJoin(groups[gi].idxs, i);
+          if (resChk && resChk.ok) {
+            if ((resChk.exact && !bestExact) || (resChk.exact === bestExact && resChk.maxDiff < bestDiff)) {
+              bestGrp = groups[gi];
+              bestDiff = resChk.maxDiff;
+              bestExact = resChk.exact;
+            }
+          }
+        }
+        if (bestGrp) {
+          bestGrp.idxs.push(i);
+          bestGrp.exact = bestGrp.exact && bestExact;
+          bestGrp.maxDiff = Math.max(bestGrp.maxDiff, bestDiff);
+          placed = true;
+        }
+      }
+      if (!placed) {
+        groups.push({ idxs: [i], exact: true, maxDiff: 0 });
+      }
+    }
+
+    // 辅助：把统一梁号与归并元数据写入单个梁链及其每跨构件
+    function stampChainCodeAndMerge(entry, chObj, sharedCode, grpId, giInGrp, grpLen, maxDiffPct, allGrpMids, isEnvMerged) {
+      var physChainId = grpId + (giInGrp > 0 ? ("#" + (giInGrp + 1)) : "");
+      chObj.chainId = physChainId;
+      chObj.code = sharedCode;
+      chObj.mergeGroupId = grpId;
+      chObj.mergeCount = grpLen;
+      chObj.mergeIndex = giInGrp;
+      chObj.isMergedDup = giInGrp > 0;
+      chObj.mergeMaxDiffPct = maxDiffPct;
+      chObj.mergeFactor = kMerge;
+      chObj.mergeEnveloped = !!isEnvMerged;
+      chObj.mergedMemberIds = allGrpMids.slice();
+      if (chObj.centralLines && chObj.centralLines.length) {
+        chObj.centralLines = chObj.centralLines.map(function (ln, li) {
+          return li === 0 ? { text: sharedCode + " " + chObj.dim, role: "head" } : Object.assign({}, ln);
+        });
+      }
+      var mergeInfoObj = {
+        groupId: grpId,
+        code: sharedCode,
+        count: grpLen,
+        index: giInGrp,
+        isDup: giInGrp > 0,
+        maxDiffPct: maxDiffPct,
+        mergeFactor: kMerge,
+        enveloped: !!isEnvMerged,
+        memberIds: allGrpMids.slice()
+      };
+      entry.items.forEach(function (it, si) {
+        var r = it.r;
+        if (!r || !r.pingfa) { return; }
+        var pf = r.pingfa;
+        pf.chainId = physChainId;
+        pf.code = sharedCode;
+        pf.chain = chObj;
+        pf.mergeInfo = mergeInfoObj;
+        pf.mergeCount = grpLen;
+        pf.mergeIndex = giInGrp;
+        pf.isMergedDup = giInGrp > 0;
+        var bMm = Math.round((r.geom && r.geom.b) || 300), hMm = Math.round((r.geom && r.geom.h) || 500);
+        var headM = sharedCode + " " + bMm + "×" + hMm;
+        pf.centerLine = [headM, pf.stirrup || chObj.cenStirrup, chObj.contLine, pf.extraLine || "", chObj.cenElev || ""].filter(Boolean).join("  ");
+        pf.summary = pf.inSituText ? (pf.centerLine + " ｜ " + pf.inSituText) : pf.centerLine;
+      });
+    }
+
+    // 辅助：构建虚拟包络链并按最大需求重选统一平法配筋，随后写回同组全部实体梁并反算校核
+    function applyEnvelopeMergeToGroup(grpEntries, sharedCode, grpId, maxDiffPct, allGrpMids) {
+      var nSp = grpEntries[0].items.length;
+      var envItems = [];
+      for (var si = 0; si < nSp; si++) {
+        var baseIt = grpEntries[0].items[si];
+        var baseR = baseIt.r;
+        // 克隆轻量截面结果，按链方向 (0=start, 1=mid, 2=end) 取全组最大值包络
+        var zEnv = [0, 1, 2].map(function (pos) {
+          var bz = chainZoneAt(baseIt, pos);
+          var zC = Object.assign({}, bz, {
+            key: pos === 0 ? "L" : (pos === 1 ? "M" : "R"),
+            isEndZone: pos !== 1,
+            top: Object.assign({}, bz.top),
+            bot: Object.assign({}, bz.bot),
+            shear: Object.assign({}, bz.shear),
+            forces: {
+              top: Object.assign({}, (bz.forces && bz.forces.top) || {}),
+              bot: Object.assign({}, (bz.forces && bz.forces.bot) || {})
+            }
+          });
+          grpEntries.forEach(function (ge) {
+            var gz = chainZoneAt(ge.items[si], pos);
+            if (!gz) { return; }
+            if (gz.top) {
+              zC.top.asNeed = Math.max(zC.top.asNeed || 0, gz.top.asNeed || 0);
+              zC.top.asMin = Math.max(zC.top.asMin || 0, gz.top.asMin || 0);
+              zC.top.asCalc = Math.max(zC.top.asCalc || 0, gz.top.asCalc || 0);
+            }
+            if (gz.bot) {
+              zC.bot.asNeed = Math.max(zC.bot.asNeed || 0, gz.bot.asNeed || 0);
+              zC.bot.asMin = Math.max(zC.bot.asMin || 0, gz.bot.asMin || 0);
+              zC.bot.asCalc = Math.max(zC.bot.asCalc || 0, gz.bot.asCalc || 0);
+            }
+            if (gz.forces && gz.forces.top) {
+              zC.forces.top.Md = Math.max(Math.abs(zC.forces.top.Md || 0), Math.abs(gz.forces.top.Md || 0));
+              zC.forces.top.Mq = Math.max(Math.abs(zC.forces.top.Mq || 0), Math.abs(gz.forces.top.Mq || 0));
+            }
+            if (gz.forces && gz.forces.bot) {
+              zC.forces.bot.Md = Math.max(Math.abs(zC.forces.bot.Md || 0), Math.abs(gz.forces.bot.Md || 0));
+              zC.forces.bot.Mq = Math.max(Math.abs(zC.forces.bot.Mq || 0), Math.abs(gz.forces.bot.Mq || 0));
+            }
+            if (gz.shear) {
+              zC.shear.Vd = Math.max(zC.shear.Vd || 0, gz.shear.Vd || 0);
+              zC.shear.asvNeed = Math.max(zC.shear.asvNeed || 0, gz.shear.asvNeed || 0);
+              zC.shear.rhoSvMin = Math.max(zC.shear.rhoSvMin || 0, gz.shear.rhoSvMin || 0);
+            }
+          });
+          return zC;
+        });
+        var maxLen = 0, envTor = baseR.torsion ? Object.assign({}, baseR.torsion) : null;
+        grpEntries.forEach(function (ge) {
+          var itG = ge.items[si];
+          if ((itG.lenM || 0) > maxLen) { maxLen = itG.lenM || 0; }
+          var tG = itG.r && itG.r.torsion;
+          if (tG && !tG.isMinor) {
+            if (!envTor || envTor.isMinor || (tG.Astl || 0) > (envTor.Astl || 0)) {
+              envTor = Object.assign({}, tG);
+            }
+          }
+        });
+        var rEnv = Object.assign({}, baseR, {
+          L: maxLen || baseR.L,
+          zones: zEnv,
+          torsion: envTor,
+          overrides: {}
+        });
+        envItems.push({
+          mid: baseIt.mid,
+          r: rEnv,
+          rev: false,
+          lenM: maxLen || baseIt.lenM,
+          isCantilever: baseIt.isCantilever,
+          isCoupling: baseIt.isCoupling,
+          isNonFrame: baseIt.isNonFrame,
+          hSlab: baseIt.hSlab,
+          elevDiff: baseIt.elevDiff
+        });
+      }
+      // 保守取同组各梁最小柱宽作为锚固限径约束
+      var hcIntMinG = 0, hcEndMinG = 0;
+      grpEntries.forEach(function (ge) {
+        if (ge.meta.hcIntMm > 0 && (!hcIntMinG || ge.meta.hcIntMm < hcIntMinG)) { hcIntMinG = ge.meta.hcIntMm; }
+        if (ge.meta.hcEndMm > 0 && (!hcEndMinG || ge.meta.hcEndMm < hcEndMinG)) { hcEndMinG = ge.meta.hcEndMm; }
+      });
+      var envMeta = Object.assign({}, grpEntries[0].meta, {
+        chainId: grpId + "_ENV",
+        code: sharedCode,
+        hcIntMm: hcIntMinG,
+        hcEndMm: hcEndMinG,
+        intersections: [],
+        pingfaOpts: pfOpts
+      });
+      var envRes = coordinateBeamChainPingfa(envItems, envMeta);
+      if (!envRes) { return null; }
+
+      // 将包络后的统一实配钢筋、箍筋、腰筋写回组内每一根实体梁，并按各自内力重新校核 Mu/Vu/裂缝/挠度
+      var outChains = [];
+      grpEntries.forEach(function (ge, gi) {
+        var chClone = Object.assign({}, envRes, {
+          centralLines: envRes.centralLines.map(function (x) { return Object.assign({}, x); }),
+          supportTops: envRes.supportTops.slice(),
+          supportDetails: (envRes.supportDetails || []).map(function (d) { return Object.assign({}, d); }),
+          spanInSitu: envRes.spanInSitu.map(function (s) { return Object.assign({}, s); }),
+          intersections: (ge.meta.intersections || []).slice(),
+          memberIds: ge.items.map(function (it) { return it.mid; })
+        });
+        ge.items.forEach(function (it, si) {
+          var rPhys = it.r;
+          var rE = envItems[si].r;
+          var rbP = rPhys.rb || REBAR.HRB400;
+          for (var pos = 0; pos < 3; pos++) {
+            var zP = chainZoneAt(it, pos);
+            var zE = rE.zones[pos];
+            if (!zP || !zE) { continue; }
+            zP.top.bar = zE.top.bar;
+            zP.bot.bar = zE.bot.bar;
+            if (zP.shear && zE.shear && zE.shear.stir) {
+              var stE = zE.shear.stir;
+              zP.shear.stir = stE;
+              var fyvP = (stE.tag === "A") ? 270 : Math.min(rbP.fy, 360);
+              zP.shear.fyv = fyvP;
+              zP.shear.Vs = fyvP * stE.asv_s * zP.shear.h0 / 1000;
+              zP.shear.Vu = zP.shear.Vc + zP.shear.Vs;
+              zP.shear.rhoSvReal = stE.asv_s / Math.max(rPhys.geom.b || 300, 1);
+              zP.shear.etaV = zP.shear.Vd > 1e-6 ? zP.shear.Vd / Math.max(zP.shear.Vu, 1e-9) : 0;
+              zP.shear.ok = zP.shear.secOk && (zP.shear.Vu + 1e-6 >= zP.shear.Vd) && (zP.shear.rhoSvReal + 1e-9 >= zP.shear.rhoSvMin);
+            }
+          }
+          rPhys.stirrup = rPhys.zones.map(function (z) { return z.shear.stir; }).reduce(function (a, b2) { return b2.asv_s > a.asv_s ? b2 : a; }, rPhys.zones[0].shear.stir);
+          rPhys.waist = rE.waist ? Object.assign({}, rE.waist) : null;
+          if (rPhys.waist && rPhys.waist.kind === "N" && rPhys.torsion) { rPhys.torsion.waistText = rPhys.waist.text; }
+          refreshBeamAfterPingfa(rPhys);
+          // 同步更新每跨 r.pingfa
+          var pfE = rE.pingfa;
+          if (pfE) {
+            var isRev = !!it.rev;
+            var leftT = isRev ? pfE.rightTop : pfE.leftTop;
+            var rightT = isRev ? pfE.leftTop : pfE.rightTop;
+            rPhys.pingfa = Object.assign({}, pfE, {
+              leftTop: leftT,
+              rightTop: rightT,
+              chain: chClone
+            });
+          }
+        });
+        stampChainCodeAndMerge(ge, chClone, sharedCode, grpId, gi, grpEntries.length, maxDiffPct, allGrpMids, true);
+        outChains.push(chClone);
+      });
+      return outChains;
+    }
+
+    // 顺序编号：每个独立归并组共享一个连续梁号（如 4 根相同梁共用 KL1(3)，下一类不同梁编为 KL2(3)）
+    var seqByType = { WKL: 0, KL: 0, L: 0, XL: 0, LL: 0 };
+    var outByIdx = new Array(rawEntries.length);
+    groups.forEach(function (grp) {
+      var firstEntry = rawEntries[grp.idxs[0]];
+      var pref = firstEntry.chRes.prefix || "KL";
+      seqByType[pref] = (seqByType[pref] || 0) + 1;
+      var sharedCode = pref + seqByType[pref] + (firstEntry.chRes.spanTag || "");
+      var grpId = fTag + "_" + sharedCode;
+      var maxDiffPct = Math.round(grp.maxDiff * 1000) / 10; // e.g. 8.4 (%)
+      var allGrpMids = [];
+      grp.idxs.forEach(function (idx) {
+        rawEntries[idx].items.forEach(function (it) { allGrpMids.push(it.mid); });
+      });
+
+      if (grp.idxs.length === 1 || grp.exact) {
+        grp.idxs.forEach(function (idx, gi) {
+          var ent = rawEntries[idx];
+          stampChainCodeAndMerge(ent, ent.chRes, sharedCode, grpId, gi, grp.idxs.length, maxDiffPct, allGrpMids, false);
+          outByIdx[idx] = ent.chRes;
+        });
+      } else {
+        var grpEntries = grp.idxs.map(function (idx) { return rawEntries[idx]; });
+        var envChains = applyEnvelopeMergeToGroup(grpEntries, sharedCode, grpId, maxDiffPct, allGrpMids);
+        if (envChains && envChains.length === grp.idxs.length) {
+          grp.idxs.forEach(function (idx, gi) { outByIdx[idx] = envChains[gi]; });
+        } else {
+          grp.idxs.forEach(function (idx, gi) {
+            var ent = rawEntries[idx];
+            stampChainCodeAndMerge(ent, ent.chRes, sharedCode, grpId, gi, grp.idxs.length, maxDiffPct, allGrpMids, false);
+            outByIdx[idx] = ent.chRes;
+          });
+        }
+      }
+    });
+
+    return outByIdx.filter(Boolean);
+  }
+
+  // 兼容旧单跨 buildBeamPingfa 接口（若尚未协调，直接按 22G101-1 格式化输出）
+  function buildBeamPingfa(r) {
+    if (!r) { return null; }
+    if (r.pingfa && r.pingfa.chain) { return r.pingfa; }
+    var zs = (r && r.zones) || [];
+    var isCoupling = !!r.isCouplingBeam;
+    var bMm = Math.round((r.geom && r.geom.b) || ((r.sec && r.sec.b) ? r.sec.b * 1000 : 300));
+    var hMm = Math.round((r.geom && r.geom.h) || ((r.sec && r.sec.h) ? r.sec.h * 1000 : 500));
+    var beamCode = (isCoupling ? "LL" : "KL") + (r.mid != null ? r.mid : "");
+    var dim = bMm + "×" + hMm;
+    var head = beamCode + " " + dim;
+    var stirObj = formatSpanStirrupPingfa(r, false, false);
+    var stirStr = stirObj.text;
+
+    var zL = zs[0] || null, zM = zs[1] || null, zR = zs[2] || null;
+    var tbL = (zL && zL.top && zL.top.bar) || (r.topBars3 && r.topBars3[0]) || r.asRealTop;
+    var tbM = (zM && zM.top && zM.top.bar) || (r.topBars3 && r.topBars3[1]) || r.asRealTop;
+    var tbR = (zR && zR.top && zR.top.bar) || (r.topBars3 && r.topBars3[2]) || r.asRealTop;
+    var bbL = (zL && zL.bot && zL.bot.bar) || (r.botBars3 && r.botBars3[0]) || r.asRealBot;
+    var bbM = (zM && zM.bot && zM.bot.bar) || (r.botBars3 && r.botBars3[1]) || r.asRealBot;
+    var bbR = (zR && zR.bot && zR.bot.bar) || (r.botBars3 && r.botBars3[2]) || r.asRealBot;
+
+    var topContBar = tbM || tbL || tbR;
+    if (tbL && topContBar && tbL.area < topContBar.area - 1e-3) { topContBar = tbL; }
+    if (tbR && topContBar && tbR.area < topContBar.area - 1e-3) { topContBar = tbR; }
+    var botContBar = bbL || bbM || bbR;
+    if (bbR && botContBar && bbR.area < botContBar.area - 1e-3) { botContBar = bbR; }
+    if (bbM && botContBar && bbM.area < botContBar.area - 1e-3) { botContBar = bbM; }
+
+    var topCont = fmtPingfaBar(topContBar, true);
+    var botCont = fmtPingfaBar(botContBar, false);
+    var contLine = (topCont && botCont) ? (topCont + "; " + botCont) : (topCont || botCont || "—");
+
+    var leftTop = (tbL && topContBar && tbL.area > topContBar.area + 1e-3) ? fmtPingfaBar(tbL, true) : "";
+    var rightTop = (tbR && topContBar && tbR.area > topContBar.area + 1e-3) ? fmtPingfaBar(tbR, true) : "";
+    var midTop = (tbM && topContBar && tbM.area > topContBar.area + 1e-3) ? fmtPingfaBar(tbM, true) : "";
+    var midBot = (bbM && botContBar && bbM.area > botContBar.area + 1e-3) ? fmtPingfaBar(bbM, false) : "";
+    var leftBot = (bbL && botContBar && bbL.area > botContBar.area + 1e-3) ? fmtPingfaBar(bbL, false) : "";
+    var rightBot = (bbR && botContBar && bbR.area > botContBar.area + 1e-3) ? fmtPingfaBar(bbR, false) : "";
+
+    var waist = (r.waist && r.waist.text) || ((r.torsion && !r.torsion.isMinor && r.torsion.waistText) ? r.torsion.waistText : "");
+    var diag = (r.couplingInfo && r.couplingInfo.needDiagRebar && r.couplingInfo.diagText) ? r.couplingInfo.diagText : "";
+    var extraLine = [waist, diag].filter(Boolean).join(" ");
+
+    var inSituParts = [];
+    if (leftTop) { inSituParts.push("左支座 " + leftTop); }
+    if (midTop) { inSituParts.push("跨中上 " + midTop); }
+    if (rightTop) { inSituParts.push("右支座 " + rightTop); }
+    if (midBot) { inSituParts.push("跨中下 " + midBot); }
+    if (leftBot) { inSituParts.push("左下 " + leftBot); }
+    if (rightBot) { inSituParts.push("右下 " + rightBot); }
+
+    var centerLine = [head, stirStr, contLine, extraLine].filter(Boolean).join("  ");
+    var summary = inSituParts.length ? (centerLine + " ｜ " + inSituParts.join(" · ")) : centerLine;
+
+    return {
+      code: beamCode, dim: dim, head: head, stirrup: stirStr,
+      topCont: topCont, botCont: botCont, contLine: contLine,
+      leftTop: leftTop, midTop: midTop, rightTop: rightTop,
+      midBot: midBot, leftBot: leftBot, rightBot: rightBot,
+      waist: waist, diag: diag, extraLine: extraLine,
+      centerLine: centerLine, inSituText: inSituParts.join(" · "), summary: summary
     };
   }
 
@@ -3833,11 +6526,11 @@
       zeta * (fyv / rProp.fy) * ast1_s * uCor,
       0.002 * b * h
     );
-    // 选配受扭腰筋（沿梁两侧对称布置 N 开头）
-    var nWaist = Math.max(2, Math.ceil(Astl / (2 * 154)) * 2); // Φ14 起步，偶数对称
+    // 选配受扭腰筋（沿梁两侧对称布置 N 开头，采用对应钢筋牌号符号）
+    var nWaist = Math.max(2, Math.ceil(Astl / (2 * 154)) * 2); // 14mm 起步，偶数对称
     var dWaist = Astl > 1600 ? 16 : 14;
     if (dWaist === 16) { nWaist = Math.max(4, Math.ceil(Astl / (2 * 201)) * 2); }
-    var waistText = "N" + nWaist + "Φ" + dWaist;
+    var waistText = "N" + nWaist + (rProp.tag || "C") + dWaist;
     return {
       T: T, V: V, Wt: Wt, Tcrit: Tcrit, isMinor: false, betaT: betaT,
       secRatio: secRatio, secOk: secOk,
@@ -4193,6 +6886,8 @@
       }
     }
     var onProgress = (typeof args.onProgress === "function") ? args.onProgress : null;
+    // 预识别全楼梁结构角色（框架梁 KL/WKL、非框架次梁 L、悬挑梁 XL、连梁 LL），确保次梁从首轮设计即严格按非抗震构造执行
+    var beamRolePreMap = preclassifyModelBeams(model, nodesMap, args);
     allMems.forEach(function (m, mIdx) {
       if (onProgress && (mIdx === 0 || (mIdx + 1) % 16 === 0 || mIdx + 1 === totalMems)) {
         onProgress(10 + Math.round(((mIdx + 1) / Math.max(1, totalMems)) * 75),
@@ -4256,7 +6951,7 @@
         });
       }
       var r = designMember(m.id, m.type || "user", m.L || 4, sec, mat, rb, f, codeConc, codeSteel, sf, {
-        member: m, model: model, nodesMap: nodesMap, memMat: args.memMat, memSec: args.memSec, effLenCtx: effLenCtxAll,
+        member: m, model: model, nodesMap: nodesMap, memMat: args.memMat, memSec: args.memSec, areaSec: args.areaSec, effLenCtx: effLenCtxAll,
         manualKind: manualKind,
         profile: adjRes.profile, elasticDeflK_mm: elDeflK,
         envId: overrides.envId || args.envId || "1",
@@ -4267,6 +6962,24 @@
         slsControlRebar: args.slsControlRebar !== false,
         beamMaxRho: args.beamMaxRho,
         crackLim: args.crackLim,
+        pingfaTopContCount: args.pingfaTopContCount,
+        pingfaBotContMode: args.pingfaBotContMode,
+        pingfaAllowMixedDia: args.pingfaAllowMixedDia,
+        pingfaMaxDiaStep: args.pingfaMaxDiaStep,
+        pingfaMergeSupport: args.pingfaMergeSupport,
+        pingfaErectDia: args.pingfaErectDia,
+        pingfaWaistAuto: args.pingfaWaistAuto,
+        pingfaColDiaLimit: args.pingfaColDiaLimit,
+        pingfaBotCutoff: args.pingfaBotCutoff,
+        pingfaMergeEnable: args.pingfaMergeEnable,
+        pingfaMergeFactor: args.pingfaMergeFactor,
+        pingfaMergeSpanTol: args.pingfaMergeSpanTol,
+        pingfaMergeCompactDup: args.pingfaMergeCompactDup,
+        pingfaSlabThick: args.pingfaSlabThick,
+        isNonFrame: !!(beamRolePreMap[m.id] && beamRolePreMap[m.id].isNonFrame),
+        isCantilever: !!(beamRolePreMap[m.id] && beamRolePreMap[m.id].isCantilever),
+        isCoupling: !!(beamRolePreMap[m.id] && beamRolePreMap[m.id].isCoupling),
+        _deferChainPingfa: true,
         seismicId: effSeismic,
         steelSwayMode: args.steelSwayMode || "sway",
         inPlaneMethod: inPlaneMethodAll,
@@ -4293,7 +7006,29 @@
       if (r.type === "conc" && (m.isCouplingBeam || m.kind === "coupling" || manualKind === "coupling")) {
         enhanceCouplingBeamDesign(r, m, sec, mat, rb.grade, effSeismic);
       }
-      // 3) 标准化平面配筋简图直读摘要 planInfo（供 rebar_plan.js 双模式复用）
+      members[m.id] = r;
+    });
+
+    // 2B) 全楼连续梁 22G101-1 平法整链协调选筋与 YJK 归并编号（集中标注通长筋与全部原位标注严格匹配）
+    var beamChains = coordinateAllBeamChainsPingfa(model, nodesMap, members, args);
+    var pfOptsRun = extractPingfaOpts(args);
+    var uniqueMergeGroups = {};
+    beamChains.forEach(function (ch) { uniqueMergeGroups[ch.mergeGroupId || ch.chainId || ch.code] = true; });
+    var beamMergeSummary = {
+      enabled: pfOptsRun.mergeEnable,
+      mergeFactor: pfOptsRun.mergeFactor,
+      spanTol: pfOptsRun.mergeSpanTol,
+      compactDup: pfOptsRun.mergeCompactDup,
+      rawChainCount: beamChains.length,
+      mergedCodeCount: Object.keys(uniqueMergeGroups).length
+    };
+
+    // 3) 标准化平面配筋简图直读摘要 planInfo & 全楼用量/超限汇总
+    allMems.forEach(function (m) {
+      if (m.isWallEmbed) { return; }
+      var r = members[m.id];
+      if (!r) { return; }
+      var sec = (args.memSec || {})[m.id] || { type: "rect", b: 0.3, h: 0.5 };
       (function (rr) {
         var failTags = [], maxEta = 0;
         if (rr.type === "steel") {
@@ -4370,8 +7105,8 @@
         } else {
           var t3 = (rr.top3 || [0, 0, 0]).map(function (v) { return +(v / 100).toFixed(1); });
           var b3 = (rr.bot3 || [0, 0, 0]).map(function (v) { return +(v / 100).toFixed(1); });
-          var tb3 = (rr.topBars3 || []).map(function (x) { return (x && (x.shortText || x.text)) || ""; });
-          var bb3 = (rr.botBars3 || []).map(function (x) { return (x && (x.shortText || x.text)) || ""; });
+          var tb3 = (rr.topBars3 || []).map(function (x) { return (x && (x.text || x.shortText)) || ""; });
+          var bb3 = (rr.botBars3 || []).map(function (x) { return (x && (x.text || x.shortText)) || ""; });
           (rr.zones || []).forEach(function (z) {
             if (z.top && z.top.etaM > maxEta) { maxEta = z.top.etaM; }
             if (z.bot && z.bot.etaM > maxEta) { maxEta = z.bot.etaM; }
@@ -4385,15 +7120,19 @@
           if (rr.couplingInfo && rr.couplingInfo.overShear) { failTags.push("连梁超剪"); }
           if (rr.crackOk === false) { failTags.push("裂缝超限"); }
           if (rr.deflOk === false) { failTags.push("挠度超限"); }
+          var pingfaObj = rr.pingfa || buildBeamPingfa(rr);
+          rr.pingfa = pingfaObj;
+          var waistEffTxt = (pingfaObj && pingfaObj.waist) || (rr.waist && rr.waist.text) || ((rr.torsion && !rr.torsion.isMinor) ? (rr.torsion.waistText || "") : "");
           rr.planInfo = {
             kind: rr.isCouplingBeam ? "coupling" : "beam",
             isCoupling: !!rr.isCouplingBeam,
             asTop3Cm2: t3, asBot3Cm2: b3,
             topBars3: tb3, botBars3: bb3,
+            pingfa: pingfaObj,
             gText: rr.yjkG || "",
-            stirrupText: (rr.stirrup && rr.stirrup.text) || "",
+            stirrupText: (pingfaObj && pingfaObj.stirrup) || (rr.stirrup && rr.stirrup.text) || "",
             torsionCm2: (rr.torsion && !rr.torsion.isMinor) ? +(rr.torsion.Astl / 100).toFixed(1) : 0,
-            waistText: (rr.torsion && !rr.torsion.isMinor) ? (rr.torsion.waistText || "") : "",
+            waistText: waistEffTxt,
             couplingRatio: rr.couplingInfo ? rr.couplingInfo.vRatio : 0,
             couplingDiag: (rr.couplingInfo && rr.couplingInfo.needDiagRebar) ? rr.couplingInfo.diagText : "",
             defl: rr.defl || 0, deflAllow: rr.deflAllow || 0,
@@ -4402,7 +7141,6 @@
           };
         }
       })(r);
-      members[m.id] = r;
       if (!r.ok) { unsafe++; }
       if (r.type === "conc") {
         concVol += r.concVol || 0;
@@ -4448,6 +7186,8 @@
     var topRatio = H > 0 ? Math.abs(topDisp) / 1000 / H : 0;
     return {
       members: members, unsafe: unsafe, total: (model.members || []).length,
+      beamChains: beamChains,
+      beamMergeSummary: beamMergeSummary,
       areas: areaRes.areas, areaSummary: areaRes.summary,
       joints: jointRes.joints, jointSummary: jointRes.summary,
       stories: sd.stories, maxDrift: sd.maxRatio,
@@ -4625,6 +7365,16 @@
     layoutBeamBars: layoutBeamBars,
     pickBeamBars: pickBeamBars,
     makeBeamBarSpec: makeBeamBarSpec,
+    makeMixedBeamBarSpec: makeMixedBeamBarSpec,
+    parsePingfaBarExpr: parsePingfaBarExpr,
+    pickMatchedBeamBars: pickMatchedBeamBars,
+    calcAnchorageLengths: calcAnchorageLengths,
+    calcMaxBarDiaForColumn: calcMaxBarDiaForColumn,
+    calcBeamWaistRebar: calcBeamWaistRebar,
+    buildBeamPingfa: buildBeamPingfa,
+    coordinateBeamChainPingfa: coordinateBeamChainPingfa,
+    mergeBeamChainEntries: mergeBeamChainEntries,
+    coordinateAllBeamChainsPingfa: coordinateAllBeamChainsPingfa,
     makeStirrupSpec: makeStirrupSpec,
     designMember: designMember,
     designBeamTorsion: designBeamTorsion,

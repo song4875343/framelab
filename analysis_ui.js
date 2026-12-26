@@ -2826,6 +2826,18 @@
         slsControlRebar: !(_H.D.overallCfg && _H.D.overallCfg.slsControlRebar === false),
         beamMaxRho: (_H.D.overallCfg && _H.D.overallCfg.beamMaxRho != null) ? Number(_H.D.overallCfg.beamMaxRho) : undefined,
         crackLim: (_H.D.overallCfg && _H.D.overallCfg.crackLim != null) ? Number(_H.D.overallCfg.crackLim) : undefined,
+        pingfaBotContMode: (_H.D.overallCfg && _H.D.overallCfg.pingfaBotContMode) || "both",
+        pingfaAllowMixedDia: !(_H.D.overallCfg && _H.D.overallCfg.pingfaAllowMixedDia === false),
+        pingfaMaxDiaStep: (_H.D.overallCfg && _H.D.overallCfg.pingfaMaxDiaStep != null) ? Number(_H.D.overallCfg.pingfaMaxDiaStep) : 2,
+        pingfaMergeSupport: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeSupport === false),
+        pingfaErectDia: (_H.D.overallCfg && _H.D.overallCfg.pingfaErectDia != null) ? Number(_H.D.overallCfg.pingfaErectDia) : 12,
+        pingfaWaistAuto: !(_H.D.overallCfg && _H.D.overallCfg.pingfaWaistAuto === false),
+        pingfaColDiaLimit: !(_H.D.overallCfg && _H.D.overallCfg.pingfaColDiaLimit === false),
+        pingfaBotCutoff: !!(_H.D.overallCfg && _H.D.overallCfg.pingfaBotCutoff),
+        pingfaMergeEnable: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeEnable === false),
+        pingfaMergeFactor: (_H.D.overallCfg && _H.D.overallCfg.pingfaMergeFactor != null) ? Number(_H.D.overallCfg.pingfaMergeFactor) : 0.15,
+        pingfaMergeSpanTol: (_H.D.overallCfg && _H.D.overallCfg.pingfaMergeSpanTol != null) ? Number(_H.D.overallCfg.pingfaMergeSpanTol) : 0.20,
+        pingfaMergeCompactDup: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeCompactDup === false),
         liveColReduce: !!(_H.D.overallCfg && _H.D.overallCfg.liveColReduce),
         v02qAdj: !!(_H.D.overallCfg && _H.D.overallCfg.v02qAdj),
         structSys: (_H.D.overallCfg && _H.D.overallCfg.structSys) || "frame",
@@ -2899,6 +2911,18 @@
           slsControlRebar: !(_H.D.overallCfg && _H.D.overallCfg.slsControlRebar === false),
           beamMaxRho: (_H.D.overallCfg && _H.D.overallCfg.beamMaxRho != null) ? Number(_H.D.overallCfg.beamMaxRho) : undefined,
           crackLim: (_H.D.overallCfg && _H.D.overallCfg.crackLim != null) ? Number(_H.D.overallCfg.crackLim) : undefined,
+          pingfaBotContMode: (_H.D.overallCfg && _H.D.overallCfg.pingfaBotContMode) || "both",
+          pingfaAllowMixedDia: !(_H.D.overallCfg && _H.D.overallCfg.pingfaAllowMixedDia === false),
+          pingfaMaxDiaStep: (_H.D.overallCfg && _H.D.overallCfg.pingfaMaxDiaStep != null) ? Number(_H.D.overallCfg.pingfaMaxDiaStep) : 2,
+          pingfaMergeSupport: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeSupport === false),
+          pingfaErectDia: (_H.D.overallCfg && _H.D.overallCfg.pingfaErectDia != null) ? Number(_H.D.overallCfg.pingfaErectDia) : 12,
+          pingfaWaistAuto: !(_H.D.overallCfg && _H.D.overallCfg.pingfaWaistAuto === false),
+          pingfaColDiaLimit: !(_H.D.overallCfg && _H.D.overallCfg.pingfaColDiaLimit === false),
+          pingfaBotCutoff: !!(_H.D.overallCfg && _H.D.overallCfg.pingfaBotCutoff),
+          pingfaMergeEnable: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeEnable === false),
+          pingfaMergeFactor: (_H.D.overallCfg && _H.D.overallCfg.pingfaMergeFactor != null) ? Number(_H.D.overallCfg.pingfaMergeFactor) : 0.15,
+          pingfaMergeSpanTol: (_H.D.overallCfg && _H.D.overallCfg.pingfaMergeSpanTol != null) ? Number(_H.D.overallCfg.pingfaMergeSpanTol) : 0.20,
+          pingfaMergeCompactDup: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeCompactDup === false),
           liveColReduce: !!(_H.D.overallCfg && _H.D.overallCfg.liveColReduce),
           v02qAdj: !!(_H.D.overallCfg && _H.D.overallCfg.v02qAdj),
           structSys: (_H.D.overallCfg && _H.D.overallCfg.structSys) || "frame",
@@ -3544,6 +3568,18 @@
           slsControlRebar: !(_H.D.overallCfg && _H.D.overallCfg.slsControlRebar === false),
           beamMaxRho: (_H.D.overallCfg && _H.D.overallCfg.beamMaxRho != null) ? Number(_H.D.overallCfg.beamMaxRho) : undefined,
           crackLim: (_H.D.overallCfg && _H.D.overallCfg.crackLim != null) ? Number(_H.D.overallCfg.crackLim) : undefined,
+          pingfaBotContMode: (_H.D.overallCfg && _H.D.overallCfg.pingfaBotContMode) || "both",
+          pingfaAllowMixedDia: !(_H.D.overallCfg && _H.D.overallCfg.pingfaAllowMixedDia === false),
+          pingfaMaxDiaStep: (_H.D.overallCfg && _H.D.overallCfg.pingfaMaxDiaStep != null) ? Number(_H.D.overallCfg.pingfaMaxDiaStep) : 2,
+          pingfaMergeSupport: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeSupport === false),
+          pingfaErectDia: (_H.D.overallCfg && _H.D.overallCfg.pingfaErectDia != null) ? Number(_H.D.overallCfg.pingfaErectDia) : 12,
+          pingfaWaistAuto: !(_H.D.overallCfg && _H.D.overallCfg.pingfaWaistAuto === false),
+          pingfaColDiaLimit: !(_H.D.overallCfg && _H.D.overallCfg.pingfaColDiaLimit === false),
+          pingfaBotCutoff: !!(_H.D.overallCfg && _H.D.overallCfg.pingfaBotCutoff),
+          pingfaMergeEnable: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeEnable === false),
+          pingfaMergeFactor: (_H.D.overallCfg && _H.D.overallCfg.pingfaMergeFactor != null) ? Number(_H.D.overallCfg.pingfaMergeFactor) : 0.15,
+          pingfaMergeSpanTol: (_H.D.overallCfg && _H.D.overallCfg.pingfaMergeSpanTol != null) ? Number(_H.D.overallCfg.pingfaMergeSpanTol) : 0.20,
+          pingfaMergeCompactDup: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeCompactDup === false),
           l0Factor: ov.l0Factor || 1.0,
           overrides: ov
         });
@@ -3578,9 +3614,16 @@
         L.push("上部 Asu(左-中-右)=" + r.yjkTop + " cm²");
         L.push("下部 Asd(左-中-右)=" + r.yjkBot + " cm²");
         L.push("箍筋 " + r.yjkG + " cm²/100mm（加密-非加密）");
-        if (r.zones && r.zones.length === 3) {
-          L.push("上筋实配：" + r.zones.map(function (z) { return z.top.bar.shortText; }).join(" / "));
-          L.push("下筋实配：" + r.zones.map(function (z) { return z.bot.bar.shortText; }).join(" / "));
+        if (r.pingfa && r.pingfa.centerLine) {
+          L.push("平法集中：" + r.pingfa.centerLine);
+          if (r.pingfa.inSituText) { L.push("平法原位：" + r.pingfa.inSituText); }
+          if (r.pingfa.mergeInfo && r.pingfa.mergeInfo.count > 1) {
+            var miB = r.pingfa.mergeInfo;
+            L.push("YJK 归并：" + miB.code + " 共 " + miB.count + " 根归并" + (miB.enveloped ? ("（取大包络，最大差异 " + miB.maxDiffPct + "% ≤ " + Math.round(miB.mergeFactor * 100) + "%）") : "（完全一致归并）"));
+          }
+        } else if (r.zones && r.zones.length === 3) {
+          L.push("上筋实配：" + r.zones.map(function (z) { return z.top.bar.text || z.top.bar.shortText; }).join(" / "));
+          L.push("下筋实配：" + r.zones.map(function (z) { return z.bot.bar.text || z.bot.bar.shortText; }).join(" / "));
         }
         L.push("挠度 " + r.defl.toFixed(2) + " / 允许 " + r.deflAllow.toFixed(2) + " mm");
         L.push("裂缝 " + r.crack.toFixed(3) + " / 允许 " + r.crackAllow.toFixed(2) + " mm");
@@ -3696,21 +3739,33 @@
             ctx.fillText("中筋" + r.colBars.side.text, ccx, ccy + lh);
             ctx.fillText(r.stirrup.text, ccx, ccy + lh * 2);
           } else {
+            var pf2D = r.pingfa || null;
             var tb = r.topBars3 || [], bb = r.botBars3 || [];
-            var pL = _H.memScreenPoint(m, m.L * 0.08), pM = _H.memScreenPoint(m, m.L * 0.5), pR = _H.memScreenPoint(m, m.L * 0.92);
-            ctx.fillStyle = bad ? "#ff5252" : (_H.D.light ? "#7a5100" : "#f2f3f7");
-            ctx.fillText(tb[0] ? tb[0].shortText || tb[0].text : r.asRealTop.text, pL[0] + up.x * OFF_NEAR, pL[1] + up.y * OFF_NEAR);
-            ctx.fillText(tb[1] ? tb[1].shortText || tb[1].text : r.asRealTop.text, pM[0] + up.x * OFF_NEAR, pM[1] + up.y * OFF_NEAR);
-            ctx.fillText(tb[2] ? tb[2].shortText || tb[2].text : r.asRealTop.text, pR[0] + up.x * OFF_NEAR, pR[1] + up.y * OFF_NEAR);
-            var sameBot = bb.length === 3 && bb[0].shortText === bb[1].shortText && bb[1].shortText === bb[2].shortText;
-            if (sameBot || bb.length < 3) {
-              ctx.fillText(r.asRealBot.shortText || r.asRealBot.text, pM[0] - up.x * OFF_NEAR, pM[1] - up.y * OFF_NEAR);
+            var pL = _H.memScreenPoint(m, m.L * 0.12), pM = _H.memScreenPoint(m, m.L * 0.5), pR = _H.memScreenPoint(m, m.L * 0.88);
+            ctx.fillStyle = bad ? "#ff5252" : (_H.D.light ? "#1d4ed8" : "#93c5fd");
+            if (pf2D && pf2D.contLine) {
+              if (pf2D.leftTop) { ctx.fillText(pf2D.leftTop, pL[0] + up.x * OFF_NEAR, pL[1] + up.y * OFF_NEAR); }
+              ctx.fillText(pf2D.midTop || pf2D.topCont || pf2D.contLine, pM[0] + up.x * OFF_NEAR, pM[1] + up.y * OFF_NEAR);
+              if (pf2D.rightTop) { ctx.fillText(pf2D.rightTop, pR[0] + up.x * OFF_NEAR, pR[1] + up.y * OFF_NEAR); }
+              ctx.fillStyle = bad ? "#ff5252" : (_H.D.light ? "#0f766e" : "#5eead4");
+              var bot2DTxt = pf2D.midBot || pf2D.botCont || (r.asRealBot && (r.asRealBot.text || r.asRealBot.shortText)) || "";
+              if (bot2DTxt) { ctx.fillText(bot2DTxt, pM[0] - up.x * OFF_NEAR, pM[1] - up.y * OFF_NEAR); }
+              ctx.fillStyle = bad ? "#ff5252" : (_H.D.light ? "#0369a1" : "#38bdf8");
+              ctx.fillText([pf2D.stirrup, pf2D.extraLine].filter(Boolean).join(" "), pM[0] + up.x * OFF_FAR, pM[1] + up.y * OFF_FAR);
             } else {
-              ctx.fillText(bb[0].shortText || bb[0].text, pL[0] - up.x * OFF_NEAR, pL[1] - up.y * OFF_NEAR);
-              ctx.fillText(bb[1].shortText || bb[1].text, pM[0] - up.x * OFF_NEAR, pM[1] - up.y * OFF_NEAR);
-              ctx.fillText(bb[2].shortText || bb[2].text, pR[0] - up.x * OFF_NEAR, pR[1] - up.y * OFF_NEAR);
+              ctx.fillText(tb[0] ? tb[0].text || tb[0].shortText : r.asRealTop.text, pL[0] + up.x * OFF_NEAR, pL[1] + up.y * OFF_NEAR);
+              ctx.fillText(tb[1] ? tb[1].text || tb[1].shortText : r.asRealTop.text, pM[0] + up.x * OFF_NEAR, pM[1] + up.y * OFF_NEAR);
+              ctx.fillText(tb[2] ? tb[2].text || tb[2].shortText : r.asRealTop.text, pR[0] + up.x * OFF_NEAR, pR[1] + up.y * OFF_NEAR);
+              var sameBot = bb.length === 3 && bb[0].text === bb[1].text && bb[1].text === bb[2].text;
+              if (sameBot || bb.length < 3) {
+                ctx.fillText(r.asRealBot.text || r.asRealBot.shortText, pM[0] - up.x * OFF_NEAR, pM[1] - up.y * OFF_NEAR);
+              } else {
+                ctx.fillText(bb[0].text || bb[0].shortText, pL[0] - up.x * OFF_NEAR, pL[1] - up.y * OFF_NEAR);
+                ctx.fillText(bb[1].text || bb[1].shortText, pM[0] - up.x * OFF_NEAR, pM[1] - up.y * OFF_NEAR);
+                ctx.fillText(bb[2].text || bb[2].shortText, pR[0] - up.x * OFF_NEAR, pR[1] - up.y * OFF_NEAR);
+              }
+              ctx.fillText(r.stirrup.text, pM[0] + up.x * OFF_FAR, pM[1] + up.y * OFF_FAR);
             }
-            ctx.fillText(r.stirrup.text, pM[0] + up.x * OFF_FAR, pM[1] + up.y * OFF_FAR);
           }
         } else {
           var col2 = _H.TH().textMid, txt = "M" + m.id;

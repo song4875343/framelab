@@ -60,7 +60,7 @@
       spaceSnapRatio: 0.5
     },
     rebarTarget: null,        // { kind: "story", storyId } | { kind: "envelope", stdFloorId }
-    rebarLayers: { grid: true, slab: false, wall: true, beam: true, col: true, joint: true },
+    rebarLayers: { grid: true, slab: false, wall: true, beam: true, col: true, joint: true, beamDir: "both" },
     rebarPrevFrameLayers: { beams: true, columns: true, walls: true, joints: true },
     lastRebarScene: null,
     selRebarMemberId: null,
@@ -5350,6 +5350,8 @@
         light: light,
         displayScale: D.displayScale || 1,
         layers: Object.assign({}, ui.rebarLayers, { grid: (ui.rebarLayers.grid !== false) && (D.showAxes !== false) }),
+        beamDir: ui.rebarLayers.beamDir || "both",
+        compactMergedDup: !(D.overallCfg && D.overallCfg.pingfaMergeCompactDup === false),
         selMemberId: ui.selRebarMemberId,
         selAreaId: ui.selRebarAreaId,
         selSlabId: ui.selRebarSlabId,
@@ -8602,7 +8604,8 @@
       wall: l.wall !== false, walls: l.wall !== false,
       beam: l.beam !== false, beams: l.beam !== false,
       col: l.col !== false, columns: l.col !== false,
-      joint: l.joint !== false, joints: l.joint !== false
+      joint: l.joint !== false, joints: l.joint !== false,
+      beamDir: l.beamDir || "both"
     };
   }
 
@@ -8613,6 +8616,14 @@
     ui.rebarLayers.wall = !!next.walls;
     ui.rebarLayers.joint = !!next.joints;
     ui.rebarLayers.slab = !!next.slabs;
+    if (next.beamDir) { ui.rebarLayers.beamDir = next.beamDir; }
+  }
+
+  function setRebarBeamDir(dir) {
+    var d = String(dir || "both").toLowerCase();
+    ui.rebarLayers.beamDir = (d === "x" || d === "y") ? d : "both";
+    if (host) { host.draw(); }
+    return getRebarLayersSnapshot();
   }
 
   function setRebarLayer(k, v) {
@@ -9043,6 +9054,7 @@
     },
     getRebarLayers: getRebarLayersSnapshot,
     setRebarLayer: setRebarLayer,
+    setRebarBeamDir: setRebarBeamDir,
     toggleRebarLayer: toggleRebarLayer,
     getLastRebarScene: function () { return ui.lastRebarScene; },
     setSelFilter: function (f) { ui.selFilter = f || "all"; refreshYjkRibbonState(); if (host) { host.draw(); } },

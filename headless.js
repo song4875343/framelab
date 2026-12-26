@@ -624,6 +624,24 @@ function runPipeline(input, opts) {
       codeConc: st.D.designConc, codeSteel: st.D.designSteel,
       envId: st.D.designEnv || "1", seismicId: st.D.designSeismic || (cfg && cfg.frameSeismicGrade) || "none",
       beamMaxRho: (cfg && cfg.beamMaxRho != null) ? Number(cfg.beamMaxRho) : undefined,
+      beamCover: (cfg && cfg.beamCover != null) ? Number(cfg.beamCover) : undefined,
+      colCover: (cfg && cfg.colCover != null) ? Number(cfg.colCover) : undefined,
+      minBarDia: (cfg && cfg.minBarDia != null) ? Number(cfg.minBarDia) : undefined,
+      maxBarDia: (cfg && cfg.maxBarDia != null) ? Number(cfg.maxBarDia) : undefined,
+      slsControlRebar: !(cfg && cfg.slsControlRebar === false),
+      crackLim: (cfg && cfg.crackLim != null) ? Number(cfg.crackLim) : undefined,
+      pingfaBotContMode: (cfg && cfg.pingfaBotContMode) || "both",
+      pingfaAllowMixedDia: !(cfg && cfg.pingfaAllowMixedDia === false),
+      pingfaMaxDiaStep: (cfg && cfg.pingfaMaxDiaStep != null) ? Number(cfg.pingfaMaxDiaStep) : 2,
+      pingfaMergeSupport: !(cfg && cfg.pingfaMergeSupport === false),
+      pingfaErectDia: (cfg && cfg.pingfaErectDia != null) ? Number(cfg.pingfaErectDia) : 12,
+      pingfaWaistAuto: !(cfg && cfg.pingfaWaistAuto === false),
+      pingfaColDiaLimit: !(cfg && cfg.pingfaColDiaLimit === false),
+      pingfaBotCutoff: !!(cfg && cfg.pingfaBotCutoff),
+      pingfaMergeEnable: !(cfg && cfg.pingfaMergeEnable === false),
+      pingfaMergeFactor: (cfg && cfg.pingfaMergeFactor != null) ? Number(cfg.pingfaMergeFactor) : 0.15,
+      pingfaMergeSpanTol: (cfg && cfg.pingfaMergeSpanTol != null) ? Number(cfg.pingfaMergeSpanTol) : 0.20,
+      pingfaMergeCompactDup: !(cfg && cfg.pingfaMergeCompactDup === false),
       enableSeismicAdj: st.D.enableSeismicAdj !== false,
       beamNegFactor: st.D.beamNegFactor != null ? st.D.beamNegFactor : 0.85,
       inPlaneMethod: opts.inPlaneMethod || (cfg && cfg.inPlaneMethod) || "gb51022_a08",
@@ -693,7 +711,7 @@ function runPipeline(input, opts) {
       if (!overall || !FrameOverallReport || !FrameOverallReport.renderReportHtml) return null;
       return FrameOverallReport.renderReportHtml(overall, { mode: "detail", isLight: true });
     },
-    renderRebarSVG(storyIdOrIndex, mode) {
+    renderRebarSVG(storyIdOrIndex, mode, extraOpts) {
       if (!FrameRebarPlan) return null;
       const stories = FrameRebarPlan.listModelStories(st.model);
       if (!stories.length) return null;
@@ -703,7 +721,7 @@ function runPipeline(input, opts) {
       const scene = st.yjkProject
         ? FrameRebarPlan.buildFloorRebarSceneFromYJK(st.yjkProject, st.compileMap, st.model, design, { kind: "story", storyId: chosen.storyId }, { memSec: st.memSec, areaSec: st.areaSec })
         : FrameRebarPlan.buildFloorRebarSceneFromFree3D(st.model, design, chosen, { memSec: st.memSec, areaSec: st.areaSec });
-      return FrameRebarPlan.exportFloorRebarSVG(scene, { mode: mode || "rebar", light: true });
+      return FrameRebarPlan.exportFloorRebarSVG(scene, Object.assign({ mode: mode || "rebar", light: true }, extraOpts || {}));
     }
   };
   pack.summary = buildCompactSummary(pack);

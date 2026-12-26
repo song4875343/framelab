@@ -245,12 +245,20 @@
       });
     }
 
-    // 3. 梁与连梁（PKPM 习惯：各图种仅标注本图种信息，300mm 统一字高，不叠杂项）
+    // 3. 梁与连梁（PKPM 习惯：各图种仅标注本图种信息，支持 X/Y 单向或双向过滤）
+    var beamDirDxf = String(opts.beamDir || (opts.layers && opts.layers.beamDir) || "both").toLowerCase();
+    if (beamDirDxf !== "x" && beamDirDxf !== "y") { beamDirDxf = "both"; }
+    function beamMatchesDirDxf(x1, y1, x2, y2) {
+      if (beamDirDxf === "both") { return true; }
+      var isX = Math.abs(x2 - x1) >= Math.abs(y2 - y1) - 1e-6;
+      return beamDirDxf === "x" ? isX : !isX;
+    }
     if ((showBeams || slabOnly) && scene && Array.isArray(scene.beams)) {
       scene.beams.forEach(function (b) {
         if (!b) { return; }
+        var dirOkD = beamMatchesDirDxf(b.x1, b.y1, b.x2, b.y2);
         var failB = false;
-        if (!slabOnly) {
+        if (!slabOnly && dirOkD) {
           if (mode === "crack_only" || mode === "crack") {
             failB = !!(b.pi && b.pi.crackAllow > 0 && b.pi.crack > b.pi.crackAllow + 1e-6);
           } else if (mode === "defl") {
@@ -260,10 +268,10 @@
           }
         }
         var lyB = failB ? "OVER_FAIL" : "BEAM";
-        var colB = slabOnly ? 8 : (failB ? 1 : 3);
+        var colB = (slabOnly || !dirOkD) ? 8 : (failB ? 1 : 3);
         var p1 = [sx(b.x1), sy(b.y1)], p2 = [sx(b.x2), sy(b.y2)];
         addLine(out, lyB, p1[0], p1[1], p2[0], p2[1], colB);
-        if (!showBeams) { return; }
+        if (!showBeams || !dirOkD) { return; }
 
         var mx = (p1[0] + p2[0]) * 0.5, my = (p1[1] + p2[1]) * 0.5;
         var rawAng = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
@@ -321,7 +329,7 @@
           if (r && r.type === "steel") {
             var _etaS = (pi && pi.stabLabel) || ("eta=" + _fx(r.ratio || 0, 2));
             putBeamTxt(_etaS, offTop, 2);
-          } else if (pi) {
+          } else if (!(global.FrameRebarPlan && typeof global.FrameRebarPlan.groupContinuousBeams === "function") && pi) {
             var tb = pi.topBars3 || [];
             var bb = pi.botBars3 || [];
             var topStr = tb.length === 3
@@ -361,6 +369,123 @@
           }
         }
       });
+
+      // 3b. 实配钢筋模式：导出标准 22G101-1 连续梁平法集中标注（方向过滤 + 同号简标 + 引出线与原位标注）
+      if (mode === "real" && !slabOnly && global.FrameRebarPlan && typeof global.FrameRebarPlan.groupContinuousBeams === "function") {
+        var pfChainsDxf = global.FrameRebarPlan.groupContinuousBeams(scene);
+        var renderedFullCodeDxf = {};
+        pfChainsDxf.forEach(function (ch) {
+          if (!beamMatchesDirDxf(ch.x1, ch.y1, ch.x2, ch.y2)) { return; }
+          var compactFlagD = (opts.compactMergedDup !== undefined) ? !!opts.compactMergedDup : (ch.compactDup !== false);
+          var isCompactDupD = compactFlagD && (ch.mergeCount > 1) && !!renderedFullCodeDxf[ch.code] && ch.allOk;
+          if (!isCompactDupD) { renderedFullCodeDxf[ch.code] = true; }
+
+          var cx1 = sx(ch.x1), cy1 = sy(ch.y1), cx2 = sx(ch.x2), cy2 = sy(ch.y2);
+          var dxC = cx2 - cx1, dyC = cy2 - cy1;
+          var angRad = Math.atan2(dyC, dxC);
+          var angDeg = angRad * 180 / Math.PI;
+          var flipD = false;
+          if (angDeg > 90.001 || angDeg <= -89.999) {
+            angDeg += (angDeg > 0 ? -180 : 180);
+            angRad = angDeg * Math.PI / 180;
+            flipD = true;
+          }
+          var uxC = Math.cos(angRad), uyC = Math.sin(angRad);
+          var nxC = -uyC, nyC = uxC; // CAD Y 朝上，(+nx,+ny) 为梁上方/左侧
+          var lyPf = ch.allOk ? "REBAR_TEXT" : "OVER_FAIL";
+          var colTopD = ch.allOk ? 4 : 1;
+          var colBotD = ch.allOk ? 3 : 1;
+          var colCenD = ch.allOk ? 7 : 1;
+          var offTopD = 180;
+          var offBotD = -(TEXT_H + 180);
+          var lineStepD = TEXT_H * 1.45;
+
+          if (!isCompactDupD) {
+            // 原位标注：支座上部负筋
+            (ch.verts || []).forEach(function (v, vi) {
+              var det = (ch.supportDetails && ch.supportDetails[vi]) || null;
+              var txt = ch.supportTops[vi];
+              if (!txt && !(det && (det.left || det.right))) { return; }
+              var vx = sx(v.x), vy = sy(v.y);
+              if (vi === 0) {
+                var sOff0 = flipD ? -(txt.length * TEXT_H * 0.65 + 260) : 260;
+                addText(out, lyPf, vx + uxC * sOff0 + nxC * offTopD, vy + uyC * sOff0 + nyC * offTopD, txt, TEXT_H, angDeg, colTopD);
+              } else if (vi === ch.verts.length - 1) {
+                var sOffE = flipD ? 260 : -(txt.length * TEXT_H * 0.65 + 260);
+                addText(out, lyPf, vx + uxC * sOffE + nxC * offTopD, vy + uyC * sOffE + nyC * offTopD, txt, TEXT_H, angDeg, colTopD);
+              } else if (det && det.merged === false) {
+                var lTxtD = flipD ? det.right : det.left;
+                var rTxtD = flipD ? det.left : det.right;
+                if (lTxtD) {
+                  var oL = -(lTxtD.length * TEXT_H * 0.65 + 220);
+                  addText(out, lyPf, vx + uxC * oL + nxC * offTopD, vy + uyC * oL + nyC * offTopD, lTxtD, TEXT_H, angDeg, colTopD);
+                }
+                if (rTxtD) {
+                  addText(out, lyPf, vx + uxC * 220 + nxC * offTopD, vy + uyC * 220 + nyC * offTopD, rTxtD, TEXT_H, angDeg, colTopD);
+                }
+              } else {
+                var halfT = txt.length * TEXT_H * 0.30;
+                addText(out, lyPf, vx - uxC * halfT + nxC * offTopD, vy - uyC * halfT + nyC * offTopD, txt, TEXT_H, angDeg, colTopD);
+              }
+            });
+
+            // 原位标注：各跨跨中上/下部与差异箍筋腰筋
+            (ch.spans || []).forEach(function (sp, si) {
+              var info = ch.spanInSitu[si] || {};
+              var mxS = 0.5 * (sx(sp.x1) + sx(sp.x2)), myS = 0.5 * (sy(sp.y1) + sy(sp.y2));
+              if (info.midTop) {
+                var hmT = info.midTop.length * TEXT_H * 0.30;
+                addText(out, lyPf, mxS - uxC * hmT + nxC * offTopD, myS - uyC * hmT + nyC * offTopD, info.midTop, TEXT_H, angDeg, colTopD);
+              }
+              if (info.midBot) {
+                var hmB = info.midBot.length * TEXT_H * 0.30;
+                addText(out, lyPf, mxS - uxC * hmB + nxC * offBotD, myS - uyC * hmB + nyC * offBotD, info.midBot, TEXT_H, angDeg, colBotD);
+              }
+              if (info.extra) {
+                var hmE = info.extra.length * TEXT_H * 0.28;
+                var eyD = info.midBot ? (offBotD - lineStepD) : offBotD;
+                addText(out, lyPf, mxS - uxC * hmE + nxC * eyD, myS - uyC * hmE + nyC * eyD, info.extra, TEXT_H * 0.9, angDeg, ch.allOk ? 5 : 1);
+              }
+            });
+          }
+
+          // 主次梁相交处附加箍筋（3+3 短横线）与吊筋标注（物理交点始终导出）
+          (ch.intersections || []).forEach(function (ix) {
+            var ixX = sx(ix.x), ixY = sy(ix.y);
+            for (var tkD = 1; tkD <= 3; tkD++) {
+              var dOff = 150 + tkD * 60;
+              addLine(out, lyPf, ixX - uxC * dOff - nxC * 120, ixY - uyC * dOff - nyC * 120, ixX - uxC * dOff + nxC * 120, ixY - uyC * dOff + nyC * 120, 6);
+              addLine(out, lyPf, ixX + uxC * dOff - nxC * 120, ixY + uyC * dOff - nyC * 120, ixX + uxC * dOff + nxC * 120, ixY + uyC * dOff + nyC * 120, 6);
+            }
+            var hmIx = ix.label.length * TEXT_H * 0.28;
+            addText(out, lyPf, ixX - uxC * hmIx + nxC * (offTopD + 80), ixY - uyC * hmIx + nyC * (offTopD + 80), ix.label, TEXT_H * 0.85, angDeg, 6);
+          });
+
+          // 集中标注（同号其余归并梁按 22G101-1 §4.2.1 仅标梁号）
+          var maxSpLD = 0, ancIdx = 0;
+          (ch.spans || []).forEach(function (sp, si) { if (sp.lenM > maxSpLD) { maxSpLD = sp.lenM; ancIdx = si; } });
+          var midIdxD = Math.floor(ch.spans.length * 0.5);
+          if (ch.spans[midIdxD] && ch.spans[midIdxD].lenM >= maxSpLD * 0.75) { ancIdx = midIdxD; }
+          var aSpD = ch.spans[ancIdx];
+          if (aSpD && isCompactDupD) {
+            var mxDupD = 0.5 * (sx(aSpD.x1) + sx(aSpD.x2)), myDupD = 0.5 * (sy(aSpD.y1) + sy(aSpD.y2));
+            var hmDup = ch.code.length * TEXT_H * 0.30;
+            addText(out, lyPf, mxDupD - uxC * hmDup + nxC * offTopD, myDupD - uyC * hmDup + nyC * offTopD, ch.code, TEXT_H, angDeg, colCenD);
+          } else if (aSpD && ch.centralLines && ch.centralLines.length) {
+            var axD = sx(aSpD.x1 + (aSpD.x2 - aSpD.x1) * 0.42);
+            var ayD = sy(aSpD.y1 + (aSpD.y2 - aSpD.y1) * 0.42);
+            var nLD = ch.centralLines.length;
+            var gapD = 420;
+            var topDistD = gapD + nLD * lineStepD;
+            addLine(out, lyPf, axD, ayD, axD + nxC * topDistD, ayD + nyC * topDistD, ch.allOk ? 8 : 1);
+            ch.centralLines.forEach(function (ln, li) {
+              var dLine = topDistD - (li + 0.85) * lineStepD;
+              var colL = !ch.allOk ? 1 : (ln.role === "head" ? colCenD : (ln.role === "stir" ? 5 : (ln.role === "extra" ? 6 : 4)));
+              addText(out, lyPf, axD + uxC * 90 + nxC * dLine, ayD + uyC * 90 + nyC * dLine, ln.text, TEXT_H * 0.92, angDeg, colL);
+            });
+          }
+        });
+      }
     }
 
     // 4. 柱

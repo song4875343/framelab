@@ -284,22 +284,57 @@
       s += '<line x1="' + lx2.toFixed(1) + '" y1="' + (by + pad).toFixed(1) + '" x2="' + lx2.toFixed(1) + '" y2="' + (by + bh - pad).toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2"/>';
     }
 
-    // 绘制上下部纵筋（支持单排 / 双排）
+    // 绘制上下部纵筋（精确支持单排 / 双排 / 三排及大小直径搭配，角部通长筋置于两端外侧）
     function drawRows(bar, isTop, col) {
       var rows = bar.rows || [bar.n];
-      var rBar = clamp(bar.d * sc * 0.52, 2.5, 4.4);
-      var xL = bx + pad + rBar + 1, xR = bx + bw - pad - rBar - 1;
+      var rowItems = bar.rowItems || null;
+      var rRef = clamp((bar.dMax || bar.d || 16) * sc * 0.50, 2.3, 4.4);
+      var xL = bx + pad + rRef + 1, xR = bx + bw - pad - rRef - 1;
       rows.forEach(function (cnt, ri) {
-        var dyRow = pad + rBar + 1.5 + ri * (rBar * 2.5 + 2.5);
+        var dyRow = pad + rRef + 1.5 + ri * (rRef * 2.5 + 2.5);
         var py = isTop ? (by + dyRow) : (by + bh - dyRow);
-        for (var k = 0; k < cnt; k++) {
-          var px = cnt === 1 ? (xL + xR) / 2 : (xL + (xR - xL) * k / (cnt - 1));
-          s += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + rBar.toFixed(1) + '" fill="' + col + '" stroke="' + pal.bg + '" stroke-width="0.6"/>';
+        // 展开该排每个点的直径（22G101-1：角部通长筋对称放两端，附加筋居中对称排列）
+        var barDias = [];
+        var barIsCont = [];
+        if (rowItems && rowItems[ri] && rowItems[ri].length) {
+          var segs = rowItems[ri];
+          if (ri === 0 && segs.length >= 2 && segs[0].role === "cont" && segs[0].n === 2) {
+            barDias.push(segs[0].d); barIsCont.push(true);
+            for (var si = 1; si < segs.length; si++) {
+              for (var k2 = 0; k2 < segs[si].n; k2++) { barDias.push(segs[si].d); barIsCont.push(false); }
+            }
+            barDias.push(segs[0].d); barIsCont.push(true);
+          } else {
+            segs.forEach(function (sg) {
+              for (var k3 = 0; k3 < sg.n; k3++) { barDias.push(sg.d); barIsCont.push(sg.role === "cont"); }
+            });
+          }
+        }
+        var totalK = barDias.length || cnt;
+        for (var k = 0; k < totalK; k++) {
+          var dk = barDias[k] || bar.d || 16;
+          var rBar = clamp(dk * sc * 0.50, 2.2, 4.6);
+          var px = totalK === 1 ? (xL + xR) / 2 : (xL + (xR - xL) * k / (totalK - 1));
+          s += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + rBar.toFixed(1) + '" fill="' + col + '" stroke="' + (barIsCont[k] ? pal.text : pal.bg) + '" stroke-width="' + (barIsCont[k] ? "0.9" : "0.6") + '"/>';
         }
       });
     }
     drawRows(z.top.bar, true, domTop ? pal.rebarMain : pal.rebarComp);
     drawRows(z.bot.bar, false, domBot ? pal.rebarMain : pal.rebarComp);
+
+    // 若配有构造/受扭腰筋（G / N），在梁腹板左右两侧对称绘出腰筋圆点
+    if (z._waist && z._waist.nPerSide > 0) {
+      var nW = z._waist.nPerSide;
+      var rW = clamp((z._waist.d || 12) * sc * 0.45, 2.0, 3.6);
+      var yTopW = by + pad + rW + 10, yBotW = by + bh - pad - rW - 10;
+      if (yBotW > yTopW + 6) {
+        for (var wi = 0; wi < nW; wi++) {
+          var pyW = yTopW + (yBotW - yTopW) * (wi + 1) / (nW + 1);
+          s += '<circle cx="' + (bx + pad + rW + 1).toFixed(1) + '" cy="' + pyW.toFixed(1) + '" r="' + rW.toFixed(1) + '" fill="' + pal.stirrup + '" stroke="' + pal.bg + '" stroke-width="0.5"/>';
+          s += '<circle cx="' + (bx + bw - pad - rW - 1).toFixed(1) + '" cy="' + pyW.toFixed(1) + '" r="' + rW.toFixed(1) + '" fill="' + pal.stirrup + '" stroke="' + pal.bg + '" stroke-width="0.5"/>';
+        }
+      }
+    }
 
     // 几何尺寸标注 b × h
     s += '<text x="' + (bx - 6).toFixed(1) + '" y="' + (by + bh / 2 + 3).toFixed(1) + '" text-anchor="end" fill="' + pal.text + '" font-size="9.5" font-weight="600">h=' + fx(h, 0) + '</text>';
@@ -513,7 +548,9 @@
     var slsTag = side.slsControlled === "crack+defl" ? ' <span class="cb-badge ok">按裂缝+挠度控制优选</span>'
       : (side.slsControlled === "crack" ? ' <span class="cb-badge ok">按裂缝控制优选</span>'
       : (side.slsControlled === "defl" ? ' <span class="cb-badge ok">按挠度控制优选</span>' : ''));
-    lines.push('实配纵筋：<b>' + esc(side.bar.text) + '</b>' + slsTag + '（实配面积 <code>As,real = <b>' + fx(side.bar.area, 1) + ' mm²</b></code>，全截面 <code>ρ = ' + fx(side.rhoReal * 100, 2) + '%</code>，有效截面 <code>ρeff = As/(b·h0) = <b>' + fx(rhoEff * 100, 2) + '%</b></code>，排布：' + (side.bar.rowCount === 3 ? ("三排 " + side.bar.rowText) : (side.bar.rowCount === 2 ? ("双排 " + side.bar.rowText) : (side.bar.rowCount > 3 ? (side.bar.rowCount + "排 " + side.bar.rowText) : "单排"))) + '，最紧排净距 sn=' + fx(side.bar.sn, 1) + 'mm ' + (side.bar.spacingOk ? "≥" : "＜") + ' ' + fx(side.bar.snMin, 1) + 'mm）');
+    var deqNote = (side.bar.isMixed && side.bar.deq) ? ('，等效直径 <code>deq = ' + fx(side.bar.deq, 1) + ' mm</code>') : '';
+    var matchNote = (side.bar.contMatch && side.bar.contMatch.matched) ? ('（匹配集中标注通长筋 ' + side.bar.contMatch.nCont + (side.bar.tag || 'C') + side.bar.contMatch.dCont + '）') : '';
+    lines.push('实配纵筋：<b>' + esc(side.bar.text) + '</b>' + slsTag + matchNote + '（实配面积 <code>As,real = <b>' + fx(side.bar.area, 1) + ' mm²</b></code>' + deqNote + '，全截面 <code>ρ = ' + fx(side.rhoReal * 100, 2) + '%</code>，有效截面 <code>ρeff = As/(b·h0) = <b>' + fx(rhoEff * 100, 2) + '%</b></code>，排布：' + (side.bar.rowCount === 3 ? ("三排 " + side.bar.rowText) : (side.bar.rowCount === 2 ? ("双排 " + side.bar.rowText) : (side.bar.rowCount > 3 ? (side.bar.rowCount + "排 " + side.bar.rowText) : "单排"))) + '，最紧排净距 sn=' + fx(side.bar.sn, 1) + 'mm ' + (side.bar.spacingOk ? "≥" : "＜") + ' ' + fx(side.bar.snMin, 1) + 'mm）');
     var capNote = side.shallowCompMode
       ? ('<code>x = ' + fx(side.xReal, 1) + ' mm ＜ 2as\' = ' + fx(2 * side.asp, 1) + ' mm</code>（受压筋充足，按 GB 50010 §6.2.10-4 对受压筋取矩 <code>Mu = fy·As·(h0 - as\')</code>，计入 <code>As\' = ' + fx(side.asCompReal, 0) + ' mm²</code>，<code>as\' = ' + fx(side.asp, 1) + ' mm</code>）')
       : ('<code>x实 = ' + fx(side.xReal, 1) + ' mm</code>' + (side.asCompReal > 0 && side.Md > 1e-4 ? ('（计入对侧受压筋 <code>As\' = ' + fx(side.asCompReal, 0) + ' mm²</code>，<code>as\' = ' + fx(side.asp, 1) + ' mm</code>）') : ''));
@@ -663,6 +700,41 @@
 
     // 1. 三截面结果总览表（紧凑 7 列，避免窄分栏挤字）
     h.push('<div class="cb-sec"><h3>一、三区段配筋结果总览与控制内力包络</h3>');
+    if (r.pingfa) {
+      var pf = r.pingfa;
+      var pfChk = pf.checks || {};
+      var wDet = pf.waistDetail || r.waist || null;
+      var pfBadges = [];
+      pfBadges.push(badge(pfChk.topContMatched !== false && pfChk.botContMatched !== false, "通长筋匹配 ✔", "通长筋不匹配"));
+      if (pfChk.rowRuleOk !== undefined) { pfBadges.push(badge(pfChk.rowRuleOk !== false, "排布 r0≥r1≥2 ✔", "排布不规范")); }
+      if (r.seismic && (r.seismic.id === "g1" || r.seismic.id === "g2")) {
+        pfBadges.push(badge(pfChk.topQuarterRuleOk !== false && pfChk.botQuarterRuleOk !== false, "抗震1/4通长筋 ✔", "通长筋<1/4"));
+      }
+      if (pf.topErect) { pfBadges.push(badge(true, "多肢箍架立筋 " + pf.topErect)); }
+      if (pfChk.colAnchorageOk === false) { pfBadges.push(badge(false, "柱宽锚固超限")); }
+      else if (pf.detailing && pf.detailing.colAnchorage && pf.detailing.colAnchorage.dMaxByCol < 32) {
+        pfBadges.push(badge(true, "柱宽限径 ≤C" + pf.detailing.colAnchorage.dMaxByCol));
+      }
+      if (wDet) { pfBadges.push(badge(true, (wDet.kind === "N" ? "抗扭腰筋 " : "构造腰筋(hw=" + wDet.hw + ") ") + wDet.text + " · 拉筋 " + wDet.tieText)); }
+      if (pf.mergeInfo && pf.mergeInfo.count > 1) {
+        var mInf = pf.mergeInfo;
+        pfBadges.push(badge(true, "YJK归并 " + mInf.code + "（共" + mInf.count + "根" + (mInf.enveloped ? (" · 包络差异" + mInf.maxDiffPct + "%≤" + Math.round(mInf.mergeFactor * 100) + "%") : " · 完全一致") + "）"));
+      }
+      var detB = pf.detailing || null;
+      var detRow = detB
+        ? ('<div style="grid-column:1/-1"><span>22G101-1 施工详图构造</span><div class="cb-subcell">'
+          + '加密区 <b>' + esc(detB.lne) + '</b> · 锚固 <b>laE=' + detB.laE + 'mm</b>（弯锚平直段 0.4labE=' + detB.bendStraight + 'mm）· '
+          + esc(detB.negLen1) + ' / ' + esc(detB.negLen2)
+          + (detB.colAnchorage && detB.colAnchorage.note ? (' · ' + esc(detB.colAnchorage.note)) : '')
+          + '</div></div>')
+        : '';
+      h.push('<div class="cb-kv-grid" style="margin-bottom:8px;padding:8px 10px;border:1px solid var(--cb-bd,#cbd5e1);border-radius:6px">'
+        + '<div><span>22G101-1 集中标注</span><b>' + esc(pf.centerLine) + '</b></div>'
+        + '<div><span>本跨原位标注</span><b>' + esc(pf.inSituText || "均由集中标注通长筋包络（无附加原位筋）") + '</b></div>'
+        + '<div style="grid-column:1/-1"><span>YJK / 22G101-1 平法核对</span><div>' + pfBadges.join(" ") + '</div></div>'
+        + detRow
+        + '</div>');
+    }
     h.push('<div class="cb-svg-wrap">' + drawMemberEnvelopeSVG(r, isLight) + '</div>');
     h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-nowrap"><thead><tr><th>控制区段</th><th>上拉 Md⁻ / 实配</th><th>下拉 Md⁺ / 实配</th><th>剪力 Vd / 箍筋</th><th>裂缝 wmax</th><th>状态</th></tr></thead><tbody>');
     r.zones.forEach(function (z) {
@@ -708,6 +780,7 @@
       h.push('<div class="cb-zc-head"><div class="cb-zc-title">2.' + (idx + 1) + ' ' + esc(z.name) + ' ' + esc(z.rangeText) + '</div><div>' + badge(z.ok, "✔ 本截面通过", "✘ 本截面不满足") + '</div></div>');
       h.push(renderBeamZoneEditor(z));
       h.push('<div class="cb-zc-visual">');
+      z._waist = r.waist || null;
       h.push('<div class="cb-zc-svg">' + drawBeamSectionSVG(z, r.geom, r.rb, isLight) + '</div>');
       var topRhoEff = (z.top.rhoEffReal != null ? z.top.rhoEffReal : z.top.rhoReal) * 100;
       var botRhoEff = (z.bot.rhoEffReal != null ? z.bot.rhoEffReal : z.bot.rhoReal) * 100;
@@ -906,7 +979,8 @@
       ];
       if (isDetail) {
         if (r.effLen && isFinite(r.effLen.LuX) && isFinite(r.effLen.LuY)) {
-          pmmLines.push('双向无支撑与计算长度（' + esc(r.effLen.codeRef || 'GB 50010') + '）：<code>l0x = ' + fx(r.effLen.muX, 2) + '×Lu,x(' + fx(r.effLen.LuX, 2) + 'm) = ' + fx((z.l0x || z.l0), 0) + ' mm</code>，<code>l0y = ' + fx(r.effLen.muY, 2) + '×Lu,y(' + fx(r.effLen.LuY, 2) + 'm) = ' + fx((z.l0y || z.l0), 0) + ' mm</code>，<code>l0x/h = ' + fx(z.slendX, 2) + '</code>，<code>l0y/b = ' + fx(z.slendY, 2) + '</code> → 稳定系数 <code>φ = ' + fx(z.phi, 3) + '</code>' + (r.effLen.note ? ('<br><span style="color:' + pal.dim + '">' + esc(r.effLen.note) + '</span>') : ''));
+          var palColEff = palette(isLight);
+          pmmLines.push('双向无支撑与计算长度（' + esc(r.effLen.codeRef || 'GB 50010') + '）：<code>l0x = ' + fx(r.effLen.muX, 2) + '×Lu,x(' + fx(r.effLen.LuX, 2) + 'm) = ' + fx((z.l0x || z.l0), 0) + ' mm</code>，<code>l0y = ' + fx(r.effLen.muY, 2) + '×Lu,y(' + fx(r.effLen.LuY, 2) + 'm) = ' + fx((z.l0y || z.l0), 0) + ' mm</code>，<code>l0x/h = ' + fx(z.slendX, 2) + '</code>，<code>l0y/b = ' + fx(z.slendY, 2) + '</code> → 稳定系数 <code>φ = ' + fx(z.phi, 3) + '</code>' + (r.effLen.note ? ('<br><span style="color:' + palColEff.muted + '">' + esc(r.effLen.note) + '</span>') : ''));
         } else {
           pmmLines.push('计算长度与稳定：<code>l0 = ' + fx(r.l0Factor, 2) + '×L = ' + fx(z.l0, 0) + ' mm</code>，<code>l0/h = ' + fx(z.slendX, 2) + '</code>，<code>l0/b = ' + fx(z.slendY, 2) + '</code> → 稳定系数 <code>φ = ' + fx(z.phi, 3) + '</code>');
         }
@@ -1523,7 +1597,11 @@
     } else if (r.kind === "col" || r.kind === "brace") {
       recLine = '<div class="cb-con-rebar">实配四边纵筋：<b>' + esc(r.cage ? r.cage.text : "—") + '</b>，箍筋 <b>' + esc(r.stirrup ? r.stirrup.text : "—") + '</b></div>';
     } else if (r.zones && r.zones.length >= 3) {
-      recLine = '<div class="cb-con-rebar">配筋摘要：左支座上 <b>' + esc(r.zones[0].top.bar.text) + '</b> · 跨中下 <b>' + esc(r.zones[1].bot.bar.text) + '</b> · 右支座上 <b>' + esc(r.zones[2].top.bar.text) + '</b> · 箍筋 <b>' + esc(r.stirrup ? r.stirrup.text : "—") + '</b></div>';
+      if (r.pingfa && r.pingfa.summary) {
+        recLine = '<div class="cb-con-rebar">平法配筋（22G101-1）：<b>' + esc(r.pingfa.summary) + '</b></div>';
+      } else {
+        recLine = '<div class="cb-con-rebar">配筋摘要：左支座上 <b>' + esc(r.zones[0].top.bar.text) + '</b> · 跨中下 <b>' + esc(r.zones[1].bot.bar.text) + '</b> · 右支座上 <b>' + esc(r.zones[2].top.bar.text) + '</b> · 箍筋 <b>' + esc(r.stirrup ? r.stirrup.text : "—") + '</b></div>';
+      }
     }
     h.push('<div class="cb-conclusion ' + (r.ok ? "ok" : "fail") + '">'
       + '<div class="cb-con-t">' + (r.ok ? "✔ 综合结论：构件 M" + m.id + " 满足现行规范承载力、正常使用及构造要求。" : "✘ 综合结论：构件 M" + m.id + " 存在不满足项，请检查上方标红截面或调整截面尺寸/实配钢筋。") + '</div>'

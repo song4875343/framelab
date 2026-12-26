@@ -137,6 +137,8 @@
           light: !!_H.D.light,
           displayScale: (isMain ? (_H.D.displayScale || 1) : Math.max(0.58, (_H.D.displayScale || 1) * 0.68)) * _H.symScale("rebarPlan"),
           layers: rpLayers,
+          beamDir: (rpLayers && rpLayers.beamDir) || "both",
+          compactMergedDup: !(_H.D.overallCfg && _H.D.overallCfg.pingfaMergeCompactDup === false),
           selMemberId: rpSelM,
           selAreaId: rpSelA,
           cw: cw, ch: ch,
@@ -3646,11 +3648,23 @@
                 }
               } else {
                 if (dMode3 === "real") {
-                  pLn1 = failPref + ((pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join("/") : (r.asRealTop ? (r.asRealTop.shortText || r.asRealTop.text) : "—"));
-                  pLn2 = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join("/") : (r.asRealBot ? (r.asRealBot.shortText || r.asRealBot.text) : "—");
-                  pLn3 = [(pi && pi.stirrupText) || "", (pi && pi.waistText) || ""].filter(Boolean).join(" ");
+                  var pf3 = (pi && pi.pingfa) || r.pingfa || null;
+                  if (pf3) {
+                    pLn1 = failPref + pf3.contLine;
+                    var pf3In = [];
+                    if (pf3.leftTop) { pf3In.push("左" + pf3.leftTop); }
+                    if (pf3.midTop) { pf3In.push("上" + pf3.midTop); }
+                    if (pf3.midBot) { pf3In.push("下" + pf3.midBot); }
+                    if (pf3.rightTop) { pf3In.push("右" + pf3.rightTop); }
+                    pLn2 = pf3In.join(" ");
+                    pLn3 = [pf3.stirrup, pf3.extraLine].filter(Boolean).join(" ");
+                  } else {
+                    pLn1 = failPref + ((pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join("/") : (r.asRealTop ? (r.asRealTop.shortText || r.asRealTop.text) : "—"));
+                    pLn2 = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join("/") : (r.asRealBot ? (r.asRealBot.shortText || r.asRealBot.text) : "—");
+                    pLn3 = [(pi && pi.stirrupText) || "", (pi && pi.waistText) || ""].filter(Boolean).join(" ");
+                  }
                   pCol1 = r.ok ? (isSelM ? (_H.D.light ? "#1d4ed8" : "#93c5fd") : (_H.D.light ? "#1b4fb0" : "#f2f3f7")) : failC3;
-                  pCol2 = pCol1;
+                  pCol2 = r.ok ? (_H.D.light ? "#0f766e" : "#5eead4") : failC3;
                 } else if (dMode3 === "crack") {
                   pLn1 = failPref + "f=" + (isFinite(r.defl) ? r.defl.toFixed(1) : "—") + "/" + (isFinite(r.deflAllow) ? r.deflAllow.toFixed(1) : "—");
                   pLn2 = "w=" + (isFinite(r.crack) ? r.crack.toFixed(2) : "—") + "/" + (isFinite(r.crackAllow) ? r.crackAllow.toFixed(2) : "—");
@@ -3774,11 +3788,25 @@
               botTxt = "w=" + (isFinite(r.crack) ? r.crack.toFixed(2) : "—") + "/" + (isFinite(r.crackAllow) ? r.crackAllow.toFixed(2) : "—");
               topCol = r.ok ? warnC3 : failC3; botCol = topCol;
             } else if (dMode3 === "real") {
-              topTxt = (pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join("/") : (r.asRealTop ? r.asRealTop.text : "—");
-              botTxt = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join("/") : (r.asRealBot ? r.asRealBot.text : "—");
-              auxTxt = [(pi && pi.stirrupText) || "", (pi && pi.waistText) || ""].filter(Boolean).join(" ");
-              topCol = r.ok ? (_H.D.light ? "#1b4fb0" : "#f2f3f7") : failC3;
-              botCol = topCol;
+              var pfB3 = (pi && pi.pingfa) || r.pingfa || null;
+              if (pfB3) {
+                var inSitu3 = [];
+                if (pfB3.leftTop) { inSitu3.push("左" + pfB3.leftTop); }
+                if (pfB3.midTop) { inSitu3.push("上" + pfB3.midTop); }
+                if (pfB3.midBot) { inSitu3.push("下" + pfB3.midBot); }
+                if (pfB3.rightTop) { inSitu3.push("右" + pfB3.rightTop); }
+                topTxt = pfB3.contLine;
+                botTxt = inSitu3.join(" ");
+                auxTxt = [pfB3.stirrup, pfB3.extraLine].filter(Boolean).join(" ");
+                topCol = r.ok ? (_H.D.light ? "#1b4fb0" : "#f2f3f7") : failC3;
+                botCol = r.ok ? (_H.D.light ? "#0f766e" : "#5eead4") : failC3;
+              } else {
+                topTxt = (pi && Array.isArray(pi.topBars3) && pi.topBars3.length) ? pi.topBars3.filter(Boolean).join("/") : (r.asRealTop ? r.asRealTop.text : "—");
+                botTxt = (pi && Array.isArray(pi.botBars3) && pi.botBars3.length) ? pi.botBars3.filter(Boolean).join("/") : (r.asRealBot ? r.asRealBot.text : "—");
+                auxTxt = [(pi && pi.stirrupText) || "", (pi && pi.waistText) || ""].filter(Boolean).join(" ");
+                topCol = r.ok ? (_H.D.light ? "#1b4fb0" : "#f2f3f7") : failC3;
+                botCol = topCol;
+              }
             } else {
               var prefB = (pi && pi.isCoupling) ? "LL " : "";
               var fmt3 = function (arr) { return arr.map(function (v) { return Number(v || 0).toFixed(1); }).join("-"); };
