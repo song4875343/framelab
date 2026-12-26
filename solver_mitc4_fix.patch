@@ -1,0 +1,70 @@
+diff --git a/solver.js b/solver.js
+index 0cb3101..4bd4360 100644
+--- a/solver.js
++++ b/solver.js
+@@ -1289,14 +1289,14 @@
+         J[1][0] += dNet[i] * coords[i][0]; J[1][1] += dNet[i] * coords[i][1];
+       }
+       var det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
+-      if (Math.abs(det) < 1e-12) { return { N: N, Nx: [0, 0, 0, 0], Ny: [0, 0, 0, 0], det: 0 }; }
++      if (Math.abs(det) < 1e-12) { return { N: N, Nx: [0, 0, 0, 0], Ny: [0, 0, 0, 0], det: 0, inv: [[0, 0], [0, 0]] }; }
+       var inv = [[J[1][1] / det, -J[0][1] / det], [-J[1][0] / det, J[0][0] / det]];
+       var Nx = new Array(4), Ny = new Array(4);
+       for (i = 0; i < 4; i++) {
+         Nx[i] = inv[0][0] * dNxi[i] + inv[0][1] * dNet[i];
+         Ny[i] = inv[1][0] * dNxi[i] + inv[1][1] * dNet[i];
+       }
+-      return { N: N, Nx: Nx, Ny: Ny, det: Math.abs(det) };
++      return { N: N, Nx: Nx, Ny: Ny, det: Math.abs(det), inv: inv };
+     }
+     function buildBb(Nx, Ny) {
+       var B = zeros(3, 12);
+@@ -1328,17 +1328,45 @@
+         }
+       }
+     }
++    function buildBsMITC4(xi, et, invJ) {
++      // Bathe-Dvorkin MITC4 假定自然剪切应变（2x2 满积分：零剪切自锁 + 零沙漏棋盘格模式，适配任意凸四边形）
++      var x0 = coords[0][0], y0 = coords[0][1], x1 = coords[1][0], y1 = coords[1][1];
++      var x2 = coords[2][0], y2 = coords[2][1], x3 = coords[3][0], y3 = coords[3][1];
++      var gXi = new Array(12).fill(0), gEt = new Array(12).fill(0);
++      var wA = 0.5 * (1 - et), wC = 0.5 * (1 + et);
++      var wD = 0.5 * (1 - xi), wB = 0.5 * (1 + xi);
++      // Edge A (0->1) & Edge C (3->2) for gamma_xi
++      var dxA = x1 - x0, dyA = y1 - y0;
++      gXi[0] += -0.5 * wA; gXi[1] += -0.25 * dyA * wA; gXi[2] += 0.25 * dxA * wA;
++      gXi[3] +=  0.5 * wA; gXi[4] += -0.25 * dyA * wA; gXi[5] += 0.25 * dxA * wA;
++      var dxC = x2 - x3, dyC = y2 - y3;
++      gXi[9] += -0.5 * wC; gXi[10] += -0.25 * dyC * wC; gXi[11] += 0.25 * dxC * wC;
++      gXi[6] +=  0.5 * wC; gXi[7]  += -0.25 * dyC * wC; gXi[8]  += 0.25 * dxC * wC;
++      // Edge D (0->3) & Edge B (1->2) for gamma_eta
++      var dxD = x3 - x0, dyD = y3 - y0;
++      gEt[0] += -0.5 * wD; gEt[1] += -0.25 * dyD * wD; gEt[2] += 0.25 * dxD * wD;
++      gEt[9] +=  0.5 * wD; gEt[10] += -0.25 * dyD * wD; gEt[11] += 0.25 * dxD * wD;
++      var dxB = x2 - x1, dyB = y2 - y1;
++      gEt[3] += -0.5 * wB; gEt[4] += -0.25 * dyB * wB; gEt[5] += 0.25 * dxB * wB;
++      gEt[6] +=  0.5 * wB; gEt[7] += -0.25 * dyB * wB; gEt[8] += 0.25 * dxB * wB;
++      var B = zeros(2, 12);
++      for (var m = 0; m < 12; m++) {
++        B[0][m] = invJ[0][0] * gXi[m] + invJ[0][1] * gEt[m];
++        B[1][m] = invJ[1][0] * gXi[m] + invJ[1][1] * gEt[m];
++      }
++      return B;
++    }
+     var g = 1 / Math.sqrt(3), areaTot = 0;
+     [[-g, -g], [g, -g], [g, g], [-g, g]].forEach(function (gp) {
+       var gr = q4Grad(gp[0], gp[1]);
++      if (gr.det <= 0) { return; }
+       areaTot += gr.det;
+       addPlateMat(buildBb(gr.Nx, gr.Ny), Db, gr.det);
++      addPlateMat(buildBsMITC4(gp[0], gp[1], gr.inv), Ds, gr.det);
+     });
+-    // 1x1 缩减积分剪切（消除薄板剪切自锁）
+     var gr0 = q4Grad(0, 0);
+     var Bb0 = buildBb(gr0.Nx, gr0.Ny);
+-    var Bs0 = buildBs(gr0.N, gr0.Nx, gr0.Ny);
+-    addPlateMat(Bs0, Ds, gr0.det * 4);
++    var Bs0 = gr0.det > 0 ? buildBsMITC4(0, 0, gr0.inv) : buildBs(gr0.N, gr0.Nx, gr0.Ny);
+ 
+     // 3) 钻孔自由度 rz 微弱刚度稳定（避免共面壳法向转角奇异，不引入显著人工刚度）
+     var kDrill = 1e-4 * E * t * Math.max(areaTot, 1e-6);
