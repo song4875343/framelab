@@ -108,6 +108,14 @@
         x1: 0, y1: 0, x2: 4, y2: 0, t: 0.25,
         N: 1000, Mx: 0, My: 0, Vx: 0, Vy: 0
       },
+      autoOutlineCfg: {
+        mode: "concave",
+        cantilever: 1.0,
+        alphaFactor: 1.55,
+        jogTol: 1.0,
+        detectHoles: true,
+        previewOn: false
+      },
       cutVar: "pk",
       activeCut: null,
       activeStripId: null,
@@ -890,8 +898,63 @@
         return '<div class="raft-card"><div class="raft-card-ttl">' + title + ' (' + (arr || []).length + ')</div>' +
           (rows || '<div style="font-size:11px;color:var(--tx-3)">暂无</div>') + '</div>';
       }
+      function buildAutoOutlineCardHTML() {
+        var cfg = ui.autoOutlineCfg || { mode: "concave", cantilever: 1.0, alphaFactor: 1.55, jogTol: 1.0, detectHoles: true, previewOn: false };
+        var showConcaveCtrl = (cfg.mode === "concave" || cfg.mode === "ortho");
+        var prevTxt = "拖动拉杆可实时在图上预览轮廓";
+        if (cfg.previewOn && RF && typeof RF.previewAutoOutline === "function") {
+          var pv = RF.previewAutoOutline(fnd, cfg.cantilever, cfg);
+          if (pv && pv.ok) {
+            prevTxt = "预览：" + pv.stats.nRafts + " 块筏板 · " + pv.stats.nVerts + " 顶点" +
+              (pv.stats.nHoles ? (" · " + pv.stats.nHoles + " 洞口") : "") +
+              " · 面积 " + pv.stats.totalArea + " m²";
+          } else {
+            prevTxt = "请先在第 2 步读取上部荷载或新建柱/墙";
+          }
+        }
+        return '' +
+          '<div class="raft-card">' +
+            '<div class="raft-card-ttl"><span>自动外包轮廓</span>' +
+              (cfg.previewOn ? '<span class="raft-pill new">预览中</span>' : '<span style="font-size:10px;color:var(--tx-3)">沿柱/墙生成</span>') + '</div>' +
+            '<div class="raft-form-grid" style="margin-bottom:4px">' +
+              '<label>包络模式</label><select data-aout="mode" style="grid-column:span 2">' +
+                '<option value="concave"' + (cfg.mode === "concave" ? " selected" : "") + '>智能凹包 (α-Shape)</option>' +
+                '<option value="ortho"' + (cfg.mode === "ortho" ? " selected" : "") + '>正交阶梯 (90°折角)</option>' +
+                '<option value="convex"' + (cfg.mode === "convex" ? " selected" : "") + '>凸包外扩 (Convex)</option>' +
+                '<option value="obb"' + (cfg.mode === "obb" ? " selected" : "") + '>旋转外接矩形 (OBB)</option>' +
+                '<option value="rect"' + (cfg.mode === "rect" ? " selected" : "") + '>轴对齐矩形 (AABB)</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="raft-slider-row">' +
+              '<span style="font-size:11px;color:var(--tx-2);min-width:56px">外挑宽度</span>' +
+              '<input type="range" data-aout-range="cantilever" min="0" max="4" step="0.1" value="' + cfg.cantilever + '"/>' +
+              '<span class="raft-slider-val" id="raft-aout-val-cantilever">' + Number(cfg.cantilever).toFixed(1) + 'm</span>' +
+            '</div>' +
+            (showConcaveCtrl ? (
+              '<div class="raft-slider-row">' +
+                '<span style="font-size:11px;color:var(--tx-2);min-width:56px">锯齿阈值</span>' +
+                '<input type="range" data-aout-range="jogTol" min="0" max="3" step="0.1" value="' + cfg.jogTol + '"/>' +
+                '<span class="raft-slider-val" id="raft-aout-val-jogTol">' + Number(cfg.jogTol).toFixed(1) + 'm</span>' +
+              '</div>' +
+              '<div class="raft-slider-row">' +
+                '<span style="font-size:11px;color:var(--tx-2);min-width:56px">凹口贴合</span>' +
+                '<input type="range" data-aout-range="alphaFactor" min="1.05" max="3.0" step="0.05" value="' + cfg.alphaFactor + '"/>' +
+                '<span class="raft-slider-val" id="raft-aout-val-alphaFactor">' + Number(cfg.alphaFactor).toFixed(2) + '</span>' +
+              '</div>'
+            ) : '') +
+            '<div style="display:flex;gap:10px;align-items:center;font-size:11px;color:var(--tx-2);margin-top:5px">' +
+              (showConcaveCtrl ? '<label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" data-aout="detectHoles"' + (cfg.detectHoles ? " checked" : "") + '/> 识别中庭洞口</label>' : '') +
+              '<label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="raft-aout-prevchk" data-aout="previewOn"' + (cfg.previewOn ? " checked" : "") + '/> 实时预览</label>' +
+            '</div>' +
+            '<div id="raft-aout-stats" style="font-size:10.5px;color:var(--accent-tx);margin-top:4px">' + esc(prevTxt) + '</div>' +
+            '<div class="raft-btn-row">' +
+              '<button type="button" class="rbtn primary" data-raft-quick="applyAutoOutline">✔ 应用生成筏板</button>' +
+              '<button type="button" class="rbtn" data-raft-quick="toggleAutoOutlinePreview">' + (cfg.previewOn ? "隐藏预览" : "预览轮廓") + '</button>' +
+            '</div>' +
+          '</div>';
+      }
       var propHtml = buildSelectedPropHTML();
-      return propHtml +
+      return propHtml + buildAutoOutlineCardHTML() +
         listCard("筏板轮廓", "raft", fnd.rafts, function (r) {
           return r.name + "  h=" + Math.round(r.h * 1000) + "mm" + (r.holes && r.holes.length ? " (" + r.holes.length + "洞)" : "");
         }) +
@@ -1903,6 +1966,54 @@
         var sn = w2s(ui.snapPt.x, ui.snapPt.y);
         ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(sn[0], sn[1], 5, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      // 8a. 第3步自动外包实时预览轮廓（拖动外挑/锯齿/凹口拉杆动态显示）
+      if (ui.activeStep === 3 && ui.autoOutlineCfg && ui.autoOutlineCfg.previewOn && RF && typeof RF.previewAutoOutline === "function") {
+        var pvDraw = RF.previewAutoOutline(fnd, ui.autoOutlineCfg.cantilever, ui.autoOutlineCfg);
+        if (pvDraw && pvDraw.ok && pvDraw.items && pvDraw.items.length) {
+          ctx.save();
+          pvDraw.items.forEach(function (it) {
+            if (!it.pts || it.pts.length < 3) { return; }
+            ctx.beginPath();
+            it.pts.forEach(function (pt, idx) {
+              var sp = w2s(pt[0], pt[1]);
+              if (idx) { ctx.lineTo(sp[0], sp[1]); } else { ctx.moveTo(sp[0], sp[1]); }
+            });
+            ctx.closePath();
+            ctx.fillStyle = "rgba(6,182,212,0.14)";
+            ctx.fill();
+            ctx.strokeStyle = "#06b6d4";
+            ctx.lineWidth = 2.2;
+            ctx.setLineDash([7, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // 顶点圆点
+            ctx.fillStyle = "#06b6d4";
+            it.pts.forEach(function (pt) {
+              var sp = w2s(pt[0], pt[1]);
+              ctx.beginPath(); ctx.arc(sp[0], sp[1], 3.2, 0, Math.PI * 2); ctx.fill();
+            });
+            // 预览中庭洞口
+            (it.holes || []).forEach(function (hp) {
+              if (!hp || hp.length < 3) { return; }
+              ctx.beginPath();
+              hp.forEach(function (pt, idx) {
+                var sp = w2s(pt[0], pt[1]);
+                if (idx) { ctx.lineTo(sp[0], sp[1]); } else { ctx.moveTo(sp[0], sp[1]); }
+              });
+              ctx.closePath();
+              ctx.fillStyle = "rgba(245,158,11,0.16)";
+              ctx.fill();
+              ctx.strokeStyle = "#f59e0b";
+              ctx.lineWidth = 1.8;
+              ctx.setLineDash([5, 3]);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            });
+          });
+          ctx.restore();
+        }
       }
 
       // 8b. 框选虚线矩形（第2步框选上部构件 / 第4步框选网格单元）
@@ -3400,15 +3511,25 @@
         if (!res.ok) { alert(res.error); }
         else { fitView(); }
         refreshAll();
-      } else if (act === "autoOutline") {
-        var cant = parseFloat(prompt("输入外挑长度 (m，默认 1.0)：", "1.0"));
-        if (!isFinite(cant) || cant < 0) { return; }
+      } else if (act === "autoOutline" || act === "applyAutoOutline") {
+        var cfgA = ui.autoOutlineCfg || { mode: "concave", cantilever: 1.0, alphaFactor: 1.55, jogTol: 1.0, detectHoles: true };
         pushUndo();
-        var r = RF.autoOutlineFromLoads(fnd, cant, { h: 1.0 });
-        if (!r) { alert("请先在第 2 步「读取上部荷载」，或使用矩形/多边形手动绘制筏板。"); return; }
+        var r = RF.autoOutlineFromLoads(fnd, cfgA.cantilever, {
+          h: 1.0,
+          mode: cfgA.mode,
+          alphaFactor: cfgA.alphaFactor,
+          jogTol: cfgA.jogTol,
+          detectHoles: cfgA.detectHoles
+        });
+        if (!r) { alert("请先在第 2 步「读取上部荷载」或新建柱/墙，也可使用矩形/多边形手动绘制筏板。"); return; }
+        if (ui.autoOutlineCfg) { ui.autoOutlineCfg.previewOn = false; }
         ui.selected = { type: "raft", id: r.id };
         if (fnd.stepState && fnd.stepState.completed) { fnd.stepState.completed[3] = true; }
         fitView();
+        refreshAll();
+      } else if (act === "toggleAutoOutlinePreview") {
+        ui.autoOutlineCfg = ui.autoOutlineCfg || { mode: "concave", cantilever: 1.0, alphaFactor: 1.55, jogTol: 1.0, detectHoles: true, previewOn: false };
+        ui.autoOutlineCfg.previewOn = !ui.autoOutlineCfg.previewOn;
         refreshAll();
       } else if (act === "batchPier") {
         pushUndo();
@@ -4242,6 +4363,26 @@
               syncFixedRibbonState();
             }
             draw();
+          } else if (t && t.getAttribute("data-aout-range")) {
+            var ak = t.getAttribute("data-aout-range");
+            var av = Number(t.value);
+            if (isFinite(av)) {
+              ui.autoOutlineCfg = ui.autoOutlineCfg || { mode: "concave", cantilever: 1.0, alphaFactor: 1.55, jogTol: 1.0, detectHoles: true, previewOn: true };
+              ui.autoOutlineCfg[ak] = av;
+              ui.autoOutlineCfg.previewOn = true;
+              var chkP = $("raft-aout-prevchk");
+              if (chkP) { chkP.checked = true; }
+              var valEl = $("raft-aout-val-" + ak);
+              if (valEl) { valEl.textContent = (ak === "alphaFactor") ? av.toFixed(2) : (av.toFixed(1) + "m"); }
+              var stEl = $("raft-aout-stats");
+              if (stEl && RF && typeof RF.previewAutoOutline === "function") {
+                var pvLive = RF.previewAutoOutline(fnd, ui.autoOutlineCfg.cantilever, ui.autoOutlineCfg);
+                stEl.textContent = (pvLive && pvLive.ok)
+                  ? ("预览：" + pvLive.stats.nRafts + " 块筏板 · " + pvLive.stats.nVerts + " 顶点" + (pvLive.stats.nHoles ? (" · " + pvLive.stats.nHoles + " 洞口") : "") + " · 面积 " + pvLive.stats.totalArea + " m²")
+                  : "请先在第 2 步读取上部荷载或新建柱/墙";
+              }
+              draw();
+            }
           }
         });
 
@@ -4286,6 +4427,17 @@
             ui.newCompForm = ui.newCompForm || {};
             ui.newCompForm[nk] = (nk === "kind") ? t.value : Number(t.value);
             if (nk === "kind") { renderLeftPanel(); }
+          } else if (t.getAttribute("data-aout")) {
+            var ok = t.getAttribute("data-aout");
+            ui.autoOutlineCfg = ui.autoOutlineCfg || { mode: "concave", cantilever: 1.0, alphaFactor: 1.55, jogTol: 1.0, detectHoles: true, previewOn: false };
+            if (ok === "detectHoles" || ok === "previewOn") {
+              ui.autoOutlineCfg[ok] = !!t.checked;
+              if (ok === "detectHoles") { ui.autoOutlineCfg.previewOn = true; }
+            } else {
+              ui.autoOutlineCfg[ok] = t.value;
+              ui.autoOutlineCfg.previewOn = true;
+            }
+            refreshAll();
           } else if (rmesh) {
             fnd.mesh[rmesh] = (rmesh === "mode") ? t.value : (Number(t.value) || 1.0);
           } else if (t.getAttribute("data-rview")) {
