@@ -1,0 +1,316 @@
+diff --git a/raft_ui.js b/raft_ui.js
+index 3b62191..5660af8 100644
+--- a/raft_ui.js
++++ b/raft_ui.js
+@@ -92,11 +92,22 @@
+       uniformFace: "both",      // "bot" | "top" | "both"（顶底可一起或分开显示）
+       contourMode: "smooth",    // "smooth" | "banded" | "flat"
+       loadCase: "D",
++      loadComboId: "",       // 第2步荷载组合预览（空串表示单工况）
+       contourVar: "pk",
+       comboId: "SLS",
+       legendLo: null,
+       legendHi: null,
+-      deformScale3d: 25,
++      deformScale3d: 100,
++      deformScaleManual: false,
++      meshDisplay: "none",   // 第4步网格属性叠加："none" | "k" | "h"
++      selectedCols: [],      // 第2步点选/框选的上部构件 ID 列表
++      selectedMeshIds: [],   // 第4步点选/框选的网格单元 ID 列表
++      boxSelect: null,       // { sx0, sy0, sx1, sy1, additive }
++      newCompForm: {
++        kind: "col", x: 0, y: 0, bx: 0.5, by: 0.5,
++        x1: 0, y1: 0, x2: 4, y2: 0, t: 0.25,
++        N: 1000, Mx: 0, My: 0, Vx: 0, Vy: 0
++      },
+       cutVar: "pk",
+       activeCut: null,
+       activeStripId: null,
+@@ -148,6 +148,101 @@
+       return false;
+     }
+ 
++    function getAutoDeformScale() {
++      var res = fnd && fnd.results;
++      if (!res || !res.combos) { return 100; }
++      var cb = res.combos[ui.comboId] || res.combos.SLS;
++      var wArr = cb && cb.data && cb.data.wNodes;
++      if (!wArr || !wArr.length) { return 100; }
++      var maxW = 0;
++      for (var i = 0; i < wArr.length; i++) {
++        var a = Math.abs(wArr[i] || 0);
++        if (a > maxW) { maxW = a; }
++      }
++      if (maxW < 1e-4) { return 100; }
++      var raw = 1.8 / (maxW / 1000);
++      var stepped = Math.round(raw / 5) * 5;
++      return Math.max(10, Math.min(1000, stepped));
++    }
++
++    function getActiveLoadComboDef() {
++      if (!ui.loadComboId || !RF || typeof RF.getFoundationComboDefs !== "function") { return null; }
++      var defs = RF.getFoundationComboDefs(fnd);
++      return defs.find(function (d) { return d.id === ui.loadComboId; }) || null;
++    }
++
++    function getSuperPointDisplayForce(sp) {
++      if (!sp) { return { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 }; }
++      var cdef = getActiveLoadComboDef();
++      if (cdef && RF && typeof RF.evalSuperPointCombo === "function") {
++        return RF.evalSuperPointCombo(sp, cdef);
++      }
++      var c = (sp.cases && sp.cases[ui.loadCase]) || null;
++      return c ? { N: Number(c.N) || 0, Mx: Number(c.Mx) || 0, My: Number(c.My) || 0, Vx: Number(c.Vx) || 0, Vy: Number(c.Vy) || 0 }
++        : { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++    }
++
++    function isSuperPointModified(sp) {
++      if (!sp || !sp.modifiedCases) { return false; }
++      var cdef = getActiveLoadComboDef();
++      if (cdef) {
++        return (cdef.terms || []).some(function (tm) { return tm.caseId !== "BUOY" && !!sp.modifiedCases[tm.caseId]; });
++      }
++      return !!sp.modifiedCases[ui.loadCase];
++    }
++
++    function getMeshDisplayRange() {
++      var md = fnd && fnd.mesh && fnd.mesh.data;
++      if (!md || !md.elems || !md.elems.length || ui.meshDisplay === "none") { return null; }
++      var lo = Infinity, hi = -Infinity;
++      for (var i = 0; i < md.elems.length; i++) {
++        var el = md.elems[i];
++        var v = ui.meshDisplay === "k" ? Number(el.k || 0) : Math.round(Number(el.h || 0) * 1000);
++        if (v < lo) { lo = v; }
++        if (v > hi) { hi = v; }
++      }
++      if (!isFinite(lo)) { lo = 0; hi = 1; }
++      return { lo: lo, hi: hi };
++    }
++
++    function hitTestMeshElem(wx, wy) {
++      var md = fnd && fnd.mesh && fnd.mesh.data;
++      if (!md || !md.elems || !md.elems.length) { return -1; }
++      var nodeMapH = null;
++      for (var i = 0; i < md.elems.length; i++) {
++        var el = md.elems[i];
++        if (Math.abs(wx - el.cx) <= (el.dx || 1) * 0.55 && Math.abs(wy - el.cy) <= (el.dy || 1) * 0.55) {
++          if (!md.unstructured) { return i; }
++          if (!nodeMapH) {
++            nodeMapH = {};
++            md.nodes.forEach(function (nd) { nodeMapH[nd.id] = nd; });
++          }
++          var ePts = el.nodes.map(function (nid) { var nd = nodeMapH[nid]; return nd ? [nd.x, nd.y] : [0, 0]; });
++          if (RF.pointInPoly(wx, wy, ePts, true)) { return i; }
++        }
++      }
++      return -1;
++    }
++
++    function hitTestSuperPoint(sx, sy, wx, wy) {
++      var pts = (fnd.loads && fnd.loads.superPoints) || [];
++      for (var i = pts.length - 1; i >= 0; i--) {
++        var sp = pts[i];
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var a = w2s(sp.x1, sp.y1), b = w2s(sp.x2, sp.y2);
++          var dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
++          var t = Math.max(0, Math.min(1, ((sx - a[0]) * dx + (sy - a[1]) * dy) / l2));
++          var d = Math.hypot(sx - (a[0] + t * dx), sy - (a[1] + t * dy));
++          var halfW = Math.max(8, (sp.t || 0.25) * ui.cam2d.scale * 0.5 + 4);
++          if (d <= halfW) { return sp; }
++        }
++        var cp = w2s(sp.x, sp.y);
++        var rad = Math.max(12, Math.max(sp.bx || 0.5, sp.by || 0.5) * ui.cam2d.scale * 0.5 + 4);
++        if (Math.hypot(cp[0] - sx, cp[1] - sy) <= rad) { return sp; }
++      }
++      return null;
++    }
++
+     function setRebarViewMode(mode) {
+       if (mode !== "contour" && mode !== "strip" && mode !== "uniform") { return; }
+       ui.rebarViewMode = mode;
+@@ -509,9 +509,15 @@
+         html.push('</select>');
+       } else if (s === 2) {
+         html.push(btn("extractSuper", "⬇ 读取上部荷载", null, "从上部结构计算结果一键提取底层柱/墙反力", true));
++        html.push('<select id="raft-rib-newcomp" class="rib-select" title="新建上部柱或墙构件并在图上放置">' +
++          '<option value=""' + (ui.tool !== "addCol" && ui.tool !== "addWall" ? " selected" : "") + '>＋ 新建构件…</option>' +
++          '<option value="addCol"' + (ui.tool === "addCol" ? " selected" : "") + '>▣ 新建柱 (点选放置)</option>' +
++          '<option value="addWall"' + (ui.tool === "addWall" ? " selected" : "") + '>▬ 新建墙 (两点绘制)</option>' +
++        '</select>');
+         html.push(btn("tool:extraPoint", "● 附加点荷载", "extraPoint", "在筏板上点击添加附加集中力"));
+         html.push(btn("tool:extraLine", "━ 附加线荷载", "extraLine", "两点绘制附加墙下/设备线荷载"));
+         html.push(btn("addExtraArea", "▣ 附加面荷载", null, "为整板或区域添加附加面荷载"));
++        html.push('<span class="rib-sep"></span>');
+         var caseOpts = ["D", "L", "Wx", "Wy", "Ex", "Ey"];
+         var caseSeen = {};
+         caseOpts.forEach(function (c) { caseSeen[c] = true; });
+@@ -530,11 +530,18 @@
+           if (ex && ex.caseId && !caseSeen[ex.caseId]) { caseSeen[ex.caseId] = true; caseOpts.push(ex.caseId); }
+         });
+         if (!caseSeen[ui.loadCase]) { ui.loadCase = caseOpts[0] || "D"; }
+-        html.push('<select id="raft-rib-case" class="rib-select" title="切换当前查看与新增附加荷载的工况">');
++        html.push('<select id="raft-rib-case" class="rib-select" title="切换当前查看与编辑的单个工况">');
+         caseOpts.forEach(function (c) {
+           html.push('<option value="' + esc(c) + '"' + (ui.loadCase === c ? " selected" : "") + '>工况 ' + esc(c) + '</option>');
+         });
+         html.push('</select>');
++        var fndCombos = (RF && typeof RF.getFoundationComboDefs === "function") ? RF.getFoundationComboDefs(fnd) : [];
++        html.push('<select id="raft-rib-loadcombo" class="rib-select" title="切换基础计算荷载组合预览（涵盖所有基础计算组合）">');
++        html.push('<option value=""' + (!ui.loadComboId ? " selected" : "") + '>组合: 单工况(' + esc(ui.loadCase) + ')</option>');
++        fndCombos.forEach(function (cb) {
++          html.push('<option value="' + esc(cb.id) + '"' + (ui.loadComboId === cb.id ? " selected" : "") + '>' + esc(cb.name) + '</option>');
++        });
++        html.push('</select>');
+       } else if (s === 3) {
+         html.push(btn("autoOutline", "⬚ 自动外包", null, "沿底层柱/墙自动外包生成筏板轮廓", true));
+         html.push(btn("importDXF", "📥 导入DXF", null, "从 CAD DXF 文件导入筏板轮廓与板洞（自动识别 mm/m）"));
+@@ -561,6 +561,9 @@
+       } else if (s === 4) {
+         html.push(btn("genMesh", "▦ 划分网格", null, "按目标尺寸划分筏板有限元网格（强制柱底点为节点）", true));
+         html.push(btn("runCheck", "✔ 模型检查", null, "执行筏板几何、荷载与构造规则检查"));
++        html.push('<span class="rib-sep"></span>');
++        html.push('<button type="button" class="rbtn toggle' + (ui.meshDisplay === "k" ? " on" : "") + '" data-raft-act="toggleMeshK" title="按单元基床系数 k 着色并在网格内标注数值">🎨 显示k</button>');
++        html.push('<button type="button" class="rbtn toggle' + (ui.meshDisplay === "h" ? " on" : "") + '" data-raft-act="toggleMeshH" title="按单元板厚 h (mm) 着色并在网格内标注数值">📏 显示板厚</button>');
+       } else if (s === 5) {
+         html.push(btn("solveRaft", "⚡ 计算", null, "调用 3D Mindlin 壳+Winkler 弹簧求解器计算全组合", true));
+         if (!CONTOUR_META[ui.contourVar] || CONTOUR_META[ui.contourVar].source !== "combo") {
+@@ -753,25 +753,127 @@
+ 
+     function buildStep2HTML() {
+       var pts = (fnd.loads && fnd.loads.superPoints) || [];
++      var activePts = pts.filter(function (sp) { return !sp.deleted; });
++      var delCnt = pts.length - activePts.length;
++      var modCnt = pts.filter(function (sp) { return sp.modifiedCases && Object.keys(sp.modifiedCases).length > 0; }).length;
++      var cdef = getActiveLoadComboDef();
++      var dispTitle = cdef ? cdef.name : ("工况 " + ui.loadCase);
++      var sumNDisp = 0;
++      activePts.forEach(function (sp) { sumNDisp += getSuperPointDisplayForce(sp).N; });
++      sumNDisp = Math.round(sumNDisp * 100) / 100;
++
++      // 选中构件编辑卡（支持单选与框选批量编辑）
++      var selCardHtml = "";
++      var selIds = (ui.selectedCols || []).filter(function (id) { return pts.some(function (p) { return p.id === id; }); });
++      if (selIds.length === 1) {
++        var spSel = pts.find(function (p) { return p.id === selIds[0]; });
++        if (spSel) {
++          var fc = (spSel.cases && spSel.cases[ui.loadCase]) || { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++          var isModCase = !!(spSel.modifiedCases && spSel.modifiedCases[ui.loadCase]);
++          var badges = "";
++          if (spSel.deleted) { badges += '<span class="raft-pill del">已删(置灰)</span> '; }
++          if (isModCase) { badges += '<span class="raft-pill mod">已修改</span> '; }
++          if (spSel.isCustom) { badges += '<span class="raft-pill new">新建</span> '; }
++          var comboNote = cdef
++            ? '<div style="font-size:10.5px;color:var(--accent-tx);margin-bottom:5px">组合 ' + esc(cdef.id) + ' 合力：N=' + getSuperPointDisplayForce(spSel).N + ' kN（下方编辑单工况 <b>' + esc(ui.loadCase) + '</b>）</div>'
++            : '';
++          var geomHtml = spSel.kind === "wall" && spSel.x1 != null
++            ? '<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:5px">墙段：(' + spSel.x1 + ',' + spSel.y1 + ')→(' + spSel.x2 + ',' + spSel.y2 + ') · t=' + (spSel.t || 0.25) + 'm</div>'
++            : '<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:5px">柱心：(' + spSel.x + ', ' + spSel.y + ')m · 截面 ' + (spSel.bx || 0.5) + '×' + (spSel.by || 0.5) + 'm</div>';
++          selCardHtml = '' +
++            '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++              '<div class="raft-card-ttl"><span>选中' + (spSel.kind === "wall" ? "墙" : "柱") + '：' + esc(spSel.id) + '</span><span>' + badges + '</span></div>' +
++              geomHtml + comboNote +
++              '<div class="raft-form-grid">' +
++                '<label>轴力 N (' + esc(ui.loadCase) + ')</label><input type="number" data-spforce="N" value="' + fc.N + '" step="10"/><span class="rf-unit">kN</span>' +
++                '<label>弯矩 Mx</label><input type="number" data-spforce="Mx" value="' + fc.Mx + '" step="5"/><span class="rf-unit">kN·m</span>' +
++                '<label>弯矩 My</label><input type="number" data-spforce="My" value="' + fc.My + '" step="5"/><span class="rf-unit">kN·m</span>' +
++                '<label>剪力 Vx</label><input type="number" data-spforce="Vx" value="' + (fc.Vx || 0) + '" step="5"/><span class="rf-unit">kN</span>' +
++                '<label>剪力 Vy</label><input type="number" data-spforce="Vy" value="' + (fc.Vy || 0) + '" step="5"/><span class="rf-unit">kN</span>' +
++              '</div>' +
++              '<div class="raft-btn-row">' +
++                (isModCase && spSel.origCases && spSel.origCases[ui.loadCase] ? '<button type="button" class="rbtn" data-raft-quick="resetSelColLoad">↺ 恢复原荷载</button>' : '') +
++                (spSel.deleted
++                  ? '<button type="button" class="rbtn primary" data-raft-quick="restoreSelCols">↺ 恢复构件</button>'
++                  : '<button type="button" class="rbtn" data-raft-quick="deleteSelCols" style="color:var(--danger-tx)">✕ 删除(置灰)</button>') +
++                (spSel.isCustom ? '<button type="button" class="rbtn" data-raft-quick="removeCustomCols">🗑 彻底移除</button>' : '') +
++                '<button type="button" class="rbtn" data-raft-quick="clearSelCols">取消</button>' +
++              '</div></div>';
++        }
++      } else if (selIds.length > 1) {
++        var selObjs = pts.filter(function (p) { return selIds.indexOf(p.id) >= 0; });
++        var hasDelSel = selObjs.some(function (p) { return p.deleted; });
++        var hasActSel = selObjs.some(function (p) { return !p.deleted; });
++        selCardHtml = '' +
++          '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++            '<div class="raft-card-ttl"><span>已框选 ' + selIds.length + ' 个构件</span><span class="raft-pill new">批量编辑</span></div>' +
++            '<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:5px">' + esc(selIds.slice(0, 8).join(", ") + (selIds.length > 8 ? " 等" : "")) + '</div>' +
++            '<div class="raft-form-grid">' +
++              '<label>统一设 N (' + esc(ui.loadCase) + ')</label><input type="number" id="raft-batch-N" placeholder="留空不改" step="10"/><span class="rf-unit">kN</span>' +
++              '<label>统一设 Mx</label><input type="number" id="raft-batch-Mx" placeholder="留空不改" step="5"/><span class="rf-unit">kN·m</span>' +
++              '<label>统一设 My</label><input type="number" id="raft-batch-My" placeholder="留空不改" step="5"/><span class="rf-unit">kN·m</span>' +
++              '<label>或按系数缩放</label><input type="number" id="raft-batch-scale" placeholder="如 1.1" step="0.05"/><span class="rf-unit">倍</span>' +
++            '</div>' +
++            '<div class="raft-btn-row">' +
++              '<button type="button" class="rbtn primary" data-raft-quick="applyBatchColForce">✔ 应用批量修改</button>' +
++              (hasActSel ? '<button type="button" class="rbtn" data-raft-quick="deleteSelCols" style="color:var(--danger-tx)">✕ 批量删除</button>' : '') +
++              (hasDelSel ? '<button type="button" class="rbtn" data-raft-quick="restoreSelCols">↺ 批量恢复</button>' : '') +
++              '<button type="button" class="rbtn" data-raft-quick="clearSelCols">取消</button>' +
++            '</div></div>';
++      }
++
++      // 新建构件卡（下拉选柱/墙 + 输入荷载）
++      var nc = ui.newCompForm || { kind: "col", x: 0, y: 0, bx: 0.5, by: 0.5, x1: 0, y1: 0, x2: 4, y2: 0, t: 0.25, N: 1000, Mx: 0, My: 0 };
++      var ncGeom = nc.kind === "wall"
++        ? '<label>起点 X1 / Y1</label><input type="number" data-newcomp="x1" value="' + nc.x1 + '" step="0.5"/><input type="number" data-newcomp="y1" value="' + nc.y1 + '" step="0.5"/>' +
++          '<label>终点 X2 / Y2</label><input type="number" data-newcomp="x2" value="' + nc.x2 + '" step="0.5"/><input type="number" data-newcomp="y2" value="' + nc.y2 + '" step="0.5"/>' +
++          '<label>墙厚 t</label><input type="number" data-newcomp="t" value="' + nc.t + '" step="0.05" min="0.15"/><span class="rf-unit">m</span>'
++        : '<label>坐标 X / Y</label><input type="number" data-newcomp="x" value="' + nc.x + '" step="0.5"/><input type="number" data-newcomp="y" value="' + nc.y + '" step="0.5"/>' +
++          '<label>截面 bx / by</label><input type="number" data-newcomp="bx" value="' + nc.bx + '" step="0.05" min="0.2"/><input type="number" data-newcomp="by" value="' + nc.by + '" step="0.05" min="0.2"/>';
++      var newCompCardHtml = '' +
++        '<div class="raft-card">' +
++          '<div class="raft-card-ttl"><span>新建上部构件与荷载</span><span style="font-size:10px;color:var(--tx-3)">工况 ' + esc(ui.loadCase) + '</span></div>' +
++          '<div class="raft-form-grid">' +
++            '<label>构件类型</label><select data-newcomp="kind" style="grid-column:span 2">' +
++              '<option value="col"' + (nc.kind !== "wall" ? " selected" : "") + '>柱 (Column)</option>' +
++              '<option value="wall"' + (nc.kind === "wall" ? " selected" : "") + '>墙 (Wall)</option>' +
++            '</select>' +
++            ncGeom +
++            '<label>竖向力 N</label><input type="number" data-newcomp="N" value="' + nc.N + '" step="50"/><span class="rf-unit">kN</span>' +
++            '<label>弯矩 Mx / My</label><input type="number" data-newcomp="Mx" value="' + nc.Mx + '" step="10"/><input type="number" data-newcomp="My" value="' + nc.My + '" step="10"/>' +
++          '</div>' +
++          '<div class="raft-btn-row">' +
++            '<button type="button" class="rbtn primary" data-raft-quick="createNewComp">＋ 按坐标创建</button>' +
++            '<button type="button" class="rbtn" data-raft-quick="' + (nc.kind === "wall" ? "tool:addWall" : "tool:addCol") + '">⊕ 图上点选放置</button>' +
++          '</div></div>';
++
+       var diffPct = fnd.loads && fnd.loads.sumNDiffPct || 0;
+       var warnHtml = diffPct > 1.0
+-        ? '<span class="raft-pill err">偏差 ' + diffPct + '% > 1%</span>'
+-        : '<span class="raft-pill ok">ΣN 校核一致 (' + diffPct + '%)</span>';
+-      var rows = pts.slice(0, 60).map(function (sp) {
+-        var c = (sp.cases && sp.cases[ui.loadCase]) || { N: 0, Mx: 0, My: 0 };
+-        var sel = ui.selected && ui.selected.type === "col" && ui.selected.id === sp.id ? " selected" : "";
+-        return '<tr class="clickable' + sel + '" data-rsel="col:' + esc(sp.id) + '">' +
+-          '<td>' + esc(sp.id) + '</td><td>' + sp.x + ',' + sp.y + '</td><td><b>' + c.N + '</b></td><td>' + c.Mx + '/' + c.My + '</td></tr>';
++        ? '<span class="raft-pill err">偏差 ' + diffPct + '%</span>'
++        : '<span class="raft-pill ok">ΣN 校核一致</span>';
++      var rows = pts.slice(0, 200).map(function (sp) {
++        var c = getSuperPointDisplayForce(sp);
++        var isSel = selIds.indexOf(sp.id) >= 0;
++        var isMod = isSuperPointModified(sp);
++        var cls = "clickable" + (isSel ? " selected" : "") + (sp.deleted ? " is-deleted" : "") + (isMod && !sp.deleted ? " is-modified" : "");
++        var tag = "";
++        if (sp.deleted) { tag += ' <span class="raft-pill del">删</span>'; }
++        else if (isMod) { tag += ' <span class="raft-pill mod">改</span>'; }
++        return '<tr class="' + cls + '" data-rsel="col:' + esc(sp.id) + '">' +
++          '<td>' + esc(sp.id) + tag + '</td><td>' + sp.x + ',' + sp.y + '</td><td><b>' + c.N + '</b></td><td>' + c.Mx + '/' + c.My + '</td></tr>';
+       }).join("");
+       var extraRows = (fnd.loads.extra || []).map(function (ex, idx) {
+         return '<div class="raft-item-row"><span>' + esc(ex.id + " (" + ex.type + ") " + (ex.N || ex.q || 0)) + '</span>' +
+           '<button type="button" class="ibtn del" data-rdel="extra:' + idx + '">✕</button></div>';
+       }).join("");
+-      return '' +
+-        '<div class="raft-card"><div class="raft-card-ttl"><span>上部反力汇总 (' + ui.loadCase + ')</span>' + warnHtml + '</div>' +
+-          '<div style="font-size:11.5px;color:var(--tx-2);margin-bottom:6px">提取柱/墙底点：<b>' + pts.length + '</b> 个 ｜ ΣN = <b>' + (fnd.loads.extractedSumN || 0) + ' kN</b></div>' +
+-          '<div style="max-height:240px;overflow:auto"><table class="raft-tbl"><thead><tr><th>编号</th><th>坐标</th><th>N(kN)</th><th>Mx/My</th></tr></thead><tbody>' +
+-          (rows || '<tr><td colspan="4" style="color:var(--tx-3)">尚未读取上部荷载，请点击工具条「读取上部荷载」</td></tr>') +
++      return selCardHtml + newCompCardHtml +
++        '<div class="raft-card"><div class="raft-card-ttl"><span>上部反力 (' + esc(dispTitle) + ')</span>' + warnHtml + '</div>' +
++          '<div style="font-size:11px;color:var(--tx-2);margin-bottom:5px">有效：<b>' + activePts.length + '</b>' +
++            (delCnt ? (' · 已删 <b>' + delCnt + '</b>') : '') +
++            (modCnt ? (' · <span style="color:#f59e0b">已改 ' + modCnt + '</span>') : '') +
++            ' ｜ ΣN = <b>' + sumNDisp + ' kN</b><br/><span style="font-size:10px;color:var(--tx-3)">提示：图上点选/框选构件可直接修改力或置灰删除</span></div>' +
++          '<div style="max-height:220px;overflow:auto"><table class="raft-tbl"><thead><tr><th>编号</th><th>坐标</th><th>N(kN)</th><th>Mx/My</th></tr></thead><tbody>' +
++          (rows || '<tr><td colspan="4" style="color:var(--tx-3)">尚未读取上部荷载，请点击工具条「读取上部荷载」或上方新建构件</td></tr>') +
+           '</tbody></table></div></div>' +
+         '<div class="raft-card"><div class="raft-card-ttl">附加荷载 (' + (fnd.loads.extra || []).length + ')</div>' +
+           (extraRows || '<div style="font-size:11px;color:var(--tx-3)">无附加荷载</div>') + '</div>';

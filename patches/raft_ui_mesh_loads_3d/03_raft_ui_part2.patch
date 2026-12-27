@@ -1,0 +1,431 @@
+diff --git a/raft_ui.js b/raft_ui.js
+index 3b62191..5660af8 100644
+--- a/raft_ui.js
++++ b/raft_ui.js
+@@ -932,9 +932,84 @@
+     function buildStep4HTML() {
+       var md = fnd.mesh && fnd.mesh.data;
+       var chk = fnd.checks;
++      var ovCnt = md ? md.elems.filter(function (e) { return !!e.customOverride; }).length : 0;
+       var statHtml = md
+-        ? '<div style="font-size:11.5px;line-height:1.6">节点数：<b>' + md.stats.nNodes + '</b> ｜ 单元数：<b>' + md.stats.nElems + '</b><br/>筏板总面积：<b>' + md.stats.totalArea + ' m²</b> ｜ 最差长宽比：<b>' + md.stats.worstAspect + '</b></div>'
++        ? '<div style="font-size:11.5px;line-height:1.6">节点数：<b>' + md.stats.nNodes + '</b> ｜ 单元数：<b>' + md.stats.nElems + '</b><br/>筏板总面积：<b>' + md.stats.totalArea + ' m²</b> ｜ 最差长宽比：<b>' + md.stats.worstAspect + '</b>' +
++          (ovCnt ? ('<br/><span style="color:#f59e0b">已局部修改单元：<b>' + ovCnt + '</b> 个</span>') : '') +
++          '<div style="font-size:10px;color:var(--tx-3);margin-top:2px">提示：在图上点选或框选网格单元，可在下方查看与局部修改 k、板厚、附加荷载等属性</div></div>'
+         : '<div style="font-size:11px;color:var(--tx-3)">尚未划分网格，点击工具条「划分网格」生成</div>';
++
++      // 选中网格单元属性与局部修改卡
++      var meshPropCard = "";
++      if (md && ui.selectedMeshIds && ui.selectedMeshIds.length) {
++        var selElems = md.elems.filter(function (el) { return ui.selectedMeshIds.indexOf(el.id) >= 0; });
++        if (selElems.length === 1) {
++          var el = selElems[0];
++          var elType = (el.nodes && el.nodes.length === 3) ? "T3 三角形" : "Q4 四边形";
++          var swKpa = Math.round(25.0 * (el.h || 1) * 10) / 10;
++          var concOpts = Object.keys(RF.CONC).map(function (c) {
++            return '<option value="' + c + '"' + ((el.conc || fnd.params.conc) === c ? " selected" : "") + '>' + c + '</option>';
++          }).join("");
++          var qCaseOpts = ["D", "L", "Wx", "Wy", "Ex", "Ey"].map(function (c) {
++            return '<option value="' + c + '"' + ((el.qAddCase || "D") === c ? " selected" : "") + '>工况 ' + c + '</option>';
++          }).join("");
++          meshPropCard = '' +
++            '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++              '<div class="raft-card-ttl"><span>网格单元 #' + el.id + ' (' + elType + ')</span>' +
++                (el.customOverride ? '<span class="raft-pill mod">已局部修改</span>' : '<span class="raft-pill ok">默认继承</span>') + '</div>' +
++              '<div class="raft-kv-grid">' +
++                '<div>所属筏板：<b>' + esc(el.raftId || "R1") + '</b></div>' +
++                '<div>面积：<b>' + el.area + ' m²</b></div>' +
++                '<div>形心：<b>(' + el.cx + ', ' + el.cy + ')</b></div>' +
++                '<div>尺寸：<b>' + el.dx + '×' + el.dy + ' m</b></div>' +
++                '<div>长宽比：<b>' + (el.aspect || 1) + '</b></div>' +
++                '<div>自重面载：<b>' + swKpa + ' kPa</b></div>' +
++                '<div style="grid-column:span 2">节点编号：<b>' + (el.nodes || []).join(", ") + '</b></div>' +
++              '</div>' +
++              '<div class="raft-form-grid">' +
++                '<label>基床系数 k</label><input type="number" id="raft-mel-k" value="' + el.k + '" step="1000" min="100"/><span class="rf-unit">kN/m³</span>' +
++                '<label>板厚 h</label><input type="number" id="raft-mel-h" value="' + Math.round((el.h || 1) * 1000) + '" step="50" min="100"/><span class="rf-unit">mm</span>' +
++                '<label>底标高 z</label><input type="number" id="raft-mel-z" value="' + el.zBottom + '" step="0.1"/><span class="rf-unit">m</span>' +
++                '<label>附加面荷载 q</label><input type="number" id="raft-mel-q" value="' + (el.qAdd || 0) + '" step="5"/><span class="rf-unit">kPa</span>' +
++                '<label>附加荷载工况</label><select id="raft-mel-qcase" style="grid-column:span 2">' + qCaseOpts + '</select>' +
++                '<label>混凝土强度</label><select id="raft-mel-conc" style="grid-column:span 2">' + concOpts + '</select>' +
++              '</div>' +
++              '<div class="raft-btn-row">' +
++                '<button type="button" class="rbtn primary" data-raft-quick="applyMeshProp">✔ 应用局部修改</button>' +
++                (el.customOverride ? '<button type="button" class="rbtn" data-raft-quick="resetMeshProp">↺ 恢复默认</button>' : '') +
++                '<button type="button" class="rbtn" data-raft-quick="clearSelMesh">取消</button>' +
++              '</div></div>';
++        } else if (selElems.length > 1) {
++          var sumA = 0;
++          selElems.forEach(function (e) { sumA += Number(e.area || 0); });
++          var sameK = selElems.every(function (e) { return Math.abs(e.k - selElems[0].k) < 1e-3; });
++          var sameH = selElems.every(function (e) { return Math.abs(e.h - selElems[0].h) < 1e-4; });
++          var sameQ = selElems.every(function (e) { return Math.abs((e.qAdd || 0) - (selElems[0].qAdd || 0)) < 1e-3; });
++          var concOptsM = '<option value="">保持不变</option>' + Object.keys(RF.CONC).map(function (c) {
++            return '<option value="' + c + '">' + c + '</option>';
++          }).join("");
++          var qCaseOptsM = '<option value="">保持不变</option>' + ["D", "L", "Wx", "Wy", "Ex", "Ey"].map(function (c) {
++            return '<option value="' + c + '">工况 ' + c + '</option>';
++          }).join("");
++          meshPropCard = '' +
++            '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++              '<div class="raft-card-ttl"><span>已选中 ' + selElems.length + ' 个网格单元</span><span class="raft-pill new">总面积 ' + (Math.round(sumA * 100) / 100) + ' m²</span></div>' +
++              '<div class="raft-form-grid">' +
++                '<label>基床系数 k</label><input type="number" id="raft-mel-k" value="' + (sameK ? selElems[0].k : "") + '" placeholder="多种值" step="1000" min="100"/><span class="rf-unit">kN/m³</span>' +
++                '<label>板厚 h</label><input type="number" id="raft-mel-h" value="' + (sameH ? Math.round(selElems[0].h * 1000) : "") + '" placeholder="多种值" step="50" min="100"/><span class="rf-unit">mm</span>' +
++                '<label>底标高 z</label><input type="number" id="raft-mel-z" placeholder="留空不改" step="0.1"/><span class="rf-unit">m</span>' +
++                '<label>附加面荷载 q</label><input type="number" id="raft-mel-q" value="' + (sameQ ? (selElems[0].qAdd || 0) : "") + '" placeholder="多种值" step="5"/><span class="rf-unit">kPa</span>' +
++                '<label>附加荷载工况</label><select id="raft-mel-qcase" style="grid-column:span 2">' + qCaseOptsM + '</select>' +
++                '<label>混凝土强度</label><select id="raft-mel-conc" style="grid-column:span 2">' + concOptsM + '</select>' +
++              '</div>' +
++              '<div class="raft-btn-row">' +
++                '<button type="button" class="rbtn primary" data-raft-quick="applyMeshProp">✔ 批量应用修改</button>' +
++                '<button type="button" class="rbtn" data-raft-quick="resetMeshProp">↺ 恢复默认</button>' +
++                '<button type="button" class="rbtn" data-raft-quick="clearSelMesh">取消</button>' +
++              '</div></div>';
++        }
++      }
++
+       var chkRows = (chk && chk.items || []).map(function (it) {
+         var pill = it.severity === "error" ? '<span class="raft-pill err">错误</span>' : '<span class="raft-pill warn">警告</span>';
+         var locAttr = it.loc ? ' data-rloc="' + it.loc[0] + ',' + it.loc[1] + '"' : "";
+@@ -1027,6 +1027,7 @@
+             '<option value="tri"' + (fnd.mesh.mode === "tri" ? " selected" : "") + '>全三角形 (Tri)</option>' +
+           '</select>' +
+         '</div><div style="margin-top:6px">' + statHtml + '</div></div>' +
++        meshPropCard +
+         '<div class="raft-card"><div class="raft-card-ttl"><span>模型检查规则</span>' +
+           (chk ? '<span class="raft-pill ' + (chk.nErr ? "err" : "ok") + '">' + chk.nErr + ' 错 / ' + chk.nWarn + ' 警</span>' : '') + '</div>' +
+           (chkRows || '<div style="font-size:11px;color:var(--ok-dot)">✔ 未发现阻断错误或警告</div>') + '</div>';
+@@ -1073,7 +1073,29 @@
+         if (nl.considerSuperStiff) { tags.push("上部刚度"); }
+         if (tags.length) { nlNote = '<div style="font-size:10.5px;color:var(--accent-tx);margin-bottom:4px">★ ' + esc(tags.join(" · ")) + '</div>'; }
+       }
+-      return '' +
++      var cbCur = (res.combos && (res.combos[ui.comboId] || res.combos.SLS)) || null;
++      var wMaxCur = 0;
++      if (cbCur && cbCur.data && cbCur.data.wNodes) {
++        cbCur.data.wNodes.forEach(function (wv) { if (Math.abs(wv) > wMaxCur) { wMaxCur = Math.abs(wv); } });
++      }
++      var visDropM = ((wMaxCur / 1000) * ui.deformScale3d).toFixed(2);
++      var deformCard = '' +
++        '<div class="raft-card">' +
++          '<div class="raft-card-ttl"><span>3D 真实变形与放大控制</span><span style="font-size:10px;color:var(--tx-3)">最大沉降 ' + wMaxCur.toFixed(2) + 'mm</span></div>' +
++          '<div class="raft-slider-row">' +
++            '<span style="font-size:11px;color:var(--tx-2);white-space:nowrap">放大系数</span>' +
++            '<input type="range" id="raft-deform-slider" min="0" max="1000" step="5" value="' + Math.round(ui.deformScale3d) + '"/>' +
++            '<span class="raft-slider-val" id="raft-deform-val">×' + Math.round(ui.deformScale3d) + '</span>' +
++          '</div>' +
++          '<div class="raft-btn-row">' +
++            '<button type="button" class="rbtn toggle' + (ui.view3d && !ui.extrude3d ? " on" : "") + '" data-raft-quick="toggle3dView">3D视图</button>' +
++            '<button type="button" class="rbtn toggle' + (ui.view3d && ui.extrude3d ? " on" : "") + '" data-raft-quick="toggle3dExtrude">3D拉伸</button>' +
++            '<button type="button" class="rbtn" data-raft-quick="autoDeformScale">自动</button>' +
++            '<button type="button" class="rbtn" data-raft-quick="zeroDeformScale">归零</button>' +
++          '</div>' +
++          '<div style="font-size:10px;color:var(--tx-3);margin-top:4px" id="raft-deform-hint">当前 3D 显示最大变形垂度 ≈ ' + visDropM + ' m（3D 与 3D拉伸同步生效）</div>' +
++        '</div>';
++      return deformCard +
+         '<div class="raft-card"><div class="raft-card-ttl"><span>平衡与验算结论</span>' + pill(v.allPass) + '</div>' +
+           nlNote +
+           '<div style="font-size:11px;color:var(--tx-2);margin-bottom:5px">ΣN=' + res.summary.sumLoadSLS + ' kN ｜ ΣR=' + res.summary.sumRTotalSLS + ' kN（误差 ' + res.summary.eqErrPctSLS + '%）</div>' +
+@@ -1550,7 +1550,13 @@
+           drawInterpolatedContour2D(cw, ch, md, nodeById, nodeVal, rng, metaC);
+         }
+ 
+-        if ((showContour && ui.contourMode === "flat") || ui.showMesh) {
++        var meshPropMode = (ui.activeStep === 4 && ui.meshDisplay && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++        var meshPropRng = meshPropMode ? getMeshDisplayRange() : null;
++        var selMeshSet = {};
++        if (ui.activeStep === 4 && ui.selectedMeshIds && ui.selectedMeshIds.length) {
++          ui.selectedMeshIds.forEach(function (id) { selMeshSet[id] = true; });
++        }
++        if ((showContour && ui.contourMode === "flat") || ui.showMesh || meshPropMode || Object.keys(selMeshSet).length) {
+           md.elems.forEach(function (el, idx) {
+             ctx.beginPath();
+             el.nodes.forEach(function (nid, k) {
+@@ -1576,13 +1576,48 @@
+               ctx.globalAlpha = 0.78;
+               ctx.fill();
+               ctx.globalAlpha = 1.0;
++            } else if (meshPropMode && meshPropRng) {
++              var mv = meshPropMode === "k" ? Number(el.k || 0) : Math.round(Number(el.h || 0) * 1000);
++              var span = meshPropRng.hi - meshPropRng.lo;
++              var tm = span > 1e-6 ? ((mv - meshPropRng.lo) / span) : 0.35;
++              ctx.fillStyle = jetColor(tm);
++              ctx.globalAlpha = 0.50;
++              ctx.fill();
++              ctx.globalAlpha = 1.0;
++            }
++            if (selMeshSet[el.id]) {
++              ctx.fillStyle = "rgba(56,189,248,0.34)";
++              ctx.fill();
+             }
+-            if (ui.showMesh) {
+-              ctx.strokeStyle = isLight ? "rgba(30,41,59,0.20)" : "rgba(226,232,240,0.14)";
+-              ctx.lineWidth = 0.65;
++            if (ui.showMesh || meshPropMode) {
++              ctx.strokeStyle = selMeshSet[el.id] ? "#38bdf8"
++                : (el.customOverride && ui.activeStep === 4 ? "rgba(245,158,11,0.75)" : (isLight ? "rgba(30,41,59,0.22)" : "rgba(226,232,240,0.16)"));
++              ctx.lineWidth = selMeshSet[el.id] ? 2.2 : (el.customOverride && ui.activeStep === 4 ? 1.3 : 0.65);
+               ctx.stroke();
+             }
+           });
++          // 第4步显示 k 或板厚数值标注
++          if (meshPropMode) {
++            ctx.textAlign = "center";
++            ctx.textBaseline = "middle";
++            md.elems.forEach(function (el) {
++              var wPx = (el.dx || 1) * ui.cam2d.scale, hPx = (el.dy || 1) * ui.cam2d.scale;
++              if (wPx < 22 || hPx < 14) { return; }
++              var pc = w2s(el.cx, el.cy);
++              var txt = meshPropMode === "k"
++                ? (el.k >= 10000 && wPx < 38 ? (Math.round(el.k / 100) / 10) + "k" : String(Math.round(el.k)))
++                : String(Math.round((el.h || 1) * 1000));
++              var fSize = Math.max(8, Math.min(11, Math.floor(Math.min(wPx / 3.8, hPx / 1.8))));
++              ctx.font = "600 " + fSize + "px sans-serif";
++              ctx.fillStyle = el.customOverride ? "#f59e0b" : (isLight ? "#0f172a" : "#f8fafc");
++              ctx.strokeStyle = isLight ? "rgba(255,255,255,0.82)" : "rgba(15,23,42,0.82)";
++              ctx.lineWidth = 2.2;
++              ctx.strokeText(txt, pc[0], pc[1]);
++              ctx.fillText(txt, pc[0], pc[1]);
++            });
++            ctx.textAlign = "start";
++            ctx.textBaseline = "alphabetic";
++          }
+         }
+ 
+         // 3b. 等值线与线上数值标注（直接基于节点平均场做 Marching Squares，严格贴合平滑/色带云图与板边洞口）
+@@ -1773,30 +1773,78 @@
+       }
+       var maxN = 1;
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
+-        var c = sp.cases && sp.cases[ui.loadCase];
++        var c = getSuperPointDisplayForce(sp);
+         if (c && Math.abs(c.N) > maxN) { maxN = Math.abs(c.N); }
+       });
++      var selColSet = {};
++      (ui.selectedCols || []).forEach(function (id) { selColSet[id] = true; });
+ 
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++        var isDel = !!sp.deleted;
++        var isSelC = !!selColSet[sp.id];
++        var isModC = isSuperPointModified(sp);
+         var p = w2s(sp.x, sp.y);
+         var wpx = Math.max(6, (sp.bx || 0.5) * ui.cam2d.scale);
+         var hpx = Math.max(6, (sp.by || 0.5) * ui.cam2d.scale);
+-        ctx.fillStyle = isLight ? "#1e293b" : "#e2e8f0";
+-        ctx.fillRect(p[0] - wpx * 0.5, p[1] - hpx * 0.5, wpx, hpx);
++
++        ctx.save();
++        if (isDel) { ctx.globalAlpha = 0.25; }
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var wa = w2s(sp.x1, sp.y1), wb = w2s(sp.x2, sp.y2);
++          ctx.strokeStyle = isLight ? "#1e293b" : "#e2e8f0";
++          ctx.lineWidth = Math.max(5, (sp.t || 0.25) * ui.cam2d.scale);
++          ctx.lineCap = "butt";
++          ctx.beginPath(); ctx.moveTo(wa[0], wa[1]); ctx.lineTo(wb[0], wb[1]); ctx.stroke();
++          if (isSelC) {
++            ctx.globalAlpha = 1.0;
++            ctx.strokeStyle = "#38bdf8";
++            ctx.lineWidth = Math.max(8, (sp.t || 0.25) * ui.cam2d.scale + 4);
++            ctx.setLineDash([5, 3]);
++            ctx.beginPath(); ctx.moveTo(wa[0], wa[1]); ctx.lineTo(wb[0], wb[1]); ctx.stroke();
++            ctx.setLineDash([]);
++          }
++        } else {
++          ctx.fillStyle = isLight ? "#1e293b" : "#e2e8f0";
++          ctx.fillRect(p[0] - wpx * 0.5, p[1] - hpx * 0.5, wpx, hpx);
++          if (isDel) {
++            ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.1; ctx.setLineDash([3, 2]);
++            ctx.strokeRect(p[0] - wpx * 0.5, p[1] - hpx * 0.5, wpx, hpx);
++            ctx.setLineDash([]);
++          }
++          if (isSelC) {
++            ctx.globalAlpha = 1.0;
++            ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.4;
++            ctx.strokeRect(p[0] - wpx * 0.5 - 3, p[1] - hpx * 0.5 - 3, wpx + 6, hpx + 6);
++          }
++        }
++        ctx.restore();
+ 
+         if (ui.showLoads && ui.activeStep <= 4 && !showContour) {
+-          var c = sp.cases && sp.cases[ui.loadCase];
++          var c = getSuperPointDisplayForce(sp);
+           var N = c ? c.N : 0;
+-          if (Math.abs(N) > 1e-3) {
++          if (Math.abs(N) > 1e-3 || isDel) {
+             var rad = 6 + 14 * Math.sqrt(Math.abs(N) / maxN);
+             ctx.beginPath(); ctx.arc(p[0], p[1], rad, 0, Math.PI * 2);
+-            ctx.fillStyle = N >= 0 ? "rgba(239,68,68,0.22)" : "rgba(59,130,246,0.22)";
+-            ctx.fill();
+-            ctx.strokeStyle = N >= 0 ? "#ef4444" : "#3b82f6"; ctx.lineWidth = 1.2; ctx.stroke();
++            if (isDel) {
++              ctx.fillStyle = "rgba(148,163,184,0.16)";
++              ctx.fill();
++              ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.1; ctx.setLineDash([3, 2]); ctx.stroke(); ctx.setLineDash([]);
++            } else {
++              ctx.fillStyle = isModC ? "rgba(245,158,11,0.22)" : (N >= 0 ? "rgba(239,68,68,0.22)" : "rgba(59,130,246,0.22)");
++              ctx.fill();
++              ctx.strokeStyle = isModC ? "#f59e0b" : (N >= 0 ? "#ef4444" : "#3b82f6");
++              ctx.lineWidth = isModC ? 1.7 : 1.2;
++              ctx.stroke();
++              if (isModC) {
++                ctx.beginPath(); ctx.arc(p[0], p[1], rad + 3, 0, Math.PI * 2);
++                ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.0; ctx.setLineDash([3, 2]); ctx.stroke(); ctx.setLineDash([]);
++              }
++            }
+             if (ui.showLabels) {
+-              ctx.font = "10.5px sans-serif";
+-              ctx.fillStyle = isLight ? "#b91c1c" : "#fca5a5";
+-              ctx.fillText(Math.round(N) + "kN", p[0] + rad + 2, p[1] + 3);
++              ctx.font = (isModC && !isDel ? "bold " : "") + "10.5px sans-serif";
++              ctx.fillStyle = isDel ? "#94a3b8" : (isModC ? "#f59e0b" : (isLight ? "#b91c1c" : "#fca5a5"));
++              var lblN = Math.round(N) + "kN" + (isDel ? " (删)" : (isModC ? " [改]" : ""));
++              ctx.fillText(lblN, p[0] + rad + 2, p[1] + 3);
+             }
+           }
+         }
+@@ -1905,6 +1905,23 @@
+         ctx.beginPath(); ctx.arc(sn[0], sn[1], 5, 0, Math.PI * 2); ctx.stroke();
+       }
+ 
++      // 8b. 框选虚线矩形（第2步框选上部构件 / 第4步框选网格单元）
++      if (ui.boxSelect) {
++        var bx0 = Math.min(ui.boxSelect.sx0, ui.boxSelect.sx1);
++        var by0 = Math.min(ui.boxSelect.sy0, ui.boxSelect.sy1);
++        var bw = Math.abs(ui.boxSelect.sx1 - ui.boxSelect.sx0);
++        var bh = Math.abs(ui.boxSelect.sy1 - ui.boxSelect.sy0);
++        if (bw > 3 || bh > 3) {
++          ctx.fillStyle = "rgba(56,189,248,0.14)";
++          ctx.fillRect(bx0, by0, bw, bh);
++          ctx.strokeStyle = "#38bdf8";
++          ctx.lineWidth = 1.4;
++          ctx.setLineDash([5, 3]);
++          ctx.strokeRect(bx0, by0, bw, bh);
++          ctx.setLineDash([]);
++        }
++      }
++
+       // 9. 非云图配筋模式底部图例说明条
+       if (ui.activeStep === 6 && ui.rebarViewMode !== "contour") {
+         drawRebarModeCaption2D(cw, ch, isLight);
+@@ -2654,32 +2654,100 @@
+       ctx.restore();
+     }
+ 
++    function buildDeformHelper3D(md, showDeform, combo) {
++      var wByNodeIdx = null;
++      var nodeIdx = {};
++      if (md && md.nodes) {
++        md.nodes.forEach(function (n, idx) { nodeIdx[n.id] = idx; });
++      }
++      var active = showDeform && ui.deformScale3d > 0 && md && md.nodes && md.nodes.length;
++      if (active) {
++        if (ui.contourVar === "wCracked" && fnd.results && fnd.results.rebar && fnd.results.rebar.elems) {
++          // 长期开裂沉降按节点平均场还原
++          var sumW = new Array(md.nodes.length).fill(0);
++          var cntW = new Array(md.nodes.length).fill(0);
++          var rElems = fnd.results.rebar.elems;
++          md.elems.forEach(function (el, ei) {
++            var wc = rElems[ei] && rElems[ei].wCracked;
++            if (wc == null || !isFinite(wc)) { return; }
++            (el.nodes || []).forEach(function (nid) {
++              var ni = nodeIdx[nid];
++              if (ni != null) { sumW[ni] += wc; cntW[ni] += 1; }
++            });
++          });
++          wByNodeIdx = sumW.map(function (s, idx) { return cntW[idx] ? (s / cntW[idx]) : 0; });
++        } else if (combo && combo.data && combo.data.wNodes && combo.data.wNodes.length === md.nodes.length) {
++          wByNodeIdx = combo.data.wNodes;
++        }
++      }
++      function dzNode(nid) {
++        if (!wByNodeIdx) { return 0; }
++        var ni = nodeIdx[nid];
++        if (ni == null) { return 0; }
++        return -(Number(wByNodeIdx[ni] || 0) / 1000) * ui.deformScale3d;
++      }
++      function dzWorld(wx, wy) {
++        if (!wByNodeIdx || !md || !md.nodes.length) { return 0; }
++        var bestD = Infinity, bestI = 0;
++        for (var i = 0; i < md.nodes.length; i++) {
++          var nd = md.nodes[i];
++          var d2 = (nd.x - wx) * (nd.x - wx) + (nd.y - wy) * (nd.y - wy);
++          if (d2 < bestD) { bestD = d2; bestI = i; }
++        }
++        return -(Number(wByNodeIdx[bestI] || 0) / 1000) * ui.deformScale3d;
++      }
++      return { active: !!wByNodeIdx, nodeIdx: nodeIdx, dzNode: dzNode, dzWorld: dzWorld };
++    }
++
++    function drawUndeformedOutline3D(isLight) {
++      ctx.save();
++      ctx.strokeStyle = isLight ? "rgba(71,85,105,0.45)" : "rgba(148,163,184,0.38)";
++      ctx.lineWidth = 1.1;
++      ctx.setLineDash([5, 4]);
++      (fnd.rafts || []).forEach(function (r) {
++        var pts = (r.pts || []).map(function (pt) { return project3d(pt[0], pt[1], 0); });
++        if (pts.length < 3) { return; }
++        ctx.beginPath();
++        pts.forEach(function (p, i) { if (i) { ctx.lineTo(p[0], p[1]); } else { ctx.moveTo(p[0], p[1]); } });
++        ctx.closePath();
++        ctx.stroke();
++      });
++      ctx.setLineDash([]);
++      ctx.restore();
++    }
++
+     function draw3D(cw, ch, isLight) {
+       var md = fnd.mesh && fnd.mesh.data;
+       var showDeform = isContourActive();
+       var rng = showDeform ? getContourRange() : null;
+       var combo = showDeform && (fnd.results.combos[ui.comboId] || fnd.results.combos.SLS);
+       var baseH = (fnd.rafts && fnd.rafts[0] && fnd.rafts[0].h) ? fnd.rafts[0].h : 1.0;
++      var defH = buildDeformHelper3D(md, showDeform, combo);
+ 
+       if (ui.extrude3d) {
+-        draw3DExtruded(md, showDeform, rng, combo, baseH, isLight);
++        draw3DExtruded(md, showDeform, rng, combo, baseH, isLight, defH);
+         return;
+       }
+ 
++      if (defH.active) {
++        drawUndeformedOutline3D(isLight);
++      }
++
++      var meshPropMode = (!showDeform && ui.activeStep === 4 && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++      var meshPropRng = meshPropMode ? getMeshDisplayRange() : null;
++
+       if (md && md.elems.length) {
+         var nodeById = {};
+-        var nodeIdx = {};
+-        md.nodes.forEach(function (n, idx) { nodeById[n.id] = n; nodeIdx[n.id] = idx; });
++        md.nodes.forEach(function (n) { nodeById[n.id] = n; });
+         var faces = md.elems.map(function (el, idx) {
+           var ptsTop = el.nodes.map(function (nid) {
+             var n = nodeById[nid];
+-            var dz = showDeform ? -(combo.data.wNodes[nodeIdx[nid]] / 1000) * ui.deformScale3d : 0;
+-            return project3d(n.x, n.y, dz);
++            return project3d(n.x, n.y, defH.dzNode(nid));
+           });
+           var avgD = 0;
+           for (var di = 0; di < ptsTop.length; di++) { avgD += ptsTop[di][2]; }
+           avgD /= Math.max(1, ptsTop.length);
+-          var val = showDeform ? getElemScalar(idx) : el.h;
++          var val = showDeform ? getElemScalar(idx) : (meshPropMode === "k" ? el.k : el.h);
+           return { el: el, pts: ptsTop, depth: avgD, val: val };
+         });
+         faces.sort(function (a, b) { return b.depth - a.depth; });
+@@ -2758,7 +2758,12 @@
+           if (showDeform) {
+             var t = (f.val - rng.lo) / Math.max(1e-9, rng.hi - rng.lo);
+             ctx.fillStyle = jetColor(t);
+-            ctx.globalAlpha = 0.85;
++            ctx.globalAlpha = 0.88;
++          } else if (meshPropMode && meshPropRng) {
++            var mv = meshPropMode === "k" ? Number(f.el.k || 0) : Math.round(Number(f.el.h || 0) * 1000);
++            var span = meshPropRng.hi - meshPropRng.lo;
++            ctx.fillStyle = jetColor(span > 1e-6 ? (mv - meshPropRng.lo) / span : 0.35);
++            ctx.globalAlpha = 0.72;
+           } else {
+             ctx.fillStyle = f.el.h > baseH + 0.05 ? "#d97706" : "#3b82f6";
+             ctx.globalAlpha = 0.55;

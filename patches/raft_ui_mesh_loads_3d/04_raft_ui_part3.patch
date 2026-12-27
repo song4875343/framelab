@@ -1,0 +1,635 @@
+diff --git a/raft_ui.js b/raft_ui.js
+index 3b62191..5660af8 100644
+--- a/raft_ui.js
++++ b/raft_ui.js
+@@ -2788,24 +2788,40 @@
+         });
+       }
+ 
+-      // 3D 柱底短段与桩体
++      // 3D 柱/墙底短段与桩体（严格随变形位移同步下沉/上浮）
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
+-        var a = project3d(sp.x, sp.y, 0), b = project3d(sp.x, sp.y, 2.2);
+-        ctx.strokeStyle = isLight ? "#334155" : "#cbd5e1"; ctx.lineWidth = 4;
+-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
++        if (sp.deleted) { return; }
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var dz1 = defH.dzWorld(sp.x1, sp.y1), dz2 = defH.dzWorld(sp.x2, sp.y2);
++          var p1 = project3d(sp.x1, sp.y1, dz1), p2 = project3d(sp.x2, sp.y2, dz2);
++          var p3 = project3d(sp.x2, sp.y2, dz2 + 2.2), p4 = project3d(sp.x1, sp.y1, dz1 + 2.2);
++          ctx.fillStyle = isLight ? "rgba(51,65,85,0.45)" : "rgba(203,213,225,0.38)";
++          ctx.strokeStyle = isLight ? "#334155" : "#cbd5e1"; ctx.lineWidth = 1.8;
++          ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.lineTo(p4[0], p4[1]); ctx.closePath();
++          ctx.fill(); ctx.stroke();
++        } else {
++          var dzc = defH.dzWorld(sp.x, sp.y);
++          var a = project3d(sp.x, sp.y, dzc), b = project3d(sp.x, sp.y, dzc + 2.2);
++          ctx.strokeStyle = isLight ? "#334155" : "#cbd5e1"; ctx.lineWidth = 4;
++          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
++        }
+       });
+       (fnd.piles || []).forEach(function (pl) {
+-        var a = project3d(pl.x, pl.y, -baseH), b = project3d(pl.x, pl.y, -Math.min(8, pl.L || 6));
++        var dzp = defH.dzWorld(pl.x, pl.y);
++        var a = project3d(pl.x, pl.y, -baseH + dzp), b = project3d(pl.x, pl.y, -Math.min(8, pl.L || 6));
+         ctx.strokeStyle = "#10b981"; ctx.lineWidth = 3;
+         ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+       });
+     }
+ 
+-    /* ---------- 3D 实际尺寸实体拉伸渲染（筏板、加厚区、柱墩、柱截面、地基梁、桩） ---------- */
+-    function draw3DExtruded(md, showDeform, rng, combo, baseH, isLight) {
++    /* ---------- 3D 实际尺寸实体拉伸渲染（筏板、加厚区、柱墩、柱/墙截面、地基梁、桩；支持真实变形） ---------- */
++    function draw3DExtruded(md, showDeform, rng, combo, baseH, isLight, defH) {
++      defH = defH || buildDeformHelper3D(md, showDeform, combo);
++      if (defH.active) {
++        drawUndeformedOutline3D(isLight);
++      }
+       var faces = [];
+-      // layer: 0 = 筏板下方（桩/下返柱墩/下翻地基梁），1 = 筏板本体，2 = 筏板上方（上返柱墩/上翻地基梁/柱子）
+-      // project3d 中 depth = y2 = y1*cp - z*sp，pitch>0 时 y2 越大越远离相机，因此同层需按降序（b.depth - a.depth）由远及近绘制
++      // layer: 0 = 筏板下方（桩/下返柱墩/下翻地基梁），1 = 筏板本体，2 = 筏板上方（上返柱墩/上翻地基梁/柱墙）
+       function pushQuad(p3s, fill, stroke, lw, alpha, layer) {
+         var pts = p3s.map(function (q) { return project3d(q[0], q[1], q[2]); });
+         var d = 0;
+@@ -2845,12 +2845,13 @@
+       var meshEdge = isLight ? "rgba(30,41,59,0.22)" : "rgba(226,232,240,0.18)";
+       var raftRGB = isLight ? [96, 155, 240] : [59, 130, 246];
+       var thickRGB = [217, 119, 6];
++      var meshPropMode = (!showDeform && ui.activeStep === 4 && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++      var meshPropRng = meshPropMode ? getMeshDisplayRange() : null;
+ 
+-      // 1. 筏板实体（按单元真实板厚 h 向下拉伸，仅在边界或厚度突变处补绘侧面避免内部杂线）
++      // 1. 筏板实体（按单元真实板厚 h 向下拉伸，节点跟随真实沉降变形 dz）
+       if (md && md.elems.length) {
+         var nodeById = {};
+-        var nodeIdx = {};
+-        md.nodes.forEach(function (n, idx) { nodeById[n.id] = n; nodeIdx[n.id] = idx; });
++        md.nodes.forEach(function (n) { nodeById[n.id] = n; });
+ 
+         var edgeInfo = {};
+         function edgeKey(a, b) { return a < b ? (a + "_" + b) : (b + "_" + a); }
+@@ -2867,14 +2867,20 @@
+           var ns = el.nodes;
+           var top3 = ns.map(function (nid) {
+             var n = nodeById[nid];
+-            var dz = showDeform ? -(combo.data.wNodes[nodeIdx[nid]] / 1000) * ui.deformScale3d : 0;
+-            return [n.x, n.y, dz];
++            return [n.x, n.y, defH.dzNode(nid)];
+           });
+           var bot3 = top3.map(function (q) { return [q[0], q[1], q[2] - el.h]; });
+ 
+-          var baseRGB = showDeform
+-            ? jetRGB((getElemScalar(idx) - rng.lo) / Math.max(1e-9, rng.hi - rng.lo))
+-            : (el.h > baseH + 0.05 ? thickRGB : raftRGB);
++          var baseRGB;
++          if (showDeform) {
++            baseRGB = jetRGB((getElemScalar(idx) - rng.lo) / Math.max(1e-9, rng.hi - rng.lo));
++          } else if (meshPropMode && meshPropRng) {
++            var mv = meshPropMode === "k" ? Number(el.k || 0) : Math.round(Number(el.h || 0) * 1000);
++            var span = meshPropRng.hi - meshPropRng.lo;
++            baseRGB = jetRGB(span > 1e-6 ? (mv - meshPropRng.lo) / span : 0.35);
++          } else {
++            baseRGB = (el.h > baseH + 0.05 ? thickRGB : raftRGB);
++          }
+           var topFill = shadeHex(baseRGB, 1.0);
+           var botFill = shadeHex(baseRGB, 0.58);
+           var sideA = shadeHex(baseRGB, 0.80);
+@@ -2916,17 +2916,18 @@
+         });
+       }
+ 
+-      // 2. 柱墩实体（实际 bx × by × hd）
++      // 2. 柱墩实体（随变形平移）
+       (fnd.piers || []).forEach(function (pd) {
+         var hd = pd.hd || 0.4;
+         var isUp = pd.dir === "up";
+-        var z0 = isUp ? 0 : -baseH - hd;
+-        var z1 = isUp ? hd : -baseH;
++        var dzPd = defH.dzWorld(pd.x, pd.y);
++        var z0 = (isUp ? 0 : -baseH - hd) + dzPd;
++        var z1 = (isUp ? hd : -baseH) + dzPd;
+         pushBox(pd.x, pd.y, pd.bx || 2.0, pd.by || 2.0, z0, z1,
+           "#f59e0b", "#d97706", "#b45309", "#92400e", isLight ? "#78350f" : "#fde68a", 0.96, isUp ? 2 : 0, isUp);
+       });
+ 
+-      // 3. 地基梁实体（实际 b × h）
++      // 3. 地基梁实体（两端随变形下沉）
+       (fnd.beams || []).forEach(function (bm) {
+         var dx = bm.x2 - bm.x1, dy = bm.y2 - bm.y1;
+         var L = Math.hypot(dx, dy);
+@@ -2936,10 +2936,13 @@
+         var nx = -dy / L * hw, ny = dx / L * hw;
+         var isDown = bm.dir === "down";
+         var bLayer = isDown ? 0 : 2;
+-        var z0 = isDown ? -baseH - (bm.h || 1.2) : 0;
+-        var z1 = isDown ? -baseH : (bm.h || 1.2);
+-        var bTop = [[bm.x1 + nx, bm.y1 + ny, z1], [bm.x2 + nx, bm.y2 + ny, z1], [bm.x2 - nx, bm.y2 - ny, z1], [bm.x1 - nx, bm.y1 - ny, z1]];
+-        var bBot = bTop.map(function (q) { return [q[0], q[1], z0]; });
++        var dz1 = defH.dzWorld(bm.x1, bm.y1), dz2 = defH.dzWorld(bm.x2, bm.y2);
++        var z0a = (isDown ? -baseH - (bm.h || 1.2) : 0) + dz1;
++        var z1a = (isDown ? -baseH : (bm.h || 1.2)) + dz1;
++        var z0b = (isDown ? -baseH - (bm.h || 1.2) : 0) + dz2;
++        var z1b = (isDown ? -baseH : (bm.h || 1.2)) + dz2;
++        var bTop = [[bm.x1 + nx, bm.y1 + ny, z1a], [bm.x2 + nx, bm.y2 + ny, z1b], [bm.x2 - nx, bm.y2 - ny, z1b], [bm.x1 - nx, bm.y1 - ny, z1a]];
++        var bBot = [[bm.x1 + nx, bm.y1 + ny, z0a], [bm.x2 + nx, bm.y2 + ny, z0b], [bm.x2 - nx, bm.y2 - ny, z0b], [bm.x1 - nx, bm.y1 - ny, z0a]];
+         var bc = isLight ? "rgba(124,45,18,0.55)" : "rgba(254,215,170,0.45)";
+         if (isDown) { pushQuad(bBot, "#9a3412", bc, 0.7, 0.95, bLayer); }
+         for (var bi = 0; bi < 4; bi++) {
+@@ -2952,7 +2952,7 @@
+         pushQuad(bTop, "#fb923c", bc, 0.85, 0.96, bLayer);
+       });
+ 
+-      // 4. 柱子实体（实际截面 bx × by 拉伸至柱底短柱高度）
++      // 4. 柱/墙实体（按真实截面拉伸，底部跟随变形面）
+       var pierUpByCol = {};
+       (fnd.piers || []).forEach(function (pd) {
+         if (pd.dir === "up" && pd.colId) { pierUpByCol[pd.colId] = pd.hd || 0.4; }
+@@ -2961,27 +2961,36 @@
+       var colEdge = isLight ? "rgba(15,23,42,0.55)" : "rgba(15,23,42,0.45)";
+       var colH = 2.6;
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++        if (sp.deleted) { return; }
+         var zBase = pierUpByCol[sp.id] || 0;
+-        var dz = 0;
+-        if (showDeform && md && md.nodes.length) {
+-          var bestD = Infinity, bestDz = 0;
+-          for (var i = 0; i < md.nodes.length; i++) {
+-            var nd = md.nodes[i];
+-            var d2 = (nd.x - sp.x) * (nd.x - sp.x) + (nd.y - sp.y) * (nd.y - sp.y);
+-            if (d2 < bestD) { bestD = d2; bestDz = -(combo.data.wNodes[i] / 1000) * ui.deformScale3d; }
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var wdx = sp.x2 - sp.x1, wdy = sp.y2 - sp.y1, wL = Math.hypot(wdx, wdy);
++          if (wL > 0.1) {
++            var whw = (sp.t || 0.25) * 0.5;
++            var wnx = -wdy / wL * whw, wny = wdx / wL * whw;
++            var wdz1 = defH.dzWorld(sp.x1, sp.y1), wdz2 = defH.dzWorld(sp.x2, sp.y2);
++            var wBot = [[sp.x1 + wnx, sp.y1 + wny, zBase + wdz1], [sp.x2 + wnx, sp.y2 + wny, zBase + wdz2], [sp.x2 - wnx, sp.y2 - wny, zBase + wdz2], [sp.x1 - wnx, sp.y1 - wny, zBase + wdz1]];
++            var wTop = wBot.map(function (q) { return [q[0], q[1], q[2] + colH]; });
++            for (var wi = 0; wi < 4; wi++) {
++              var wni = (wi + 1) % 4;
++              pushQuad([wBot[wi], wBot[wni], wTop[wni], wTop[wi]], shadeHex(colTopRGB, wi % 2 === 0 ? 0.82 : 0.65), colEdge, 0.75, 0.96, 2);
++            }
++            pushQuad(wTop, shadeHex(colTopRGB, 1.05), colEdge, 0.85, 0.98, 2);
++            return;
+           }
+-          dz = bestDz;
+         }
++        var dz = defH.dzWorld(sp.x, sp.y);
+         var z0 = zBase + dz;
+         pushBox(sp.x, sp.y, sp.bx || 0.5, sp.by || 0.5, z0, z0 + colH,
+           shadeHex(colTopRGB, 1.05), shadeHex(colTopRGB, 0.82), shadeHex(colTopRGB, 0.65), shadeHex(colTopRGB, 0.50),
+           colEdge, 0.98, 2, true);
+       });
+ 
+-      // 5. 桩体实体（实际直径 d 八棱柱拉伸）
++      // 5. 桩体实体（桩顶跟随筏板底面变形）
+       (fnd.piles || []).forEach(function (pl) {
+         var rad = (pl.d || 0.6) * 0.5;
+-        var zTop = -baseH;
++        var dzp = defH.dzWorld(pl.x, pl.y);
++        var zTop = -baseH + dzp;
+         var zBot = -baseH - Math.min(10, Math.max(1.5, pl.L || 6));
+         var segs = 8;
+         var pEdge = isLight ? "rgba(6,78,59,0.5)" : "rgba(167,243,208,0.35)";
+@@ -3038,9 +3038,28 @@
+     function updateLegendUI() {
+       var el = $("raftLegend");
+       if (!el) { return; }
+-      var show = isContourActive();
++      var meshPropMode = (ui.activeStep === 4 && fnd && fnd.mesh && fnd.mesh.data && ui.meshDisplay && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++      var show = isContourActive() || !!meshPropMode;
+       el.classList.toggle("hidden", !show);
+       if (!show) { return; }
++      if (meshPropMode && !isContourActive()) {
++        var mRng = getMeshDisplayRange();
++        if (!mRng) { el.classList.add("hidden"); return; }
++        var tElM = $("rlTitle"), minElM = $("rlMin"), maxElM = $("rlMax"), cvM = $("rlCanvas");
++        if (tElM) { tElM.textContent = meshPropMode === "k" ? "基床系数 k (kN/m³)" : "筏板单元板厚 h (mm)"; }
++        if (minElM) { minElM.textContent = String(Math.round(mRng.lo)); }
++        if (maxElM) { maxElM.textContent = String(Math.round(mRng.hi)); }
++        if (cvM) {
++          var wM = cvM.clientWidth || 240, hM = cvM.clientHeight || 13;
++          cvM.width = wM; cvM.height = hM;
++          var c2m = cvM.getContext("2d");
++          for (var xm = 0; xm < wM; xm++) {
++            c2m.fillStyle = jetColor(xm / Math.max(1, wM - 1));
++            c2m.fillRect(xm, 0, 1, hM);
++          }
++        }
++        return;
++      }
+       var meta = CONTOUR_META[ui.contourVar] || CONTOUR_META.pk;
+       var rng = getContourRange();
+       var rawLo = rng.rawLo != null ? rng.rawLo : rng.lo;
+@@ -3435,7 +3435,126 @@
+       } else if (act === "solveRaft") {
+         var sr = RF.solveRaft(fnd);
+         if (!sr.ok) { alert(sr.error); }
+-        else { ui.legendLo = null; ui.legendHi = null; }
++        else {
++          ui.legendLo = null; ui.legendHi = null;
++          if (!ui.deformScaleManual) { ui.deformScale3d = getAutoDeformScale(); }
++        }
++        refreshAll();
++      } else if (act === "toggleMeshK") {
++        ui.meshDisplay = (ui.meshDisplay === "k") ? "none" : "k";
++        refreshAll();
++      } else if (act === "toggleMeshH") {
++        ui.meshDisplay = (ui.meshDisplay === "h") ? "none" : "h";
++        refreshAll();
++      } else if (act === "toggle3dView") {
++        ui.view3d = !(ui.view3d && !ui.extrude3d);
++        ui.extrude3d = false;
++        syncFixedRibbonState();
++        refreshAll();
++      } else if (act === "toggle3dExtrude") {
++        if (ui.view3d && ui.extrude3d) { ui.extrude3d = false; }
++        else { ui.view3d = true; ui.extrude3d = true; }
++        syncFixedRibbonState();
++        refreshAll();
++      } else if (act === "autoDeformScale") {
++        ui.deformScaleManual = false;
++        ui.deformScale3d = getAutoDeformScale();
++        refreshAll();
++      } else if (act === "zeroDeformScale") {
++        ui.deformScaleManual = true;
++        ui.deformScale3d = 0;
++        refreshAll();
++      } else if (act === "createNewComp") {
++        pushUndo();
++        var nc = ui.newCompForm || {};
++        var created = RF.addCustomSuperPoint(fnd, Object.assign({}, nc, { caseId: ui.loadCase }));
++        if (created) {
++          ui.selectedCols = [created.id];
++          ui.selected = { type: "col", id: created.id };
++        }
++        refreshAll();
++      } else if (act === "applyBatchColForce") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        var bN = $("raft-batch-N") && $("raft-batch-N").value !== "" ? Number($("raft-batch-N").value) : null;
++        var bMx = $("raft-batch-Mx") && $("raft-batch-Mx").value !== "" ? Number($("raft-batch-Mx").value) : null;
++        var bMy = $("raft-batch-My") && $("raft-batch-My").value !== "" ? Number($("raft-batch-My").value) : null;
++        var bSc = $("raft-batch-scale") && $("raft-batch-scale").value !== "" ? Number($("raft-batch-scale").value) : null;
++        pushUndo();
++        ui.selectedCols.forEach(function (cid) {
++          var sp = (fnd.loads.superPoints || []).find(function (x) { return x.id === cid; });
++          if (!sp) { return; }
++          var cur = (sp.cases && sp.cases[ui.loadCase]) || { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++          var patch = {};
++          if (bSc != null && isFinite(bSc)) {
++            patch.N = (cur.N || 0) * bSc;
++            patch.Mx = (cur.Mx || 0) * bSc;
++            patch.My = (cur.My || 0) * bSc;
++            patch.Vx = (cur.Vx || 0) * bSc;
++            patch.Vy = (cur.Vy || 0) * bSc;
++          }
++          if (bN != null && isFinite(bN)) { patch.N = bN; }
++          if (bMx != null && isFinite(bMx)) { patch.Mx = bMx; }
++          if (bMy != null && isFinite(bMy)) { patch.My = bMy; }
++          if (Object.keys(patch).length) { RF.modifySuperPointLoad(fnd, cid, ui.loadCase, patch); }
++        });
++        refreshAll();
++      } else if (act === "resetSelColLoad") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        ui.selectedCols.forEach(function (cid) { RF.resetSuperPointLoad(fnd, cid, ui.loadCase); });
++        refreshAll();
++      } else if (act === "deleteSelCols") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        RF.setSuperPointDeleted(fnd, ui.selectedCols, true);
++        refreshAll();
++      } else if (act === "restoreSelCols") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        RF.setSuperPointDeleted(fnd, ui.selectedCols, false);
++        refreshAll();
++      } else if (act === "removeCustomCols") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        fnd.loads.superPoints = (fnd.loads.superPoints || []).filter(function (sp) {
++          return !(sp.isCustom && ui.selectedCols.indexOf(sp.id) >= 0);
++        });
++        ui.selectedCols = [];
++        ui.selected = null;
++        RF.recalcSuperSumN(fnd);
++        RF.markDirty(fnd, 4);
++        refreshAll();
++      } else if (act === "clearSelCols") {
++        ui.selectedCols = [];
++        ui.selected = null;
++        refreshAll();
++      } else if (act === "applyMeshProp") {
++        if (!ui.selectedMeshIds || !ui.selectedMeshIds.length) { return; }
++        var mk = $("raft-mel-k") && $("raft-mel-k").value !== "" ? Number($("raft-mel-k").value) : null;
++        var mh = $("raft-mel-h") && $("raft-mel-h").value !== "" ? (Number($("raft-mel-h").value) / 1000) : null;
++        var mz = $("raft-mel-z") && $("raft-mel-z").value !== "" ? Number($("raft-mel-z").value) : null;
++        var mq = $("raft-mel-q") && $("raft-mel-q").value !== "" ? Number($("raft-mel-q").value) : null;
++        var mqc = $("raft-mel-qcase") && $("raft-mel-qcase").value ? $("raft-mel-qcase").value : null;
++        var mcn = $("raft-mel-conc") && $("raft-mel-conc").value ? $("raft-mel-conc").value : null;
++        var patch = {};
++        if (mk != null && isFinite(mk) && mk > 0) { patch.k = mk; }
++        if (mh != null && isFinite(mh) && mh > 0.05) { patch.h = mh; }
++        if (mz != null && isFinite(mz)) { patch.zBottom = mz; }
++        if (mq != null && isFinite(mq)) { patch.qAdd = mq; }
++        if (mqc) { patch.qAddCase = mqc; }
++        if (mcn) { patch.conc = mcn; }
++        if (Object.keys(patch).length) {
++          pushUndo();
++          RF.applyMeshElemOverride(fnd, ui.selectedMeshIds, patch);
++          refreshAll();
++        }
++      } else if (act === "resetMeshProp") {
++        if (!ui.selectedMeshIds || !ui.selectedMeshIds.length) { return; }
++        pushUndo();
++        RF.resetMeshElemOverride(fnd, ui.selectedMeshIds);
++        refreshAll();
++      } else if (act === "clearSelMesh") {
++        ui.selectedMeshIds = [];
+         refreshAll();
+       } else if (act === "toggleOverlay") {
+         ui.showOverlay = !ui.showOverlay;
+@@ -3681,6 +3681,44 @@
+         var sn = snapWorld(w[0], w[1]);
+ 
+         if (ui.tool === "select") {
++          // 0a. 第 2 步：点选/框选上部柱与墙构件
++          if (ui.activeStep === 2) {
++            var hitSp = hitTestSuperPoint(sx, sy, w[0], w[1]);
++            if (hitSp) {
++              if (e.shiftKey || e.ctrlKey || e.metaKey) {
++                var idxC = ui.selectedCols.indexOf(hitSp.id);
++                if (idxC >= 0) { ui.selectedCols.splice(idxC, 1); }
++                else { ui.selectedCols.push(hitSp.id); }
++              } else {
++                ui.selectedCols = [hitSp.id];
++              }
++              ui.selected = ui.selectedCols.length ? { type: "col", id: ui.selectedCols[0] } : null;
++              refreshAll();
++              return;
++            }
++            // 空白处按下启动框选
++            ui.boxSelect = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: !!(e.shiftKey || e.ctrlKey || e.metaKey) };
++            return;
++          }
++          // 0b. 第 4 步：点选/框选有限元网格单元
++          if (ui.activeStep === 4 && fnd.mesh && fnd.mesh.data) {
++            var hitIdxM = hitTestMeshElem(w[0], w[1]);
++            if (hitIdxM >= 0) {
++              var hitEl = fnd.mesh.data.elems[hitIdxM];
++              if (e.shiftKey || e.ctrlKey || e.metaKey) {
++                var idxM = ui.selectedMeshIds.indexOf(hitEl.id);
++                if (idxM >= 0) { ui.selectedMeshIds.splice(idxM, 1); }
++                else { ui.selectedMeshIds.push(hitEl.id); }
++                refreshAll();
++                return;
++              }
++              // 同时支持拖拽框选多个网格（若松手位移<=5px则单选该网格）
++              ui.boxSelect = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: false, clickElemId: hitEl.id };
++              return;
++            }
++            ui.boxSelect = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: !!(e.shiftKey || e.ctrlKey || e.metaKey), clickElemId: null };
++            return;
++          }
+           // 1. 拖拽选中筏板顶点
+           if (ui.activeStep === 3 && ui.selected && ui.selected.type === "raft") {
+             var sr = fnd.rafts.find(function (r) { return r.id === ui.selected.id; });
+@@ -3819,6 +3819,21 @@
+           refreshAll();
+           return;
+         }
++        if (ui.tool === "addCol") {
++          pushUndo();
++          var ncC = ui.newCompForm || {};
++          var newC = RF.addCustomSuperPoint(fnd, {
++            kind: "col", x: sn.x, y: sn.y,
++            bx: ncC.bx || 0.5, by: ncC.by || 0.5,
++            caseId: ui.loadCase, N: ncC.N != null ? ncC.N : 1000, Mx: ncC.Mx || 0, My: ncC.My || 0
++          });
++          if (newC) {
++            ui.selectedCols = [newC.id];
++            ui.selected = { type: "col", id: newC.id };
++          }
++          refreshAll();
++          return;
++        }
+         if (ui.tool === "extraPoint") {
+           var Nv = parseFloat(prompt("输入附加集中力 N (kN，向下为正)：", "200"));
+           if (!isFinite(Nv)) { return; }
+@@ -3906,6 +3906,18 @@
+             var bid = "DL" + (fnd.beams.length + 1);
+             fnd.beams.push({ id: bid, name: "地基梁 " + bid, x1: a[0], y1: a[1], x2: b[0], y2: b[1], b: 0.5, h: 1.2, dir: "up" });
+             RF.markDirty(fnd, 4);
++          } else if (ui.tool === "addWall") {
++            pushUndo();
++            var ncW = ui.newCompForm || {};
++            var newW = RF.addCustomSuperPoint(fnd, {
++              kind: "wall", x1: a[0], y1: a[1], x2: b[0], y2: b[1],
++              t: ncW.t || 0.25,
++              caseId: ui.loadCase, N: ncW.N != null ? ncW.N : 1500, Mx: ncW.Mx || 0, My: ncW.My || 0
++            });
++            if (newW) {
++              ui.selectedCols = [newW.id];
++              ui.selected = { type: "col", id: newW.id };
++            }
+           } else if (ui.tool === "extraLine") {
+             var ql = parseFloat(prompt("输入附加线荷载 q (kN/m，向下为正)：", "50"));
+             if (isFinite(ql)) {
+@@ -4008,6 +4008,11 @@
+           ui.cam3d.pitch = Math.max(0.1, Math.min(1.45, ui.orbitDrag.pitch + (sy - ui.orbitDrag.y) * 0.008));
+           draw(); return;
+         }
++        if (ui.boxSelect) {
++          ui.boxSelect.sx1 = sx;
++          ui.boxSelect.sy1 = sy;
++          draw(); return;
++        }
+         if (ui.dragVertex) {
+           var wv = s2w(sx, sy);
+           var snv = snapWorld(wv[0], wv[1]);
+@@ -4038,6 +4038,57 @@
+       });
+ 
+       window.addEventListener("mouseup", function () {
++        if (ui.boxSelect) {
++          var bs = ui.boxSelect;
++          ui.boxSelect = null;
++          var distPx = Math.hypot(bs.sx1 - bs.sx0, bs.sy1 - bs.sy0);
++          var xMin = Math.min(bs.sx0, bs.sx1), xMax = Math.max(bs.sx0, bs.sx1);
++          var yMin = Math.min(bs.sy0, bs.sy1), yMax = Math.max(bs.sy0, bs.sy1);
++          if (ui.activeStep === 2) {
++            if (distPx > 5) {
++              var picked = [];
++              (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++                var p = w2s(sp.x, sp.y);
++                var inside = (p[0] >= xMin && p[0] <= xMax && p[1] >= yMin && p[1] <= yMax);
++                if (!inside && sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++                  var pa = w2s(sp.x1, sp.y1), pb = w2s(sp.x2, sp.y2);
++                  inside = (pa[0] >= xMin && pa[0] <= xMax && pa[1] >= yMin && pa[1] <= yMax) ||
++                           (pb[0] >= xMin && pb[0] <= xMax && pb[1] >= yMin && pb[1] <= yMax);
++                }
++                if (inside) { picked.push(sp.id); }
++              });
++              if (bs.additive) {
++                picked.forEach(function (id) { if (ui.selectedCols.indexOf(id) < 0) { ui.selectedCols.push(id); } });
++              } else {
++                ui.selectedCols = picked;
++              }
++            } else if (!bs.additive) {
++              ui.selectedCols = [];
++            }
++            ui.selected = ui.selectedCols.length ? { type: "col", id: ui.selectedCols[0] } : null;
++            refreshAll();
++          } else if (ui.activeStep === 4 && fnd.mesh && fnd.mesh.data) {
++            if (distPx > 5) {
++              var pickedM = [];
++              fnd.mesh.data.elems.forEach(function (el) {
++                var pc = w2s(el.cx, el.cy);
++                if (pc[0] >= xMin && pc[0] <= xMax && pc[1] >= yMin && pc[1] <= yMax) {
++                  pickedM.push(el.id);
++                }
++              });
++              if (bs.additive) {
++                pickedM.forEach(function (id) { if (ui.selectedMeshIds.indexOf(id) < 0) { ui.selectedMeshIds.push(id); } });
++              } else {
++                ui.selectedMeshIds = pickedM;
++              }
++            } else if (bs.clickElemId != null) {
++              ui.selectedMeshIds = [bs.clickElemId];
++            } else if (!bs.additive) {
++              ui.selectedMeshIds = [];
++            }
++            refreshAll();
++          }
++        }
+         if (ui.dragVertex) { ui.dragVertex = null; refreshAll(); }
+         ui.panDrag = null;
+         ui.orbitDrag = null;
+@@ -4096,7 +4096,11 @@
+ 
+       document.addEventListener("keydown", function (e) {
+         if ($("raftStage") && $("raftStage").classList.contains("hidden")) { return; }
+-        if (e.key === "Escape") { ui.draftPts = []; setTool("select"); }
++        if (e.key === "Escape") { ui.draftPts = []; ui.boxSelect = null; setTool("select"); }
++        if ((e.key === "Delete" || e.key === "Backspace") && ui.activeStep === 2 && ui.selectedCols.length && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "")) {
++          e.preventDefault();
++          handleAction("deleteSelCols");
++        }
+         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
+       });
+@@ -4127,7 +4127,7 @@
+       }
+       if (hitIdx < 0) { hb.classList.add("hidden"); return; }
+       var el = md.elems[hitIdx];
+-      var lines = ["单元 #" + el.id + " (" + wx.toFixed(2) + ", " + wy.toFixed(2) + ")", "h=" + Math.round(el.h * 1000) + "mm · k=" + el.k];
++      var lines = ["单元 #" + el.id + " (" + wx.toFixed(2) + ", " + wy.toFixed(2) + ")", "h=" + Math.round(el.h * 1000) + "mm · k=" + el.k + (el.qAdd ? (" · q=" + el.qAdd + "kPa") : "") + (el.customOverride ? " [改]" : "")];
+       if (fnd.results) {
+         if (ui.activeStep === 6 && ui.rebarViewMode === "strip") {
+           var stResList = (fnd.results.rebar && fnd.results.rebar.strips) || [];
+@@ -4221,6 +4221,30 @@
+ 
+       // 左侧面板表单/列表委托
+       if ($("raftStepBody")) {
++        $("raftStepBody").addEventListener("input", function (e) {
++          var t = e.target;
++          if (t && t.id === "raft-deform-slider") {
++            ui.deformScale3d = Number(t.value) || 0;
++            ui.deformScaleManual = true;
++            var vEl = $("raft-deform-val");
++            if (vEl) { vEl.textContent = "×" + Math.round(ui.deformScale3d); }
++            var hEl = $("raft-deform-hint");
++            if (hEl && fnd.results && fnd.results.combos) {
++              var cbH = fnd.results.combos[ui.comboId] || fnd.results.combos.SLS;
++              var wM = 0;
++              if (cbH && cbH.data && cbH.data.wNodes) {
++                cbH.data.wNodes.forEach(function (wv) { if (Math.abs(wv) > wM) { wM = Math.abs(wv); } });
++              }
++              hEl.textContent = "当前 3D 显示最大变形垂度 ≈ " + ((wM / 1000) * ui.deformScale3d).toFixed(2) + " m（3D 与 3D拉伸同步生效）";
++            }
++            if (!ui.view3d) {
++              ui.view3d = true;
++              syncFixedRibbonState();
++            }
++            draw();
++          }
++        });
++
+         $("raftStepBody").addEventListener("change", function (e) {
+           var t = e.target;
+           var rp = t.getAttribute("data-rp");
+@@ -4272,6 +4272,20 @@
+               RF.markDirty(fnd, 4);
+               refreshAll();
+             }
++          } else if (t.getAttribute("data-spforce")) {
++            var fk = t.getAttribute("data-spforce");
++            var fv = Number(t.value);
++            if (isFinite(fv) && ui.selectedCols && ui.selectedCols.length === 1) {
++              pushUndo();
++              var patchF = {}; patchF[fk] = fv;
++              RF.modifySuperPointLoad(fnd, ui.selectedCols[0], ui.loadCase, patchF);
++              refreshAll();
++            }
++          } else if (t.getAttribute("data-newcomp")) {
++            var nk = t.getAttribute("data-newcomp");
++            ui.newCompForm = ui.newCompForm || {};
++            ui.newCompForm[nk] = (nk === "kind") ? t.value : Number(t.value);
++            if (nk === "kind") { renderLeftPanel(); }
+           } else if (rmesh) {
+             fnd.mesh[rmesh] = (rmesh === "mode") ? t.value : (Number(t.value) || 1.0);
+           } else if (t.getAttribute("data-rview")) {
+@@ -4432,7 +4432,17 @@
+           var sel = e.target.closest("[data-rsel]");
+           if (sel) {
+             var sp = sel.getAttribute("data-rsel").split(":");
+-            ui.selected = { type: sp[0], id: sp[1] };
++            if (sp[0] === "col") {
++              if (e.shiftKey || e.ctrlKey || e.metaKey) {
++                var ci = ui.selectedCols.indexOf(sp[1]);
++                if (ci >= 0) { ui.selectedCols.splice(ci, 1); } else { ui.selectedCols.push(sp[1]); }
++              } else {
++                ui.selectedCols = [sp[1]];
++              }
++              ui.selected = ui.selectedCols.length ? { type: "col", id: ui.selectedCols[0] } : null;
++            } else {
++              ui.selected = { type: sp[0], id: sp[1] };
++            }
+             refreshAll();
+             return;
+           }
+@@ -4465,11 +4465,11 @@
+           if (act === "view3d") {
+             ui.view3d = !ui.view3d;
+             if (!ui.view3d) { ui.extrude3d = false; }
+-            syncFixedRibbonState(); draw();
++            syncFixedRibbonState(); if (ui.activeStep === 5) { renderLeftPanel(); } draw();
+           } else if (act === "extrude3d") {
+             ui.extrude3d = !ui.extrude3d;
+             if (ui.extrude3d) { ui.view3d = true; }
+-            syncFixedRibbonState(); draw();
++            syncFixedRibbonState(); if (ui.activeStep === 5) { renderLeftPanel(); } draw();
+           } else if (act === "axes") { ui.showAxes = !ui.showAxes; syncFixedRibbonState(); draw(); }
+           else if (act === "mesh") { ui.showMesh = !ui.showMesh; syncFixedRibbonState(); draw(); }
+           else if (act === "loads") { ui.showLoads = !ui.showLoads; syncFixedRibbonState(); draw(); }
+@@ -4500,7 +4500,18 @@
+               refreshAll();
+             }
+           } else if (t.id === "raft-rib-case") {
+-            ui.loadCase = t.value; refreshAll();
++            ui.loadCase = t.value; ui.loadComboId = ""; refreshAll();
++          } else if (t.id === "raft-rib-loadcombo") {
++            ui.loadComboId = t.value; refreshAll();
++          } else if (t.id === "raft-rib-newcomp") {
++            if (t.value === "addCol" || t.value === "addWall") {
++              ui.newCompForm = ui.newCompForm || {};
++              ui.newCompForm.kind = (t.value === "addWall") ? "wall" : "col";
++              setTool(t.value);
++              renderLeftPanel();
++            } else {
++              setTool("select");
++            }
+           } else if (t.id === "raft-rib-contour" || t.id === "raft-rib-rebarvar") {
+             if (t.id === "raft-rib-rebarvar") { ui.rebarViewMode = "contour"; }
+             ui.contourVar = t.value; ui.legendLo = null; ui.legendHi = null; draw();
