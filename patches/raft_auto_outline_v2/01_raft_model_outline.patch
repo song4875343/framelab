@@ -1,0 +1,852 @@
+diff --git a/raft_model.js b/raft_model.js
+index 3462df6..db42240 100644
+--- a/raft_model.js
++++ b/raft_model.js
+@@ -575,12 +575,53 @@
+   }
+ 
+   /**
+-   * 沿多边形外法线等距偏移（适用于外包扩大或整边外挑修改）
++   * 清理多边形：去除重复点、零长度边及近似共线冗余顶点
+    */
+-  function offsetPolygon(pts, dist) {
+-    var ccw = ensureCCW(pts);
++  function cleanPolygon(pts, colSinTol) {
++    if (!pts || pts.length < 3) { return pts || []; }
++    var sinTol = colSinTol != null ? colSinTol : 0.02;
++    var dedup = [];
++    for (var i = 0; i < pts.length; i++) {
++      var p = pts[i];
++      var prev = dedup.length ? dedup[dedup.length - 1] : null;
++      if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 1e-4) {
++        dedup.push([round3(p[0]), round3(p[1])]);
++      }
++    }
++    while (dedup.length > 2 && Math.hypot(dedup[0][0] - dedup[dedup.length - 1][0], dedup[0][1] - dedup[dedup.length - 1][1]) <= 1e-4) {
++      dedup.pop();
++    }
++    if (dedup.length < 3) { return dedup; }
++    var changed = true, guard = 0;
++    while (changed && dedup.length > 3 && guard++ < 8) {
++      changed = false;
++      var next = [];
++      var n = dedup.length;
++      for (var k = 0; k < n; k++) {
++        var a = dedup[(k - 1 + n) % n], b = dedup[k], c = dedup[(k + 1) % n];
++        var v1x = b[0] - a[0], v1y = b[1] - a[1];
++        var v2x = c[0] - b[0], v2y = c[1] - b[1];
++        var l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
++        if (l1 < 1e-4 || l2 < 1e-4) { changed = true; continue; }
++        var sinA = Math.abs(v1x * v2y - v1y * v2x) / (l1 * l2);
++        var dotA = (v1x * v2x + v1y * v2y) / (l1 * l2);
++        if (sinA < sinTol && dotA > 0) { changed = true; continue; }
++        next.push(b);
++      }
++      if (next.length >= 3) { dedup = next; } else { break; }
++    }
++    return dedup;
++  }
++
++  /**
++   * 沿多边形外法线等距偏移（支持尖角斜接截断与自交清理）
++   */
++  function offsetPolygon(pts, dist, opts) {
++    opts = opts || {};
++    var ccw = cleanPolygon(ensureCCW(pts), 0.01);
+     var n = ccw.length;
+     if (n < 3 || Math.abs(dist) < 1e-9) { return ccw; }
++    var miterLimit = Math.max(1.2, num(opts.miterLimit, 2.0));
+     var out = [];
+     for (var i = 0; i < n; i++) {
+       var prev = ccw[(i - 1 + n) % n];
+@@ -592,18 +633,685 @@
+       var e2x = next[0] - curr[0], e2y = next[1] - curr[1];
+       var l2 = Math.hypot(e2x, e2y) || 1;
+       var n2x = e2y / l2, n2y = -e2x / l2;
++      var crossE = (e1x * e2y - e1y * e2x) / (l1 * l2);
+       var bx = n1x + n2x, by = n1y + n2y;
+       var bl = Math.hypot(bx, by);
+       if (bl < 1e-6) {
+         out.push([round3(curr[0] + n1x * dist), round3(curr[1] + n1y * dist)]);
+       } else {
+         bx /= bl; by /= bl;
+-        var cosHalf = Math.max(0.25, bx * n1x + by * n1y);
+-        var scale = dist / cosHalf;
+-        out.push([round3(curr[0] + bx * scale), round3(curr[1] + by * scale)]);
++        var cosHalf = bx * n1x + by * n1y;
++        var isSharpOut = (dist > 0 && crossE > 0) || (dist < 0 && crossE < 0);
++        if (isSharpOut && (cosHalf < 1 / miterLimit)) {
++          // 锐角处改为斜切倒角，避免尖刺
++          out.push([round3(curr[0] + n1x * dist), round3(curr[1] + n1y * dist)]);
++          out.push([round3(curr[0] + n2x * dist), round3(curr[1] + n2y * dist)]);
++        } else {
++          var scale = dist / Math.max(0.25, cosHalf);
++          out.push([round3(curr[0] + bx * scale), round3(curr[1] + by * scale)]);
++        }
+       }
+     }
+-    return out;
++    return cleanPolygon(ensureCCW(out), 0.015);
++  }
++
++  /**
++   * 消除多边形微小锯齿/浅凹口（保守向外拉平，绝不裁切已有竖向构件）
++   */
++  function simplifyMicroJogs(pts, jogTol) {
++    var tol = Math.max(0, num(jogTol, 0));
++    var poly = cleanPolygon(ensureCCW(pts), 0.02);
++    if (tol <= 1e-4 || poly.length <= 4) { return poly; }
++
++    function lineIntersect2D(p1, p2, p3, p4) {
++      var d1x = p2[0] - p1[0], d1y = p2[1] - p1[1];
++      var d2x = p4[0] - p3[0], d2y = p4[1] - p3[1];
++      var den = d1x * d2y - d1y * d2x;
++      if (Math.abs(den) < 1e-9) { return null; }
++      var t = ((p3[0] - p1[0]) * d2y - (p3[1] - p1[1]) * d2x) / den;
++      return [round3(p1[0] + t * d1x), round3(p1[1] + t * d1y)];
++    }
++
++    for (var pass = 0; pass < 8; pass++) {
++      var changed = false;
++      var n = poly.length;
++      if (n <= 4) { break; }
++
++      // 1. 浅 U 形凹槽（连续 3 边形成向内凹口且深度或开口宽度 <= tol）直接外侧拉直
++      for (var u = 0; u < n && n > 4; u++) {
++        var p0 = poly[(u - 1 + n) % n];
++        var p1 = poly[u];
++        var p2 = poly[(u + 1) % n];
++        var p3 = poly[(u + 2) % n];
++        var p4 = poly[(u + 3) % n];
++        var eA = [p1[0] - p0[0], p1[1] - p0[1]], lA = Math.hypot(eA[0], eA[1]) || 1;
++        var eD = [p4[0] - p3[0], p4[1] - p3[1]], lD = Math.hypot(eD[0], eD[1]) || 1;
++        var dotAD = (eA[0] * eD[0] + eA[1] * eD[1]) / (lA * lD);
++        var l12 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
++        var l23 = Math.hypot(p3[0] - p2[0], p3[1] - p2[1]);
++        var l13 = Math.hypot(p3[0] - p1[0], p3[1] - p1[1]);
++        // 判定 p1->p2 为内凹、p2->p3 顺行或转回
++        var c1 = (p1[0] - p0[0]) * (p2[1] - p1[1]) - (p1[1] - p0[1]) * (p2[0] - p1[0]);
++        var c2 = (p2[0] - p1[0]) * (p3[1] - p2[1]) - (p2[1] - p1[1]) * (p3[0] - p2[0]);
++        if (dotAD > 0.85 && c1 < 0 && c2 > 0 && Math.min(l12, l23, l13) <= tol) {
++          var candU = poly.slice();
++          var rmA = (u + 1) % n, rmB = (u + 2) % n;
++          var hi = Math.max(rmA, rmB), lo = Math.min(rmA, rmB);
++          candU.splice(hi, 1);
++          candU.splice(lo, 1);
++          if (candU.length >= 3 && polyArea(candU) >= polyArea(poly) - 1e-3) {
++            poly = cleanPolygon(ensureCCW(candU), 0.02);
++            changed = true;
++            break;
++          }
++        }
++      }
++      if (changed) { continue; }
++
++      // 2. 阶梯小错台（短边 e_i <= tol 且前后两条边近似平行）：将内缩边向外平推对齐外凸边
++      n = poly.length;
++      for (var i = 0; i < n && n > 4; i++) {
++        var a = poly[(i - 1 + n) % n];
++        var b = poly[i];
++        var c = poly[(i + 1) % n];
++        var d = poly[(i + 2) % n];
++        var ePrev = [b[0] - a[0], b[1] - a[1]], lPrev = Math.hypot(ePrev[0], ePrev[1]) || 1;
++        var eCur = [c[0] - b[0], c[1] - b[1]], lCur = Math.hypot(eCur[0], eCur[1]) || 1;
++        var eNext = [d[0] - c[0], d[1] - c[1]], lNext = Math.hypot(eNext[0], eNext[1]) || 1;
++        if (lCur > tol) { continue; }
++        var dotPN = (ePrev[0] * eNext[0] + ePrev[1] * eNext[1]) / (lPrev * lNext);
++        if (dotPN > 0.88) {
++          // 计算 eCur 沿 ePrev 外法线方向的投影：>0 表示 eNext 更靠外，<0 表示 ePrev 更靠外
++          var nPrevX = ePrev[1] / lPrev, nPrevY = -ePrev[0] / lPrev;
++          var stepOut = eCur[0] * nPrevX + eCur[1] * nPrevY;
++          if (Math.abs(stepOut) <= tol + 1e-6) {
++            var candS = poly.map(function (pt) { return [pt[0], pt[1]]; });
++            if (stepOut > 0) {
++              // eNext 在外侧：把 a 沿 prev-prev 方向投影/或把边 (a->b) 外推到与 c->d 共线
++              var pPrev2 = poly[(i - 2 + n) % n];
++              var ix1 = lineIntersect2D(pPrev2, a, c, d);
++              if (ix1 && Math.hypot(ix1[0] - a[0], ix1[1] - a[1]) <= tol * 2.5) {
++                candS[(i - 1 + n) % n] = ix1;
++              } else {
++                candS[(i - 1 + n) % n] = [round3(a[0] + nPrevX * stepOut), round3(a[1] + nPrevY * stepOut)];
++              }
++              var hiS = Math.max(i, (i + 1) % n), loS = Math.min(i, (i + 1) % n);
++              candS.splice(hiS, 1);
++              candS.splice(loS, 1);
++            } else {
++              // ePrev 在外侧：把边 (c->d) 外推到与 a->b 共线
++              var pNext2 = poly[(i + 3) % n];
++              var ix2 = lineIntersect2D(a, b, d, pNext2);
++              if (ix2 && Math.hypot(ix2[0] - d[0], ix2[1] - d[1]) <= tol * 2.5) {
++                candS[(i + 2) % n] = ix2;
++              } else {
++                candS[(i + 2) % n] = [round3(d[0] - nPrevX * stepOut), round3(d[1] - nPrevY * stepOut)];
++              }
++              var hiS2 = Math.max(i, (i + 1) % n), loS2 = Math.min(i, (i + 1) % n);
++              candS.splice(hiS2, 1);
++              candS.splice(loS2, 1);
++            }
++            if (candS.length >= 3 && polyArea(candS) >= polyArea(poly) - 1e-3) {
++              poly = cleanPolygon(ensureCCW(candS), 0.02);
++              changed = true;
++              break;
++            }
++          }
++        }
++      }
++      if (changed) { continue; }
++
++      // 3. 单个浅凹顶点（删除该顶点会略微增大面积，且顶点到邻边连线距离 <= tol）
++      n = poly.length;
++      for (var v = 0; v < n && n > 3; v++) {
++        var pa = poly[(v - 1 + n) % n], pb = poly[v], pc = poly[(v + 1) % n];
++        var crossV = (pb[0] - pa[0]) * (pc[1] - pb[1]) - (pb[1] - pa[1]) * (pc[0] - pb[0]);
++        if (crossV < 0) {
++          var acL = Math.hypot(pc[0] - pa[0], pc[1] - pa[1]) || 1;
++          var perpD = Math.abs((pc[0] - pa[0]) * (pa[1] - pb[1]) - (pa[0] - pb[0]) * (pc[1] - pa[1])) / acL;
++          var minSide = Math.min(Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), Math.hypot(pc[0] - pb[0], pc[1] - pb[1]));
++          if (perpD <= tol * 0.65 && minSide <= tol) {
++            var candV = poly.slice();
++            candV.splice(v, 1);
++            if (candV.length >= 3 && polyArea(candV) >= polyArea(poly)) {
++              poly = cleanPolygon(ensureCCW(candV), 0.02);
++              changed = true;
++              break;
++            }
++          }
++        }
++      }
++      if (!changed) { break; }
++    }
++    return poly;
++  }
++
++  /**
++   * 单调链凸包（CCW）
++   */
++  function computeConvexHull(pts) {
++    if (!pts || pts.length < 3) { return pts || []; }
++    var sorted = pts.slice().sort(function (a, b) { return a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]; });
++    function crossH(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
++    var lower = [], upper = [];
++    for (var i = 0; i < sorted.length; i++) {
++      while (lower.length >= 2 && crossH(lower[lower.length - 2], lower[lower.length - 1], sorted[i]) <= 0) { lower.pop(); }
++      lower.push(sorted[i]);
++    }
++    for (var j = sorted.length - 1; j >= 0; j--) {
++      while (upper.length >= 2 && crossH(upper[upper.length - 2], upper[upper.length - 1], sorted[j]) <= 0) { upper.pop(); }
++      upper.push(sorted[j]);
++    }
++    upper.pop(); lower.pop();
++    return cleanPolygon(ensureCCW(lower.concat(upper)), 0.005);
++  }
++
++  /**
++   * 最小面积旋转外接矩形（OBB）
++   */
++  function computeOBB(pts) {
++    var hull = computeConvexHull(pts);
++    if (hull.length < 3) {
++      var bb0 = polyBBox(pts);
++      return rectPoly(bb0.minX, bb0.minY, bb0.maxX, bb0.maxY);
++    }
++    var bestArea = Infinity, bestRect = null;
++    for (var i = 0; i < hull.length; i++) {
++      var a = hull[i], b = hull[(i + 1) % hull.length];
++      var ux = b[0] - a[0], uy = b[1] - a[1];
++      var L = Math.hypot(ux, uy);
++      if (L < 1e-6) { continue; }
++      ux /= L; uy /= L;
++      var vx = -uy, vy = ux;
++      var minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
++      for (var j = 0; j < hull.length; j++) {
++        var pu = hull[j][0] * ux + hull[j][1] * uy;
++        var pv = hull[j][0] * vx + hull[j][1] * vy;
++        if (pu < minU) { minU = pu; } if (pu > maxU) { maxU = pu; }
++        if (pv < minV) { minV = pv; } if (pv > maxV) { maxV = pv; }
++      }
++      var area = (maxU - minU) * (maxV - minV);
++      if (area < bestArea) {
++        bestArea = area;
++        bestRect = [
++          [round3(minU * ux + minV * vx), round3(minU * uy + minV * vy)],
++          [round3(maxU * ux + minV * vx), round3(maxU * uy + minV * vy)],
++          [round3(maxU * ux + maxV * vx), round3(maxU * uy + maxV * vy)],
++          [round3(minU * ux + maxV * vx), round3(minU * uy + maxV * vy)]
++        ];
++      }
++    }
++    return ensureCCW(bestRect || rectPoly(0, 0, 1, 1));
++  }
++
++  /**
++   * 轻量 Bowyer-Watson Delaunay 三角剖分（返回顶点索引三元组 [[i,j,k], ...]）
++   */
++  function delaunayTriangulate(pts) {
++    var n = pts.length;
++    if (n < 3) { return []; }
++    var bb = polyBBox(pts);
++    var span = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 1.0);
++    var mx = 0.5 * (bb.minX + bb.maxX), my = 0.5 * (bb.minY + bb.maxY);
++    var st = [
++      [mx - 20 * span, my - 10 * span],
++      [mx + 20 * span, my - 10 * span],
++      [mx, my + 20 * span]
++    ];
++    var all = pts.concat(st);
++    var tris = [{ a: n, b: n + 1, c: n + 2 }];
++
++    function inCircumcircle(t, px, py) {
++      var ax = all[t.a][0], ay = all[t.a][1];
++      var bx = all[t.b][0], by = all[t.b][1];
++      var cx = all[t.c][0], cy = all[t.c][1];
++      var d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
++      if (Math.abs(d) < 1e-12) { return false; }
++      var a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
++      var ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
++      var uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
++      var r2 = (ax - ux) * (ax - ux) + (ay - uy) * (ay - uy);
++      var dp2 = (px - ux) * (px - ux) + (py - uy) * (py - uy);
++      return dp2 <= r2 + 1e-9;
++    }
++
++    for (var i = 0; i < n; i++) {
++      var px = pts[i][0], py = pts[i][1];
++      var bad = [], good = [];
++      for (var ti = 0; ti < tris.length; ti++) {
++        if (inCircumcircle(tris[ti], px, py)) { bad.push(tris[ti]); }
++        else { good.push(tris[ti]); }
++      }
++      var edgeCount = {};
++      function addEdge(u, v) {
++        var key = u < v ? (u + "_" + v) : (v + "_" + u);
++        if (!edgeCount[key]) { edgeCount[key] = { u: u, v: v, cnt: 0 }; }
++        edgeCount[key].cnt++;
++      }
++      bad.forEach(function (t) {
++        addEdge(t.a, t.b); addEdge(t.b, t.c); addEdge(t.c, t.a);
++      });
++      Object.keys(edgeCount).forEach(function (k) {
++        if (edgeCount[k].cnt === 1) {
++          var u = edgeCount[k].u, v = edgeCount[k].v;
++          var cr = (all[v][0] - all[u][0]) * (py - all[u][1]) - (all[v][1] - all[u][1]) * (px - all[u][0]);
++          if (cr > 1e-9) { good.push({ a: u, b: v, c: i }); }
++          else if (cr < -1e-9) { good.push({ a: v, b: u, c: i }); }
++        }
++      });
++      tris = good;
++    }
++
++    var res = [];
++    for (var fi = 0; fi < tris.length; fi++) {
++      var tr = tris[fi];
++      if (tr.a < n && tr.b < n && tr.c < n) {
++        var area2 = (pts[tr.b][0] - pts[tr.a][0]) * (pts[tr.c][1] - pts[tr.a][1]) -
++                    (pts[tr.b][1] - pts[tr.a][1]) * (pts[tr.c][0] - pts[tr.a][0]);
++        if (Math.abs(area2) > 1e-6) {
++          res.push(area2 > 0 ? [tr.a, tr.b, tr.c] : [tr.a, tr.c, tr.b]);
++        }
++      }
++    }
++    return res;
++  }
++
++  /**
++   * 估算竖向构件特征跨距（基于最小生成树 MST 边长 90 分位，不受墙段加密采样干扰）
++   */
++  function estimateBaySpan(pts) {
++    var n = pts.length;
++    if (n < 2) { return 6.0; }
++    var used = new Array(n).fill(false);
++    var minDist = new Array(n).fill(Infinity);
++    minDist[0] = 0;
++    var mstEdges = [];
++    for (var step = 0; step < n; step++) {
++      var u = -1, best = Infinity;
++      for (var i = 0; i < n; i++) {
++        if (!used[i] && minDist[i] < best) { best = minDist[i]; u = i; }
++      }
++      if (u < 0) { break; }
++      used[u] = true;
++      if (step > 0 && isFinite(best)) { mstEdges.push(best); }
++      for (var v = 0; v < n; v++) {
++        if (!used[v]) {
++          var d = Math.hypot(pts[u][0] - pts[v][0], pts[u][1] - pts[v][1]);
++          if (d < minDist[v]) { minDist[v] = d; }
++        }
++      }
++    }
++    var major = mstEdges.filter(function (d) { return d >= 0.8; }).sort(function (a, b) { return a - b; });
++    if (!major.length) { major = mstEdges.sort(function (a, b) { return a - b; }); }
++    if (!major.length) { return 6.0; }
++    var p85 = major[Math.min(major.length - 1, Math.floor(major.length * 0.85))];
++    return Math.max(1.5, p85);
++  }
++
++  /**
++   * 从边界有向半边追踪封闭环（支持多外环与内洞口，处理共点捏合顶点）
++   */
++  function traceDirectedLoops(edges, pts) {
++    var adj = {};
++    edges.forEach(function (e, idx) {
++      if (!adj[e.u]) { adj[e.u] = []; }
++      adj[e.u].push({ u: e.u, v: e.v, idx: idx, used: false });
++    });
++    var loops = [];
++    var allOut = [];
++    Object.keys(adj).forEach(function (k) { adj[k].forEach(function (it) { allOut.push(it); }); });
++
++    for (var i = 0; i < allOut.length; i++) {
++      if (allOut[i].used) { continue; }
++      var cur = allOut[i];
++      var loopIdx = [cur.u];
++      var guard = 0;
++      while (cur && !cur.used && guard++ < edges.length + 5) {
++        cur.used = true;
++        var nextNode = cur.v;
++        if (nextNode === loopIdx[0]) { break; }
++        loopIdx.push(nextNode);
++        var cands = (adj[nextNode] || []).filter(function (e) { return !e.used; });
++        if (!cands.length) { break; }
++        if (cands.length === 1) {
++          cur = cands[0];
++        } else {
++          // 捏合顶点：选择最贴合右侧（最小顺时针转角）的出边避免环交叉
++          var inAng = Math.atan2(pts[cur.u][1] - pts[nextNode][1], pts[cur.u][0] - pts[nextNode][0]);
++          var bestE = cands[0], bestDelta = Infinity;
++          for (var ci = 0; ci < cands.length; ci++) {
++            var ce = cands[ci];
++            var outAng = Math.atan2(pts[ce.v][1] - pts[nextNode][1], pts[ce.v][0] - pts[nextNode][0]);
++            var delta = (outAng - inAng + Math.PI * 4) % (Math.PI * 2);
++            if (delta < 1e-6) { delta = Math.PI * 2; }
++            if (delta < bestDelta) { bestDelta = delta; bestE = ce; }
++          }
++          cur = bestE;
++        }
++      }
++      if (loopIdx.length >= 3) {
++        loops.push(loopIdx.map(function (id) { return [round3(pts[id][0]), round3(pts[id][1])]; }));
++      }
++    }
++    return loops;
++  }
++
++  /**
++   * Delaunay + α-Shape 凹包外轮廓（支持 L/U/T/H/斜交/多塔与中庭洞口）
++   */
++  function computeConcaveHullsAlpha(rawPts, alphaFactor, detectHoles, holeMinArea) {
++    // 1. 点集去重（容差 0.05m）
++    var pts = [];
++    for (var i = 0; i < rawPts.length; i++) {
++      var p = rawPts[i], dup = false;
++      for (var j = 0; j < pts.length; j++) {
++        if (Math.hypot(p[0] - pts[j][0], p[1] - pts[j][1]) < 0.05) { dup = true; break; }
++      }
++      if (!dup) { pts.push([p[0], p[1]]); }
++    }
++    var estSpan = estimateBaySpan(pts);
++    if (pts.length < 3) {
++      var bb0 = polyBBox(rawPts);
++      return { items: [{ pts: rectPoly(bb0.minX, bb0.minY, bb0.maxX, bb0.maxY), holes: [] }], estSpan: estSpan };
++    }
++    var tris = delaunayTriangulate(pts);
++    if (!tris.length) {
++      return { items: [{ pts: computeConvexHull(pts), holes: [] }], estSpan: estSpan };
++    }
++
++    var af = clamp(num(alphaFactor, 1.55), 1.02, 4.0);
++    var maxEdge = estSpan * af;
++    var kept = [];
++    var touched = new Array(pts.length).fill(false);
++
++    for (var ti = 0; ti < tris.length; ti++) {
++      var tr = tris[ti];
++      var d0 = Math.hypot(pts[tr[0]][0] - pts[tr[1]][0], pts[tr[0]][1] - pts[tr[1]][1]);
++      var d1 = Math.hypot(pts[tr[1]][0] - pts[tr[2]][0], pts[tr[1]][1] - pts[tr[2]][1]);
++      var d2 = Math.hypot(pts[tr[2]][0] - pts[tr[0]][0], pts[tr[2]][1] - pts[tr[0]][1]);
++      if (Math.max(d0, d1, d2) <= maxEdge) {
++        kept.push(tr);
++        touched[tr[0]] = touched[tr[1]] = touched[tr[2]] = true;
++      }
++    }
++    if (!kept.length) { kept = tris.slice(); }
++
++    // 提取边界有向半边（只出现一次的边）
++    var edgeMap = {};
++    kept.forEach(function (tr) {
++      var pairs = [[tr[0], tr[1]], [tr[1], tr[2]], [tr[2], tr[0]]];
++      pairs.forEach(function (pr) {
++        var u = pr[0], v = pr[1];
++        var revKey = v + "_" + u;
++        if (edgeMap[revKey]) { delete edgeMap[revKey]; }
++        else { edgeMap[u + "_" + v] = { u: u, v: v }; }
++      });
++    });
++    var bEdges = Object.keys(edgeMap).map(function (k) { return edgeMap[k]; });
++    var rawLoops = traceDirectedLoops(bEdges, pts);
++
++    var outers = [], inners = [];
++    rawLoops.forEach(function (lp) {
++      var a = polyArea(lp);
++      if (a > 0.25) {
++        outers.push({ pts: cleanPolygon(lp, 0.015), holes: [] });
++      } else if (a < -0.25) {
++        inners.push({ pts: cleanPolygon(lp.slice().reverse(), 0.015), area: Math.abs(a) });
++      }
++    });
++
++    if (!outers.length) {
++      return { items: [{ pts: computeConvexHull(pts), holes: [] }], estSpan: estSpan };
++    }
++    outers.sort(function (a, b) { return polyArea(b.pts) - polyArea(a.pts); });
++
++    // 将中庭内洞归属到包含它的外轮廓
++    var minHoleA = num(holeMinArea, 12.0);
++    if (detectHoles) {
++      inners.forEach(function (hl) {
++        if (hl.area < minHoleA || hl.pts.length < 3) { return; }
++        var hbb = polyBBox(hl.pts);
++        var cx = 0.5 * (hbb.minX + hbb.maxX), cy = 0.5 * (hbb.minY + hbb.maxY);
++        for (var oi = 0; oi < outers.length; oi++) {
++          if (pointInPoly(cx, cy, outers[oi].pts, false)) {
++            outers[oi].holes.push(hl.pts);
++            break;
++          }
++        }
++      });
++    }
++    return { items: outers, estSpan: estSpan };
++  }
++
++  /**
++   * 正交阶梯外包（90°折角，适合规整 L/U/T/H/回字形框架）
++   */
++  function computeOrthoEnvelopes(rawPts, alphaFactor, detectHoles, holeMinArea) {
++    var concave = computeConcaveHullsAlpha(rawPts, alphaFactor, detectHoles, holeMinArea);
++    function cluster1D(vals, tol) {
++      var s = vals.slice().sort(function (a, b) { return a - b; });
++      var out = [];
++      for (var i = 0; i < s.length; i++) {
++        if (!out.length || s[i] - out[out.length - 1].sum / out[out.length - 1].cnt > tol) {
++          out.push({ sum: s[i], cnt: 1 });
++        } else {
++          out[out.length - 1].sum += s[i];
++          out[out.length - 1].cnt += 1;
++        }
++      }
++      return out.map(function (g) { return round3(g.sum / g.cnt); });
++    }
++    var xs = cluster1D(rawPts.map(function (p) { return p[0]; }), 0.6);
++    var ys = cluster1D(rawPts.map(function (p) { return p[1]; }), 0.6);
++    if (xs.length < 2 || ys.length < 2) {
++      return concave;
++    }
++    var nx = xs.length - 1, ny = ys.length - 1;
++    var occ = [];
++    for (var ix = 0; ix < nx; ix++) {
++      occ[ix] = new Array(ny).fill(false);
++      for (var iy = 0; iy < ny; iy++) {
++        var x0 = xs[ix], x1 = xs[ix + 1], y0 = ys[iy], y1 = ys[iy + 1];
++        var cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
++        var ox = (x1 - x0) * 0.22, oy = (y1 - y0) * 0.22;
++        var probes = [[cx - ox, cy - oy], [cx + ox, cy - oy], [cx + ox, cy + oy], [cx - ox, cy + oy]];
++        var inside = false;
++        for (var ci = 0; ci < concave.items.length; ci++) {
++          var it = concave.items[ci];
++          var allIn = true;
++          for (var pi = 0; pi < 4; pi++) {
++            if (!pointInPoly(probes[pi][0], probes[pi][1], it.pts, false)) { allIn = false; break; }
++          }
++          if (allIn) {
++            var inHole = false;
++            if (detectHoles && it.holes) {
++              for (var hi = 0; hi < it.holes.length; hi++) {
++                if (pointInPoly(cx, cy, it.holes[hi], false)) { inHole = true; break; }
++              }
++            }
++            if (!inHole) { inside = true; break; }
++          }
++        }
++        occ[ix][iy] = inside;
++      }
++    }
++    // 构造网格顶点数组与边界有向边
++    var gPts = [];
++    function gId(ix, iy) { return iy * xs.length + ix; }
++    for (var jy = 0; jy < ys.length; jy++) {
++      for (var jx = 0; jx < xs.length; jx++) {
++        gPts.push([xs[jx], ys[jy]]);
++      }
++    }
++    var eMap = {};
++    function toggleEdge(u, v) {
++      var rev = v + "_" + u;
++      if (eMap[rev]) { delete eMap[rev]; }
++      else { eMap[u + "_" + v] = { u: u, v: v }; }
++    }
++    for (var gx = 0; gx < nx; gx++) {
++      for (var gy = 0; gy < ny; gy++) {
++        if (!occ[gx][gy]) { continue; }
++        var v00 = gId(gx, gy), v10 = gId(gx + 1, gy), v11 = gId(gx + 1, gy + 1), v01 = gId(gx, gy + 1);
++        toggleEdge(v00, v10); toggleEdge(v10, v11); toggleEdge(v11, v01); toggleEdge(v01, v00);
++      }
++    }
++    var bEdges = Object.keys(eMap).map(function (k) { return eMap[k]; });
++    if (!bEdges.length) { return concave; }
++    var loops = traceDirectedLoops(bEdges, gPts);
++    var outers = [], inners = [];
++    loops.forEach(function (lp) {
++      var a = polyArea(lp);
++      if (a > 0.25) { outers.push({ pts: cleanPolygon(lp, 0.01), holes: [] }); }
++      else if (a < -0.25) { inners.push({ pts: cleanPolygon(lp.slice().reverse(), 0.01), area: Math.abs(a) }); }
++    });
++    if (!outers.length) { return concave; }
++    outers.sort(function (a, b) { return polyArea(b.pts) - polyArea(a.pts); });
++    var minHoleA = num(holeMinArea, 12.0);
++    if (detectHoles) {
++      inners.forEach(function (hl) {
++        if (hl.area < minHoleA || hl.pts.length < 3) { return; }
++        var hbb = polyBBox(hl.pts);
++        var cx = 0.5 * (hbb.minX + hbb.maxX), cy = 0.5 * (hbb.minY + hbb.maxY);
++        for (var oi = 0; oi < outers.length; oi++) {
++          if (pointInPoly(cx, cy, outers[oi].pts, false)) {
++            outers[oi].holes.push(hl.pts);
++            break;
++          }
++        }
++      });
++    }
++    return { items: outers, estSpan: concave.estSpan };
++  }
++
++  /**
++   * 收集有效竖向构件（柱+墙）采样点
++   */
++  function collectOutlineSamples(fnd, fromCenter) {
++    var centerPts = [], cornerPts = [];
++    getActiveSuperPoints(fnd).forEach(function (sp) {
++      if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++        var dx = sp.x2 - sp.x1, dy = sp.y2 - sp.y1;
++        var L = Math.hypot(dx, dy);
++        var t = Math.max(0.15, num(sp.t, 0.25));
++        var nSeg = Math.max(1, Math.ceil(L / 1.5));
++        for (var s = 0; s <= nSeg; s++) {
++          var wt = s / nSeg;
++          centerPts.push([round3(sp.x1 + dx * wt), round3(sp.y1 + dy * wt)]);
++        }
++        if (L > 1e-4) {
++          var nx = -dy / L * (t * 0.5), ny = dx / L * (t * 0.5);
++          cornerPts.push(
++            [sp.x1 + nx, sp.y1 + ny], [sp.x2 + nx, sp.y2 + ny],
++            [sp.x2 - nx, sp.y2 - ny], [sp.x1 - nx, sp.y1 - ny]
++          );
++        } else {
++          cornerPts.push([sp.x, sp.y]);
++        }
++      } else {
++        centerPts.push([sp.x, sp.y]);
++        var hbx = (num(sp.bx, 0.5)) * 0.5;
++        var hby = (num(sp.by, 0.5)) * 0.5;
++        cornerPts.push(
++          [sp.x - hbx, sp.y - hby], [sp.x + hbx, sp.y - hby],
++          [sp.x + hbx, sp.y + hby], [sp.x - hbx, sp.y + hby]
++        );
++      }
++    });
++    return { centerPts: centerPts, cornerPts: cornerPts, activePts: fromCenter !== false ? centerPts : cornerPts };
++  }
++
++  /**
++   * 预览自动外包轮廓（纯计算，不修改 fnd.rafts，供实时滑块拖动预览）
++   * mode: "concave" (α-Shape) | "ortho" (90°正交阶梯) | "convex" (凸包) | "obb" (旋转外接矩形) | "rect" (轴对齐矩形)
++   */
++  function previewAutoOutline(fnd, cantilever, opts) {
++    opts = opts || {};
++    var c = Math.max(0, num(cantilever, 1.0));
++    var mode = opts.mode || "concave";
++    var alphaFactor = clamp(num(opts.alphaFactor, 1.55), 1.02, 4.0);
++    var jogTol = Math.max(0, num(opts.jogTol, 1.0));
++    var detectHoles = opts.detectHoles !== false;
++    var holeMinArea = num(opts.holeMinArea, 12.0);
++
++    var samp = collectOutlineSamples(fnd, opts.fromCenter);
++    if (!samp.centerPts.length) {
++      return { ok: false, error: "无有效柱/墙荷载点", items: [], stats: { nRafts: 0, nHoles: 0, totalArea: 0, nVerts: 0, estSpan: 0 } };
++    }
++
++    var baseItems = [];
++    var estSpan = estimateBaySpan(samp.centerPts);
++
++    if (mode === "concave") {
++      var resC = computeConcaveHullsAlpha(samp.centerPts, alphaFactor, detectHoles, holeMinArea);
++      baseItems = resC.items;
++      estSpan = resC.estSpan;
++    } else if (mode === "ortho") {
++      var resO = computeOrthoEnvelopes(samp.centerPts, alphaFactor, detectHoles, holeMinArea);
++      baseItems = resO.items;
++      estSpan = resO.estSpan;
++    } else if (mode === "convex") {
++      baseItems = [{ pts: computeConvexHull(samp.activePts), holes: [] }];
++    } else if (mode === "obb") {
++      baseItems = [{ pts: computeOBB(samp.activePts), holes: [] }];
++    } else {
++      var rbb = polyBBox(samp.activePts);
++      baseItems = [{ pts: rectPoly(round3(rbb.minX - c), round3(rbb.minY - c), round3(rbb.maxX + c), round3(rbb.maxY + c)), holes: [], alreadyOffset: true }];
++    }
++
++    var finalItems = [];
++    var totalArea = 0, totalVerts = 0, totalHoles = 0;
++
++    baseItems.forEach(function (it) {
++      var p = it.pts;
++      var expanded;
++      if (it.alreadyOffset) {
++        expanded = p;
++      } else if (!p || p.length < 3 || Math.abs(polyArea(p)) < 1e-4) {
++        // 单柱或共线柱/墙兜底：按外包框直接外扩 c
++        var fb = polyBBox(samp.activePts);
++        expanded = rectPoly(round3(fb.minX - c), round3(fb.minY - c), round3(fb.maxX + c), round3(fb.maxY + c));
++      } else {
++        if (jogTol > 0 && (mode === "concave" || mode === "ortho")) {
++          p = simplifyMicroJogs(p, jogTol);
++        }
++        expanded = offsetPolygon(p, c, { miterLimit: 2.0 });
++        if (jogTol > 0 && (mode === "concave" || mode === "ortho")) {
++          expanded = simplifyMicroJogs(expanded, jogTol);
++        }
++      }
++      if (!expanded || expanded.length < 3) { return; }
++
++      var holesOut = [];
++      if (detectHoles && it.holes && it.holes.length) {
++        it.holes.forEach(function (hp) {
++          var hpClean = jogTol > 0 ? simplifyMicroJogs(hp, jogTol * 0.8) : hp;
++          // 内洞口向内收缩 c（保证洞边柱子外侧留出挑板宽度 c）
++          var shrunk = offsetPolygon(hpClean, -c, { miterLimit: 2.0 });
++          if (shrunk && shrunk.length >= 3 && polyArea(shrunk) >= Math.max(4.0, holeMinArea * 0.4)) {
++            holesOut.push(shrunk);
++          }
++        });
++      }
++      var area = Math.max(0, polyArea(expanded) - holesOut.reduce(function (s, h) { return s + polyArea(h); }, 0));
++      totalArea += area;
++      totalVerts += expanded.length;
++      totalHoles += holesOut.length;
++      finalItems.push({ pts: expanded, holes: holesOut, area: round2(area) });
++    });
++
++    return {
++      ok: finalItems.length > 0,
++      mode: mode,
++      items: finalItems,
++      stats: {
++        nRafts: finalItems.length,
++        nHoles: totalHoles,
++        totalArea: round2(totalArea),
++        nVerts: totalVerts,
++        estSpan: round2(estSpan)
++      }
++    };
+   }
+ 
+   /**
+@@ -624,64 +1332,39 @@
+   }
+ 
+   /**
+-   * 沿底层柱/墙自动外包生成筏板轮廓（矩形外包或凸包外扩 cantilever）
++   * 沿底层柱/墙自动外包生成筏板轮廓（支持凹包/正交阶梯/凸包/OBB/矩形、多块筏板与中庭洞口）
+    */
+   function autoOutlineFromLoads(fnd, cantilever, opts) {
+     opts = opts || {};
+-    var c = Math.max(0, num(cantilever, 1.0));
+-    var pts = [];
+-    getActiveSuperPoints(fnd).forEach(function (sp) {
+-      var hbx = (num(sp.bx, 0.5)) * 0.5;
+-      var hby = (num(sp.by, 0.5)) * 0.5;
+-      pts.push([sp.x - hbx, sp.y - hby], [sp.x + hbx, sp.y - hby],
+-               [sp.x + hbx, sp.y + hby], [sp.x - hbx, sp.y + hby]);
+-    });
+-    if (!pts.length) { return null; }
+-    var bb = polyBBox(pts);
+-    var poly;
+-    if (opts.mode === "convex" && pts.length >= 3) {
+-      // 单调链凸包
+-      var sorted = pts.slice().sort(function (a, b) { return a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]; });
+-      function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+-      var lower = [], upper = [];
+-      for (var i = 0; i < sorted.length; i++) {
+-        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], sorted[i]) <= 0) { lower.pop(); }
+-        lower.push(sorted[i]);
+-      }
+-      for (var j = sorted.length - 1; j >= 0; j--) {
+-        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], sorted[j]) <= 0) { upper.pop(); }
+-        upper.push(sorted[j]);
+-      }
+-      upper.pop(); lower.pop();
+-      poly = offsetPolygon(lower.concat(upper), c);
+-    } else {
+-      // 柱中心外扩（若 opts.fromCenter=true，按柱中心外挑 c；默认按柱边外挑 c，与 D1 验收 27m+2*1m=29m 一致）
+-      if (opts.fromCenter !== false) {
+-        var cbb = polyBBox(getActiveSuperPoints(fnd).map(function (sp) { return [sp.x, sp.y]; }));
+-        poly = rectPoly(round3(cbb.minX - c), round3(cbb.minY - c), round3(cbb.maxX + c), round3(cbb.maxY + c));
+-      } else {
+-        poly = rectPoly(round3(bb.minX - c), round3(bb.minY - c), round3(bb.maxX + c), round3(bb.maxY + c));
+-      }
+-    }
++    var prev = previewAutoOutline(fnd, cantilever, Object.assign({ mode: "rect" }, opts));
++    if (!prev.ok || !prev.items.length) { return null; }
++
+     var h = num(opts.h, 1.0);
+-    var id = "R" + ((fnd.rafts || []).length + 1);
+-    var raft = {
+-      id: id,
+-      name: "筏板 " + id,
+-      pts: poly,
+-      h: h,
+-      zBottom: num(fnd.params && fnd.params.zBottom, -2.0),
+-      conc: null,
+-      k: null,
+-      holes: []
+-    };
++    var zBot = num(fnd.params && fnd.params.zBottom, -2.0);
++    var startIdx = opts.replace !== false ? 1 : ((fnd.rafts || []).length + 1);
++    var created = prev.items.map(function (it, idx) {
++      var id = "R" + (startIdx + idx);
++      return {
++        id: id,
++        name: "筏板 " + id,
++        pts: it.pts,
++        h: h,
++        zBottom: zBot,
++        conc: null,
++        k: null,
++        holes: (it.holes || []).map(function (hpts, hidx) {
++          return { id: "H" + (hidx + 1), name: "洞口 " + (hidx + 1), pts: hpts };
++        })
++      };
++    });
++
+     if (opts.replace !== false) {
+-      fnd.rafts = [raft];
++      fnd.rafts = created;
+     } else {
+-      fnd.rafts.push(raft);
++      fnd.rafts = (fnd.rafts || []).concat(created);
+     }
+     markDirty(fnd, 4);
+-    return raft;
++    return created[0];
+   }
+ 
+   /* ================= 3. 上部荷载读取 ================= */
+@@ -3839,6 +4522,10 @@
+     offsetPolygon: offsetPolygon,
+     offsetEdge: offsetEdge,
+     autoOutlineFromLoads: autoOutlineFromLoads,
++    previewAutoOutline: previewAutoOutline,
++    simplifyMicroJogs: simplifyMicroJogs,
++    computeConvexHull: computeConvexHull,
++    computeOBB: computeOBB,
+     extractSuperLoads: extractSuperLoads,
+     queryLocalProps: queryLocalProps,
+     generateMesh: generateMesh,
