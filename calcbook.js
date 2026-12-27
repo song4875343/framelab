@@ -1196,18 +1196,26 @@
             }
             steps.push('⑥ 最终面内计算长度：<code>l0x = μx × H = ' + fx(el.muX, 3) + ' × ' + fx(Hcol, 2) + ' = <b>' + fx(el.l0x, 2) + ' m</b></code>');
           }
-        } else if (mth === "buckling") {
+        } else if (mth === "buckling" || mth === "buckling_3d") {
           var bLam = el.lambdaCr, bN = el.bucklingN, bPcr = el.Pcr, bE = el.bucklingE || 2.06e8, bI = el.bucklingIref || tpI.IzMax, bH = el.segL || r.L;
-          steps.push('① 整栋 2D 弹性特征值屈曲求解（<code>Ke·φ = λcr·Kg·φ</code>，变截面按 12 段离散）：最小正屈曲系数 <code>λcr = <b>' + fx(bLam, 3) + '</b></code>');
+          var dimTag = el.is3DBuckling ? "3D 空间" : "2D 平面";
+          var modeTag = el.bucklingModeNo ? ("控制阶 B" + el.bucklingModeNo) : "最小正屈曲模态";
+          var skipTag = el.bucklingSkippedLocal > 0 ? ("，已自动跳过 " + el.bucklingSkippedLocal + " 阶局部伪模态") : "";
+          var refTag = el.bucklingRefCaseLabel ? ("，参考组合：" + esc(el.bucklingRefCaseLabel)) : "";
+          steps.push('① 整栋 ' + dimTag + '弹性特征值屈曲求解（<code>Ke·φ = λcr·(-Kg)·φ</code>，' + modeTag + skipTag + refTag + '）：临界系数 <code>λcr = <b>' + fx(bLam, 3) + '</b></code>');
           if (isFinite(bN) && isFinite(bPcr)) {
             steps.push('② 本柱临界轴压力：<code>Pcr = λcr × N = ' + fx(bLam, 3) + ' × ' + fx(bN, 2) + ' = <b>' + fx(bPcr, 1) + ' kN</b></code>');
             steps.push('③ 欧拉公式反算 μx：<code>μx = √[π²·E·I_max / (Pcr·H²)] = √[9.8696 × ' + sci(bE, 3) + ' × ' + sci(bI, 4) + ' / (' + fx(bPcr, 1) + ' × ' + fx(bH, 2) + '²)] = <b>' + fx(el.muX, 3) + '</b></code>');
           }
-          steps.push('④ 面内计算长度：<code>l0x = μx × H = ' + fx(el.muX, 3) + ' × ' + fx(bH, 2) + ' = <b>' + fx(el.l0x, 2) + ' m</b></code>');
+          steps.push('④ 面内计算长度：<code>l0x = μx × H = ' + fx(el.muX, 3) + ' × ' + fx(bH, 2) + ' = <b>' + fx(el.l0x, 2) + ' m</b></code>' + (el.is3DBuckling && el.outPlaneMethod === "buckling_3d" ? ('；3D 面外反算 <code>μy = <b>' + fx(el.muY, 3) + '</b></code>，<code>l0y = <b>' + fx(el.l0y, 2) + ' m</b></code>') : ''));
         } else if (mth === "second_order_elastic") {
           var sm = el.secondOrderMeta || {};
           var th0 = sm.theta0 != null ? sm.theta0 : 0.004;
-          steps.push('① GB 50017 §5.4 整体初始缺陷假想水平力：<code>n_s = ' + (sm.nStories || 1) + '</code> 层，<code>θ0 = min(1/250, √(0.2+1/n_s)/250) = <b>' + fx(th0, 5) + ' (≈1/' + Math.round(1 / Math.max(th0, 1e-6)) + ')</b></code>' + (sm.maxNotional != null ? ('，最大总假想力 <code>Hn = ' + fx(sm.maxNotional, 2) + ' kN</code>') : ''));
+          if (sm.imperfectionSource === "buckling_mode") {
+            steps.push('① GB 50017 §5.4 / JGJ 7 一致缺陷模态法：采用整体屈曲模态 <code>B' + (sm.imperfectionModes || [1]).join(", B") + '</code>，按 <b>' + esc(sm.imperfectionBaseLabel || "L/300") + '</b> 施加 ±Δ 双向初始几何缺陷');
+          } else {
+            steps.push('① GB 50017 §5.4 整体初始缺陷假想水平力：<code>n_s = ' + (sm.nStories || 1) + '</code> 层，<code>θ0 = min(1/250, √(0.2+1/n_s)/250) = <b>' + fx(th0, 5) + ' (≈1/' + Math.round(1 / Math.max(th0, 1e-6)) + ')</b></code>' + (sm.maxNotional != null ? ('，最大总假想力 <code>Hn = ' + fx(sm.maxNotional, 2) + ' kN</code>') : ''));
+          }
           steps.push('② 按组合 P-Δ（<code>K + Kg</code>）二阶弹性迭代求解：刚度未折减（<code>EI×1.00, EA×1.00</code>）' + (sm.maxAmpRatio != null ? ('，最大侧移放大系数 <code>amp = ' + fx(sm.maxAmpRatio, 4) + '</code>') : '') + (sm.thetaIICheck ? ('，二阶效应系数 <code>θ_II = ' + fx(sm.thetaIICheck.value, 4) + '</code>（区间：' + esc(sm.thetaIICheck.zone || "") + '）') : ''));
           steps.push('③ 规范计算长度规则：整体 P-Δ 效应已在内力分析中直接计入，柱面内计算长度系数取 <code>μx = 1.000</code>，<code>l0x = 1.000 × ' + fx(el.LuX || r.L, 2) + ' = <b>' + fx(el.l0x, 2) + ' m</b></code>（仍按 φx/φy 验算构件稳定）。');
         } else if (mth === "direct_elastic") {

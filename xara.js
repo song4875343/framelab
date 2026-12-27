@@ -3491,15 +3491,19 @@
     on("btn-xara-dl", function () { try { downloadScript(); } catch (e) { setStatus("导出失败：" + e.message); } });
     on("btn-xara-copy", function () { try { copyScript(); } catch (e) { setStatus("导出失败：" + e.message); } });
     on("btn-rs-xara", function () { runSpectrumFromUI({}).catch(function () {}); });
+    on("btn-buckle-xara", function () { runBucklingFromUI({}).catch(function () {}); });
     probeServer();
   }
 
 
-  function buildBucklingScript(ctx) {
+  function buildBucklingScript(ctx, opts) {
+    opts = opts || {};
+    var nModes = Math.max(1, Math.min(20, Number(opts.numModes || 6)));
     var base = isTrue3D(ctx) ? buildScriptTrue3D(ctx) : buildScript(ctx);
     var extra = [
       "",
-      "# === FrameLab 线性特征值屈曲分析（OpenSees / xara） ===",
+      "# === FrameLab 线性特征值屈曲分析（OpenSees / xara，P-Delta 几何刚度口径） ===",
+      "import json as _json",
       "ops.wipeAnalysis()",
       "ops.constraints('Transformation')",
       "ops.numberer('RCM')",
@@ -3508,12 +3512,79 @@
       "ops.integrator('LoadControl', 1.0)",
       "ops.analysis('Static')",
       "ops.analyze(1)",
-      "eig_vals = ops.eigen('-fullGenLapack', 4)",
+      "try:",
+      "    eig_vals = ops.eigen('-fullGenLapack', " + nModes + ")",
+      "except Exception:",
+      "    eig_vals = ops.eigen(" + nModes + ")",
+      "pos_lams = [float(v) for v in (eig_vals or []) if v is not None and float(v) > 1e-9]",
       "print('=== 特征值屈曲模态 (λ_cr) ===')",
-      "for idx, lam in enumerate(eig_vals or [], 1):",
-      "    print(f'Mode {idx}: lambda = {lam:.4f}')"
+      "for idx, lam in enumerate(pos_lams, 1):",
+      "    print(f'Mode {idx}: lambda = {lam:.4f}')",
+      "print('__FRAMELAB_BUCKLE_JSON__' + _json.dumps({'ok': True, 'lambdas': pos_lams}))"
     ].join("\n");
     return base + extra + "\n";
+  }
+
+  function compareBuckling(builtinRes, osRes) {
+    if (!builtinRes || !builtinRes.ok || !osRes || !Array.isArray(osRes.lambdas)) {
+      return { ok: false, rows: [], maxErrPct: null };
+    }
+    var rows = [];
+    var maxErr = 0;
+    var n = Math.min((builtinRes.modes || []).length, osRes.lambdas.length);
+    for (var i = 0; i < n; i++) {
+      var bLam = builtinRes.modes[i].lambdaCr;
+      var oLam = Number(osRes.lambdas[i]);
+      var errPct = (oLam > 1e-9) ? (Math.abs(bLam - oLam) / oLam * 100) : null;
+      if (errPct != null && errPct > maxErr) { maxErr = errPct; }
+      rows.push({ mode: i + 1, builtinLambda: bLam, osLambda: oLam, errPct: errPct });
+    }
+    return { ok: true, rows: rows, maxErrPct: maxErr };
+  }
+
+  function renderBucklingCompareHtml(cmp) {
+    if (!cmp || !cmp.ok || !cmp.rows || !cmp.rows.length) { return ""; }
+    var h = ['<h4 style="margin:12px 0 6px;font-size:13.5px">三、OpenSees / xara 特征值屈曲交叉印证</h4>'];
+    h.push('<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#f1f5f9;border-bottom:1px solid #cbd5e1">' +
+      '<th style="padding:6px;text-align:center">阶号</th><th style="padding:6px;text-align:right">内置 FrameBuckling λcr</th><th style="padding:6px;text-align:right">OpenSees / xara λcr</th><th style="padding:6px;text-align:right">相对误差 (%)</th></tr></thead><tbody>');
+    cmp.rows.forEach(function (r) {
+      h.push('<tr style="border-bottom:1px solid #e2e8f0"><td style="padding:5px 6px;text-align:center">B' + r.mode + '</td>' +
+        '<td style="padding:5px 6px;text-align:right">' + r.builtinLambda.toFixed(3) + '</td>' +
+        '<td style="padding:5px 6px;text-align:right">' + r.osLambda.toFixed(3) + '</td>' +
+        '<td style="padding:5px 6px;text-align:right;font-weight:600">' + (r.errPct != null ? r.errPct.toFixed(2) + '%' : '—') + '</td></tr>');
+    });
+    h.push('</tbody></table>');
+    return h.join("");
+  }
+
+  function runBucklingFromUI(opts) {
+    opts = opts || {};
+    var ctx = (typeof window !== "undefined" && window.__getXaraCtx) ? window.__getXaraCtx() : null;
+    if (!ctx) { setStatus("未获取到当前模型上下文"); return Promise.resolve(null); }
+    var numModes = (ctx.bucklingCfg && ctx.bucklingCfg.numModes) || opts.numModes || 6;
+    var script = buildBucklingScript(ctx, { numModes: numModes });
+    setStatus("正在通过本地 xara_server.py 执行 OpenSees 特征值屈曲对标...");
+    return runOnBridge(script).then(function (resp) {
+      var stdout = (resp && (resp.stdout || resp.output || "")) || "";
+      var marker = "__FRAMELAB_BUCKLE_JSON__";
+      var pos = stdout.indexOf(marker);
+      if (pos < 0) {
+        setStatus("OpenSees 屈曲对标未返回特征值 JSON，已将脚本复制到剪贴板");
+        copyAdvancedScript("buckling");
+        return null;
+      }
+      var line = stdout.slice(pos + marker.length).split(/\r?\n/)[0];
+      var parsed = JSON.parse(line);
+      if (typeof window !== "undefined" && window.__onXaraBucklingResult) {
+        window.__onXaraBucklingResult(parsed);
+      }
+      setStatus("OpenSees 屈曲对标完成（共 " + (parsed.lambdas || []).length + " 阶）");
+      return parsed;
+    }).catch(function (err) {
+      setStatus("本地 xara 服务未连接（" + ((err && err.message) || "离线") + "），已自动复制 OpenSees 屈曲脚本");
+      copyAdvancedScript("buckling");
+      return null;
+    });
   }
 
   function buildPushoverScript(ctx) {
@@ -3573,7 +3644,7 @@
     runSpectrumFromUI: runSpectrumFromUI, copySpectrumScript: copySpectrumScript,
     runOnBridge: runOnBridge, checkBridge: checkBridge, bridgeUrl: bridgeUrl, probeServer: probeServer,
     runFromUI: runFromUI, backToBuiltin: backToBuiltin,
-    downloadScript: downloadScript, copyScript: copyScript, buildBucklingScript: buildBucklingScript, buildPushoverScript: buildPushoverScript, copyAdvancedScript: copyAdvancedScript, init: init
+    downloadScript: downloadScript, copyScript: copyScript, buildBucklingScript: buildBucklingScript, compareBuckling: compareBuckling, renderBucklingCompareHtml: renderBucklingCompareHtml, runBucklingFromUI: runBucklingFromUI, buildPushoverScript: buildPushoverScript, copyAdvancedScript: copyAdvancedScript, init: init
   };
   if (typeof module !== "undefined" && module.exports) { module.exports = apiXara; }
   global.FrameXara = apiXara;

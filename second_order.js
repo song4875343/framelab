@@ -717,6 +717,52 @@
    * 返回：
    *   { ok, mode, isDAM, comboAnas, effCombos, summary, storyLevels, byCombo }
    */
+
+  /**
+   * 估算结构特征总跨度 L_span 与总高度 H_total（用于一致缺陷模态法幅值 L/300 或 H/250）
+   */
+  function computeModelSpanAndHeight(model, is3D) {
+    var nodes = (model && model.nodes) || [];
+    if (!nodes.length) { return { span: 10, height: 6 }; }
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    nodes.forEach(function (n) {
+      var x = Number(n.x) || 0;
+      var y = is3D ? nodeY(n, true) : 0;
+      var z = nodeZ(n);
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    });
+    var span = Math.max(maxX - minX, is3D ? (maxY - minY) : 0, 1.0);
+    var height = Math.max(maxZ - minZ, 1.0);
+    return { span: span, height: height };
+  }
+
+  /**
+   * 一致缺陷模态法：在不修改原模型的前提下，按 ±Δ0·φ 克隆并微调节点坐标
+   */
+  function buildImperfectModelFromBucklingMode(model, nodePhiMap, amp, sign, is3D) {
+    if (!model || !nodePhiMap || !(amp > 0)) { return model; }
+    var s = (sign < 0) ? -1 : 1;
+    var newNodes = (model.nodes || []).map(function (n) {
+      var ph = nodePhiMap[String(n.id)] || nodePhiMap[n.id];
+      if (!ph) { return n; }
+      var nx = (Number(n.x) || 0) + s * amp * (ph[0] || 0);
+      if (is3D) {
+        var ny = (Number(n.y) || 0) + s * amp * (ph[1] || 0);
+        var nz = nodeZ(n) + s * amp * (ph[2] || 0);
+        return Object.assign({}, n, { x: nx, y: ny, z: nz });
+      }
+      // 2D 模型兼容 z 或 y 竖向坐标
+      var nz2 = nodeZ(n) + s * amp * (ph[2] || 0);
+      if (isFinite(n.z)) {
+        return Object.assign({}, n, { x: nx, z: nz2 });
+      }
+      return Object.assign({}, n, { x: nx, y: nz2 });
+    });
+    return Object.assign({}, model, { nodes: newNodes });
+  }
+
   function solveCombos(solveFn, baseCtx, loadCaseStore, combos, opts) {
     opts = opts || {};
     var mode = normalizeMode(opts.mode || "second_order_elastic") || "second_order_elastic";
@@ -740,8 +786,68 @@
     var theta0 = (opts.theta0 != null && isFinite(opts.theta0))
       ? Math.max(0, Number(opts.theta0))
       : computeDefaultTheta0(ctxStory.nStories);
-    // 3. 假想力方向包络（默认 2D: ±X；3D: ±X, ±Y；支持 notionalDir 强制单向）
-    var dirList = resolveNotionalDirs(ctxStory.is3D, opts);
+    // 3. 整体初始缺陷模式：楼层假想水平力 (notional) vs 一致缺陷模态法 (buckling_mode)
+    var impModeReq = opts.imperfectionMode || "auto";
+    var buckleRes = opts.buckleRes || null;
+    var hasValidBuckle = !!(buckleRes && buckleRes.ok && Array.isArray(buckleRes.modes) && buckleRes.modes.length && Array.isArray(buckleRes.nodePhiMapByMode));
+    var useBucklingMode = hasValidBuckle && (impModeReq === "buckling_mode" || (impModeReq === "auto" && ctxStory.nStories <= 0));
+    var impAmpUsed = 0, impBaseLabel = "", impModeList = [];
+    var dirList;
+    if (useBucklingMode) {
+      var geomDim = computeModelSpanAndHeight(model, ctxStory.is3D);
+      var impBase = opts.imperfectionBase || "auto";
+      var impDenom = Math.max(50, Number(opts.imperfectionDenom) || 300);
+      if (impBase === "H_250") {
+        impAmpUsed = geomDim.height / 250.0;
+        impBaseLabel = "H/250 (" + (impAmpUsed * 1000).toFixed(1) + "mm)";
+      } else if (impBase === "L_300") {
+        impAmpUsed = geomDim.span / 300.0;
+        impBaseLabel = "L/300 (" + (impAmpUsed * 1000).toFixed(1) + "mm)";
+      } else if (impBase === "custom") {
+        var refLen = (ctxStory.nStories <= 0) ? geomDim.span : geomDim.height;
+        impAmpUsed = refLen / impDenom;
+        impBaseLabel = ((ctxStory.nStories <= 0) ? "L/" : "H/") + impDenom + " (" + (impAmpUsed * 1000).toFixed(1) + "mm)";
+      } else {
+        // auto: 无楼层网壳/拱按 JGJ 7 取 L/300，有楼层框架/塔类按 GB 50017 取 H/250
+        if (ctxStory.nStories <= 0) {
+          impAmpUsed = geomDim.span / 300.0;
+          impBaseLabel = "L/300 (" + (impAmpUsed * 1000).toFixed(1) + "mm)";
+        } else {
+          impAmpUsed = geomDim.height / 250.0;
+          impBaseLabel = "H/250 (" + (impAmpUsed * 1000).toFixed(1) + "mm)";
+        }
+      }
+      var selModes = (Array.isArray(buckleRes.selectedModes) && buckleRes.selectedModes.length)
+        ? buckleRes.selectedModes.slice(0, 3)
+        : [buckleRes.governingGlobalMode || 1];
+      var bidir = (opts.imperfectionBidirectional !== false);
+      dirList = [];
+      selModes.forEach(function (mNo) {
+        var mIdx = Math.round(Number(mNo)) - 1;
+        var phiMap = buckleRes.nodePhiMapByMode[mIdx];
+        if (!phiMap) { return; }
+        impModeList.push(mNo);
+        var signs = bidir ? [1, -1] : [1];
+        signs.forEach(function (sg) {
+          dirList.push({
+            key: "B" + mNo + (sg > 0 ? "_pos" : "_neg"),
+            label: "屈曲模态 B" + mNo + (sg > 0 ? " +Δ" : " -Δ"),
+            axis: "x",
+            sign: sg,
+            isBucklingImperfection: true,
+            modeNo: mNo,
+            amp: impAmpUsed,
+            nodePhiMap: phiMap
+          });
+        });
+      });
+      if (!dirList.length) {
+        useBucklingMode = false;
+        dirList = resolveNotionalDirs(ctxStory.is3D, opts);
+      }
+    } else {
+      dirList = resolveNotionalDirs(ctxStory.is3D, opts);
+    }
     // 4. 刚度矩阵配置（GB 50017 不细分默认 EI/EA = 1.0；若显式传入折减或开启 useTauB 则应用折减）
     var baseMods = baseCtx.memMods || {};
     var modMapBase = buildStiffnessMods(model, baseMods, useStiffRed, eiFactor, eaFactor, null);
@@ -762,8 +868,12 @@
       var anyDirOk = false;
 
       dirList.forEach(function (dObj) {
-        var mld = mergeComboLoadsAndNotional(model, ctxStory, loadCaseStore, c.factors || {}, theta0, dObj);
+        var runModel = dObj.isBucklingImperfection
+          ? buildImperfectModelFromBucklingMode(model, dObj.nodePhiMap, dObj.amp, dObj.sign, ctxStory.is3D)
+          : model;
+        var mld = mergeComboLoadsAndNotional(runModel, ctxStory, loadCaseStore, c.factors || {}, dObj.isBucklingImperfection ? 0 : theta0, dObj);
         var solveCtx = Object.assign({}, baseCtx, {
+          model: runModel,
           nodeLoads: mld.nodeLoads,
           memLoads: mld.memLoads,
           areaLoads: mld.areaLoads,
@@ -814,6 +924,10 @@
             theta0: theta0,
             notionalDir: dObj.key,
             notionalLabel: dObj.label,
+            imperfectionSource: dObj.isBucklingImperfection ? "buckling_mode" : "notional",
+            imperfectionModeNo: dObj.isBucklingImperfection ? dObj.modeNo : null,
+            imperfectionAmp: dObj.isBucklingImperfection ? dObj.amp : 0,
+            imperfectionBaseLabel: dObj.isBucklingImperfection ? impBaseLabel : "",
             Hnotional: mld.Hnotional,
             totalVert: mld.totalVert,
             nsub: nsubUse,
@@ -896,6 +1010,10 @@
       theta0: theta0,
       nStories: ctxStory.nStories,
       nsubUse: nsubUse,
+      imperfectionSource: useBucklingMode ? "buckling_mode" : "notional",
+      imperfectionModes: impModeList,
+      imperfectionAmp: impAmpUsed,
+      imperfectionBaseLabel: impBaseLabel,
       notionalDirs: dirList.map(function (d) { return d.key; }),
       storySummary: govStorySummary,
       byCombo: byCombo
@@ -927,6 +1045,8 @@
     mergeComboLoadsAndNotional: mergeComboLoadsAndNotional,
     buildStiffnessMods: buildStiffnessMods,
     evaluateThetaII: evaluateThetaII,
+    computeModelSpanAndHeight: computeModelSpanAndHeight,
+    buildImperfectModelFromBucklingMode: buildImperfectModelFromBucklingMode,
     solveCombos: solveCombos
   };
 

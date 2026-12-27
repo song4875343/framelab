@@ -6816,7 +6816,12 @@
           bidirectional3D: args.damBidirectional3D,
           nsubMin: args.damNsubMin,
           pDeltaMaxIter: args.pDeltaMaxIter,
-          pDeltaTol: args.pDeltaTol
+          pDeltaTol: args.pDeltaTol,
+          buckleRes: args.buckleRes || null,
+          imperfectionMode: args.imperfectionMode || (args.bucklingCfg && args.bucklingCfg.imperfectionMode) || "auto",
+          imperfectionBase: args.imperfectionBase || (args.bucklingCfg && args.bucklingCfg.imperfectionBase) || "auto",
+          imperfectionDenom: args.imperfectionDenom || (args.bucklingCfg && args.bucklingCfg.imperfectionDenom) || 300,
+          imperfectionBidirectional: (args.imperfectionBidirectional != null) ? !!args.imperfectionBidirectional : (!args.bucklingCfg || args.bucklingCfg.imperfectionBidirectional !== false)
         };
         secondOrderResAll = (secondOrderEngineAll && secondOrderEngineAll.solveCombos)
           ? secondOrderEngineAll.solveCombos(solveFnSo, baseCtxSo, args.loadCaseStore, args.combos, soOpts)
@@ -6877,12 +6882,17 @@
     var a08ResAll = null;
     var bucklingResAll = null;
     var axialMapAll = null;
-    if ((inPlaneMethodAll === "gb51022_a08" || inPlaneMethodAll === "gb51022_a" || inPlaneMethodAll === "buckling") && effLenEngAll && model) {
+    if ((inPlaneMethodAll === "gb51022_a08" || inPlaneMethodAll === "gb51022_a" || inPlaneMethodAll === "buckling" || outPlaneMethodAll === "buckling_3d") && effLenEngAll && model) {
       axialMapAll = collectGoverningCompression();
       if (inPlaneMethodAll === "gb51022_a08" && effLenEngAll.solveGB51022A08EffectiveLengths) {
         a08ResAll = effLenEngAll.solveGB51022A08EffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapAll, {});
-      } else if (inPlaneMethodAll === "buckling" && effLenEngAll.solve2DBucklingEffectiveLengths) {
-        bucklingResAll = effLenEngAll.solve2DBucklingEffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapAll, {});
+      }
+      if ((inPlaneMethodAll === "buckling" || outPlaneMethodAll === "buckling_3d")) {
+        if (args.buckleRes && args.buckleRes.ok && effLenEngAll.computeBucklingEffectiveLengthsFromRes) {
+          bucklingResAll = effLenEngAll.computeBucklingEffectiveLengthsFromRes(model, args.memMat, args.memSec, axialMapAll, args.buckleRes, {});
+        } else if (inPlaneMethodAll === "buckling" && effLenEngAll.solve2DBucklingEffectiveLengths) {
+          bucklingResAll = effLenEngAll.solve2DBucklingEffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapAll, {});
+        }
       }
     }
     var onProgress = (typeof args.onProgress === "function") ? args.onProgress : null;
@@ -7196,7 +7206,7 @@
       codeConc: codeConc, codeSteel: codeSteel,
       inPlaneMethod: inPlaneMethodAll,
       a08Summary: a08ResAll ? { ok: a08ResAll.ok, applicable: a08ResAll.applicable, Klat: a08ResAll.Klat, Qall: a08ResAll.Qall, lambdaK: a08ResAll.lambdaK, rockerCount: a08ResAll.rockerCount, note: a08ResAll.note } : null,
-      bucklingSummary: bucklingResAll ? { ok: bucklingResAll.ok, lambdaCr: bucklingResAll.lambdaCr, note: bucklingResAll.note } : null,
+      bucklingSummary: bucklingResAll ? { ok: bucklingResAll.ok, is3D: !!bucklingResAll.is3D, lambdaCr: bucklingResAll.lambdaCr, governingMode: bucklingResAll.governingMode || 1, skippedLocalCount: bucklingResAll.skippedLocalCount || 0, refCaseLabel: bucklingResAll.refCaseLabel || "", note: bucklingResAll.note } : (args.buckleRes && args.buckleRes.ok ? { ok: true, is3D: !!args.buckleRes.is3D, lambdaCr: args.buckleRes.governingLambdaCr, governingMode: args.buckleRes.governingGlobalMode || 1, skippedLocalCount: args.buckleRes.localCount || 0, refCaseLabel: args.buckleRes.refCaseLabel || "", note: (args.buckleRes.verdict && args.buckleRes.verdict.label) || "" } : null),
       secondOrder: secondOrderMetaAll,
       v02qSummary: v02qSummary,
       combos: args.combos || null,

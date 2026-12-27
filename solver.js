@@ -4494,7 +4494,7 @@
     utils: {
       sectionProps: sectionProps, sectionProps3D: sectionProps3D,
       isTaperedSec: isTaperedSec, sectionAtT: sectionAtT, TAPER_MIN_SEG: TAPER_MIN_SEG, TAPER_MIN_SUB_LEN: TAPER_MIN_SUB_LEN,
-      planeD: planeD, solveLin: solveLin, SparseSym: SparseSym, factorizeSparseSym: factorizeSparseSym
+      planeD: planeD, solveLin: solveLin, SparseSym: SparseSym, factorizeSparseSym: factorizeSparseSym, beamKg2D: beamKg2D, beamKg3D: beamKg3D, condenseKgWithElastic: condenseKgWithElastic, matMul: matMul, matVec: matVec
     }
   };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }

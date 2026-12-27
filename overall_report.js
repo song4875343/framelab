@@ -517,7 +517,7 @@
           options: [
             ["gb51022_a08", "GB 51022 附录 A.0.8 整体侧向刚度法（默认 · 仅单层等高无阶形）"],
             ["gb51022_a", "GB 51022 附录 A.0.1~A.0.6 局部法（含 A.0.5 阶形柱 / A.0.6 η）"],
-            ["buckling", "一阶弹性屈曲模态反算法（仅 2D · 不含缺陷）"],
+            ["buckling", "一阶弹性屈曲模态反算法（2D/3D 通用 · 自动跳过局部模态）"],
             ["second_order_elastic", "GB 50017 §5.4 二阶弹性法（P-Δ+μ=1.0 · 未含 P-δ）"],
             ["direct_elastic", "GB 50017 §5.5 直接分析法 4A（DAM-E · 面内免 μ/φ，面外仍核）"]
           ],
@@ -2921,7 +2921,7 @@
         var methodLabels = {
           gb51022_a08: "GB 51022 附录 A.0.8 整体侧向刚度法",
           gb51022_a: "GB 51022 附录 A.0.2~A.0.6 查表/摇摆放大法",
-          buckling: "二维弹性特征值屈曲分析法",
+          buckling: "2D/3D 弹性特征值屈曲模态反算法",
           second_order_elastic: "GB 50017 §5.4 二阶弹性分析法（假想力+P-Δ+计算长度法）",
           direct_elastic: "GB 50017 §5.5 直接分析法 DAM-E（假想力+二阶刚度+μ=1.0）"
         };
@@ -3023,6 +3023,14 @@
           tc.value != null ? fx(tc.value / 0.25, 3) : "—",
           soOk ? (tc.limit025 === false ? "fail" : "pass") : "fail",
           tc.verdict || "已完成二阶刚度迭代包络求解");
+      } else if (portalData.buckling && portalData.buckling.ok) {
+        var bLam0 = portalData.buckling.lambdaCr;
+        pushP("稳定与二阶效应", (portalData.buckling.is3D ? "3D" : "2D") + " 弹性屈曲临界系数 λcr", "GB 50017 §5.1.6 / JGJ 7",
+          "λcr=" + fx(bLam0, 3) + "（控制阶 B" + (portalData.buckling.governingMode || 1) + "，θ_II≈" + fx(1 / Math.max(bLam0 || 1, 1e-6), 4) + "）",
+          "≥ 4.0（≥10.0可一阶）",
+          bLam0 > 0 ? fx(4.0 / bLam0, 3) : "—",
+          bLam0 >= 4.0 ? "pass" : "warn",
+          portalData.buckling.note || "已按弹性特征值屈曲模态反算计算长度");
       } else if (portalData.a08 && portalData.a08.applicable) {
         pushP("稳定与二阶效应", "整体侧向刚度法 λK / K", "GB 51022-2015 附录A.0.8",
           "K=" + fx(portalData.a08.Klat, 1) + " kN/m，Q=" + fx(portalData.a08.Qall, 1) + " kN/m，λK=" + fx(portalData.a08.lambdaK, 2),
@@ -3289,6 +3297,8 @@
     if (pd.secondOrder) {
       var tc = pd.secondOrder.thetaIICheck || {};
       L.push("  " + (pd.secondOrder.codeRef || "GB 50017 §5.4/§5.5") + " : θ_II=" + fx(pd.secondOrder.maxThetaII, 4) + "  B2≈" + fx(tc.b2Eq, 3) + "  假想力≤" + fx(pd.secondOrder.maxNotional, 2) + " kN");
+    } else if (pd.buckling && pd.buckling.ok) {
+      L.push("  弹性特征值屈曲 : λcr=" + fx(pd.buckling.lambdaCr, 3) + " (控制阶 B" + (pd.buckling.governingMode || 1) + (pd.buckling.skippedLocalCount ? (" · 已跳过" + pd.buckling.skippedLocalCount + "阶局部模态") : "") + ")");
     } else if (pd.a08 && pd.a08.applicable) {
       L.push("  附录 A.0.8 : K=" + fx(pd.a08.Klat, 1) + " kN/m  Q=" + fx(pd.a08.Qall, 1) + " kN/m  λK=" + fx(pd.a08.lambdaK, 2));
     }
@@ -3762,9 +3772,9 @@
       card("钢柱控制(4值)", "强" + fx(pd.colStrMax.val, 2) + " / 稳" + fx(Math.max(pd.colInMax.val, pd.colOutMax.val), 2), "λmax=" + fx(pd.colLamMax.val, 1) + " / [" + pd.colLamLim + "]", pd.cols.length ? (colOk ? "pass" : "fail") : "info");
       var bmOk = pd.beams.length ? pd.beams.every(function (x) { return x.ok; }) : true;
       card("钢梁控制(3值)", "强" + fx(pd.beamStrMax.val, 2) + " / 稳内" + fx(pd.beamInMax.val, 2), "稳外=" + fx(pd.beamOutMax.val, 2) + " ≤ 1.00", pd.beams.length ? (bmOk ? "pass" : "fail") : "info");
-      var stabLabel = pd.secondOrder ? ("θ_II=" + fx(pd.secondOrder.maxThetaII, 4)) : (pd.a08 && pd.a08.applicable ? ("λK=" + fx(pd.a08.lambdaK, 2)) : ("摇摆柱 " + pd.rockerCount + " 根"));
-      var stabLim = pd.secondOrder ? ("B2≈" + fx((pd.secondOrder.thetaIICheck || {}).b2Eq, 3) + " (≤0.25)") : (pd.a08 && pd.a08.applicable ? ("K=" + fx(pd.a08.Klat, 0) + " kN/m") : esc(pd.inPlaneMethod));
-      card("整体稳定·二阶", stabLabel, stabLim, pd.secondOrder ? (pd.secondOrder.failedRuns ? "fail" : "pass") : (pd.a08 && pd.a08.ok ? "pass" : "info"));
+      var stabLabel = pd.secondOrder ? ("θ_II=" + fx(pd.secondOrder.maxThetaII, 4)) : (pd.buckling && pd.buckling.ok ? ("λcr=" + fx(pd.buckling.lambdaCr, 2)) : (pd.a08 && pd.a08.applicable ? ("λK=" + fx(pd.a08.lambdaK, 2)) : ("摇摆柱 " + pd.rockerCount + " 根")));
+      var stabLim = pd.secondOrder ? ("B2≈" + fx((pd.secondOrder.thetaIICheck || {}).b2Eq, 3) + " (≤0.25)") : (pd.buckling && pd.buckling.ok ? ("B" + (pd.buckling.governingMode || 1) + " · " + (pd.buckling.is3D ? "3D" : "2D")) : (pd.a08 && pd.a08.applicable ? ("K=" + fx(pd.a08.Klat, 0) + " kN/m") : esc(pd.inPlaneMethod)));
+      card("整体稳定·二阶", stabLabel, stabLim, pd.secondOrder ? (pd.secondOrder.failedRuns ? "fail" : "pass") : (pd.buckling && pd.buckling.ok ? (pd.buckling.lambdaCr >= 4.0 ? "pass" : "warn") : (pd.a08 && pd.a08.ok ? "pass" : "info")));
       card("用钢量经济指标", fx((pd.totalSteelKg || 0) / 1000, 2) + " t", fx(pd.steelPerM2, 1) + " kg/m² (" + (pd.isRefSpacing ? "按6m柱距" : "实测面积") + ")", "info");
       k.push('</div>');
       return k.join("");
@@ -3896,6 +3906,10 @@
         var tcD = pd.secondOrder.thetaIICheck || {};
         h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>规范条文</th><th>最大 θ_II</th><th>等效 B2</th><th>假想力 Hn,max</th><th>刚度折减 EI / EA</th><th>运行/失败</th><th>判别结论</th></tr></thead><tbody>');
         h.push('<tr><td style="text-align:center">' + esc(pd.secondOrder.codeRef || "GB 50017 §5.4/§5.5") + '</td><td><b>' + fx(pd.secondOrder.maxThetaII, 4) + '</b></td><td>' + fx(tcD.b2Eq, 3) + '</td><td>' + fx(pd.secondOrder.maxNotional, 2) + ' kN</td><td style="text-align:center">' + fx(pd.secondOrder.eiFactor, 2) + ' / ' + fx(pd.secondOrder.eaFactor, 2) + '</td><td style="text-align:center">' + pd.secondOrder.runCount + ' / ' + pd.secondOrder.failedRuns + '</td><td style="text-align:left">' + esc(tcD.verdict || "") + '</td></tr>');
+        h.push('</tbody></table></div>');
+      } else if (pd.buckling && pd.buckling.ok) {
+        h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>分析维度</th><th>最小整体 λcr</th><th>控制阶次</th><th>参考荷载</th><th>跳过局部模态</th><th>说明</th></tr></thead><tbody>');
+        h.push('<tr><td style="text-align:center">' + (pd.buckling.is3D ? '3D 空间' : '2D 平面') + '</td><td><b>' + fx(pd.buckling.lambdaCr, 3) + '</b></td><td style="text-align:center">B' + (pd.buckling.governingMode || 1) + '</td><td>' + esc(pd.buckling.refCaseLabel || '控制组合') + '</td><td style="text-align:center">' + (pd.buckling.skippedLocalCount || 0) + ' 阶</td><td style="text-align:left">' + esc(pd.buckling.note || '') + '</td></tr>');
         h.push('</tbody></table></div>');
       } else if (pd.a08 && pd.a08.applicable) {
         h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>整体抗侧刚度 K (kN/m)</th><th>竖向压力折算 Q (kN/m)</th><th>无量纲参数 λK</th><th>摇摆柱数</th><th>说明</th></tr></thead><tbody>');

@@ -219,6 +219,10 @@
           <button type="button" class="rbtn" data-rclick="btn-rs-report" data-i18n="rib.rsReport" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
           <button type="button" class="rbtn" data-rclick="btn-rs-xara" title="用 OpenSees (xara) 跑模态与反应谱并与自研模块交叉印证">⚖ OpenSees 对标</button>
           <span class="rib-sep"></span>
+          <button type="button" class="rbtn primary" data-rclick="btn-buckle-run" title="运行 2D/3D 多阶弹性特征值屈曲分析（与反应谱平齐）">▶ 屈曲分析</button>
+          <button type="button" class="rbtn" data-rclick="btn-buckle-report" title="打开屈曲模态报告与局部/整体模态筛选">📊 屈曲报告</button>
+          <button type="button" class="rbtn" data-rclick="btn-buckle-xara" title="用 OpenSees (xara) 跑线性特征值屈曲并与内置求解器交叉印证">⚖ 屈曲对标</button>
+          <span class="rib-sep"></span>
           <button type="button" class="rbtn" data-rclick="btn-xara-run" data-i18n="rib.osRun">OpenSees 求解</button>
           <button type="button" class="rbtn" data-rclick="btn-xara-back" data-i18n="rib.osBack">回到内置</button>
           <button type="button" class="rbtn" data-rclick="btn-os-import" data-i18n="rib.osImport">读取 .py/.tcl</button>
@@ -503,6 +507,22 @@
                 <span class="rs-st-badge none" id="rs-status-badge-ana">未计算</span>
               </div>
               <div class="ov-brief-box" id="rs-summary-box" style="margin-top:6px">尚未运行反应谱分析；点击上方工具栏「▶ 计算反应谱」按 GB 50011 求解模态与 CQC/SRSS 响应。</div>
+            </div>
+          </div>
+          <!-- 2D/3D 线性特征值屈曲分析卡片（与反应谱平齐） -->
+          <div class="prop-sec" id="bucklePanel">
+            <div class="sec-head">
+              <span class="sec-ttl">弹性特征值屈曲分析</span>
+              <span class="sec-acts">
+                <button class="ibtn" id="btn-buckle-cfg" type="button" title="配置屈曲阶数、参考组合与一致缺陷模态法参数">⚙ 屈曲参数</button>
+              </span>
+            </div>
+            <div class="sec-body">
+              <div class="auto-load-row" style="margin-top:0">
+                <span id="buckle-cfg-brief" style="font-size:11px;color:var(--mut)">6阶 · 自动重力组合 · 自动筛分局部模态</span>
+                <span class="rs-st-badge none" id="buckle-status-badge-ana">未计算</span>
+              </div>
+              <div class="ov-brief-box" id="buckle-summary-box" style="margin-top:6px">尚未运行屈曲分析；点击上方工具栏「▶ 屈曲分析」求解 2D/3D 多阶屈曲系数 λcr 与失稳模态（联动计算长度/二阶/直接分析法）。</div>
             </div>
           </div>
           <div id="host-analyze-xara"></div>
@@ -797,6 +817,9 @@
             <button id="btn-rs-run" type="button"></button>
             <button id="btn-rs-report" type="button"></button>
             <button id="btn-rs-xara" type="button"></button>
+            <button id="btn-buckle-run" type="button"></button>
+            <button id="btn-buckle-report" type="button"></button>
+            <button id="btn-buckle-xara" type="button"></button>
             <button id="btn-xara-run" type="button"></button>
             <button id="btn-xara-back" type="button"></button>
             <button id="btn-os-import" type="button"></button>
@@ -1862,6 +1885,64 @@
     </div>
   </div>
 </div>
+<!-- 弹性特征值屈曲分析参数弹窗 -->
+<div id="buckleCfgModal" class="modal-mask hidden">
+  <div class="modal-box" style="max-width:480px">
+    <div class="modal-head">
+      <span>⚙ 弹性特征值屈曲与一致缺陷模态参数</span>
+      <button type="button" class="ibtn" id="buckleCfgClose">关闭</button>
+    </div>
+    <div class="modal-body" style="padding:12px 16px;font-size:12.5px;display:flex;flex-direction:column;gap:8px">
+      <div class="inline-row"><span class="row-lab">求解屈曲阶数</span><input type="number" id="bk-cfg-nmodes" min="1" max="30" value="6" style="width:80px" /><span style="color:var(--mut);font-size:11px">阶（默认 6 阶，便于跳过局部细杆模态）</span></div>
+      <div class="inline-row"><span class="row-lab">参考荷载模式</span>
+        <select id="bk-cfg-refmode" style="flex:1">
+          <option value="single">单参考工况 / 组合（快）</option>
+          <option value="all_uls">多 ULS 组合批量扫描（自动锁定最小 λcr）</option>
+        </select>
+      </div>
+      <div class="inline-row" id="bk-cfg-refcase-row"><span class="row-lab">参考荷载选择</span>
+        <select id="bk-cfg-refcase" style="flex:1"><option value="AUTO_GRAVITY">自动选取重力控制 ULS 组合</option></select>
+      </div>
+      <div class="inline-row"><span class="row-lab">局部模态能量阈值</span><input type="number" id="bk-cfg-locthresh" min="0.3" max="0.98" step="0.05" value="0.65" style="width:80px" /><span style="color:var(--mut);font-size:11px">单杆应变能占比 &gt; 阈值且参与杆≤2 标为局部</span></div>
+      <div style="border-top:1px solid var(--bd);margin:4px 0;padding-top:8px;font-weight:600;font-size:12px">二阶弹性法 / 直接分析法整体初始缺陷联动</div>
+      <div class="inline-row"><span class="row-lab">整体缺陷模式</span>
+        <select id="bk-cfg-impmode" style="flex:1">
+          <option value="auto">自动（有楼层用假想力 / 无楼层空间结构用屈曲模态）</option>
+          <option value="notional">楼层等效假想水平力 (GB 50017 §5.2.1)</option>
+          <option value="buckling_mode">一致缺陷模态法 (屈曲模态 ±Δ 初始几何缺陷)</option>
+        </select>
+      </div>
+      <div class="inline-row"><span class="row-lab">缺陷幅值基准</span>
+        <select id="bk-cfg-impbase" style="flex:1">
+          <option value="auto">自动（网壳/拱 L/300 · 框架/塔 H/250）</option>
+          <option value="L_300">空间网壳 / 大跨拱 L/300 (JGJ 7 §4.3.3)</option>
+          <option value="H_250">框架 / 柱塔 H/250 (GB 50017 §5.2.1)</option>
+          <option value="custom">自定义分母</option>
+        </select>
+        <input type="number" id="bk-cfg-impdenom" min="50" max="2000" value="300" style="width:68px" title="自定义分母" />
+      </div>
+      <div class="inline-row"><label class="chk"><input type="checkbox" id="bk-cfg-bidir" checked /> 正负双向 (+Δ / -Δ) 缺陷包络</label></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="ibtn" id="btnBuckleCfgSave">仅保存参数</button>
+      <button type="button" class="ibtn solid" id="btnBuckleCfgRun">保存并立即计算</button>
+    </div>
+  </div>
+</div>
+<!-- 屈曲分析未计算/已过期非阻塞确认弹窗 -->
+<div id="staleBucklingModal" class="modal-mask hidden">
+  <div class="modal-box" style="max-width:440px">
+    <div class="modal-head">
+      <span>弹性屈曲模态分析提示</span>
+      <button type="button" class="ibtn" id="staleBuckleClose">关闭</button>
+    </div>
+    <div class="modal-body" id="staleBuckleMsg" style="padding:14px 16px;font-size:12.5px;line-height:1.6">当前稳定分析方法依赖屈曲模态，但屈曲结果尚未计算或已过期。</div>
+    <div class="modal-foot">
+      <button type="button" class="ibtn" id="btnStaleBuckleContinue">直接继续设计</button>
+      <button type="button" class="ibtn solid" id="btnStaleBuckleRecalc">先重算屈曲再设计</button>
+    </div>
+  </div>
+</div>
 <!-- 工程拆分保存/打开对话框（主模型 JSON + 同名结果文件夹） -->
 <!-- 结构建模模板向导（SAP2000 / PKPM 风格：4 类模板 + 实时预览） -->
 <div id="tplModal" class="modal-mask hidden">
@@ -1935,6 +2016,7 @@
 <script src="toolbox.js"></script>
 <script src="solver.js"></script>
 <script src="response_spectrum.js"></script>
+<script src="buckling_analysis.js"></script>
 <script src="compute_client.js"></script>
 <script src="yjk_model.js"></script>
 <script src="model_check.js"></script>
@@ -3000,6 +3082,7 @@
     loadCombos = [];
     caseAnas = {};
     if (typeof rsRes !== "undefined") { rsRes = null; }
+    if (typeof buckleRes !== "undefined") { buckleRes = null; }
     if (typeof rsRunMeta !== "undefined") { rsRunMeta = null; }
     if (typeof D !== "undefined") { D.autoWindMeta = null; }
     if (typeof rsCrossCheck !== "undefined") { rsCrossCheck = null; rsOsRes = null; }
@@ -5164,6 +5247,14 @@
           out = FrameResponseSpectrum.getModeAna(rsRes, mIdx);
         }
       }
+    } else if (vc.indexOf("BUCKLE:") === 0 && typeof buckleRes !== "undefined" && buckleRes && buckleRes.ok) {
+      var bIdx = parseInt(vc.slice(7), 10) - 1;
+      if (bIdx >= 0) {
+        if (buckleRes.modeAnas && buckleRes.modeAnas[bIdx]) { out = buckleRes.modeAnas[bIdx]; }
+        else if (window.FrameBuckling && typeof FrameBuckling.getModeAna === "function") {
+          out = FrameBuckling.getModeAna(buckleRes, bIdx);
+        }
+      }
     } else if (vc.indexOf("CASE:") === 0) {
       var cid = vc.slice(5);
       if (caseAnas[cid] && caseAnas[cid].ok) { out = caseAnas[cid]; }
@@ -5192,7 +5283,7 @@
   // 切换查看工况/组合/反应谱方向/振型：零有限元重算，直接复用缓存瞬间切换（< 5ms）
   function applyViewCaseFromCache() {
     if (dirtyFlags.static && window.FrameCompute) { rebuildAsync(); return; }
-    var hasCache = (caseAnas && Object.keys(caseAnas).length > 0) || (rsRes && rsRes.ok);
+    var hasCache = (caseAnas && Object.keys(caseAnas).length > 0) || (rsRes && rsRes.ok) || (buckleRes && buckleRes.ok);
     if (!hasCache) { rebuild({ async: true }); return; }
     var nextAna = selectAnaForViewCase(D.viewCase || "ALL_SUM", null);
     if (!nextAna) { rebuild({ async: true }); return; }
@@ -5599,6 +5690,7 @@
   var _pColorStatsFrameCache = null;
   var designRes = null, overallRes = null, extModalSpectrum = null, designKeep = false;
   var rsRes = null, rsRunMeta = null, rsOwnedModal = false, rsCrossCheck = null, rsOsRes = null;
+  var buckleRes = null, buckleRunMeta = null, buckleOsRes = null, buckleCrossCheck = null;
   var currentCalcMid = null, currentCalcSlab = null, selectedSlabItem = null, slabDesignOverrides = {}, calcPaneMode = "member";
   var lastFullProcessCheck = null;
   var lastCalcMd = "", lastCalcTitle = "", lastCalcHtml = "";
@@ -5660,6 +5752,10 @@
       get rsOsRes() { return rsOsRes; }, set rsOsRes(v) { rsOsRes = v; },
       get rsOwnedModal() { return rsOwnedModal; }, set rsOwnedModal(v) { rsOwnedModal = v; },
       get rsRes() { return rsRes; }, set rsRes(v) { rsRes = v; },
+      get buckleRes() { return buckleRes; }, set buckleRes(v) { buckleRes = v; },
+      get buckleRunMeta() { return buckleRunMeta; }, set buckleRunMeta(v) { buckleRunMeta = v; },
+      get buckleOsRes() { return buckleOsRes; }, set buckleOsRes(v) { buckleOsRes = v; },
+      get buckleCrossCheck() { return buckleCrossCheck; }, set buckleCrossCheck(v) { buckleCrossCheck = v; },
       get rsRunMeta() { return rsRunMeta; }, set rsRunMeta(v) { rsRunMeta = v; },
       get selAreas() { return selAreas; }, set selAreas(v) { selAreas = v; },
       get selCuts() { return selCuts; }, set selCuts(v) { selCuts = v; },
@@ -5785,7 +5881,7 @@
   /* ================= 重建（支持异步 Worker + 智能脏标记调度） ================= */
 
   var modelRev = 0;
-  var dirtyFlags = { static: false, spectrum: false, design: false };
+  var dirtyFlags = { static: false, spectrum: false, buckling: false, design: false };
   var lastComputeMeta = { text: "", ms: 0 };
   var _autoChainRunning = false;
   var _manualExecRunning = false;
@@ -10122,6 +10218,7 @@
     setBtnActiveById("btn-calcbook", calcOpen && (calcPaneMode === "member" || calcPaneMode === "slab"));
     setBtnActiveById("btn-design-toolbox", !!toolboxOpen);
     setBtnActiveById("btn-rs-report", calcOpen && calcPaneMode === "spectrum");
+    setBtnActiveById("btn-buckle-report", calcOpen && calcPaneMode === "buckling");
     setBtnActiveById("rib-overall-cfg", ovModalOpen);
     setBtnActiveById("yjk-rib-overall-cfg", ovModalOpen);
     setBtnActiveById("btn-model-overall-cfg", ovModalOpen);

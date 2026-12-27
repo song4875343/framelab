@@ -17,6 +17,7 @@ function ensureScriptsLoaded() {
     "solver.js",
     "load_cases.js",
     "response_spectrum.js",
+    "buckling_analysis.js",
     "column_pmm.js",
     "second_order.js",
     "effective_length.js",
@@ -64,6 +65,13 @@ self.onmessage = function (ev) {
         onProgress: function (pct, detail) { postProgress(pct, detail); }
       });
       result = self.FrameResponseSpectrum.run(rsArgs);
+
+    } else if (kind === "bucklingAnalysis") {
+      var bkArgs = Object.assign({}, payload, {
+        solver: self.FrameSolver,
+        onProgress: function (pct, detail) { postProgress(pct, detail); }
+      });
+      result = self.FrameBuckling.run(bkArgs);
 
     } else if (kind === "runDesign") {
       postProgress(5, "准备荷载组合与构件截面参数...");

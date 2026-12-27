@@ -25,6 +25,7 @@ const CORE_MODULES = [
   "calcbook.js",
   "solver.js",
   "response_spectrum.js",
+  "buckling_analysis.js",
   "yjk_model.js",
   "model_check.js",
   "rebar_plan.js",
@@ -48,6 +49,7 @@ const FrameLoadCases = globalThis.FrameLoadCases;
 const FrameModelCheck = globalThis.FrameModelCheck;
 const FrameSolver = globalThis.FrameSolver;
 const FrameResponseSpectrum = globalThis.FrameResponseSpectrum;
+const FrameBuckling = globalThis.FrameBuckling;
 const FrameDesign = globalThis.FrameDesign;
 const FrameOverallReport = globalThis.FrameOverallReport;
 const FrameRebarPlan = globalThis.FrameRebarPlan;
@@ -737,6 +739,7 @@ const api = {
   FrameModelCheck,
   FrameSolver,
   FrameResponseSpectrum,
+  FrameBuckling,
   FrameDesign,
   FrameOverallReport,
   FrameRebarPlan,
@@ -813,6 +816,42 @@ const api = {
   /**
    * 单独执行振型分解反应谱分析（参数取自 overallCfg）
    */
+  runBuckling(state, opts) {
+    if (!state || !state.model) throw new Error("runBuckling 需要包含 model 的状态对象");
+    if (!FrameBuckling || typeof FrameBuckling.run !== "function") throw new Error("FrameBuckling 未加载");
+    const cfg = Object.assign({}, state.bucklingCfg || {}, (opts && opts.bucklingCfg) || {}, opts || {});
+    const bk = FrameBuckling.run({
+      solver: FrameSolver,
+      model: state.model,
+      dim: state.dim,
+      memMat: state.memMat,
+      memSec: state.memSec,
+      memStiff: state.memStiff,
+      memReleases: state.memReleases,
+      memEcc: state.memEcc,
+      stiffMods: state.stiffMods,
+      memMods: state.memMods,
+      soilM: state.soilM,
+      areaMat: state.areaMat,
+      areaSec: state.areaSec,
+      memDiv: state.memDiv,
+      areaDiv: state.areaDiv,
+      rigidDiaphragm: state.rigidDiaphragm,
+      NSUB: state.NSUB,
+      AMESH: state.AMESH,
+      HMAX: state.HMAX,
+      loadCaseStore: state.loadCaseStore,
+      combos: state.combos,
+      nodeLoads: state.nodeLoads,
+      memLoads: state.memLoads,
+      areaLoads: state.areaLoads,
+      refLoads: opts && opts.refLoads,
+      bucklingCfg: cfg
+    });
+    state.buckleRes = bk;
+    return bk;
+  },
+
   runSpectrum(state, opts) {
     opts = opts || {};
     if (!state || !state.model) throw new Error("runSpectrum 需要包含 model 的状态对象");

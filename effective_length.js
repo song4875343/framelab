@@ -90,7 +90,7 @@
     },
     {
       id: "buckling",
-      name: "一阶弹性屈曲模态反算法（仅 2D 面内 · 不含缺陷）",
+      name: "一阶弹性屈曲模态反算法（2D/3D 通用 · 自动跳过局部模态）",
       scope: "复杂 2D 门刚、不等高高低跨、带吊车阶形柱、带摇摆柱及变截面刚架精确计算 μx",
       pros: "理论基准严格，原生计入 12 段变截面、牛腿截面突变、集中吊车荷载及摇摆柱耦合",
       cons: "当前仅实现 2D X-Z 平面（3D 空间结构须改用二阶/直接法或 3D 特征值工具）；不含初始缺陷、残余应力与非线性，需配合 φ 验算"
@@ -119,7 +119,7 @@
   ];
   var OUT_PLANE_METHODS = [
     { id: "brace_spacing", name: "隅撑/墙梁侧向支承间距法（默认）" },
-    { id: "buckling_3d",   name: "3D 弹性屈曲特征值法（预留接口）" },
+    { id: "buckling_3d",   name: "3D 弹性屈曲特征值法（双向反算 μx/μy）" },
     { id: "manual",        name: "手动覆写 μy / l0y" }
   ];
 
@@ -1764,6 +1764,110 @@
     };
   }
 
+
+  /**
+   * 由一级模块 FrameBuckling 的 2D/3D 多阶屈曲结果反算各受压构件计算长度系数（支持 2D 与 3D buckling_3d）
+   * 优先采用用户选定或自动筛出的整体屈曲模态（跳过局部细杆伪模态）
+   */
+  function computeBucklingEffectiveLengthsFromRes(model, memMat, memSec, axialMap, buckleRes, opts) {
+    opts = opts || {};
+    if (!buckleRes || !buckleRes.ok || !Array.isArray(buckleRes.modes) || !buckleRes.modes.length) {
+      return { ok: false, method: "buckling", reason: "no valid buckleRes", muByMember: {} };
+    }
+    var is3D = !!buckleRes.is3D;
+    var selList = (Array.isArray(buckleRes.selectedModes) && buckleRes.selectedModes.length)
+      ? buckleRes.selectedModes
+      : [buckleRes.governingGlobalMode || 1];
+    var modeMap = {};
+    buckleRes.modes.forEach(function (md) { modeMap[md.mode] = md; });
+    var primaryMode = modeMap[selList[0]] || buckleRes.modes[0];
+    var lambdaPrimary = primaryMode ? primaryMode.lambdaCr : buckleRes.governingLambdaCr;
+    if (!(lambdaPrimary > 1e-9) || !isFinite(lambdaPrimary)) {
+      return { ok: false, method: "buckling", reason: "invalid lambdaCr", muByMember: {} };
+    }
+
+    // 3D 时分别尝试匹配 X / Y 主导整体模态，缺失则统一取主控制整体模态
+    var govByDir = buckleRes.governingByDir || {};
+    var modeX = (govByDir.X && selList.indexOf(govByDir.X.mode) >= 0) ? modeMap[govByDir.X.mode] : primaryMode;
+    var modeY = is3D
+      ? ((govByDir.Y && selList.indexOf(govByDir.Y.mode) >= 0) ? modeMap[govByDir.Y.mode]
+        : (govByDir.Y ? modeMap[govByDir.Y.mode] : primaryMode))
+      : null;
+
+    var lambdaX = (modeX && modeX.lambdaCr > 1e-9) ? modeX.lambdaCr : lambdaPrimary;
+    var lambdaY = (modeY && modeY.lambdaCr > 1e-9) ? modeY.lambdaCr : lambdaPrimary;
+
+    var refAx = buckleRes.refAxialByMember || {};
+    var muByMember = {};
+    var members = (model && model.members) || [];
+    var nMap = {};
+    ((model && model.nodes) || []).forEach(function (n) { nMap[n.id] = n; });
+
+    members.forEach(function (m) {
+      if (!m) { return; }
+      var mid = m.id;
+      var N = (refAx[String(mid)] != null && refAx[String(mid)] > 1e-3)
+        ? Number(refAx[String(mid)])
+        : ((axialMap && axialMap[mid] != null) ? Number(axialMap[mid]) : 0);
+      if (!(N > 1e-3)) { return; }
+
+      var nA = nMap[m.a], nB = nMap[m.b];
+      var L = (m.L && m.L > 1e-6) ? Number(m.L)
+        : ((nA && nB) ? Math.hypot((nB.x || 0) - (nA.x || 0), (nB.y || 0) - (nA.y || 0), (nB.z || 0) - (nA.z || 0)) : 4.0);
+      if (!(L > 1e-6)) { return; }
+
+      var mat = (memMat && memMat[mid]) || {};
+      var E = (mat.E && mat.E > 0) ? Number(mat.E) : 2.06e8; // kN/m^2
+      var sec = (memSec && memSec[mid]) || {};
+      var tp = computeTaperedProps(sec);
+      var IzMax = tp.IzMax || 1e-4;
+      var IzMin = tp.IzMin || IzMax;
+      var IyMax = tp.IyMax || tp.IzMax || 1e-4;
+      var IyMin = tp.IyMin || IyMax;
+
+      var PcrX = lambdaX * N;
+      var muX = Math.sqrt((Math.PI * Math.PI * E * IzMax) / Math.max(PcrX * L * L, 1e-9));
+      var muXMin = Math.sqrt((Math.PI * Math.PI * E * IzMin) / Math.max(PcrX * L * L, 1e-9));
+      var rec = {
+        muX: clamp(muX, 0.5, 10.0),
+        muXMin: clamp(muXMin, 0.35, 10.0),
+        l0x: clamp(muX, 0.5, 10.0) * L,
+        N: N, Pcr: PcrX, Iref: IzMax, lambdaCr: lambdaX,
+        modeNo: modeX ? modeX.mode : primaryMode.mode,
+        is3D: is3D,
+        skippedLocalCount: buckleRes.localCount || 0,
+        refCaseLabel: buckleRes.refCaseLabel || ""
+      };
+      if (is3D) {
+        var PcrY = lambdaY * N;
+        var muY = Math.sqrt((Math.PI * Math.PI * E * IyMax) / Math.max(PcrY * L * L, 1e-9));
+        var muYMin = Math.sqrt((Math.PI * Math.PI * E * IyMin) / Math.max(PcrY * L * L, 1e-9));
+        rec.muY = clamp(muY, 0.5, 10.0);
+        rec.muYMin = clamp(muYMin, 0.35, 10.0);
+        rec.l0y = rec.muY * L;
+        rec.PcrY = PcrY;
+        rec.IyRef = IyMax;
+        rec.lambdaCrY = lambdaY;
+        rec.modeNoY = modeY ? modeY.mode : primaryMode.mode;
+      }
+      muByMember[mid] = rec;
+    });
+
+    return {
+      ok: true,
+      method: is3D ? "buckling_3d" : "buckling",
+      is3D: is3D,
+      lambdaCr: lambdaPrimary,
+      governingMode: primaryMode ? primaryMode.mode : 1,
+      skippedLocalCount: buckleRes.localCount || 0,
+      refCaseLabel: buckleRes.refCaseLabel || "",
+      muByMember: muByMember,
+      note: (is3D ? "3D 弹性屈曲模态反算法" : "2D 弹性屈曲模态反算法") +
+        " B" + (primaryMode ? primaryMode.mode : 1) + " λcr=" + lambdaPrimary.toFixed(3) +
+        ((buckleRes.localCount > 0) ? ("（已自动跳过 " + buckleRes.localCount + " 阶局部伪模态）") : "")
+    };
+  }
+
   /**
    * GB 51022-2015 附录 A.0.8 一阶整体侧向刚度法（默认）
    * 核心流程：
@@ -1990,7 +2094,7 @@
     return { ok: false, mode: (opts && opts.mode) || "second_order_elastic", reason: "second_order.js not loaded", comboAnas: {}, effCombos: [] };
   }
 
-  function resolveOutPlaneLengths(m, info, overrides, topo, outPlaneMethod) {
+  function resolveOutPlaneLengths(m, info, overrides, topo, outPlaneMethod, opts) {
     overrides = overrides || {};
     var L = Math.max(0.1, (m && m.L) || (info && info.vec && info.vec.L) || 4.0);
     var LuY = (topo && topo.y && topo.y.Lu) || L;
@@ -2008,9 +2112,33 @@
       var gov = Math.max(effL1Bot || effL1Top, effL1Top || effL1Bot);
       var botUse = effL1Bot || gov;
       var topUse = effL1Top || gov;
+      var b3dRec = (reqMethod === "buckling_3d" && opts && opts.bucklingRes && opts.bucklingRes.ok && m && opts.bucklingRes.muByMember && opts.bucklingRes.muByMember[m.id]) ? opts.bucklingRes.muByMember[m.id] : null;
+      if (b3dRec && b3dRec.muY != null && isFinite(b3dRec.muY)) {
+        var b3dL0y = b3dRec.l0y != null ? b3dRec.l0y : (b3dRec.muY * L);
+        return {
+          method: "buckling_3d",
+          muY: b3dRec.muY,
+          l0y: b3dL0y,
+          l1Top: topUse,
+          l1Bot: botUse,
+          note: "3D 弹性屈曲模态反算 B" + (b3dRec.modeNoY || b3dRec.modeNo || 1) + " λcr,y=" + (b3dRec.lambdaCrY || b3dRec.lambdaCr).toFixed(2) + " → μy=" + b3dRec.muY.toFixed(3) + "（侧撑间距 " + gov.toFixed(2) + "m）"
+        };
+      }
       var useNote = "隅撑/侧撑间距法 l1,top=" + topUse.toFixed(2) + "m, l1,bot=" + botUse.toFixed(2) + "m";
-      if (reqMethod === "buckling_3d") { useNote += "（3D 屈曲接口预留，暂回退侧撑间距法）"; }
+      if (reqMethod === "buckling_3d") { useNote += "（未提供 3D 屈曲缓存，暂回退侧撑间距法）"; }
       return { method: reqMethod === "buckling_3d" ? "buckling_3d_fallback" : "brace_spacing", muY: gov / L, l0y: gov, l1Top: topUse, l1Bot: botUse, note: useNote };
+    }
+    var b3dRec2 = (reqMethod === "buckling_3d" && opts && opts.bucklingRes && opts.bucklingRes.ok && m && opts.bucklingRes.muByMember && opts.bucklingRes.muByMember[m.id]) ? opts.bucklingRes.muByMember[m.id] : null;
+    if (b3dRec2 && b3dRec2.muY != null && isFinite(b3dRec2.muY)) {
+      var b3dL0y2 = b3dRec2.l0y != null ? b3dRec2.l0y : (b3dRec2.muY * L);
+      return {
+        method: "buckling_3d",
+        muY: b3dRec2.muY,
+        l0y: b3dL0y2,
+        l1Top: LuY,
+        l1Bot: LuY,
+        note: "3D 弹性屈曲模态反算 B" + (b3dRec2.modeNoY || b3dRec2.modeNo || 1) + " λcr,y=" + (b3dRec2.lambdaCrY || b3dRec2.lambdaCr).toFixed(2) + " → μy=" + b3dRec2.muY.toFixed(3)
+      };
     }
     return { method: reqMethod === "buckling_3d" ? "buckling_3d_fallback" : "brace_spacing", muY: null, l0y: null, l1Top: LuY, l1Bot: LuY, note: "" };
   }
@@ -2029,7 +2157,7 @@
     var LuY = topo.y.Lu;
     var selfInfo = (ctx && m && ctx.memInfo && ctx.memInfo[m.id]) || null;
     var selfTaper = (selfInfo && selfInfo.taper) || { tapered: false, gamma: 0, IzEq: 1, IzMax: 1, IzMin: 1, taperRatio: 1 };
-    var opRes = resolveOutPlaneLengths(m, selfInfo, overrides, topo, outPlaneMethod);
+    var opRes = resolveOutPlaneLengths(m, selfInfo, overrides, topo, outPlaneMethod, optsObj);
 
     // 0. 手动覆写
     var hasManX = (inPlaneMethod === "manual") ||
@@ -2136,13 +2264,20 @@
     // 3. 一阶弹性屈曲模态反算法（Ke·φ=λ·Kg·φ）
     if (inPlaneMethod === "buckling" && optsObj.bucklingRes && optsObj.bucklingRes.ok && m && optsObj.bucklingRes.muByMember && optsObj.bucklingRes.muByMember[m.id]) {
       var bRec = optsObj.bucklingRes.muByMember[m.id];
-      var muYB = opRes.muY != null ? opRes.muY : 1.0;
-      var l0yB = opRes.l0y != null ? opRes.l0y : (muYB * LuY);
+      var muYB = opRes.muY != null ? opRes.muY : (bRec.is3D && bRec.muY != null ? bRec.muY : 1.0);
+      var l0yB = opRes.l0y != null ? opRes.l0y : (bRec.is3D && bRec.l0y != null ? bRec.l0y : (muYB * LuY));
+      var outMethodB = (opRes.method === "buckling_3d" || (bRec.is3D && opRes.muY == null && bRec.muY != null)) ? "buckling_3d" : opRes.method;
       return {
         material: "steel",
-        method: "buckling", inPlaneMethod: "buckling", outPlaneMethod: opRes.method,
+        method: bRec.is3D ? "buckling_3d" : "buckling", inPlaneMethod: "buckling", outPlaneMethod: outMethodB,
         swayMode: isSway ? "sway" : "nonsway",
-        swayLabel: "一阶弹性屈曲模态反算法（Ke·φ=λ·Kg·φ，参考大端截面）",
+        swayLabel: (bRec.is3D ? "3D 弹性屈曲模态反算法" : "2D 弹性屈曲模态反算法") + "（B" + (bRec.modeNo || 1) + "，Ke·φ=λ·Kg·φ，参考大端截面）",
+        bucklingModeNo: bRec.modeNo || 1,
+        bucklingModeNoY: bRec.modeNoY || null,
+        bucklingLambdaCrY: bRec.lambdaCrY || null,
+        bucklingSkippedLocal: bRec.skippedLocalCount || 0,
+        bucklingRefCaseLabel: bRec.refCaseLabel || "",
+        is3DBuckling: !!bRec.is3D,
         manual: false, mechanism: false,
         skipInPlanePhi: false, directAnalysis: false,
         segL: L, LuX: LuX, LuY: LuY,
@@ -2591,6 +2726,7 @@
     solveMuSway: solveMuSway,
     solveMuGB51022Table: solveMuGB51022Table,
     solve2DBucklingEffectiveLengths: solve2DBucklingEffectiveLengths,
+    computeBucklingEffectiveLengthsFromRes: computeBucklingEffectiveLengthsFromRes,
     resolveOutPlaneLengths: resolveOutPlaneLengths,
     computeConcreteEffectiveLength: computeConcreteEffectiveLength,
     computeSteelEffectiveLength: computeSteelEffectiveLength,

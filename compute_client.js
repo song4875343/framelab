@@ -24,6 +24,7 @@
   var KIND_LABELS = {
     solveAllCases: "多工况静力分析",
     responseSpectrum: "振型分解反应谱",
+    bucklingAnalysis: "弹性特征值屈曲",
     runDesign: "规范配筋与综合指标设计",
     evaluateOverall: "总体综合指标核算"
   };
@@ -193,6 +194,10 @@
           ));
         } else if (kind === "responseSpectrum") {
           finishOk(global.FrameResponseSpectrum.run(
+            Object.assign({}, payload, { solver: global.FrameSolver, onProgress: onProg })
+          ));
+        } else if (kind === "bucklingAnalysis") {
+          finishOk(global.FrameBuckling.run(
             Object.assign({}, payload, { solver: global.FrameSolver, onProgress: onProg })
           ));
         } else if (kind === "runDesign") {

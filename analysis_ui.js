@@ -2767,6 +2767,344 @@
       _H.draw();
     }
 
+
+    // =========================================================================
+    // 弹性特征值屈曲模态分析（与反应谱分析平齐的一级分析模块）
+    // =========================================================================
+    function getBucklingCfg() {
+      var raw = _H.D.bucklingCfg || {};
+      if (window.FrameBuckling && typeof FrameBuckling.normalizeCfg === "function") {
+        return FrameBuckling.normalizeCfg(raw);
+      }
+      return Object.assign({
+        numModes: 6, refMode: "single", refCaseKey: "AUTO_GRAVITY",
+        localEnergyThresh: 0.65, selectedModes: [],
+        imperfectionMode: "auto", imperfectionBase: "auto",
+        imperfectionDenom: 300, imperfectionBidirectional: true
+      }, raw);
+    }
+
+    function needsBucklingForDesign() {
+      var cfg = _H.D.overallCfg || {};
+      var inM = cfg.inPlaneMethod || "gb51022_a08";
+      var outM = cfg.outPlaneMethod || "brace_spacing";
+      if (inM === "buckling" || outM === "buckling_3d") { return true; }
+      if (inM === "second_order_elastic" || inM === "direct_elastic") {
+        var bcfg = getBucklingCfg();
+        if (bcfg.imperfectionMode === "buckling_mode") { return true; }
+      }
+      return false;
+    }
+
+    function updateBuckleSummary() {
+      var cfg = getBucklingCfg();
+      var brief = $("buckle-cfg-brief");
+      if (brief) {
+        var refTxt = cfg.refMode === "all_uls" ? "多ULS扫描" : (cfg.refCaseKey === "AUTO_GRAVITY" ? "自动重力组合" : cfg.refCaseKey);
+        var impTxt = cfg.imperfectionMode === "buckling_mode" ? "一致缺陷模态" : (cfg.imperfectionMode === "notional" ? "假想力" : "自动缺陷");
+        brief.textContent = cfg.numModes + "阶 · " + refTxt + " · " + impTxt;
+      }
+      var badge = $("buckle-status-badge-ana");
+      var box = $("buckle-summary-box");
+      if (!_H.buckleRes) {
+        if (badge) { badge.className = "rs-st-badge none"; badge.textContent = "未计算"; }
+        if (box) { box.textContent = "尚未运行屈曲分析；点击上方工具栏「▶ 屈曲分析」求解 2D/3D 多阶屈曲系数 λcr 与失稳模态（联动计算长度/二阶/直接分析法）。"; }
+        return;
+      }
+      if (!_H.buckleRes.ok) {
+        if (badge) { badge.className = "rs-st-badge stale"; badge.textContent = "失败"; }
+        if (box) { box.textContent = "✘ 屈曲分析失败：" + (_H.buckleRes.error || "求解未收敛"); }
+        return;
+      }
+      var isStale = !!(_H.dirtyFlags && _H.dirtyFlags.buckling);
+      if (badge) {
+        badge.className = "rs-st-badge " + (isStale ? "stale" : "ok");
+        badge.textContent = isStale ? "待重算" : "已计算";
+      }
+      if (box) {
+        var gov = _H.buckleRes.modes && _H.buckleRes.modes[(_H.buckleRes.governingGlobalMode || 1) - 1];
+        var lam = gov ? gov.lambdaCr : _H.buckleRes.governingLambdaCr;
+        var st = (window.FrameBuckling && FrameBuckling.classifyStabilityByLambda)
+          ? FrameBuckling.classifyStabilityByLambda(lam)
+          : { label: "" };
+        var parts = [
+          (_H.buckleRes.is3D ? "3D" : "2D") + " · " + (_H.buckleRes.modes ? _H.buckleRes.modes.length : 0) + "阶",
+          "整体控制 M" + (_H.buckleRes.governingGlobalMode || 1) + " λcr=" + (isFinite(lam) ? lam.toFixed(3) : "—"),
+          st.label || "",
+          "参考:" + (_H.buckleRes.refCaseLabel || _H.buckleRes.refCaseKey || "—")
+        ];
+        if (_H.buckleRes.localCount > 0) {
+          parts.push("已识别局部模态 " + _H.buckleRes.localCount + " 阶");
+        }
+        box.textContent = (isFinite(lam) && lam >= 4.0 ? "✔ " : "⚠ ") + parts.filter(Boolean).join(" · ");
+      }
+    }
+
+    function applyBuckleResult(res, opts, elapsedMs) {
+      opts = opts || {};
+      _H.buckleRes = res;
+      if (res && res.ok) {
+        if (_H.dirtyFlags) { _H.dirtyFlags.buckling = false; }
+        _H.buckleRunMeta = { cfg: getBucklingCfg(), modelRev: _H.modelRev, time: Date.now() };
+        if (isFinite(elapsedMs)) { _H.lastComputeMeta = { text: "屈曲 " + Math.round(elapsedMs) + "ms", ms: elapsedMs }; }
+        refreshLoadCaseUI();
+        if (!opts.keepView && !opts.skipViewRefresh) {
+          var gm = res.governingGlobalMode || 1;
+          _H.D.viewCase = "BUCKLE:" + gm;
+          _H.D.view = "disp";
+          if ($("view-lc-rib")) { $("view-lc-rib").value = _H.D.viewCase; }
+          _H.applyViewCaseFromCache();
+        }
+      }
+      updateBuckleSummary();
+      _H.syncDirtyUI();
+      if (!opts.skipViewRefresh) { _H.draw(); }
+      if (!$("calcPane").classList.contains("hidden") && _H.calcPaneMode === "buckling") {
+        openBucklingReport(true);
+      }
+      if (typeof _H.scheduleAutoSave === "function") { _H.scheduleAutoSave(); }
+      return res;
+    }
+
+    function buildBucklingRunArgs(opts) {
+      opts = opts || {};
+      _H.ensureCombosUpToDate(false);
+      var useCaseAnas = (_H.caseAnas && Object.keys(_H.caseAnas).length) ? _H.caseAnas : (_H.ana ? { D: _H.ana } : {});
+      var useCombos = (_H.loadCombos && _H.loadCombos.length) ? _H.loadCombos
+        : (window.FrameLoadCases ? FrameLoadCases.generateCombos(Object.keys(useCaseAnas), _H.D.loadCode || "GB55001") : []);
+      var cfg = Object.assign({}, getBucklingCfg(), opts.cfgOverride || {});
+      return {
+        model: _H.model,
+        dim: _H.D.dim || "2d",
+        loadCaseStore: _H.loadCaseStore,
+        caseAnas: useCaseAnas,
+        combos: useCombos,
+        memReleases: (typeof _H.memReleases !== "undefined") ? _H.memReleases : {},
+        memMat: _H.memMat,
+        memSec: _H.memSec,
+        autoSelfWeight: !!_H.D.autoSelfWeight,
+        cfg: cfg
+      };
+    }
+
+    function runBucklingFromUI(opts) {
+      opts = opts || {};
+      if (!window.FrameBuckling) {
+        if (!opts.silent) { alert("缺少 buckling_analysis.js，请与本页面放在同一目录"); }
+        return null;
+      }
+      if (_H.dirtyFlags.static || !_H.ana || !_H.ana.ok) {
+        _H.designKeep = true;
+        _H.rebuild({ sync: true, skipAutoChain: true });
+      }
+      if (!_H.ana || !_H.ana.ok) {
+        if (!opts.silent) { alert("静力模型不稳定，无法运行屈曲分析"); }
+        return null;
+      }
+      var t0 = performance.now();
+      var res = FrameBuckling.run(buildBucklingRunArgs(opts));
+      var dt = performance.now() - t0;
+      _H.buckleOsRes = null; _H.buckleCrossCheck = null;
+      return applyBuckleResult(res, opts, dt);
+    }
+
+    function runBucklingAsync(opts) {
+      opts = opts || {};
+      if (!window.FrameBuckling) {
+        if (!opts.silent) { alert("缺少 buckling_analysis.js，请与本页面放在同一目录"); }
+        return Promise.resolve(null);
+      }
+      if (!window.FrameCompute || opts.sync) {
+        return Promise.resolve(runBucklingFromUI(opts));
+      }
+      var prepPromise = (_H.dirtyFlags.static || !_H.ana || !_H.ana.ok || !_H.caseAnas || !Object.keys(_H.caseAnas).length)
+        ? _H.rebuildAsync({ skipAutoChain: true })
+        : Promise.resolve(_H.ana);
+      return prepPromise.then(function () {
+        if (!_H.ana || !_H.ana.ok) {
+          if (!opts.silent) { alert("静力模型不稳定，无法运行屈曲分析"); }
+          return null;
+        }
+        var myRev = _H.modelRev;
+        var t0 = performance.now();
+        var args = buildBucklingRunArgs(opts);
+        return FrameCompute.run("bucklingAnalysis", args, {
+          slot: "buckling",
+          label: "弹性特征值屈曲模态分析"
+        }).then(function (res) {
+          if (myRev !== _H.modelRev) { return null; }
+          _H.buckleOsRes = null; _H.buckleCrossCheck = null;
+          return applyBuckleResult(res, opts, performance.now() - t0);
+        }).catch(function (err) {
+          if (err && err.cancelled) { return null; }
+          if (!opts.silent) { alert("屈曲分析失败：" + (err && err.message ? err.message : err)); }
+          return null;
+        });
+      });
+    }
+
+    function previewBuckleMode(modeNum) {
+      if (!_H.buckleRes || !_H.buckleRes.ok) {
+        runBucklingFromUI({ silent: true, keepView: true });
+        if (!_H.buckleRes || !_H.buckleRes.ok) { return null; }
+      }
+      var m = Math.max(1, Math.min(_H.buckleRes.modes.length, parseInt(modeNum, 10) || 1));
+      _H.D.viewCase = "BUCKLE:" + m;
+      _H.D.view = "disp";
+      _H.D.menu = "result";
+      _H.setMenu("result", true);
+      if ($("view-lc-rib")) { $("view-lc-rib").value = _H.D.viewCase; }
+      _H.designKeep = true;
+      _H.applyViewCaseFromCache();
+      return _H.buckleRes.modes[m - 1];
+    }
+
+    function openBucklingReport(keepScroll) {
+      if (!window.FrameBuckling) { alert("缺少 buckling_analysis.js，请与本页面放在同一目录"); return; }
+      if (_H.toolboxOpen) { _H.closeToolbox(); }
+      if (!_H.buckleRes || !_H.buckleRes.ok) {
+        runBucklingFromUI({ silent: false, keepView: true });
+        if (!_H.buckleRes || !_H.buckleRes.ok) { return; }
+      }
+      _H.calcPaneMode = "buckling";
+      _H.currentCalcMid = null;
+      _H.currentCalcSlab = null;
+      var body = $("calcBody");
+      var prevScroll = keepScroll ? body.scrollTop : 0;
+      var nModes = _H.buckleRes.modes ? _H.buckleRes.modes.length : 0;
+      _H.lastCalcTitle = "弹性特征值屈曲模态分析报告（" + (_H.buckleRes.is3D ? "3D" : "2D") + " · " + nModes + "阶 · " + (_H.buckleRes.refCaseLabel || _H.buckleRes.refCaseKey || "") + "）";
+      _H.lastCalcMd = "";
+      var cmpHtml = (_H.buckleCrossCheck && window.FrameXara && FrameXara.renderBucklingCompareHtml)
+        ? FrameXara.renderBucklingCompareHtml(_H.buckleCrossCheck) : "";
+      _H.lastCalcHtml = FrameBuckling.renderReportHtml(_H.buckleRes, { isLight: !!_H.D.light, interactive: true, crossCheckHtml: cmpHtml });
+      $("calcTitle").textContent = _H.lastCalcTitle;
+      body.innerHTML = _H.lastCalcHtml;
+      var btns = body.querySelectorAll(".bk-preview-btn");
+      btns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var m = parseInt(btn.getAttribute("data-bk-preview") || btn.getAttribute("data-bk-mode"), 10) || 1;
+          previewBuckleMode(m);
+        });
+      });
+      var modeChks = body.querySelectorAll(".bk-mode-sel");
+      modeChks.forEach(function (chk) {
+        chk.addEventListener("change", function () {
+          var selList = [];
+          body.querySelectorAll(".bk-mode-sel").forEach(function (c) {
+            if (c.checked) {
+              var mn = parseInt(c.getAttribute("data-bk-mode"), 10);
+              if (mn >= 1) { selList.push(mn); }
+            }
+          });
+          if (_H.buckleRes && _H.buckleRes.ok) {
+            _H.buckleRes.selectedModes = selList;
+            if (selList.length) {
+              _H.buckleRes.governingGlobalMode = selList[0];
+              var gObj = _H.buckleRes.modes[selList[0] - 1];
+              if (gObj) { _H.buckleRes.governingLambdaCr = gObj.lambdaCr; }
+            }
+            if (!_H.D.bucklingCfg) { _H.D.bucklingCfg = getBucklingCfg(); }
+            _H.D.bucklingCfg.selectedModes = selList;
+            updateBuckleSummary();
+          }
+        });
+      });
+      var btnXara = body.querySelector("#bk-run-xara-btn");
+      if (btnXara && window.FrameXara && typeof FrameXara.runBucklingFromUI === "function") {
+        btnXara.addEventListener("click", function () { FrameXara.runBucklingFromUI(); });
+      }
+      $("calcPane").classList.remove("hidden");
+      if (keepScroll) { body.scrollTop = prevScroll; } else { body.scrollTop = 0; }
+      if (typeof _H.syncRibbonToggles === "function") { _H.syncRibbonToggles(); }
+    }
+
+    function openBuckleCfgModal() {
+      var modal = $("buckleCfgModal");
+      if (!modal) { return; }
+      var cfg = getBucklingCfg();
+      if ($("bk-cfg-nmodes")) { $("bk-cfg-nmodes").value = String(cfg.numModes); }
+      if ($("bk-cfg-refmode")) { $("bk-cfg-refmode").value = cfg.refMode || "single"; }
+      if ($("bk-cfg-locthresh")) { $("bk-cfg-locthresh").value = String(cfg.localEnergyThresh); }
+      if ($("bk-cfg-impmode")) { $("bk-cfg-impmode").value = cfg.imperfectionMode || "auto"; }
+      if ($("bk-cfg-impbase")) { $("bk-cfg-impbase").value = cfg.imperfectionBase || "auto"; }
+      if ($("bk-cfg-impdenom")) { $("bk-cfg-impdenom").value = String(cfg.imperfectionDenom || 300); }
+      if ($("bk-cfg-bidir")) { $("bk-cfg-bidir").checked = cfg.imperfectionBidirectional !== false; }
+      // 填充参考荷载下拉选项（ULS 组合 + 基础工况）
+      var sel = $("bk-cfg-refcase");
+      if (sel) {
+        _H.ensureCombosUpToDate(false);
+        var html = '<option value="AUTO_GRAVITY">自动选取重力控制 ULS 组合</option>';
+        (_H.loadCombos || []).forEach(function (c) {
+          if (c.enabled === false) { return; }
+          html += '<option value="COMBO:' + c.id + '">' + c.id + ' (' + c.category + '): ' + c.formula + '</option>';
+        });
+        var cids = Object.keys(_H.caseAnas || {});
+        cids.forEach(function (cid) {
+          html += '<option value="CASE:' + cid + '">单工况 ' + cid + '</option>';
+        });
+        sel.innerHTML = html;
+        sel.value = cfg.refCaseKey || "AUTO_GRAVITY";
+        if (sel.value !== (cfg.refCaseKey || "AUTO_GRAVITY")) { sel.value = "AUTO_GRAVITY"; }
+      }
+      var row = $("bk-cfg-refcase-row");
+      if (row) { row.style.display = (cfg.refMode === "all_uls") ? "none" : ""; }
+      modal.classList.remove("hidden");
+    }
+
+    function closeBuckleCfgModal() {
+      var modal = $("buckleCfgModal");
+      if (modal) { modal.classList.add("hidden"); }
+    }
+
+    function saveBuckleCfgFromModal() {
+      var next = {
+        numModes: Math.max(1, Math.min(30, parseInt(($("bk-cfg-nmodes") && $("bk-cfg-nmodes").value) || "6", 10) || 6)),
+        refMode: ($("bk-cfg-refmode") && $("bk-cfg-refmode").value) || "single",
+        refCaseKey: ($("bk-cfg-refcase") && $("bk-cfg-refcase").value) || "AUTO_GRAVITY",
+        localEnergyThresh: Math.max(0.3, Math.min(0.98, parseFloat(($("bk-cfg-locthresh") && $("bk-cfg-locthresh").value) || "0.65") || 0.65)),
+        imperfectionMode: ($("bk-cfg-impmode") && $("bk-cfg-impmode").value) || "auto",
+        imperfectionBase: ($("bk-cfg-impbase") && $("bk-cfg-impbase").value) || "auto",
+        imperfectionDenom: Math.max(50, Math.min(2000, parseInt(($("bk-cfg-impdenom") && $("bk-cfg-impdenom").value) || "300", 10) || 300)),
+        imperfectionBidirectional: !!($("bk-cfg-bidir") && $("bk-cfg-bidir").checked)
+      };
+      _H.D.bucklingCfg = window.FrameBuckling ? FrameBuckling.normalizeCfg(next) : next;
+      if (_H.dirtyFlags) { _H.dirtyFlags.buckling = true; }
+      updateBuckleSummary();
+      _H.syncDirtyUI();
+      if (typeof _H.scheduleAutoSave === "function") { _H.scheduleAutoSave(); }
+      return _H.D.bucklingCfg;
+    }
+
+    var _staleBuckleResolver = null;
+    function resolveStaleBucklingModal(choice) {
+      var modal = $("staleBucklingModal");
+      if (modal) { modal.classList.add("hidden"); }
+      if (_staleBuckleResolver) {
+        var r = _staleBuckleResolver;
+        _staleBuckleResolver = null;
+        r(choice);
+      }
+    }
+
+    function promptStaleBucklingIfNeeded(opts) {
+      opts = opts || {};
+      if (opts.silent || opts.skipBucklePrompt || !needsBucklingForDesign()) {
+        return Promise.resolve("continue");
+      }
+      var hasValid = !!(_H.buckleRes && _H.buckleRes.ok && !(_H.dirtyFlags && _H.dirtyFlags.buckling));
+      if (hasValid) { return Promise.resolve("continue"); }
+      var modal = $("staleBucklingModal");
+      if (!modal) { return Promise.resolve("recalc"); }
+      var msg = $("staleBuckleMsg");
+      if (msg) {
+        msg.textContent = (!_H.buckleRes || !_H.buckleRes.ok)
+          ? "当前钢结构稳定分析方法（屈曲反算法或一致缺陷模态法）依赖屈曲模态结果，但尚未运行屈曲分析。建议先计算屈曲模态再执行设计。"
+          : "模型或屈曲参数已修改，当前屈曲模态缓存已过期。建议先重算屈曲模态再执行设计。";
+      }
+      modal.classList.remove("hidden");
+      return new Promise(function (resolve) { _staleBuckleResolver = resolve; });
+    }
+
     function evaluateOverallFromUI() {
       if (!window.FrameOverallReport || !_H.designRes) { _H.overallRes = null; return null; }
       readOverallCfgFromUI();
@@ -2787,6 +3125,7 @@
         combos: (_H.designRes && _H.designRes.combos) || _H.loadCombos,
         designRes: _H.designRes, overallCfg: _H.D.overallCfg,
         modalSpectrum: _H.extModalSpectrum,
+        buckleRes: _H.buckleRes,
         loadBalance: lbInfo,
         dim: _H.D.dim || "2d", autoSelfWeight: !!_H.D.autoSelfWeight
       });
@@ -2845,6 +3184,8 @@
         inPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.inPlaneMethod) || "gb51022_a08",
         outPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.outPlaneMethod) || "brace_spacing",
         memReleases: (typeof _H.memReleases !== "undefined") ? _H.memReleases : {},
+        buckleRes: _H.buckleRes,
+        bucklingCfg: getBucklingCfg(),
         secForces: secForces
       });
       _H.dirtyFlags.design = false;
@@ -2930,6 +3271,8 @@
         inPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.inPlaneMethod) || "gb51022_a08",
         outPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.outPlaneMethod) || "brace_spacing",
         memReleases: (typeof _H.memReleases !== "undefined") ? _H.memReleases : {},
+          buckleRes: _H.buckleRes,
+          bucklingCfg: getBucklingCfg(),
           secForces: secForces
         };
         var overallArgs = window.FrameOverallReport ? {
@@ -2938,6 +3281,7 @@
           ana: _H.ana, caseAnas: useCaseAnas, loadCaseStore: _H.loadCaseStore,
           combos: useCombos, overallCfg: _H.D.overallCfg,
           modalSpectrum: _H.extModalSpectrum,
+          buckleRes: _H.buckleRes,
           dim: _H.D.dim || "2d", autoSelfWeight: !!_H.D.autoSelfWeight
         } : null;
         return FrameCompute.run("runDesign", { designArgs: designArgs, overallArgs: overallArgs }, {
@@ -3329,10 +3673,18 @@
           ? runResponseSpectrumAsync({ silent: !!opts.silent, keepView: true, skipViewRefresh: true, sync: !!opts.sync })
           : Promise.resolve(null);
         return pre.then(function () {
-          var checkRes = checkDesignStartNotice();
-          return runDesignAsync(opts).then(function (res) {
-            if (checkRes && !checkRes.ok) { refreshModelNotices(); }
-            return res;
+          return promptStaleBucklingIfNeeded(opts).then(function (bChoice) {
+            if (bChoice === "cancel") { return null; }
+            var bPre = (bChoice === "recalc")
+              ? runBucklingAsync({ silent: !!opts.silent, keepView: true, skipViewRefresh: true, sync: !!opts.sync })
+              : Promise.resolve(null);
+            return bPre.then(function () {
+              var checkRes = checkDesignStartNotice();
+              return runDesignAsync(opts).then(function (res) {
+                if (checkRes && !checkRes.ok) { refreshModelNotices(); }
+                return res;
+              });
+            });
           });
         });
       });
@@ -3466,8 +3818,27 @@
           rsStepPromise = Promise.resolve({ ok: true });
         }
 
+        // 3.5 稳定分析依赖屈曲模态时，全过程自动计算屈曲模态
+        var bkStepPromise = rsStepPromise.then(function (rsStep) {
+          if (!rsStep || !rsStep.ok) { return rsStep; }
+          if (!needsBucklingForDesign() || !window.FrameBuckling) { return { ok: true }; }
+          return runBucklingAsync({
+            silent: !!opts.silent,
+            keepView: true,
+            skipViewRefresh: true,
+            sync: !!opts.sync
+          }).then(function (br) {
+            if (br && br.ok) {
+              var gm = br.governingGlobalMode || 1;
+              var gObj = br.modes && br.modes[gm - 1];
+              stepsDone.push("屈曲模态(M" + gm + ",λcr=" + (gObj && isFinite(gObj.lambdaCr) ? gObj.lambdaCr.toFixed(2) : "—") + ")");
+            }
+            return { ok: true };
+          });
+        });
+
         // 4. 执行规范配筋设计并刷新指标报表（含第 11 章结果合理性判断）
-        return rsStepPromise.then(function (rsStep) {
+        return bkStepPromise.then(function (rsStep) {
           if (!rsStep || !rsStep.ok) {
             _H._manualExecRunning = false;
             _H.syncDirtyUI();
@@ -4366,6 +4737,15 @@
           opts.push('</optgroup>');
         }
       }
+      if (_H.buckleRes && _H.buckleRes.ok && _H.buckleRes.modes && _H.buckleRes.modes.length) {
+        opts.push('<optgroup label="屈曲失稳模态 (Buckling)">');
+        _H.buckleRes.modes.forEach(function (md) {
+          var locTag = md.isLocal ? " · 局部" : (md.mode === _H.buckleRes.governingGlobalMode ? " · 控制" : "");
+          var dirTag = md.domDir || "";
+          opts.push('<option value="BUCKLE:' + md.mode + '">屈曲 M' + md.mode + '（λcr=' + (isFinite(md.lambdaCr) ? md.lambdaCr.toFixed(3) : "—") + (dirTag ? (' · ' + dirTag) : "") + locTag + '）</option>');
+        });
+        opts.push('</optgroup>');
+      }
       var htmlOpts = opts.join("");
       ["view-lc-rib", "chk-lc-rib"].forEach(function (sid) {
         var sel = $(sid);
@@ -4537,6 +4917,65 @@
         openOverallDialog("seismic");
       });
     }
+    if ($("btn-buckle-run")) {
+      $("btn-buckle-run").addEventListener("click", function () {
+        runBucklingAsync({ silent: false });
+      });
+    }
+    if ($("btn-buckle-report")) {
+      $("btn-buckle-report").addEventListener("click", function () {
+        if (isCalcPaneOpen() && _H.calcPaneMode === "buckling") {
+          closeCalcBook();
+          return;
+        }
+        if ((!_H.buckleRes || !_H.buckleRes.ok) && window.FrameCompute) {
+          runBucklingAsync({ silent: false, keepView: true }).then(function (r) {
+            if (r && r.ok) { openBucklingReport(false); }
+          });
+        } else {
+          openBucklingReport(false);
+        }
+      });
+    }
+    if ($("btn-buckle-cfg")) {
+      $("btn-buckle-cfg").addEventListener("click", function () {
+        openBuckleCfgModal();
+      });
+    }
+
+    if ($("buckleCfgClose")) { $("buckleCfgClose").addEventListener("click", closeBuckleCfgModal); }
+    if ($("bk-cfg-refmode")) {
+      $("bk-cfg-refmode").addEventListener("change", function () {
+        var row = $("bk-cfg-refcase-row");
+        if (row) { row.style.display = ($("bk-cfg-refmode").value === "all_uls") ? "none" : ""; }
+      });
+    }
+    if ($("btnBuckleCfgSave")) {
+      $("btnBuckleCfgSave").addEventListener("click", function () {
+        saveBuckleCfgFromModal();
+        closeBuckleCfgModal();
+      });
+    }
+    if ($("btnBuckleCfgRun")) {
+      $("btnBuckleCfgRun").addEventListener("click", function () {
+        saveBuckleCfgFromModal();
+        closeBuckleCfgModal();
+        runBucklingAsync({ silent: false });
+      });
+    }
+    if ($("staleBuckleClose")) { $("staleBuckleClose").addEventListener("click", function () { resolveStaleBucklingModal("cancel"); }); }
+    if ($("btnStaleBuckleContinue")) { $("btnStaleBuckleContinue").addEventListener("click", function () { resolveStaleBucklingModal("continue"); }); }
+    if ($("btnStaleBuckleRecalc")) { $("btnStaleBuckleRecalc").addEventListener("click", function () { resolveStaleBucklingModal("recalc"); }); }
+    window.__onXaraBucklingResult = function (osRes, cmp) {
+      _H.buckleOsRes = osRes;
+      _H.buckleCrossCheck = cmp || ((_H.buckleRes && _H.buckleRes.ok && window.FrameXara && FrameXara.compareBuckling)
+        ? FrameXara.compareBuckling(_H.buckleRes, osRes) : null);
+      if (!$("calcPane").classList.contains("hidden") && _H.calcPaneMode === "buckling") {
+        openBucklingReport(true);
+      } else if (_H.buckleRes && _H.buckleRes.ok) {
+        openBucklingReport(false);
+      }
+    };
     if ($("ds-mem-kind")) {
       $("ds-mem-kind").addEventListener("change", function () {
         var val = $("ds-mem-kind").value;
@@ -4681,7 +5120,15 @@
       updateDesignBrief: updateDesignBrief,
       updateDesignSummary: updateDesignSummary,
       updateOverallCfgBrief: updateOverallCfgBrief,
-      updateRsSummary: updateRsSummary
+      updateRsSummary: updateRsSummary,
+      getBucklingCfg: getBucklingCfg,
+      updateBuckleSummary: updateBuckleSummary,
+      runBucklingAsync: runBucklingAsync,
+      runBucklingFromUI: runBucklingFromUI,
+      previewBuckleMode: previewBuckleMode,
+      openBucklingReport: openBucklingReport,
+      openBuckleCfgModal: openBuckleCfgModal,
+      resolveStaleBucklingModal: resolveStaleBucklingModal
     };
   }
 
