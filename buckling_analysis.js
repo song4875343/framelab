@@ -236,7 +236,28 @@
       }];
     }
 
-    var store = args.loadCaseStore || {};
+    var rawStore = args.loadCaseStore || {};
+    var store = {};
+    var lcMod = global.FrameLoadCases;
+    var swOpts = {
+      autoSelfWeight: !!args.autoSelfWeight,
+      autoSlabSelfWeight: !!args.autoSlabSelfWeight,
+      dim: args.dim
+    };
+    var caseKeys = Object.keys(rawStore);
+    if ((swOpts.autoSelfWeight || swOpts.autoSlabSelfWeight) && caseKeys.indexOf("D") < 0) {
+      caseKeys.push("D");
+    }
+    caseKeys.forEach(function (cid) {
+      var bucket = rawStore[cid] || { nodeLoads: {}, memLoads: {}, areaLoads: {} };
+      if (lcMod && typeof lcMod.distributeFreeSlabsToBucket === "function" && args.model) {
+        bucket = lcMod.distributeFreeSlabsToBucket(bucket, cid, args.model, args.areaMat, args.areaSec, swOpts);
+      }
+      if (cid === "D" && (swOpts.autoSelfWeight || swOpts.autoSlabSelfWeight) && lcMod && typeof lcMod.applySelfWeightToBucket === "function" && args.model) {
+        bucket = lcMod.applySelfWeightToBucket(bucket, args.model, args.memMat, args.memSec, args.areaMat, args.areaSec, swOpts);
+      }
+      store[cid] = bucket;
+    });
     var combos = Array.isArray(args.combos) ? args.combos : [];
 
     // 2) 多 ULS 组合批量扫描模式

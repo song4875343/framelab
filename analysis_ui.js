@@ -2868,6 +2868,7 @@
 
     function buildBucklingRunArgs(opts) {
       opts = opts || {};
+      if (typeof _H.syncActiveCaseRefs === "function") { _H.syncActiveCaseRefs(); }
       _H.ensureCombosUpToDate(false);
       var useCaseAnas = (_H.caseAnas && Object.keys(_H.caseAnas).length) ? _H.caseAnas : (_H.ana ? { D: _H.ana } : {});
       var useCombos = (_H.loadCombos && _H.loadCombos.length) ? _H.loadCombos
@@ -2882,7 +2883,21 @@
         memReleases: (typeof _H.memReleases !== "undefined") ? _H.memReleases : {},
         memMat: _H.memMat,
         memSec: _H.memSec,
+        memStiff: _H.memStiff,
+        memEcc: _H.memEcc,
+        stiffMods: _H.stiffMods,
+        memMods: _H.memMods,
+        soilM: _H.soilM,
+        areaMat: _H.areaMat,
+        areaSec: _H.areaSec,
+        memDiv: _H.memDiv,
+        areaDiv: _H.areaDiv,
+        rigidDiaphragm: _H.D.rigidDiaphragm,
+        NSUB: _H.D.NSUB,
+        AMESH: _H.D.AMESH,
+        HMAX: _H.D.HMAX != null ? _H.D.HMAX : 1.0,
         autoSelfWeight: !!_H.D.autoSelfWeight,
+        autoSlabSelfWeight: !!(_H.D.modelMode === "yjk" && _H.yjkProject ? _H.yjkProject.autoSlabSelfWeight : _H.D.autoSlabSelfWeight),
         cfg: cfg
       };
     }
@@ -2931,10 +2946,12 @@
         return FrameCompute.run("bucklingAnalysis", args, {
           slot: "buckling",
           label: "弹性特征值屈曲模态分析"
-        }).then(function (res) {
+        }).then(function (pack) {
           if (myRev !== _H.modelRev) { return null; }
           _H.buckleOsRes = null; _H.buckleCrossCheck = null;
-          return applyBuckleResult(res, opts, performance.now() - t0);
+          var res = (pack && pack.result !== undefined) ? pack.result : pack;
+          var dt = (pack && isFinite(pack.elapsedMs)) ? pack.elapsedMs : (performance.now() - t0);
+          return applyBuckleResult(res, opts, dt);
         }).catch(function (err) {
           if (err && err.cancelled) { return null; }
           if (!opts.silent) { alert("屈曲分析失败：" + (err && err.message ? err.message : err)); }
