@@ -359,3 +359,66 @@ body.light #raftHoverBox {
   box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
 }
 #raftPunchCard.hidden { display: none !important; }
+
+/* 变形放大拉杆、荷载编辑与网格局部属性样式 */
+.raft-pill.mod { background: rgba(245, 158, 11, .18); color: #f59e0b; }
+.raft-pill.del { background: rgba(148, 163, 184, .18); color: var(--tx-3); }
+.raft-pill.new { background: rgba(56, 189, 248, .18); color: #38bdf8; }
+
+.raft-tbl tr.is-deleted td {
+  color: var(--tx-3);
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+.raft-tbl tr.is-modified td:nth-child(3),
+.raft-tbl tr.is-modified td:nth-child(4) {
+  color: #f59e0b;
+}
+
+.raft-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.raft-btn-row .rbtn {
+  flex: 1 1 auto;
+  height: 24px;
+  font-size: 11px;
+  padding: 0 7px;
+}
+
+.raft-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.raft-slider-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent-solid);
+  cursor: pointer;
+}
+.raft-slider-val {
+  min-width: 44px;
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-tx);
+}
+
+.raft-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px 8px;
+  font-size: 11px;
+  color: var(--tx-2);
+  margin-bottom: 6px;
+  padding: 5px 6px;
+  background: var(--bg-input);
+  border-radius: 4px;
+  border: 1px solid var(--bd-hair);
+}
+.raft-kv-grid b { color: var(--tx-1); }

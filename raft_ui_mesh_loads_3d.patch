@@ -1,0 +1,1952 @@
+diff --git a/raft.css b/raft.css
+index 41d07fc..c5b805b 100644
+--- a/raft.css
++++ b/raft.css
+@@ -359,3 +359,66 @@ body.light #raftHoverBox {
+   box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+ }
+ #raftPunchCard.hidden { display: none !important; }
++
++/* 变形放大拉杆、荷载编辑与网格局部属性样式 */
++.raft-pill.mod { background: rgba(245, 158, 11, .18); color: #f59e0b; }
++.raft-pill.del { background: rgba(148, 163, 184, .18); color: var(--tx-3); }
++.raft-pill.new { background: rgba(56, 189, 248, .18); color: #38bdf8; }
++
++.raft-tbl tr.is-deleted td {
++  color: var(--tx-3);
++  text-decoration: line-through;
++  opacity: 0.65;
++}
++.raft-tbl tr.is-modified td:nth-child(3),
++.raft-tbl tr.is-modified td:nth-child(4) {
++  color: #f59e0b;
++}
++
++.raft-btn-row {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 5px;
++  margin-top: 6px;
++}
++.raft-btn-row .rbtn {
++  flex: 1 1 auto;
++  height: 24px;
++  font-size: 11px;
++  padding: 0 7px;
++}
++
++.raft-slider-row {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++  margin-top: 4px;
++}
++.raft-slider-row input[type="range"] {
++  flex: 1 1 auto;
++  min-width: 0;
++  accent-color: var(--accent-solid);
++  cursor: pointer;
++}
++.raft-slider-val {
++  min-width: 44px;
++  text-align: right;
++  font-size: 11.5px;
++  font-weight: 600;
++  font-variant-numeric: tabular-nums;
++  color: var(--accent-tx);
++}
++
++.raft-kv-grid {
++  display: grid;
++  grid-template-columns: repeat(2, 1fr);
++  gap: 3px 8px;
++  font-size: 11px;
++  color: var(--tx-2);
++  margin-bottom: 6px;
++  padding: 5px 6px;
++  background: var(--bg-input);
++  border-radius: 4px;
++  border: 1px solid var(--bd-hair);
++}
++.raft-kv-grid b { color: var(--tx-1); }
+diff --git a/raft_model.js b/raft_model.js
+index 4055638..3462df6 100644
+--- a/raft_model.js
++++ b/raft_model.js
+@@ -141,7 +141,9 @@
+       },
+       mesh: {
+         size: 1.0,
++        mode: "auto",
+         forceColNodes: true,
++        elemOverrides: {},
+         data: null
+       },
+       cuts: [],
+@@ -203,6 +205,284 @@
+     if (fromStep <= 5) { fnd.results = null; }
+   }
+ 
++  function getActiveSuperPoints(fnd) {
++    return ((fnd && fnd.loads && fnd.loads.superPoints) || []).filter(function (sp) { return !sp.deleted; });
++  }
++
++  function recalcSuperSumN(fnd, refCaseId) {
++    if (!fnd || !fnd.loads) { return 0; }
++    var cid = refCaseId || "D";
++    var sumN = 0;
++    getActiveSuperPoints(fnd).forEach(function (sp) {
++      var c = sp.cases && (sp.cases[cid] || sp.cases.D);
++      if (c) { sumN += num(c.N, 0); }
++    });
++    fnd.loads.extractedSumN = round2(sumN);
++    var sup = num(fnd.loads.superSumN, 0);
++    fnd.loads.sumNDiffPct = Math.abs(sup) > 1e-6 ? round3(Math.abs(sumN - sup) / Math.abs(sup) * 100) : 0;
++    return fnd.loads.extractedSumN;
++  }
++
++  function getFoundationComboDefs(fnd) {
++    var p = (fnd && fnd.params) || defaultParams();
++    var gG = num(p.gammaG, 1.3), gQ = num(p.gammaQ, 1.5), psiQ = num(p.psiQ, 0.5);
++    var gW = num(p.gammaW, 1.5), gE = num(p.gammaE, 1.4);
++    var defs = [
++      { id: "SLS", name: "标准组合 (D+L)", kind: "sls", terms: [{ caseId: "D", factor: 1.0 }, { caseId: "L", factor: 1.0 }] },
++      { id: "QP", name: "准永久组合 (D+" + psiQ + "L)", kind: "quasi", terms: [{ caseId: "D", factor: 1.0 }, { caseId: "L", factor: psiQ }] },
++      { id: "ULS", name: "基本组合 (" + gG + "D+" + gQ + "L)", kind: "uls", terms: [{ caseId: "D", factor: gG }, { caseId: "L", factor: gQ }] },
++      { id: "ULS_WX", name: "基本组合+Wx (" + gG + "D+" + round2(gQ * 0.7) + "L+" + gW + "Wx)", kind: "uls", terms: [{ caseId: "D", factor: gG }, { caseId: "L", factor: round3(gQ * 0.7) }, { caseId: "Wx", factor: gW }] },
++      { id: "ULS_WY", name: "基本组合+Wy (" + gG + "D+" + round2(gQ * 0.7) + "L+" + gW + "Wy)", kind: "uls", terms: [{ caseId: "D", factor: gG }, { caseId: "L", factor: round3(gQ * 0.7) }, { caseId: "Wy", factor: gW }] },
++      { id: "ULS_EX", name: "地震组合+Ex (1.2D+0.6L+" + gE + "Ex)", kind: "uls", terms: [{ caseId: "D", factor: 1.2 }, { caseId: "L", factor: 0.6 }, { caseId: "Ex", factor: gE }] },
++      { id: "ULS_EY", name: "地震组合+Ey (1.2D+0.6L+" + gE + "Ey)", kind: "uls", terms: [{ caseId: "D", factor: 1.2 }, { caseId: "L", factor: 0.6 }, { caseId: "Ey", factor: gE }] },
++      { id: "AF", name: "抗浮组合 (1.0D+1.0浮)", kind: "af", terms: [{ caseId: "D", factor: 1.0 }, { caseId: "BUOY", factor: 1.0 }] },
++      { id: "ULS_AF", name: "抗浮基本组合 (1.0D+1.35浮)", kind: "uls", terms: [{ caseId: "D", factor: 1.0 }, { caseId: "BUOY", factor: 1.35 }] }
++    ];
++    return defs;
++  }
++
++  function evalSuperPointCombo(sp, comboDef) {
++    var out = { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++    if (!sp || !comboDef || !Array.isArray(comboDef.terms)) { return out; }
++    comboDef.terms.forEach(function (tm) {
++      if (!tm || !tm.factor || tm.caseId === "BUOY") { return; }
++      var c = sp.cases && sp.cases[tm.caseId];
++      if (!c) { return; }
++      out.N += num(c.N, 0) * tm.factor;
++      out.Mx += num(c.Mx, 0) * tm.factor;
++      out.My += num(c.My, 0) * tm.factor;
++      out.Vx += num(c.Vx, 0) * tm.factor;
++      out.Vy += num(c.Vy, 0) * tm.factor;
++    });
++    out.N = round2(out.N); out.Mx = round2(out.Mx); out.My = round2(out.My);
++    out.Vx = round2(out.Vx); out.Vy = round2(out.Vy);
++    return out;
++  }
++
++  function modifySuperPointLoad(fnd, spId, caseId, patch) {
++    if (!fnd || !fnd.loads || !fnd.loads.superPoints) { return null; }
++    var sp = fnd.loads.superPoints.find(function (x) { return x.id === spId; });
++    if (!sp) { return null; }
++    var cid = caseId || "D";
++    sp.cases = sp.cases || {};
++    sp.origCases = sp.origCases || {};
++    sp.modifiedCases = sp.modifiedCases || {};
++    var prev = sp.cases[cid] || { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++    if (!sp.origCases[cid]) {
++      sp.origCases[cid] = { N: num(prev.N, 0), Mx: num(prev.Mx, 0), My: num(prev.My, 0), Vx: num(prev.Vx, 0), Vy: num(prev.Vy, 0) };
++    }
++    sp.cases[cid] = {
++      N: patch.N != null ? round2(num(patch.N, prev.N)) : num(prev.N, 0),
++      Mx: patch.Mx != null ? round2(num(patch.Mx, prev.Mx)) : num(prev.Mx, 0),
++      My: patch.My != null ? round2(num(patch.My, prev.My)) : num(prev.My, 0),
++      Vx: patch.Vx != null ? round2(num(patch.Vx, prev.Vx)) : num(prev.Vx, 0),
++      Vy: patch.Vy != null ? round2(num(patch.Vy, prev.Vy)) : num(prev.Vy, 0)
++    };
++    sp.modifiedCases[cid] = true;
++    recalcSuperSumN(fnd);
++    markDirty(fnd, 5);
++    return sp;
++  }
++
++  function resetSuperPointLoad(fnd, spId, caseId) {
++    if (!fnd || !fnd.loads || !fnd.loads.superPoints) { return null; }
++    var sp = fnd.loads.superPoints.find(function (x) { return x.id === spId; });
++    if (!sp || !sp.origCases) { return null; }
++    var cid = caseId || "D";
++    if (sp.origCases[cid]) {
++      sp.cases = sp.cases || {};
++      sp.cases[cid] = clone(sp.origCases[cid]);
++      if (sp.modifiedCases) { delete sp.modifiedCases[cid]; }
++      recalcSuperSumN(fnd);
++      markDirty(fnd, 5);
++    }
++    return sp;
++  }
++
++  function setSuperPointDeleted(fnd, spIds, deleted) {
++    if (!fnd || !fnd.loads || !fnd.loads.superPoints) { return 0; }
++    var idSet = {};
++    (Array.isArray(spIds) ? spIds : [spIds]).forEach(function (id) { idSet[id] = true; });
++    var cnt = 0;
++    fnd.loads.superPoints.forEach(function (sp) {
++      if (idSet[sp.id]) {
++        sp.deleted = !!deleted;
++        cnt++;
++      }
++    });
++    if (cnt > 0) {
++      recalcSuperSumN(fnd);
++      markDirty(fnd, 4);
++    }
++    return cnt;
++  }
++
++  function addCustomSuperPoint(fnd, spec) {
++    if (!fnd || !spec) { return null; }
++    fnd.loads = fnd.loads || { fromSuper: false, superSumN: 0, superPoints: [], extra: [] };
++    fnd.loads.superPoints = fnd.loads.superPoints || [];
++    var kind = spec.kind === "wall" ? "wall" : "col";
++    var prefix = kind === "wall" ? "W" : "C";
++    var maxNum = 0;
++    fnd.loads.superPoints.forEach(function (sp) {
++      var m = String(sp.id || "").match(/^[A-Za-z]+(\d+)$/);
++      if (m) { maxNum = Math.max(maxNum, Number(m[1])); }
++    });
++    var id = spec.id || (prefix + (maxNum + 1));
++    var cid = spec.caseId || "D";
++    var cases = spec.cases ? clone(spec.cases) : {};
++    if (!cases[cid]) {
++      cases[cid] = {
++        N: round2(num(spec.N, 1000)),
++        Mx: round2(num(spec.Mx, 0)),
++        My: round2(num(spec.My, 0)),
++        Vx: round2(num(spec.Vx, 0)),
++        Vy: round2(num(spec.Vy, 0))
++      };
++    }
++    var sp = null;
++    if (kind === "wall") {
++      var x1 = round3(num(spec.x1, num(spec.x, 0) - 1.5));
++      var y1 = round3(num(spec.y1, num(spec.y, 0)));
++      var x2 = round3(num(spec.x2, num(spec.x, 0) + 1.5));
++      var y2 = round3(num(spec.y2, num(spec.y, 0)));
++      var t = Math.max(0.15, round3(num(spec.t, 0.25)));
++      var L = Math.max(0.2, Math.hypot(x2 - x1, y2 - y1));
++      var isHoriz = Math.abs(x2 - x1) >= Math.abs(y2 - y1);
++      sp = {
++        id: id,
++        label: spec.label || ("新建墙 " + id),
++        kind: "wall",
++        isCustom: true,
++        deleted: false,
++        x: round3(0.5 * (x1 + x2)),
++        y: round3(0.5 * (y1 + y2)),
++        x1: x1, y1: y1, x2: x2, y2: y2,
++        t: t, len: round3(L),
++        bx: round3(isHoriz ? Math.max(t, Math.abs(x2 - x1)) : t),
++        by: round3(isHoriz ? t : Math.max(t, Math.abs(y2 - y1))),
++        cases: cases,
++        modifiedCases: {}
++      };
++    } else {
++      sp = {
++        id: id,
++        label: spec.label || ("新建柱 " + id),
++        kind: "col",
++        isCustom: true,
++        deleted: false,
++        x: round3(num(spec.x, 0)),
++        y: round3(num(spec.y, 0)),
++        bx: Math.max(0.2, round3(num(spec.bx, 0.5))),
++        by: Math.max(0.2, round3(num(spec.by, 0.5))),
++        cases: cases,
++        modifiedCases: {}
++      };
++    }
++    fnd.loads.superPoints.push(sp);
++    if (fnd.stepState && fnd.stepState.completed) { fnd.stepState.completed[2] = true; }
++    recalcSuperSumN(fnd);
++    markDirty(fnd, 4);
++    return sp;
++  }
++
++  function recomputeMeshNodalK(meshData, fallbackK) {
++    if (!meshData || !Array.isArray(meshData.nodes) || !Array.isArray(meshData.elems)) { return; }
++    var nodeById = {};
++    meshData.nodes.forEach(function (n) {
++      n.areaTrib = 0;
++      n.kSum = 0;
++      nodeById[n.id] = n;
++    });
++    meshData.elems.forEach(function (el) {
++      var ns = el.nodes || [];
++      var nn = Math.max(1, ns.length);
++      var aPart = num(el.area, 0) / nn;
++      var kPart = num(el.k, fallbackK || 20000) * aPart;
++      for (var i = 0; i < ns.length; i++) {
++        var nd = nodeById[ns[i]];
++        if (nd) {
++          nd.areaTrib += aPart;
++          nd.kSum += kPart;
++        }
++      }
++    });
++    meshData.nodes.forEach(function (n) {
++      n.kEff = n.areaTrib > 1e-9 ? n.kSum / n.areaTrib : num(fallbackK, 20000);
++    });
++  }
++
++  function applyMeshElemOverride(fnd, elemIds, patch) {
++    if (!fnd || !fnd.mesh || !fnd.mesh.data || !patch) { return 0; }
++    var idSet = {};
++    (Array.isArray(elemIds) ? elemIds : [elemIds]).forEach(function (id) { idSet[id] = true; });
++    fnd.mesh.elemOverrides = fnd.mesh.elemOverrides || {};
++    var cnt = 0;
++    fnd.mesh.data.elems.forEach(function (el) {
++      if (!idSet[el.id]) { return; }
++      var ov = fnd.mesh.elemOverrides[el.id] || {};
++      if (patch.k != null && isFinite(Number(patch.k)) && Number(patch.k) > 0) {
++        el.k = round2(Number(patch.k));
++        ov.k = el.k;
++      }
++      if (patch.h != null && isFinite(Number(patch.h)) && Number(patch.h) > 0.05) {
++        el.h = round3(Number(patch.h));
++        ov.h = el.h;
++      }
++      if (patch.zBottom != null && isFinite(Number(patch.zBottom))) {
++        el.zBottom = round3(Number(patch.zBottom));
++        ov.zBottom = el.zBottom;
++      }
++      if (patch.qAdd != null && isFinite(Number(patch.qAdd))) {
++        el.qAdd = round2(Number(patch.qAdd));
++        ov.qAdd = el.qAdd;
++      }
++      if (patch.qAddCase) {
++        el.qAddCase = String(patch.qAddCase);
++        ov.qAddCase = el.qAddCase;
++      }
++      if (patch.conc && CONC[patch.conc]) {
++        el.conc = patch.conc;
++        ov.conc = el.conc;
++      }
++      el.customOverride = true;
++      fnd.mesh.elemOverrides[el.id] = ov;
++      cnt++;
++    });
++    if (cnt > 0) {
++      recomputeMeshNodalK(fnd.mesh.data, fnd.params && fnd.params.k);
++      markDirty(fnd, 5);
++    }
++    return cnt;
++  }
++
++  function resetMeshElemOverride(fnd, elemIds) {
++    if (!fnd || !fnd.mesh || !fnd.mesh.data) { return 0; }
++    var idSet = {};
++    (Array.isArray(elemIds) ? elemIds : [elemIds]).forEach(function (id) { idSet[id] = true; });
++    fnd.mesh.elemOverrides = fnd.mesh.elemOverrides || {};
++    var cnt = 0;
++    fnd.mesh.data.elems.forEach(function (el) {
++      if (!idSet[el.id]) { return; }
++      var hostRaft = (fnd.rafts || []).find(function (r) { return r.id === el.raftId; }) || (fnd.rafts && fnd.rafts[0]);
++      var lp = queryLocalProps(fnd, el.cx, el.cy, hostRaft);
++      el.h = round3(lp.h);
++      el.zBottom = round3(lp.zBottom);
++      el.k = lp.k;
++      el.conc = lp.conc;
++      el.qAdd = 0;
++      el.qAddCase = "D";
++      el.customOverride = false;
++      delete fnd.mesh.elemOverrides[el.id];
++      cnt++;
++    });
++    if (cnt > 0) {
++      recomputeMeshNodalK(fnd.mesh.data, fnd.params && fnd.params.k);
++      markDirty(fnd, 5);
++    }
++    return cnt;
++  }
++
+   /* ================= 2. 几何工具（多边形/面积/点内判定/外包/偏移） ================= */
+ 
+   function polyArea(pts) {
+@@ -350,7 +630,7 @@
+     opts = opts || {};
+     var c = Math.max(0, num(cantilever, 1.0));
+     var pts = [];
+-    (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++    getActiveSuperPoints(fnd).forEach(function (sp) {
+       var hbx = (num(sp.bx, 0.5)) * 0.5;
+       var hby = (num(sp.by, 0.5)) * 0.5;
+       pts.push([sp.x - hbx, sp.y - hby], [sp.x + hbx, sp.y - hby],
+@@ -377,7 +657,7 @@
+     } else {
+       // 柱中心外扩（若 opts.fromCenter=true，按柱中心外挑 c；默认按柱边外挑 c，与 D1 验收 27m+2*1m=29m 一致）
+       if (opts.fromCenter !== false) {
+-        var cbb = polyBBox((fnd.loads.superPoints || []).map(function (sp) { return [sp.x, sp.y]; }));
++        var cbb = polyBBox(getActiveSuperPoints(fnd).map(function (sp) { return [sp.x, sp.y]; }));
+         poly = rectPoly(round3(cbb.minX - c), round3(cbb.minY - c), round3(cbb.maxX + c), round3(cbb.maxY + c));
+       } else {
+         poly = rectPoly(round3(bb.minX - c), round3(bb.minY - c), round3(bb.maxX + c), round3(bb.maxY + c));
+@@ -637,7 +917,7 @@
+     }
+     var targetSize = clamp(num(opts.size != null ? opts.size : (fnd.mesh && fnd.mesh.size), 1.0), 0.25, 4.0);
+     var forceCol = (fnd.mesh && fnd.mesh.forceColNodes !== false);
+-    if (fnd.mesh) { fnd.mesh.size = targetSize; }
++    if (fnd.mesh) { fnd.mesh.size = targetSize; fnd.mesh.elemOverrides = {}; }
+ 
+     var reqMode = opts.mode || (fnd.mesh && fnd.mesh.mode) || "auto";
+     var useMesher = !!opts.unstructured || (reqMode !== "auto" && reqMode !== "structured") || !isSimpleAxisAlignedRectRafts(fnd);
+@@ -682,8 +962,11 @@
+       keyX.push(bm.x1, bm.x2); keyY.push(bm.y1, bm.y2);
+     });
+     if (forceCol) {
+-      (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++      getActiveSuperPoints(fnd).forEach(function (sp) {
+         forcedX.push(sp.x); forcedY.push(sp.y);
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          forcedX.push(sp.x1, sp.x2); forcedY.push(sp.y1, sp.y2);
++        }
+       });
+       (fnd.loads && fnd.loads.extra || []).forEach(function (ex) {
+         if (ex.type === "point") { forcedX.push(ex.x); forcedY.push(ex.y); }
+@@ -758,6 +1041,9 @@
+           zBottom: round3(lp.zBottom),
+           k: lp.k,
+           conc: lp.conc,
++          qAdd: 0,
++          qAddCase: "D",
++          customOverride: false,
+           aspect: round2(aspect)
+         });
+       }
+@@ -780,7 +1066,7 @@
+     }
+ 
+     var colNodeMap = {};
+-    (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++    getActiveSuperPoints(fnd).forEach(function (sp) {
+       var hit = findNearestNode(sp.x, sp.y);
+       if (hit.node) { colNodeMap[sp.id] = { nodeId: hit.node.id, dist: round3(hit.dist) }; }
+     });
+@@ -812,7 +1098,7 @@
+     }
+     var p = fnd.params || {};
+     var rafts = fnd.rafts || [];
+-    var superPts = (fnd.loads && fnd.loads.superPoints) || [];
++    var superPts = getActiveSuperPoints(fnd);
+ 
+     if (!rafts.length) {
+       push("RF-01", "error", "未布置筏板轮廓", "请在第 3 步「布置」中使用自动外包、矩形或多边形绘制至少一块筏板。");
+@@ -968,7 +1254,7 @@
+     var mNodes = mesh.nodes;
+     var mElems = mesh.elems;
+     var concMap = CONC;
+-    var superPts = (fnd.loads && fnd.loads.superPoints) || [];
++    var superPts = getActiveSuperPoints(fnd);
+ 
+     var nodeIdxById = {};
+     mNodes.forEach(function (n, idx) { nodeIdxById[n.id] = idx; });
+@@ -1116,6 +1402,9 @@
+     (fnd.loads.extra || []).forEach(function (ex) {
+       if (ex.caseId) { caseSet[ex.caseId] = true; }
+     });
++    mElems.forEach(function (el) {
++      if (Math.abs(num(el.qAdd, 0)) > 1e-6) { caseSet[el.qAddCase || "D"] = true; }
++    });
+     var baseCases = Object.keys(caseSet);
+ 
+     function addNodeLoad(nlMap, nid, fx, fy, fz, mx, my) {
+@@ -1138,6 +1427,25 @@
+ 
+     function addColumnLoad(nl, sp, c) {
+       var N = num(c.N, 0), Mx = num(c.Mx, 0), My = num(c.My, 0), Vx = num(c.Vx, 0), Vy = num(c.Vy, 0);
++      if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++        var L = Math.hypot(sp.x2 - sp.x1, sp.y2 - sp.y1);
++        if (L > 0.1) {
++          var nSeg = Math.max(2, Math.ceil(L / (mesh.stats.effectiveSize || 1.0)));
++          var segNodes = [];
++          for (var ws = 0; ws <= nSeg; ws++) {
++            var wt = ws / nSeg;
++            var wnid = nearestNodeId(sp.x1 + (sp.x2 - sp.x1) * wt, sp.y1 + (sp.y2 - sp.y1) * wt);
++            if (wnid != null && segNodes.indexOf(wnid) < 0) { segNodes.push(wnid); }
++          }
++          if (segNodes.length >= 2) {
++            var invW = 1 / segNodes.length;
++            segNodes.forEach(function (wnid) {
++              addNodeLoad(nl, wnid, Vx * invW, Vy * invW, -N * invW, Mx * invW, My * invW);
++            });
++            return;
++          }
++        }
++      }
+       if (p.colRigidZone) {
+         var hbx = Math.max(0.25, num(sp.bx, 0.5)) * 0.5;
+         var hby = Math.max(0.25, num(sp.by, 0.5)) * 0.5;
+@@ -1206,6 +1514,13 @@
+           });
+         }
+       });
++      mElems.forEach(function (el) {
++        var qAdd = num(el.qAdd, 0);
++        if (Math.abs(qAdd) > 1e-6 && (el.qAddCase || "D") === cid) {
++          var fN = -qAdd * el.area / Math.max(1, el.nodes.length);
++          el.nodes.forEach(function (nidQ) { addNodeLoad(nl, nidQ, 0, 0, fN, 0, 0); });
++        }
++      });
+       if (cid === "D") {
+         var swOn = !!p.includeSelfWeight;
+         var ob = Math.max(0, num(p.overburden, 0));
+@@ -1784,7 +2099,7 @@
+     var ft_kPa = cm.ft * 1000;
+     var fc_kPa = cm.fc * 1000;
+     var rbbAll = polyBBox(fnd.rafts.reduce(function (a, r) { return a.concat(r.pts || []); }, []));
+-    var superPts = (fnd.loads && fnd.loads.superPoints) || [];
++    var superPts = getActiveSuperPoints(fnd);
+ 
+     superPts.forEach(function (sp) {
+       var hostRaft = fnd.rafts.find(function (r) { return pointInRaft(sp.x, sp.y, r); }) || fnd.rafts[0];
+@@ -2205,7 +2520,7 @@
+         mxStarTop: er.mxStarTop, myStarTop: er.myStarTop
+       };
+     });
+-    var pts = (fnd.loads && fnd.loads.superPoints) || [];
++    var pts = getActiveSuperPoints(fnd);
+     pts.forEach(function (sp) {
+       var bx = Math.max(0.3, num(sp.bx, 0.5));
+       var by = Math.max(0.3, num(sp.by, 0.5));
+@@ -2291,7 +2606,7 @@
+     if (!rafts.length) { return []; }
+     var allPts = rafts.reduce(function (a, r) { return a.concat(r.pts || []); }, []);
+     var bb = polyBBox(allPts);
+-    var superPts = (fnd.loads && fnd.loads.superPoints) || [];
++    var superPts = getActiveSuperPoints(fnd);
+ 
+     function clusterCoords(vals, tol) {
+       var s = vals.slice().sort(function (a, b) { return a - b; });
+@@ -2527,7 +2842,7 @@
+ 
+     var raftPts = (fnd.rafts || []).reduce(function (a, r) { return a.concat(r.pts || []); }, []);
+     var raftBB = raftPts.length ? polyBBox(raftPts) : { minX: -1e6, maxX: 1e6, minY: -1e6, maxY: 1e6 };
+-    var superPts = (fnd.loads && fnd.loads.superPoints) || [];
++    var superPts = getActiveSuperPoints(fnd);
+ 
+     // 1. 弯矩峰值削峰（可选）与逐单元计算配筋 As
+     var effM = usePeakReduction ? applyPeakAveraging(fnd, mesh, uls.elems) : uls.elems;
+@@ -3045,7 +3360,7 @@
+     }
+ 
+     // 柱截面
+-    (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++    getActiveSuperPoints(fnd).forEach(function (sp) {
+       var w = Math.max(6, num(sp.bx, 0.5) * sc), h = Math.max(6, num(sp.by, 0.5) * sc);
+       svg.push('<rect x="' + (sx(sp.x) - w / 2).toFixed(1) + '" y="' + (sy(sp.y) - h / 2).toFixed(1) +
+         '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + fg + '"/>');
+@@ -3314,7 +3629,7 @@
+     });
+ 
+     // 2. 柱/墙、柱墩、集水坑、地基梁、桩
+-    (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++    getActiveSuperPoints(fnd).forEach(function (sp) {
+       var hx = num(sp.bx, 0.5) * 0.5 * S, hy = num(sp.by, 0.5) * 0.5 * S;
+       addRect("RAFT_COL", sp.x * S - hx, sp.y * S - hy, sp.x * S + hx, sp.y * S + hy);
+       addText("RAFT_TEXT", sp.x * S + hx + 80, sp.y * S + hy + 80, 220, sp.id);
+@@ -3497,7 +3812,7 @@
+       piles: clone(fnd.piles || []),
+       strips: clone(fnd.strips || []),
+       loads: clone(fnd.loads || { fromSuper: true, superSumN: 0, superPoints: [], extra: [] }),
+-      mesh: { size: num(fnd.mesh && fnd.mesh.size, 1.0), forceColNodes: !(fnd.mesh && fnd.mesh.forceColNodes === false), data: null },
++      mesh: { size: num(fnd.mesh && fnd.mesh.size, 1.0), mode: (fnd.mesh && fnd.mesh.mode) || "auto", forceColNodes: !(fnd.mesh && fnd.mesh.forceColNodes === false), elemOverrides: clone((fnd.mesh && fnd.mesh.elemOverrides) || {}), data: null },
+       cuts: clone(fnd.cuts || []),
+       rebarPlan: clone(fnd.rebarPlan || {}),
+       stepState: clone(fnd.stepState || { activeStep: 1, completed: {}, dirtyFrom: null })
+@@ -3539,6 +3854,17 @@
+     exportRebarDXF: exportRebarDXF,
+     importOutlineFromDXF: importOutlineFromDXF,
+     exportCalcBookHTML: exportCalcBookHTML,
++    getActiveSuperPoints: getActiveSuperPoints,
++    recalcSuperSumN: recalcSuperSumN,
++    getFoundationComboDefs: getFoundationComboDefs,
++    evalSuperPointCombo: evalSuperPointCombo,
++    modifySuperPointLoad: modifySuperPointLoad,
++    resetSuperPointLoad: resetSuperPointLoad,
++    setSuperPointDeleted: setSuperPointDeleted,
++    addCustomSuperPoint: addCustomSuperPoint,
++    recomputeMeshNodalK: recomputeMeshNodalK,
++    applyMeshElemOverride: applyMeshElemOverride,
++    resetMeshElemOverride: resetMeshElemOverride,
+     serializeFoundation: serializeFoundation
+   };
+ 
+diff --git a/raft_ui.js b/raft_ui.js
+index 3b62191..5660af8 100644
+--- a/raft_ui.js
++++ b/raft_ui.js
+@@ -92,11 +92,22 @@
+       uniformFace: "both",      // "bot" | "top" | "both"（顶底可一起或分开显示）
+       contourMode: "smooth",    // "smooth" | "banded" | "flat"
+       loadCase: "D",
++      loadComboId: "",       // 第2步荷载组合预览（空串表示单工况）
+       contourVar: "pk",
+       comboId: "SLS",
+       legendLo: null,
+       legendHi: null,
+-      deformScale3d: 25,
++      deformScale3d: 100,
++      deformScaleManual: false,
++      meshDisplay: "none",   // 第4步网格属性叠加："none" | "k" | "h"
++      selectedCols: [],      // 第2步点选/框选的上部构件 ID 列表
++      selectedMeshIds: [],   // 第4步点选/框选的网格单元 ID 列表
++      boxSelect: null,       // { sx0, sy0, sx1, sy1, additive }
++      newCompForm: {
++        kind: "col", x: 0, y: 0, bx: 0.5, by: 0.5,
++        x1: 0, y1: 0, x2: 4, y2: 0, t: 0.25,
++        N: 1000, Mx: 0, My: 0, Vx: 0, Vy: 0
++      },
+       cutVar: "pk",
+       activeCut: null,
+       activeStripId: null,
+@@ -137,6 +148,101 @@
+       return false;
+     }
+ 
++    function getAutoDeformScale() {
++      var res = fnd && fnd.results;
++      if (!res || !res.combos) { return 100; }
++      var cb = res.combos[ui.comboId] || res.combos.SLS;
++      var wArr = cb && cb.data && cb.data.wNodes;
++      if (!wArr || !wArr.length) { return 100; }
++      var maxW = 0;
++      for (var i = 0; i < wArr.length; i++) {
++        var a = Math.abs(wArr[i] || 0);
++        if (a > maxW) { maxW = a; }
++      }
++      if (maxW < 1e-4) { return 100; }
++      var raw = 1.8 / (maxW / 1000);
++      var stepped = Math.round(raw / 5) * 5;
++      return Math.max(10, Math.min(1000, stepped));
++    }
++
++    function getActiveLoadComboDef() {
++      if (!ui.loadComboId || !RF || typeof RF.getFoundationComboDefs !== "function") { return null; }
++      var defs = RF.getFoundationComboDefs(fnd);
++      return defs.find(function (d) { return d.id === ui.loadComboId; }) || null;
++    }
++
++    function getSuperPointDisplayForce(sp) {
++      if (!sp) { return { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 }; }
++      var cdef = getActiveLoadComboDef();
++      if (cdef && RF && typeof RF.evalSuperPointCombo === "function") {
++        return RF.evalSuperPointCombo(sp, cdef);
++      }
++      var c = (sp.cases && sp.cases[ui.loadCase]) || null;
++      return c ? { N: Number(c.N) || 0, Mx: Number(c.Mx) || 0, My: Number(c.My) || 0, Vx: Number(c.Vx) || 0, Vy: Number(c.Vy) || 0 }
++        : { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++    }
++
++    function isSuperPointModified(sp) {
++      if (!sp || !sp.modifiedCases) { return false; }
++      var cdef = getActiveLoadComboDef();
++      if (cdef) {
++        return (cdef.terms || []).some(function (tm) { return tm.caseId !== "BUOY" && !!sp.modifiedCases[tm.caseId]; });
++      }
++      return !!sp.modifiedCases[ui.loadCase];
++    }
++
++    function getMeshDisplayRange() {
++      var md = fnd && fnd.mesh && fnd.mesh.data;
++      if (!md || !md.elems || !md.elems.length || ui.meshDisplay === "none") { return null; }
++      var lo = Infinity, hi = -Infinity;
++      for (var i = 0; i < md.elems.length; i++) {
++        var el = md.elems[i];
++        var v = ui.meshDisplay === "k" ? Number(el.k || 0) : Math.round(Number(el.h || 0) * 1000);
++        if (v < lo) { lo = v; }
++        if (v > hi) { hi = v; }
++      }
++      if (!isFinite(lo)) { lo = 0; hi = 1; }
++      return { lo: lo, hi: hi };
++    }
++
++    function hitTestMeshElem(wx, wy) {
++      var md = fnd && fnd.mesh && fnd.mesh.data;
++      if (!md || !md.elems || !md.elems.length) { return -1; }
++      var nodeMapH = null;
++      for (var i = 0; i < md.elems.length; i++) {
++        var el = md.elems[i];
++        if (Math.abs(wx - el.cx) <= (el.dx || 1) * 0.55 && Math.abs(wy - el.cy) <= (el.dy || 1) * 0.55) {
++          if (!md.unstructured) { return i; }
++          if (!nodeMapH) {
++            nodeMapH = {};
++            md.nodes.forEach(function (nd) { nodeMapH[nd.id] = nd; });
++          }
++          var ePts = el.nodes.map(function (nid) { var nd = nodeMapH[nid]; return nd ? [nd.x, nd.y] : [0, 0]; });
++          if (RF.pointInPoly(wx, wy, ePts, true)) { return i; }
++        }
++      }
++      return -1;
++    }
++
++    function hitTestSuperPoint(sx, sy, wx, wy) {
++      var pts = (fnd.loads && fnd.loads.superPoints) || [];
++      for (var i = pts.length - 1; i >= 0; i--) {
++        var sp = pts[i];
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var a = w2s(sp.x1, sp.y1), b = w2s(sp.x2, sp.y2);
++          var dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
++          var t = Math.max(0, Math.min(1, ((sx - a[0]) * dx + (sy - a[1]) * dy) / l2));
++          var d = Math.hypot(sx - (a[0] + t * dx), sy - (a[1] + t * dy));
++          var halfW = Math.max(8, (sp.t || 0.25) * ui.cam2d.scale * 0.5 + 4);
++          if (d <= halfW) { return sp; }
++        }
++        var cp = w2s(sp.x, sp.y);
++        var rad = Math.max(12, Math.max(sp.bx || 0.5, sp.by || 0.5) * ui.cam2d.scale * 0.5 + 4);
++        if (Math.hypot(cp[0] - sx, cp[1] - sy) <= rad) { return sp; }
++      }
++      return null;
++    }
++
+     function setRebarViewMode(mode) {
+       if (mode !== "contour" && mode !== "strip" && mode !== "uniform") { return; }
+       ui.rebarViewMode = mode;
+@@ -403,9 +509,15 @@
+         html.push('</select>');
+       } else if (s === 2) {
+         html.push(btn("extractSuper", "⬇ 读取上部荷载", null, "从上部结构计算结果一键提取底层柱/墙反力", true));
++        html.push('<select id="raft-rib-newcomp" class="rib-select" title="新建上部柱或墙构件并在图上放置">' +
++          '<option value=""' + (ui.tool !== "addCol" && ui.tool !== "addWall" ? " selected" : "") + '>＋ 新建构件…</option>' +
++          '<option value="addCol"' + (ui.tool === "addCol" ? " selected" : "") + '>▣ 新建柱 (点选放置)</option>' +
++          '<option value="addWall"' + (ui.tool === "addWall" ? " selected" : "") + '>▬ 新建墙 (两点绘制)</option>' +
++        '</select>');
+         html.push(btn("tool:extraPoint", "● 附加点荷载", "extraPoint", "在筏板上点击添加附加集中力"));
+         html.push(btn("tool:extraLine", "━ 附加线荷载", "extraLine", "两点绘制附加墙下/设备线荷载"));
+         html.push(btn("addExtraArea", "▣ 附加面荷载", null, "为整板或区域添加附加面荷载"));
++        html.push('<span class="rib-sep"></span>');
+         var caseOpts = ["D", "L", "Wx", "Wy", "Ex", "Ey"];
+         var caseSeen = {};
+         caseOpts.forEach(function (c) { caseSeen[c] = true; });
+@@ -418,11 +530,18 @@
+           if (ex && ex.caseId && !caseSeen[ex.caseId]) { caseSeen[ex.caseId] = true; caseOpts.push(ex.caseId); }
+         });
+         if (!caseSeen[ui.loadCase]) { ui.loadCase = caseOpts[0] || "D"; }
+-        html.push('<select id="raft-rib-case" class="rib-select" title="切换当前查看与新增附加荷载的工况">');
++        html.push('<select id="raft-rib-case" class="rib-select" title="切换当前查看与编辑的单个工况">');
+         caseOpts.forEach(function (c) {
+           html.push('<option value="' + esc(c) + '"' + (ui.loadCase === c ? " selected" : "") + '>工况 ' + esc(c) + '</option>');
+         });
+         html.push('</select>');
++        var fndCombos = (RF && typeof RF.getFoundationComboDefs === "function") ? RF.getFoundationComboDefs(fnd) : [];
++        html.push('<select id="raft-rib-loadcombo" class="rib-select" title="切换基础计算荷载组合预览（涵盖所有基础计算组合）">');
++        html.push('<option value=""' + (!ui.loadComboId ? " selected" : "") + '>组合: 单工况(' + esc(ui.loadCase) + ')</option>');
++        fndCombos.forEach(function (cb) {
++          html.push('<option value="' + esc(cb.id) + '"' + (ui.loadComboId === cb.id ? " selected" : "") + '>' + esc(cb.name) + '</option>');
++        });
++        html.push('</select>');
+       } else if (s === 3) {
+         html.push(btn("autoOutline", "⬚ 自动外包", null, "沿底层柱/墙自动外包生成筏板轮廓", true));
+         html.push(btn("importDXF", "📥 导入DXF", null, "从 CAD DXF 文件导入筏板轮廓与板洞（自动识别 mm/m）"));
+@@ -442,6 +561,9 @@
+       } else if (s === 4) {
+         html.push(btn("genMesh", "▦ 划分网格", null, "按目标尺寸划分筏板有限元网格（强制柱底点为节点）", true));
+         html.push(btn("runCheck", "✔ 模型检查", null, "执行筏板几何、荷载与构造规则检查"));
++        html.push('<span class="rib-sep"></span>');
++        html.push('<button type="button" class="rbtn toggle' + (ui.meshDisplay === "k" ? " on" : "") + '" data-raft-act="toggleMeshK" title="按单元基床系数 k 着色并在网格内标注数值">🎨 显示k</button>');
++        html.push('<button type="button" class="rbtn toggle' + (ui.meshDisplay === "h" ? " on" : "") + '" data-raft-act="toggleMeshH" title="按单元板厚 h (mm) 着色并在网格内标注数值">📏 显示板厚</button>');
+       } else if (s === 5) {
+         html.push(btn("solveRaft", "⚡ 计算", null, "调用 3D Mindlin 壳+Winkler 弹簧求解器计算全组合", true));
+         if (!CONTOUR_META[ui.contourVar] || CONTOUR_META[ui.contourVar].source !== "combo") {
+@@ -631,25 +753,127 @@
+ 
+     function buildStep2HTML() {
+       var pts = (fnd.loads && fnd.loads.superPoints) || [];
++      var activePts = pts.filter(function (sp) { return !sp.deleted; });
++      var delCnt = pts.length - activePts.length;
++      var modCnt = pts.filter(function (sp) { return sp.modifiedCases && Object.keys(sp.modifiedCases).length > 0; }).length;
++      var cdef = getActiveLoadComboDef();
++      var dispTitle = cdef ? cdef.name : ("工况 " + ui.loadCase);
++      var sumNDisp = 0;
++      activePts.forEach(function (sp) { sumNDisp += getSuperPointDisplayForce(sp).N; });
++      sumNDisp = Math.round(sumNDisp * 100) / 100;
++
++      // 选中构件编辑卡（支持单选与框选批量编辑）
++      var selCardHtml = "";
++      var selIds = (ui.selectedCols || []).filter(function (id) { return pts.some(function (p) { return p.id === id; }); });
++      if (selIds.length === 1) {
++        var spSel = pts.find(function (p) { return p.id === selIds[0]; });
++        if (spSel) {
++          var fc = (spSel.cases && spSel.cases[ui.loadCase]) || { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++          var isModCase = !!(spSel.modifiedCases && spSel.modifiedCases[ui.loadCase]);
++          var badges = "";
++          if (spSel.deleted) { badges += '<span class="raft-pill del">已删(置灰)</span> '; }
++          if (isModCase) { badges += '<span class="raft-pill mod">已修改</span> '; }
++          if (spSel.isCustom) { badges += '<span class="raft-pill new">新建</span> '; }
++          var comboNote = cdef
++            ? '<div style="font-size:10.5px;color:var(--accent-tx);margin-bottom:5px">组合 ' + esc(cdef.id) + ' 合力：N=' + getSuperPointDisplayForce(spSel).N + ' kN（下方编辑单工况 <b>' + esc(ui.loadCase) + '</b>）</div>'
++            : '';
++          var geomHtml = spSel.kind === "wall" && spSel.x1 != null
++            ? '<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:5px">墙段：(' + spSel.x1 + ',' + spSel.y1 + ')→(' + spSel.x2 + ',' + spSel.y2 + ') · t=' + (spSel.t || 0.25) + 'm</div>'
++            : '<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:5px">柱心：(' + spSel.x + ', ' + spSel.y + ')m · 截面 ' + (spSel.bx || 0.5) + '×' + (spSel.by || 0.5) + 'm</div>';
++          selCardHtml = '' +
++            '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++              '<div class="raft-card-ttl"><span>选中' + (spSel.kind === "wall" ? "墙" : "柱") + '：' + esc(spSel.id) + '</span><span>' + badges + '</span></div>' +
++              geomHtml + comboNote +
++              '<div class="raft-form-grid">' +
++                '<label>轴力 N (' + esc(ui.loadCase) + ')</label><input type="number" data-spforce="N" value="' + fc.N + '" step="10"/><span class="rf-unit">kN</span>' +
++                '<label>弯矩 Mx</label><input type="number" data-spforce="Mx" value="' + fc.Mx + '" step="5"/><span class="rf-unit">kN·m</span>' +
++                '<label>弯矩 My</label><input type="number" data-spforce="My" value="' + fc.My + '" step="5"/><span class="rf-unit">kN·m</span>' +
++                '<label>剪力 Vx</label><input type="number" data-spforce="Vx" value="' + (fc.Vx || 0) + '" step="5"/><span class="rf-unit">kN</span>' +
++                '<label>剪力 Vy</label><input type="number" data-spforce="Vy" value="' + (fc.Vy || 0) + '" step="5"/><span class="rf-unit">kN</span>' +
++              '</div>' +
++              '<div class="raft-btn-row">' +
++                (isModCase && spSel.origCases && spSel.origCases[ui.loadCase] ? '<button type="button" class="rbtn" data-raft-quick="resetSelColLoad">↺ 恢复原荷载</button>' : '') +
++                (spSel.deleted
++                  ? '<button type="button" class="rbtn primary" data-raft-quick="restoreSelCols">↺ 恢复构件</button>'
++                  : '<button type="button" class="rbtn" data-raft-quick="deleteSelCols" style="color:var(--danger-tx)">✕ 删除(置灰)</button>') +
++                (spSel.isCustom ? '<button type="button" class="rbtn" data-raft-quick="removeCustomCols">🗑 彻底移除</button>' : '') +
++                '<button type="button" class="rbtn" data-raft-quick="clearSelCols">取消</button>' +
++              '</div></div>';
++        }
++      } else if (selIds.length > 1) {
++        var selObjs = pts.filter(function (p) { return selIds.indexOf(p.id) >= 0; });
++        var hasDelSel = selObjs.some(function (p) { return p.deleted; });
++        var hasActSel = selObjs.some(function (p) { return !p.deleted; });
++        selCardHtml = '' +
++          '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++            '<div class="raft-card-ttl"><span>已框选 ' + selIds.length + ' 个构件</span><span class="raft-pill new">批量编辑</span></div>' +
++            '<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:5px">' + esc(selIds.slice(0, 8).join(", ") + (selIds.length > 8 ? " 等" : "")) + '</div>' +
++            '<div class="raft-form-grid">' +
++              '<label>统一设 N (' + esc(ui.loadCase) + ')</label><input type="number" id="raft-batch-N" placeholder="留空不改" step="10"/><span class="rf-unit">kN</span>' +
++              '<label>统一设 Mx</label><input type="number" id="raft-batch-Mx" placeholder="留空不改" step="5"/><span class="rf-unit">kN·m</span>' +
++              '<label>统一设 My</label><input type="number" id="raft-batch-My" placeholder="留空不改" step="5"/><span class="rf-unit">kN·m</span>' +
++              '<label>或按系数缩放</label><input type="number" id="raft-batch-scale" placeholder="如 1.1" step="0.05"/><span class="rf-unit">倍</span>' +
++            '</div>' +
++            '<div class="raft-btn-row">' +
++              '<button type="button" class="rbtn primary" data-raft-quick="applyBatchColForce">✔ 应用批量修改</button>' +
++              (hasActSel ? '<button type="button" class="rbtn" data-raft-quick="deleteSelCols" style="color:var(--danger-tx)">✕ 批量删除</button>' : '') +
++              (hasDelSel ? '<button type="button" class="rbtn" data-raft-quick="restoreSelCols">↺ 批量恢复</button>' : '') +
++              '<button type="button" class="rbtn" data-raft-quick="clearSelCols">取消</button>' +
++            '</div></div>';
++      }
++
++      // 新建构件卡（下拉选柱/墙 + 输入荷载）
++      var nc = ui.newCompForm || { kind: "col", x: 0, y: 0, bx: 0.5, by: 0.5, x1: 0, y1: 0, x2: 4, y2: 0, t: 0.25, N: 1000, Mx: 0, My: 0 };
++      var ncGeom = nc.kind === "wall"
++        ? '<label>起点 X1 / Y1</label><input type="number" data-newcomp="x1" value="' + nc.x1 + '" step="0.5"/><input type="number" data-newcomp="y1" value="' + nc.y1 + '" step="0.5"/>' +
++          '<label>终点 X2 / Y2</label><input type="number" data-newcomp="x2" value="' + nc.x2 + '" step="0.5"/><input type="number" data-newcomp="y2" value="' + nc.y2 + '" step="0.5"/>' +
++          '<label>墙厚 t</label><input type="number" data-newcomp="t" value="' + nc.t + '" step="0.05" min="0.15"/><span class="rf-unit">m</span>'
++        : '<label>坐标 X / Y</label><input type="number" data-newcomp="x" value="' + nc.x + '" step="0.5"/><input type="number" data-newcomp="y" value="' + nc.y + '" step="0.5"/>' +
++          '<label>截面 bx / by</label><input type="number" data-newcomp="bx" value="' + nc.bx + '" step="0.05" min="0.2"/><input type="number" data-newcomp="by" value="' + nc.by + '" step="0.05" min="0.2"/>';
++      var newCompCardHtml = '' +
++        '<div class="raft-card">' +
++          '<div class="raft-card-ttl"><span>新建上部构件与荷载</span><span style="font-size:10px;color:var(--tx-3)">工况 ' + esc(ui.loadCase) + '</span></div>' +
++          '<div class="raft-form-grid">' +
++            '<label>构件类型</label><select data-newcomp="kind" style="grid-column:span 2">' +
++              '<option value="col"' + (nc.kind !== "wall" ? " selected" : "") + '>柱 (Column)</option>' +
++              '<option value="wall"' + (nc.kind === "wall" ? " selected" : "") + '>墙 (Wall)</option>' +
++            '</select>' +
++            ncGeom +
++            '<label>竖向力 N</label><input type="number" data-newcomp="N" value="' + nc.N + '" step="50"/><span class="rf-unit">kN</span>' +
++            '<label>弯矩 Mx / My</label><input type="number" data-newcomp="Mx" value="' + nc.Mx + '" step="10"/><input type="number" data-newcomp="My" value="' + nc.My + '" step="10"/>' +
++          '</div>' +
++          '<div class="raft-btn-row">' +
++            '<button type="button" class="rbtn primary" data-raft-quick="createNewComp">＋ 按坐标创建</button>' +
++            '<button type="button" class="rbtn" data-raft-quick="' + (nc.kind === "wall" ? "tool:addWall" : "tool:addCol") + '">⊕ 图上点选放置</button>' +
++          '</div></div>';
++
+       var diffPct = fnd.loads && fnd.loads.sumNDiffPct || 0;
+       var warnHtml = diffPct > 1.0
+-        ? '<span class="raft-pill err">偏差 ' + diffPct + '% > 1%</span>'
+-        : '<span class="raft-pill ok">ΣN 校核一致 (' + diffPct + '%)</span>';
+-      var rows = pts.slice(0, 60).map(function (sp) {
+-        var c = (sp.cases && sp.cases[ui.loadCase]) || { N: 0, Mx: 0, My: 0 };
+-        var sel = ui.selected && ui.selected.type === "col" && ui.selected.id === sp.id ? " selected" : "";
+-        return '<tr class="clickable' + sel + '" data-rsel="col:' + esc(sp.id) + '">' +
+-          '<td>' + esc(sp.id) + '</td><td>' + sp.x + ',' + sp.y + '</td><td><b>' + c.N + '</b></td><td>' + c.Mx + '/' + c.My + '</td></tr>';
++        ? '<span class="raft-pill err">偏差 ' + diffPct + '%</span>'
++        : '<span class="raft-pill ok">ΣN 校核一致</span>';
++      var rows = pts.slice(0, 200).map(function (sp) {
++        var c = getSuperPointDisplayForce(sp);
++        var isSel = selIds.indexOf(sp.id) >= 0;
++        var isMod = isSuperPointModified(sp);
++        var cls = "clickable" + (isSel ? " selected" : "") + (sp.deleted ? " is-deleted" : "") + (isMod && !sp.deleted ? " is-modified" : "");
++        var tag = "";
++        if (sp.deleted) { tag += ' <span class="raft-pill del">删</span>'; }
++        else if (isMod) { tag += ' <span class="raft-pill mod">改</span>'; }
++        return '<tr class="' + cls + '" data-rsel="col:' + esc(sp.id) + '">' +
++          '<td>' + esc(sp.id) + tag + '</td><td>' + sp.x + ',' + sp.y + '</td><td><b>' + c.N + '</b></td><td>' + c.Mx + '/' + c.My + '</td></tr>';
+       }).join("");
+       var extraRows = (fnd.loads.extra || []).map(function (ex, idx) {
+         return '<div class="raft-item-row"><span>' + esc(ex.id + " (" + ex.type + ") " + (ex.N || ex.q || 0)) + '</span>' +
+           '<button type="button" class="ibtn del" data-rdel="extra:' + idx + '">✕</button></div>';
+       }).join("");
+-      return '' +
+-        '<div class="raft-card"><div class="raft-card-ttl"><span>上部反力汇总 (' + ui.loadCase + ')</span>' + warnHtml + '</div>' +
+-          '<div style="font-size:11.5px;color:var(--tx-2);margin-bottom:6px">提取柱/墙底点：<b>' + pts.length + '</b> 个 ｜ ΣN = <b>' + (fnd.loads.extractedSumN || 0) + ' kN</b></div>' +
+-          '<div style="max-height:240px;overflow:auto"><table class="raft-tbl"><thead><tr><th>编号</th><th>坐标</th><th>N(kN)</th><th>Mx/My</th></tr></thead><tbody>' +
+-          (rows || '<tr><td colspan="4" style="color:var(--tx-3)">尚未读取上部荷载，请点击工具条「读取上部荷载」</td></tr>') +
++      return selCardHtml + newCompCardHtml +
++        '<div class="raft-card"><div class="raft-card-ttl"><span>上部反力 (' + esc(dispTitle) + ')</span>' + warnHtml + '</div>' +
++          '<div style="font-size:11px;color:var(--tx-2);margin-bottom:5px">有效：<b>' + activePts.length + '</b>' +
++            (delCnt ? (' · 已删 <b>' + delCnt + '</b>') : '') +
++            (modCnt ? (' · <span style="color:#f59e0b">已改 ' + modCnt + '</span>') : '') +
++            ' ｜ ΣN = <b>' + sumNDisp + ' kN</b><br/><span style="font-size:10px;color:var(--tx-3)">提示：图上点选/框选构件可直接修改力或置灰删除</span></div>' +
++          '<div style="max-height:220px;overflow:auto"><table class="raft-tbl"><thead><tr><th>编号</th><th>坐标</th><th>N(kN)</th><th>Mx/My</th></tr></thead><tbody>' +
++          (rows || '<tr><td colspan="4" style="color:var(--tx-3)">尚未读取上部荷载，请点击工具条「读取上部荷载」或上方新建构件</td></tr>') +
+           '</tbody></table></div></div>' +
+         '<div class="raft-card"><div class="raft-card-ttl">附加荷载 (' + (fnd.loads.extra || []).length + ')</div>' +
+           (extraRows || '<div style="font-size:11px;color:var(--tx-3)">无附加荷载</div>') + '</div>';
+@@ -708,9 +932,84 @@
+     function buildStep4HTML() {
+       var md = fnd.mesh && fnd.mesh.data;
+       var chk = fnd.checks;
++      var ovCnt = md ? md.elems.filter(function (e) { return !!e.customOverride; }).length : 0;
+       var statHtml = md
+-        ? '<div style="font-size:11.5px;line-height:1.6">节点数：<b>' + md.stats.nNodes + '</b> ｜ 单元数：<b>' + md.stats.nElems + '</b><br/>筏板总面积：<b>' + md.stats.totalArea + ' m²</b> ｜ 最差长宽比：<b>' + md.stats.worstAspect + '</b></div>'
++        ? '<div style="font-size:11.5px;line-height:1.6">节点数：<b>' + md.stats.nNodes + '</b> ｜ 单元数：<b>' + md.stats.nElems + '</b><br/>筏板总面积：<b>' + md.stats.totalArea + ' m²</b> ｜ 最差长宽比：<b>' + md.stats.worstAspect + '</b>' +
++          (ovCnt ? ('<br/><span style="color:#f59e0b">已局部修改单元：<b>' + ovCnt + '</b> 个</span>') : '') +
++          '<div style="font-size:10px;color:var(--tx-3);margin-top:2px">提示：在图上点选或框选网格单元，可在下方查看与局部修改 k、板厚、附加荷载等属性</div></div>'
+         : '<div style="font-size:11px;color:var(--tx-3)">尚未划分网格，点击工具条「划分网格」生成</div>';
++
++      // 选中网格单元属性与局部修改卡
++      var meshPropCard = "";
++      if (md && ui.selectedMeshIds && ui.selectedMeshIds.length) {
++        var selElems = md.elems.filter(function (el) { return ui.selectedMeshIds.indexOf(el.id) >= 0; });
++        if (selElems.length === 1) {
++          var el = selElems[0];
++          var elType = (el.nodes && el.nodes.length === 3) ? "T3 三角形" : "Q4 四边形";
++          var swKpa = Math.round(25.0 * (el.h || 1) * 10) / 10;
++          var concOpts = Object.keys(RF.CONC).map(function (c) {
++            return '<option value="' + c + '"' + ((el.conc || fnd.params.conc) === c ? " selected" : "") + '>' + c + '</option>';
++          }).join("");
++          var qCaseOpts = ["D", "L", "Wx", "Wy", "Ex", "Ey"].map(function (c) {
++            return '<option value="' + c + '"' + ((el.qAddCase || "D") === c ? " selected" : "") + '>工况 ' + c + '</option>';
++          }).join("");
++          meshPropCard = '' +
++            '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++              '<div class="raft-card-ttl"><span>网格单元 #' + el.id + ' (' + elType + ')</span>' +
++                (el.customOverride ? '<span class="raft-pill mod">已局部修改</span>' : '<span class="raft-pill ok">默认继承</span>') + '</div>' +
++              '<div class="raft-kv-grid">' +
++                '<div>所属筏板：<b>' + esc(el.raftId || "R1") + '</b></div>' +
++                '<div>面积：<b>' + el.area + ' m²</b></div>' +
++                '<div>形心：<b>(' + el.cx + ', ' + el.cy + ')</b></div>' +
++                '<div>尺寸：<b>' + el.dx + '×' + el.dy + ' m</b></div>' +
++                '<div>长宽比：<b>' + (el.aspect || 1) + '</b></div>' +
++                '<div>自重面载：<b>' + swKpa + ' kPa</b></div>' +
++                '<div style="grid-column:span 2">节点编号：<b>' + (el.nodes || []).join(", ") + '</b></div>' +
++              '</div>' +
++              '<div class="raft-form-grid">' +
++                '<label>基床系数 k</label><input type="number" id="raft-mel-k" value="' + el.k + '" step="1000" min="100"/><span class="rf-unit">kN/m³</span>' +
++                '<label>板厚 h</label><input type="number" id="raft-mel-h" value="' + Math.round((el.h || 1) * 1000) + '" step="50" min="100"/><span class="rf-unit">mm</span>' +
++                '<label>底标高 z</label><input type="number" id="raft-mel-z" value="' + el.zBottom + '" step="0.1"/><span class="rf-unit">m</span>' +
++                '<label>附加面荷载 q</label><input type="number" id="raft-mel-q" value="' + (el.qAdd || 0) + '" step="5"/><span class="rf-unit">kPa</span>' +
++                '<label>附加荷载工况</label><select id="raft-mel-qcase" style="grid-column:span 2">' + qCaseOpts + '</select>' +
++                '<label>混凝土强度</label><select id="raft-mel-conc" style="grid-column:span 2">' + concOpts + '</select>' +
++              '</div>' +
++              '<div class="raft-btn-row">' +
++                '<button type="button" class="rbtn primary" data-raft-quick="applyMeshProp">✔ 应用局部修改</button>' +
++                (el.customOverride ? '<button type="button" class="rbtn" data-raft-quick="resetMeshProp">↺ 恢复默认</button>' : '') +
++                '<button type="button" class="rbtn" data-raft-quick="clearSelMesh">取消</button>' +
++              '</div></div>';
++        } else if (selElems.length > 1) {
++          var sumA = 0;
++          selElems.forEach(function (e) { sumA += Number(e.area || 0); });
++          var sameK = selElems.every(function (e) { return Math.abs(e.k - selElems[0].k) < 1e-3; });
++          var sameH = selElems.every(function (e) { return Math.abs(e.h - selElems[0].h) < 1e-4; });
++          var sameQ = selElems.every(function (e) { return Math.abs((e.qAdd || 0) - (selElems[0].qAdd || 0)) < 1e-3; });
++          var concOptsM = '<option value="">保持不变</option>' + Object.keys(RF.CONC).map(function (c) {
++            return '<option value="' + c + '">' + c + '</option>';
++          }).join("");
++          var qCaseOptsM = '<option value="">保持不变</option>' + ["D", "L", "Wx", "Wy", "Ex", "Ey"].map(function (c) {
++            return '<option value="' + c + '">工况 ' + c + '</option>';
++          }).join("");
++          meshPropCard = '' +
++            '<div class="raft-card" style="border-color:var(--accent-bd)">' +
++              '<div class="raft-card-ttl"><span>已选中 ' + selElems.length + ' 个网格单元</span><span class="raft-pill new">总面积 ' + (Math.round(sumA * 100) / 100) + ' m²</span></div>' +
++              '<div class="raft-form-grid">' +
++                '<label>基床系数 k</label><input type="number" id="raft-mel-k" value="' + (sameK ? selElems[0].k : "") + '" placeholder="多种值" step="1000" min="100"/><span class="rf-unit">kN/m³</span>' +
++                '<label>板厚 h</label><input type="number" id="raft-mel-h" value="' + (sameH ? Math.round(selElems[0].h * 1000) : "") + '" placeholder="多种值" step="50" min="100"/><span class="rf-unit">mm</span>' +
++                '<label>底标高 z</label><input type="number" id="raft-mel-z" placeholder="留空不改" step="0.1"/><span class="rf-unit">m</span>' +
++                '<label>附加面荷载 q</label><input type="number" id="raft-mel-q" value="' + (sameQ ? (selElems[0].qAdd || 0) : "") + '" placeholder="多种值" step="5"/><span class="rf-unit">kPa</span>' +
++                '<label>附加荷载工况</label><select id="raft-mel-qcase" style="grid-column:span 2">' + qCaseOptsM + '</select>' +
++                '<label>混凝土强度</label><select id="raft-mel-conc" style="grid-column:span 2">' + concOptsM + '</select>' +
++              '</div>' +
++              '<div class="raft-btn-row">' +
++                '<button type="button" class="rbtn primary" data-raft-quick="applyMeshProp">✔ 批量应用修改</button>' +
++                '<button type="button" class="rbtn" data-raft-quick="resetMeshProp">↺ 恢复默认</button>' +
++                '<button type="button" class="rbtn" data-raft-quick="clearSelMesh">取消</button>' +
++              '</div></div>';
++        }
++      }
++
+       var chkRows = (chk && chk.items || []).map(function (it) {
+         var pill = it.severity === "error" ? '<span class="raft-pill err">错误</span>' : '<span class="raft-pill warn">警告</span>';
+         var locAttr = it.loc ? ' data-rloc="' + it.loc[0] + ',' + it.loc[1] + '"' : "";
+@@ -728,6 +1027,7 @@
+             '<option value="tri"' + (fnd.mesh.mode === "tri" ? " selected" : "") + '>全三角形 (Tri)</option>' +
+           '</select>' +
+         '</div><div style="margin-top:6px">' + statHtml + '</div></div>' +
++        meshPropCard +
+         '<div class="raft-card"><div class="raft-card-ttl"><span>模型检查规则</span>' +
+           (chk ? '<span class="raft-pill ' + (chk.nErr ? "err" : "ok") + '">' + chk.nErr + ' 错 / ' + chk.nWarn + ' 警</span>' : '') + '</div>' +
+           (chkRows || '<div style="font-size:11px;color:var(--ok-dot)">✔ 未发现阻断错误或警告</div>') + '</div>';
+@@ -773,7 +1073,29 @@
+         if (nl.considerSuperStiff) { tags.push("上部刚度"); }
+         if (tags.length) { nlNote = '<div style="font-size:10.5px;color:var(--accent-tx);margin-bottom:4px">★ ' + esc(tags.join(" · ")) + '</div>'; }
+       }
+-      return '' +
++      var cbCur = (res.combos && (res.combos[ui.comboId] || res.combos.SLS)) || null;
++      var wMaxCur = 0;
++      if (cbCur && cbCur.data && cbCur.data.wNodes) {
++        cbCur.data.wNodes.forEach(function (wv) { if (Math.abs(wv) > wMaxCur) { wMaxCur = Math.abs(wv); } });
++      }
++      var visDropM = ((wMaxCur / 1000) * ui.deformScale3d).toFixed(2);
++      var deformCard = '' +
++        '<div class="raft-card">' +
++          '<div class="raft-card-ttl"><span>3D 真实变形与放大控制</span><span style="font-size:10px;color:var(--tx-3)">最大沉降 ' + wMaxCur.toFixed(2) + 'mm</span></div>' +
++          '<div class="raft-slider-row">' +
++            '<span style="font-size:11px;color:var(--tx-2);white-space:nowrap">放大系数</span>' +
++            '<input type="range" id="raft-deform-slider" min="0" max="1000" step="5" value="' + Math.round(ui.deformScale3d) + '"/>' +
++            '<span class="raft-slider-val" id="raft-deform-val">×' + Math.round(ui.deformScale3d) + '</span>' +
++          '</div>' +
++          '<div class="raft-btn-row">' +
++            '<button type="button" class="rbtn toggle' + (ui.view3d && !ui.extrude3d ? " on" : "") + '" data-raft-quick="toggle3dView">3D视图</button>' +
++            '<button type="button" class="rbtn toggle' + (ui.view3d && ui.extrude3d ? " on" : "") + '" data-raft-quick="toggle3dExtrude">3D拉伸</button>' +
++            '<button type="button" class="rbtn" data-raft-quick="autoDeformScale">自动</button>' +
++            '<button type="button" class="rbtn" data-raft-quick="zeroDeformScale">归零</button>' +
++          '</div>' +
++          '<div style="font-size:10px;color:var(--tx-3);margin-top:4px" id="raft-deform-hint">当前 3D 显示最大变形垂度 ≈ ' + visDropM + ' m（3D 与 3D拉伸同步生效）</div>' +
++        '</div>';
++      return deformCard +
+         '<div class="raft-card"><div class="raft-card-ttl"><span>平衡与验算结论</span>' + pill(v.allPass) + '</div>' +
+           nlNote +
+           '<div style="font-size:11px;color:var(--tx-2);margin-bottom:5px">ΣN=' + res.summary.sumLoadSLS + ' kN ｜ ΣR=' + res.summary.sumRTotalSLS + ' kN（误差 ' + res.summary.eqErrPctSLS + '%）</div>' +
+@@ -1228,7 +1550,13 @@
+           drawInterpolatedContour2D(cw, ch, md, nodeById, nodeVal, rng, metaC);
+         }
+ 
+-        if ((showContour && ui.contourMode === "flat") || ui.showMesh) {
++        var meshPropMode = (ui.activeStep === 4 && ui.meshDisplay && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++        var meshPropRng = meshPropMode ? getMeshDisplayRange() : null;
++        var selMeshSet = {};
++        if (ui.activeStep === 4 && ui.selectedMeshIds && ui.selectedMeshIds.length) {
++          ui.selectedMeshIds.forEach(function (id) { selMeshSet[id] = true; });
++        }
++        if ((showContour && ui.contourMode === "flat") || ui.showMesh || meshPropMode || Object.keys(selMeshSet).length) {
+           md.elems.forEach(function (el, idx) {
+             ctx.beginPath();
+             el.nodes.forEach(function (nid, k) {
+@@ -1248,13 +1576,48 @@
+               ctx.globalAlpha = 0.78;
+               ctx.fill();
+               ctx.globalAlpha = 1.0;
++            } else if (meshPropMode && meshPropRng) {
++              var mv = meshPropMode === "k" ? Number(el.k || 0) : Math.round(Number(el.h || 0) * 1000);
++              var span = meshPropRng.hi - meshPropRng.lo;
++              var tm = span > 1e-6 ? ((mv - meshPropRng.lo) / span) : 0.35;
++              ctx.fillStyle = jetColor(tm);
++              ctx.globalAlpha = 0.50;
++              ctx.fill();
++              ctx.globalAlpha = 1.0;
++            }
++            if (selMeshSet[el.id]) {
++              ctx.fillStyle = "rgba(56,189,248,0.34)";
++              ctx.fill();
+             }
+-            if (ui.showMesh) {
+-              ctx.strokeStyle = isLight ? "rgba(30,41,59,0.20)" : "rgba(226,232,240,0.14)";
+-              ctx.lineWidth = 0.65;
++            if (ui.showMesh || meshPropMode) {
++              ctx.strokeStyle = selMeshSet[el.id] ? "#38bdf8"
++                : (el.customOverride && ui.activeStep === 4 ? "rgba(245,158,11,0.75)" : (isLight ? "rgba(30,41,59,0.22)" : "rgba(226,232,240,0.16)"));
++              ctx.lineWidth = selMeshSet[el.id] ? 2.2 : (el.customOverride && ui.activeStep === 4 ? 1.3 : 0.65);
+               ctx.stroke();
+             }
+           });
++          // 第4步显示 k 或板厚数值标注
++          if (meshPropMode) {
++            ctx.textAlign = "center";
++            ctx.textBaseline = "middle";
++            md.elems.forEach(function (el) {
++              var wPx = (el.dx || 1) * ui.cam2d.scale, hPx = (el.dy || 1) * ui.cam2d.scale;
++              if (wPx < 22 || hPx < 14) { return; }
++              var pc = w2s(el.cx, el.cy);
++              var txt = meshPropMode === "k"
++                ? (el.k >= 10000 && wPx < 38 ? (Math.round(el.k / 100) / 10) + "k" : String(Math.round(el.k)))
++                : String(Math.round((el.h || 1) * 1000));
++              var fSize = Math.max(8, Math.min(11, Math.floor(Math.min(wPx / 3.8, hPx / 1.8))));
++              ctx.font = "600 " + fSize + "px sans-serif";
++              ctx.fillStyle = el.customOverride ? "#f59e0b" : (isLight ? "#0f172a" : "#f8fafc");
++              ctx.strokeStyle = isLight ? "rgba(255,255,255,0.82)" : "rgba(15,23,42,0.82)";
++              ctx.lineWidth = 2.2;
++              ctx.strokeText(txt, pc[0], pc[1]);
++              ctx.fillText(txt, pc[0], pc[1]);
++            });
++            ctx.textAlign = "start";
++            ctx.textBaseline = "alphabetic";
++          }
+         }
+ 
+         // 3b. 等值线与线上数值标注（直接基于节点平均场做 Marching Squares，严格贴合平滑/色带云图与板边洞口）
+@@ -1410,30 +1773,78 @@
+       }
+       var maxN = 1;
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
+-        var c = sp.cases && sp.cases[ui.loadCase];
++        var c = getSuperPointDisplayForce(sp);
+         if (c && Math.abs(c.N) > maxN) { maxN = Math.abs(c.N); }
+       });
++      var selColSet = {};
++      (ui.selectedCols || []).forEach(function (id) { selColSet[id] = true; });
+ 
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++        var isDel = !!sp.deleted;
++        var isSelC = !!selColSet[sp.id];
++        var isModC = isSuperPointModified(sp);
+         var p = w2s(sp.x, sp.y);
+         var wpx = Math.max(6, (sp.bx || 0.5) * ui.cam2d.scale);
+         var hpx = Math.max(6, (sp.by || 0.5) * ui.cam2d.scale);
+-        ctx.fillStyle = isLight ? "#1e293b" : "#e2e8f0";
+-        ctx.fillRect(p[0] - wpx * 0.5, p[1] - hpx * 0.5, wpx, hpx);
++
++        ctx.save();
++        if (isDel) { ctx.globalAlpha = 0.25; }
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var wa = w2s(sp.x1, sp.y1), wb = w2s(sp.x2, sp.y2);
++          ctx.strokeStyle = isLight ? "#1e293b" : "#e2e8f0";
++          ctx.lineWidth = Math.max(5, (sp.t || 0.25) * ui.cam2d.scale);
++          ctx.lineCap = "butt";
++          ctx.beginPath(); ctx.moveTo(wa[0], wa[1]); ctx.lineTo(wb[0], wb[1]); ctx.stroke();
++          if (isSelC) {
++            ctx.globalAlpha = 1.0;
++            ctx.strokeStyle = "#38bdf8";
++            ctx.lineWidth = Math.max(8, (sp.t || 0.25) * ui.cam2d.scale + 4);
++            ctx.setLineDash([5, 3]);
++            ctx.beginPath(); ctx.moveTo(wa[0], wa[1]); ctx.lineTo(wb[0], wb[1]); ctx.stroke();
++            ctx.setLineDash([]);
++          }
++        } else {
++          ctx.fillStyle = isLight ? "#1e293b" : "#e2e8f0";
++          ctx.fillRect(p[0] - wpx * 0.5, p[1] - hpx * 0.5, wpx, hpx);
++          if (isDel) {
++            ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.1; ctx.setLineDash([3, 2]);
++            ctx.strokeRect(p[0] - wpx * 0.5, p[1] - hpx * 0.5, wpx, hpx);
++            ctx.setLineDash([]);
++          }
++          if (isSelC) {
++            ctx.globalAlpha = 1.0;
++            ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.4;
++            ctx.strokeRect(p[0] - wpx * 0.5 - 3, p[1] - hpx * 0.5 - 3, wpx + 6, hpx + 6);
++          }
++        }
++        ctx.restore();
+ 
+         if (ui.showLoads && ui.activeStep <= 4 && !showContour) {
+-          var c = sp.cases && sp.cases[ui.loadCase];
++          var c = getSuperPointDisplayForce(sp);
+           var N = c ? c.N : 0;
+-          if (Math.abs(N) > 1e-3) {
++          if (Math.abs(N) > 1e-3 || isDel) {
+             var rad = 6 + 14 * Math.sqrt(Math.abs(N) / maxN);
+             ctx.beginPath(); ctx.arc(p[0], p[1], rad, 0, Math.PI * 2);
+-            ctx.fillStyle = N >= 0 ? "rgba(239,68,68,0.22)" : "rgba(59,130,246,0.22)";
+-            ctx.fill();
+-            ctx.strokeStyle = N >= 0 ? "#ef4444" : "#3b82f6"; ctx.lineWidth = 1.2; ctx.stroke();
++            if (isDel) {
++              ctx.fillStyle = "rgba(148,163,184,0.16)";
++              ctx.fill();
++              ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.1; ctx.setLineDash([3, 2]); ctx.stroke(); ctx.setLineDash([]);
++            } else {
++              ctx.fillStyle = isModC ? "rgba(245,158,11,0.22)" : (N >= 0 ? "rgba(239,68,68,0.22)" : "rgba(59,130,246,0.22)");
++              ctx.fill();
++              ctx.strokeStyle = isModC ? "#f59e0b" : (N >= 0 ? "#ef4444" : "#3b82f6");
++              ctx.lineWidth = isModC ? 1.7 : 1.2;
++              ctx.stroke();
++              if (isModC) {
++                ctx.beginPath(); ctx.arc(p[0], p[1], rad + 3, 0, Math.PI * 2);
++                ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.0; ctx.setLineDash([3, 2]); ctx.stroke(); ctx.setLineDash([]);
++              }
++            }
+             if (ui.showLabels) {
+-              ctx.font = "10.5px sans-serif";
+-              ctx.fillStyle = isLight ? "#b91c1c" : "#fca5a5";
+-              ctx.fillText(Math.round(N) + "kN", p[0] + rad + 2, p[1] + 3);
++              ctx.font = (isModC && !isDel ? "bold " : "") + "10.5px sans-serif";
++              ctx.fillStyle = isDel ? "#94a3b8" : (isModC ? "#f59e0b" : (isLight ? "#b91c1c" : "#fca5a5"));
++              var lblN = Math.round(N) + "kN" + (isDel ? " (删)" : (isModC ? " [改]" : ""));
++              ctx.fillText(lblN, p[0] + rad + 2, p[1] + 3);
+             }
+           }
+         }
+@@ -1494,6 +1905,23 @@
+         ctx.beginPath(); ctx.arc(sn[0], sn[1], 5, 0, Math.PI * 2); ctx.stroke();
+       }
+ 
++      // 8b. 框选虚线矩形（第2步框选上部构件 / 第4步框选网格单元）
++      if (ui.boxSelect) {
++        var bx0 = Math.min(ui.boxSelect.sx0, ui.boxSelect.sx1);
++        var by0 = Math.min(ui.boxSelect.sy0, ui.boxSelect.sy1);
++        var bw = Math.abs(ui.boxSelect.sx1 - ui.boxSelect.sx0);
++        var bh = Math.abs(ui.boxSelect.sy1 - ui.boxSelect.sy0);
++        if (bw > 3 || bh > 3) {
++          ctx.fillStyle = "rgba(56,189,248,0.14)";
++          ctx.fillRect(bx0, by0, bw, bh);
++          ctx.strokeStyle = "#38bdf8";
++          ctx.lineWidth = 1.4;
++          ctx.setLineDash([5, 3]);
++          ctx.strokeRect(bx0, by0, bw, bh);
++          ctx.setLineDash([]);
++        }
++      }
++
+       // 9. 非云图配筋模式底部图例说明条
+       if (ui.activeStep === 6 && ui.rebarViewMode !== "contour") {
+         drawRebarModeCaption2D(cw, ch, isLight);
+@@ -2226,32 +2654,100 @@
+       ctx.restore();
+     }
+ 
++    function buildDeformHelper3D(md, showDeform, combo) {
++      var wByNodeIdx = null;
++      var nodeIdx = {};
++      if (md && md.nodes) {
++        md.nodes.forEach(function (n, idx) { nodeIdx[n.id] = idx; });
++      }
++      var active = showDeform && ui.deformScale3d > 0 && md && md.nodes && md.nodes.length;
++      if (active) {
++        if (ui.contourVar === "wCracked" && fnd.results && fnd.results.rebar && fnd.results.rebar.elems) {
++          // 长期开裂沉降按节点平均场还原
++          var sumW = new Array(md.nodes.length).fill(0);
++          var cntW = new Array(md.nodes.length).fill(0);
++          var rElems = fnd.results.rebar.elems;
++          md.elems.forEach(function (el, ei) {
++            var wc = rElems[ei] && rElems[ei].wCracked;
++            if (wc == null || !isFinite(wc)) { return; }
++            (el.nodes || []).forEach(function (nid) {
++              var ni = nodeIdx[nid];
++              if (ni != null) { sumW[ni] += wc; cntW[ni] += 1; }
++            });
++          });
++          wByNodeIdx = sumW.map(function (s, idx) { return cntW[idx] ? (s / cntW[idx]) : 0; });
++        } else if (combo && combo.data && combo.data.wNodes && combo.data.wNodes.length === md.nodes.length) {
++          wByNodeIdx = combo.data.wNodes;
++        }
++      }
++      function dzNode(nid) {
++        if (!wByNodeIdx) { return 0; }
++        var ni = nodeIdx[nid];
++        if (ni == null) { return 0; }
++        return -(Number(wByNodeIdx[ni] || 0) / 1000) * ui.deformScale3d;
++      }
++      function dzWorld(wx, wy) {
++        if (!wByNodeIdx || !md || !md.nodes.length) { return 0; }
++        var bestD = Infinity, bestI = 0;
++        for (var i = 0; i < md.nodes.length; i++) {
++          var nd = md.nodes[i];
++          var d2 = (nd.x - wx) * (nd.x - wx) + (nd.y - wy) * (nd.y - wy);
++          if (d2 < bestD) { bestD = d2; bestI = i; }
++        }
++        return -(Number(wByNodeIdx[bestI] || 0) / 1000) * ui.deformScale3d;
++      }
++      return { active: !!wByNodeIdx, nodeIdx: nodeIdx, dzNode: dzNode, dzWorld: dzWorld };
++    }
++
++    function drawUndeformedOutline3D(isLight) {
++      ctx.save();
++      ctx.strokeStyle = isLight ? "rgba(71,85,105,0.45)" : "rgba(148,163,184,0.38)";
++      ctx.lineWidth = 1.1;
++      ctx.setLineDash([5, 4]);
++      (fnd.rafts || []).forEach(function (r) {
++        var pts = (r.pts || []).map(function (pt) { return project3d(pt[0], pt[1], 0); });
++        if (pts.length < 3) { return; }
++        ctx.beginPath();
++        pts.forEach(function (p, i) { if (i) { ctx.lineTo(p[0], p[1]); } else { ctx.moveTo(p[0], p[1]); } });
++        ctx.closePath();
++        ctx.stroke();
++      });
++      ctx.setLineDash([]);
++      ctx.restore();
++    }
++
+     function draw3D(cw, ch, isLight) {
+       var md = fnd.mesh && fnd.mesh.data;
+       var showDeform = isContourActive();
+       var rng = showDeform ? getContourRange() : null;
+       var combo = showDeform && (fnd.results.combos[ui.comboId] || fnd.results.combos.SLS);
+       var baseH = (fnd.rafts && fnd.rafts[0] && fnd.rafts[0].h) ? fnd.rafts[0].h : 1.0;
++      var defH = buildDeformHelper3D(md, showDeform, combo);
+ 
+       if (ui.extrude3d) {
+-        draw3DExtruded(md, showDeform, rng, combo, baseH, isLight);
++        draw3DExtruded(md, showDeform, rng, combo, baseH, isLight, defH);
+         return;
+       }
+ 
++      if (defH.active) {
++        drawUndeformedOutline3D(isLight);
++      }
++
++      var meshPropMode = (!showDeform && ui.activeStep === 4 && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++      var meshPropRng = meshPropMode ? getMeshDisplayRange() : null;
++
+       if (md && md.elems.length) {
+         var nodeById = {};
+-        var nodeIdx = {};
+-        md.nodes.forEach(function (n, idx) { nodeById[n.id] = n; nodeIdx[n.id] = idx; });
++        md.nodes.forEach(function (n) { nodeById[n.id] = n; });
+         var faces = md.elems.map(function (el, idx) {
+           var ptsTop = el.nodes.map(function (nid) {
+             var n = nodeById[nid];
+-            var dz = showDeform ? -(combo.data.wNodes[nodeIdx[nid]] / 1000) * ui.deformScale3d : 0;
+-            return project3d(n.x, n.y, dz);
++            return project3d(n.x, n.y, defH.dzNode(nid));
+           });
+           var avgD = 0;
+           for (var di = 0; di < ptsTop.length; di++) { avgD += ptsTop[di][2]; }
+           avgD /= Math.max(1, ptsTop.length);
+-          var val = showDeform ? getElemScalar(idx) : el.h;
++          var val = showDeform ? getElemScalar(idx) : (meshPropMode === "k" ? el.k : el.h);
+           return { el: el, pts: ptsTop, depth: avgD, val: val };
+         });
+         faces.sort(function (a, b) { return b.depth - a.depth; });
+@@ -2262,7 +2758,12 @@
+           if (showDeform) {
+             var t = (f.val - rng.lo) / Math.max(1e-9, rng.hi - rng.lo);
+             ctx.fillStyle = jetColor(t);
+-            ctx.globalAlpha = 0.85;
++            ctx.globalAlpha = 0.88;
++          } else if (meshPropMode && meshPropRng) {
++            var mv = meshPropMode === "k" ? Number(f.el.k || 0) : Math.round(Number(f.el.h || 0) * 1000);
++            var span = meshPropRng.hi - meshPropRng.lo;
++            ctx.fillStyle = jetColor(span > 1e-6 ? (mv - meshPropRng.lo) / span : 0.35);
++            ctx.globalAlpha = 0.72;
+           } else {
+             ctx.fillStyle = f.el.h > baseH + 0.05 ? "#d97706" : "#3b82f6";
+             ctx.globalAlpha = 0.55;
+@@ -2287,24 +2788,40 @@
+         });
+       }
+ 
+-      // 3D 柱底短段与桩体
++      // 3D 柱/墙底短段与桩体（严格随变形位移同步下沉/上浮）
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
+-        var a = project3d(sp.x, sp.y, 0), b = project3d(sp.x, sp.y, 2.2);
+-        ctx.strokeStyle = isLight ? "#334155" : "#cbd5e1"; ctx.lineWidth = 4;
+-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
++        if (sp.deleted) { return; }
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var dz1 = defH.dzWorld(sp.x1, sp.y1), dz2 = defH.dzWorld(sp.x2, sp.y2);
++          var p1 = project3d(sp.x1, sp.y1, dz1), p2 = project3d(sp.x2, sp.y2, dz2);
++          var p3 = project3d(sp.x2, sp.y2, dz2 + 2.2), p4 = project3d(sp.x1, sp.y1, dz1 + 2.2);
++          ctx.fillStyle = isLight ? "rgba(51,65,85,0.45)" : "rgba(203,213,225,0.38)";
++          ctx.strokeStyle = isLight ? "#334155" : "#cbd5e1"; ctx.lineWidth = 1.8;
++          ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.lineTo(p3[0], p3[1]); ctx.lineTo(p4[0], p4[1]); ctx.closePath();
++          ctx.fill(); ctx.stroke();
++        } else {
++          var dzc = defH.dzWorld(sp.x, sp.y);
++          var a = project3d(sp.x, sp.y, dzc), b = project3d(sp.x, sp.y, dzc + 2.2);
++          ctx.strokeStyle = isLight ? "#334155" : "#cbd5e1"; ctx.lineWidth = 4;
++          ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
++        }
+       });
+       (fnd.piles || []).forEach(function (pl) {
+-        var a = project3d(pl.x, pl.y, -baseH), b = project3d(pl.x, pl.y, -Math.min(8, pl.L || 6));
++        var dzp = defH.dzWorld(pl.x, pl.y);
++        var a = project3d(pl.x, pl.y, -baseH + dzp), b = project3d(pl.x, pl.y, -Math.min(8, pl.L || 6));
+         ctx.strokeStyle = "#10b981"; ctx.lineWidth = 3;
+         ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+       });
+     }
+ 
+-    /* ---------- 3D 实际尺寸实体拉伸渲染（筏板、加厚区、柱墩、柱截面、地基梁、桩） ---------- */
+-    function draw3DExtruded(md, showDeform, rng, combo, baseH, isLight) {
++    /* ---------- 3D 实际尺寸实体拉伸渲染（筏板、加厚区、柱墩、柱/墙截面、地基梁、桩；支持真实变形） ---------- */
++    function draw3DExtruded(md, showDeform, rng, combo, baseH, isLight, defH) {
++      defH = defH || buildDeformHelper3D(md, showDeform, combo);
++      if (defH.active) {
++        drawUndeformedOutline3D(isLight);
++      }
+       var faces = [];
+-      // layer: 0 = 筏板下方（桩/下返柱墩/下翻地基梁），1 = 筏板本体，2 = 筏板上方（上返柱墩/上翻地基梁/柱子）
+-      // project3d 中 depth = y2 = y1*cp - z*sp，pitch>0 时 y2 越大越远离相机，因此同层需按降序（b.depth - a.depth）由远及近绘制
++      // layer: 0 = 筏板下方（桩/下返柱墩/下翻地基梁），1 = 筏板本体，2 = 筏板上方（上返柱墩/上翻地基梁/柱墙）
+       function pushQuad(p3s, fill, stroke, lw, alpha, layer) {
+         var pts = p3s.map(function (q) { return project3d(q[0], q[1], q[2]); });
+         var d = 0;
+@@ -2328,12 +2845,13 @@
+       var meshEdge = isLight ? "rgba(30,41,59,0.22)" : "rgba(226,232,240,0.18)";
+       var raftRGB = isLight ? [96, 155, 240] : [59, 130, 246];
+       var thickRGB = [217, 119, 6];
++      var meshPropMode = (!showDeform && ui.activeStep === 4 && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++      var meshPropRng = meshPropMode ? getMeshDisplayRange() : null;
+ 
+-      // 1. 筏板实体（按单元真实板厚 h 向下拉伸，仅在边界或厚度突变处补绘侧面避免内部杂线）
++      // 1. 筏板实体（按单元真实板厚 h 向下拉伸，节点跟随真实沉降变形 dz）
+       if (md && md.elems.length) {
+         var nodeById = {};
+-        var nodeIdx = {};
+-        md.nodes.forEach(function (n, idx) { nodeById[n.id] = n; nodeIdx[n.id] = idx; });
++        md.nodes.forEach(function (n) { nodeById[n.id] = n; });
+ 
+         var edgeInfo = {};
+         function edgeKey(a, b) { return a < b ? (a + "_" + b) : (b + "_" + a); }
+@@ -2349,14 +2867,20 @@
+           var ns = el.nodes;
+           var top3 = ns.map(function (nid) {
+             var n = nodeById[nid];
+-            var dz = showDeform ? -(combo.data.wNodes[nodeIdx[nid]] / 1000) * ui.deformScale3d : 0;
+-            return [n.x, n.y, dz];
++            return [n.x, n.y, defH.dzNode(nid)];
+           });
+           var bot3 = top3.map(function (q) { return [q[0], q[1], q[2] - el.h]; });
+ 
+-          var baseRGB = showDeform
+-            ? jetRGB((getElemScalar(idx) - rng.lo) / Math.max(1e-9, rng.hi - rng.lo))
+-            : (el.h > baseH + 0.05 ? thickRGB : raftRGB);
++          var baseRGB;
++          if (showDeform) {
++            baseRGB = jetRGB((getElemScalar(idx) - rng.lo) / Math.max(1e-9, rng.hi - rng.lo));
++          } else if (meshPropMode && meshPropRng) {
++            var mv = meshPropMode === "k" ? Number(el.k || 0) : Math.round(Number(el.h || 0) * 1000);
++            var span = meshPropRng.hi - meshPropRng.lo;
++            baseRGB = jetRGB(span > 1e-6 ? (mv - meshPropRng.lo) / span : 0.35);
++          } else {
++            baseRGB = (el.h > baseH + 0.05 ? thickRGB : raftRGB);
++          }
+           var topFill = shadeHex(baseRGB, 1.0);
+           var botFill = shadeHex(baseRGB, 0.58);
+           var sideA = shadeHex(baseRGB, 0.80);
+@@ -2392,17 +2916,18 @@
+         });
+       }
+ 
+-      // 2. 柱墩实体（实际 bx × by × hd）
++      // 2. 柱墩实体（随变形平移）
+       (fnd.piers || []).forEach(function (pd) {
+         var hd = pd.hd || 0.4;
+         var isUp = pd.dir === "up";
+-        var z0 = isUp ? 0 : -baseH - hd;
+-        var z1 = isUp ? hd : -baseH;
++        var dzPd = defH.dzWorld(pd.x, pd.y);
++        var z0 = (isUp ? 0 : -baseH - hd) + dzPd;
++        var z1 = (isUp ? hd : -baseH) + dzPd;
+         pushBox(pd.x, pd.y, pd.bx || 2.0, pd.by || 2.0, z0, z1,
+           "#f59e0b", "#d97706", "#b45309", "#92400e", isLight ? "#78350f" : "#fde68a", 0.96, isUp ? 2 : 0, isUp);
+       });
+ 
+-      // 3. 地基梁实体（实际 b × h）
++      // 3. 地基梁实体（两端随变形下沉）
+       (fnd.beams || []).forEach(function (bm) {
+         var dx = bm.x2 - bm.x1, dy = bm.y2 - bm.y1;
+         var L = Math.hypot(dx, dy);
+@@ -2411,10 +2936,13 @@
+         var nx = -dy / L * hw, ny = dx / L * hw;
+         var isDown = bm.dir === "down";
+         var bLayer = isDown ? 0 : 2;
+-        var z0 = isDown ? -baseH - (bm.h || 1.2) : 0;
+-        var z1 = isDown ? -baseH : (bm.h || 1.2);
+-        var bTop = [[bm.x1 + nx, bm.y1 + ny, z1], [bm.x2 + nx, bm.y2 + ny, z1], [bm.x2 - nx, bm.y2 - ny, z1], [bm.x1 - nx, bm.y1 - ny, z1]];
+-        var bBot = bTop.map(function (q) { return [q[0], q[1], z0]; });
++        var dz1 = defH.dzWorld(bm.x1, bm.y1), dz2 = defH.dzWorld(bm.x2, bm.y2);
++        var z0a = (isDown ? -baseH - (bm.h || 1.2) : 0) + dz1;
++        var z1a = (isDown ? -baseH : (bm.h || 1.2)) + dz1;
++        var z0b = (isDown ? -baseH - (bm.h || 1.2) : 0) + dz2;
++        var z1b = (isDown ? -baseH : (bm.h || 1.2)) + dz2;
++        var bTop = [[bm.x1 + nx, bm.y1 + ny, z1a], [bm.x2 + nx, bm.y2 + ny, z1b], [bm.x2 - nx, bm.y2 - ny, z1b], [bm.x1 - nx, bm.y1 - ny, z1a]];
++        var bBot = [[bm.x1 + nx, bm.y1 + ny, z0a], [bm.x2 + nx, bm.y2 + ny, z0b], [bm.x2 - nx, bm.y2 - ny, z0b], [bm.x1 - nx, bm.y1 - ny, z0a]];
+         var bc = isLight ? "rgba(124,45,18,0.55)" : "rgba(254,215,170,0.45)";
+         if (isDown) { pushQuad(bBot, "#9a3412", bc, 0.7, 0.95, bLayer); }
+         for (var bi = 0; bi < 4; bi++) {
+@@ -2424,7 +2952,7 @@
+         pushQuad(bTop, "#fb923c", bc, 0.85, 0.96, bLayer);
+       });
+ 
+-      // 4. 柱子实体（实际截面 bx × by 拉伸至柱底短柱高度）
++      // 4. 柱/墙实体（按真实截面拉伸，底部跟随变形面）
+       var pierUpByCol = {};
+       (fnd.piers || []).forEach(function (pd) {
+         if (pd.dir === "up" && pd.colId) { pierUpByCol[pd.colId] = pd.hd || 0.4; }
+@@ -2433,27 +2961,36 @@
+       var colEdge = isLight ? "rgba(15,23,42,0.55)" : "rgba(15,23,42,0.45)";
+       var colH = 2.6;
+       (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++        if (sp.deleted) { return; }
+         var zBase = pierUpByCol[sp.id] || 0;
+-        var dz = 0;
+-        if (showDeform && md && md.nodes.length) {
+-          var bestD = Infinity, bestDz = 0;
+-          for (var i = 0; i < md.nodes.length; i++) {
+-            var nd = md.nodes[i];
+-            var d2 = (nd.x - sp.x) * (nd.x - sp.x) + (nd.y - sp.y) * (nd.y - sp.y);
+-            if (d2 < bestD) { bestD = d2; bestDz = -(combo.data.wNodes[i] / 1000) * ui.deformScale3d; }
++        if (sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++          var wdx = sp.x2 - sp.x1, wdy = sp.y2 - sp.y1, wL = Math.hypot(wdx, wdy);
++          if (wL > 0.1) {
++            var whw = (sp.t || 0.25) * 0.5;
++            var wnx = -wdy / wL * whw, wny = wdx / wL * whw;
++            var wdz1 = defH.dzWorld(sp.x1, sp.y1), wdz2 = defH.dzWorld(sp.x2, sp.y2);
++            var wBot = [[sp.x1 + wnx, sp.y1 + wny, zBase + wdz1], [sp.x2 + wnx, sp.y2 + wny, zBase + wdz2], [sp.x2 - wnx, sp.y2 - wny, zBase + wdz2], [sp.x1 - wnx, sp.y1 - wny, zBase + wdz1]];
++            var wTop = wBot.map(function (q) { return [q[0], q[1], q[2] + colH]; });
++            for (var wi = 0; wi < 4; wi++) {
++              var wni = (wi + 1) % 4;
++              pushQuad([wBot[wi], wBot[wni], wTop[wni], wTop[wi]], shadeHex(colTopRGB, wi % 2 === 0 ? 0.82 : 0.65), colEdge, 0.75, 0.96, 2);
++            }
++            pushQuad(wTop, shadeHex(colTopRGB, 1.05), colEdge, 0.85, 0.98, 2);
++            return;
+           }
+-          dz = bestDz;
+         }
++        var dz = defH.dzWorld(sp.x, sp.y);
+         var z0 = zBase + dz;
+         pushBox(sp.x, sp.y, sp.bx || 0.5, sp.by || 0.5, z0, z0 + colH,
+           shadeHex(colTopRGB, 1.05), shadeHex(colTopRGB, 0.82), shadeHex(colTopRGB, 0.65), shadeHex(colTopRGB, 0.50),
+           colEdge, 0.98, 2, true);
+       });
+ 
+-      // 5. 桩体实体（实际直径 d 八棱柱拉伸）
++      // 5. 桩体实体（桩顶跟随筏板底面变形）
+       (fnd.piles || []).forEach(function (pl) {
+         var rad = (pl.d || 0.6) * 0.5;
+-        var zTop = -baseH;
++        var dzp = defH.dzWorld(pl.x, pl.y);
++        var zTop = -baseH + dzp;
+         var zBot = -baseH - Math.min(10, Math.max(1.5, pl.L || 6));
+         var segs = 8;
+         var pEdge = isLight ? "rgba(6,78,59,0.5)" : "rgba(167,243,208,0.35)";
+@@ -2501,9 +3038,28 @@
+     function updateLegendUI() {
+       var el = $("raftLegend");
+       if (!el) { return; }
+-      var show = isContourActive();
++      var meshPropMode = (ui.activeStep === 4 && fnd && fnd.mesh && fnd.mesh.data && ui.meshDisplay && ui.meshDisplay !== "none") ? ui.meshDisplay : null;
++      var show = isContourActive() || !!meshPropMode;
+       el.classList.toggle("hidden", !show);
+       if (!show) { return; }
++      if (meshPropMode && !isContourActive()) {
++        var mRng = getMeshDisplayRange();
++        if (!mRng) { el.classList.add("hidden"); return; }
++        var tElM = $("rlTitle"), minElM = $("rlMin"), maxElM = $("rlMax"), cvM = $("rlCanvas");
++        if (tElM) { tElM.textContent = meshPropMode === "k" ? "基床系数 k (kN/m³)" : "筏板单元板厚 h (mm)"; }
++        if (minElM) { minElM.textContent = String(Math.round(mRng.lo)); }
++        if (maxElM) { maxElM.textContent = String(Math.round(mRng.hi)); }
++        if (cvM) {
++          var wM = cvM.clientWidth || 240, hM = cvM.clientHeight || 13;
++          cvM.width = wM; cvM.height = hM;
++          var c2m = cvM.getContext("2d");
++          for (var xm = 0; xm < wM; xm++) {
++            c2m.fillStyle = jetColor(xm / Math.max(1, wM - 1));
++            c2m.fillRect(xm, 0, 1, hM);
++          }
++        }
++        return;
++      }
+       var meta = CONTOUR_META[ui.contourVar] || CONTOUR_META.pk;
+       var rng = getContourRange();
+       var rawLo = rng.rawLo != null ? rng.rawLo : rng.lo;
+@@ -2879,7 +3435,126 @@
+       } else if (act === "solveRaft") {
+         var sr = RF.solveRaft(fnd);
+         if (!sr.ok) { alert(sr.error); }
+-        else { ui.legendLo = null; ui.legendHi = null; }
++        else {
++          ui.legendLo = null; ui.legendHi = null;
++          if (!ui.deformScaleManual) { ui.deformScale3d = getAutoDeformScale(); }
++        }
++        refreshAll();
++      } else if (act === "toggleMeshK") {
++        ui.meshDisplay = (ui.meshDisplay === "k") ? "none" : "k";
++        refreshAll();
++      } else if (act === "toggleMeshH") {
++        ui.meshDisplay = (ui.meshDisplay === "h") ? "none" : "h";
++        refreshAll();
++      } else if (act === "toggle3dView") {
++        ui.view3d = !(ui.view3d && !ui.extrude3d);
++        ui.extrude3d = false;
++        syncFixedRibbonState();
++        refreshAll();
++      } else if (act === "toggle3dExtrude") {
++        if (ui.view3d && ui.extrude3d) { ui.extrude3d = false; }
++        else { ui.view3d = true; ui.extrude3d = true; }
++        syncFixedRibbonState();
++        refreshAll();
++      } else if (act === "autoDeformScale") {
++        ui.deformScaleManual = false;
++        ui.deformScale3d = getAutoDeformScale();
++        refreshAll();
++      } else if (act === "zeroDeformScale") {
++        ui.deformScaleManual = true;
++        ui.deformScale3d = 0;
++        refreshAll();
++      } else if (act === "createNewComp") {
++        pushUndo();
++        var nc = ui.newCompForm || {};
++        var created = RF.addCustomSuperPoint(fnd, Object.assign({}, nc, { caseId: ui.loadCase }));
++        if (created) {
++          ui.selectedCols = [created.id];
++          ui.selected = { type: "col", id: created.id };
++        }
++        refreshAll();
++      } else if (act === "applyBatchColForce") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        var bN = $("raft-batch-N") && $("raft-batch-N").value !== "" ? Number($("raft-batch-N").value) : null;
++        var bMx = $("raft-batch-Mx") && $("raft-batch-Mx").value !== "" ? Number($("raft-batch-Mx").value) : null;
++        var bMy = $("raft-batch-My") && $("raft-batch-My").value !== "" ? Number($("raft-batch-My").value) : null;
++        var bSc = $("raft-batch-scale") && $("raft-batch-scale").value !== "" ? Number($("raft-batch-scale").value) : null;
++        pushUndo();
++        ui.selectedCols.forEach(function (cid) {
++          var sp = (fnd.loads.superPoints || []).find(function (x) { return x.id === cid; });
++          if (!sp) { return; }
++          var cur = (sp.cases && sp.cases[ui.loadCase]) || { N: 0, Mx: 0, My: 0, Vx: 0, Vy: 0 };
++          var patch = {};
++          if (bSc != null && isFinite(bSc)) {
++            patch.N = (cur.N || 0) * bSc;
++            patch.Mx = (cur.Mx || 0) * bSc;
++            patch.My = (cur.My || 0) * bSc;
++            patch.Vx = (cur.Vx || 0) * bSc;
++            patch.Vy = (cur.Vy || 0) * bSc;
++          }
++          if (bN != null && isFinite(bN)) { patch.N = bN; }
++          if (bMx != null && isFinite(bMx)) { patch.Mx = bMx; }
++          if (bMy != null && isFinite(bMy)) { patch.My = bMy; }
++          if (Object.keys(patch).length) { RF.modifySuperPointLoad(fnd, cid, ui.loadCase, patch); }
++        });
++        refreshAll();
++      } else if (act === "resetSelColLoad") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        ui.selectedCols.forEach(function (cid) { RF.resetSuperPointLoad(fnd, cid, ui.loadCase); });
++        refreshAll();
++      } else if (act === "deleteSelCols") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        RF.setSuperPointDeleted(fnd, ui.selectedCols, true);
++        refreshAll();
++      } else if (act === "restoreSelCols") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        RF.setSuperPointDeleted(fnd, ui.selectedCols, false);
++        refreshAll();
++      } else if (act === "removeCustomCols") {
++        if (!ui.selectedCols || !ui.selectedCols.length) { return; }
++        pushUndo();
++        fnd.loads.superPoints = (fnd.loads.superPoints || []).filter(function (sp) {
++          return !(sp.isCustom && ui.selectedCols.indexOf(sp.id) >= 0);
++        });
++        ui.selectedCols = [];
++        ui.selected = null;
++        RF.recalcSuperSumN(fnd);
++        RF.markDirty(fnd, 4);
++        refreshAll();
++      } else if (act === "clearSelCols") {
++        ui.selectedCols = [];
++        ui.selected = null;
++        refreshAll();
++      } else if (act === "applyMeshProp") {
++        if (!ui.selectedMeshIds || !ui.selectedMeshIds.length) { return; }
++        var mk = $("raft-mel-k") && $("raft-mel-k").value !== "" ? Number($("raft-mel-k").value) : null;
++        var mh = $("raft-mel-h") && $("raft-mel-h").value !== "" ? (Number($("raft-mel-h").value) / 1000) : null;
++        var mz = $("raft-mel-z") && $("raft-mel-z").value !== "" ? Number($("raft-mel-z").value) : null;
++        var mq = $("raft-mel-q") && $("raft-mel-q").value !== "" ? Number($("raft-mel-q").value) : null;
++        var mqc = $("raft-mel-qcase") && $("raft-mel-qcase").value ? $("raft-mel-qcase").value : null;
++        var mcn = $("raft-mel-conc") && $("raft-mel-conc").value ? $("raft-mel-conc").value : null;
++        var patch = {};
++        if (mk != null && isFinite(mk) && mk > 0) { patch.k = mk; }
++        if (mh != null && isFinite(mh) && mh > 0.05) { patch.h = mh; }
++        if (mz != null && isFinite(mz)) { patch.zBottom = mz; }
++        if (mq != null && isFinite(mq)) { patch.qAdd = mq; }
++        if (mqc) { patch.qAddCase = mqc; }
++        if (mcn) { patch.conc = mcn; }
++        if (Object.keys(patch).length) {
++          pushUndo();
++          RF.applyMeshElemOverride(fnd, ui.selectedMeshIds, patch);
++          refreshAll();
++        }
++      } else if (act === "resetMeshProp") {
++        if (!ui.selectedMeshIds || !ui.selectedMeshIds.length) { return; }
++        pushUndo();
++        RF.resetMeshElemOverride(fnd, ui.selectedMeshIds);
++        refreshAll();
++      } else if (act === "clearSelMesh") {
++        ui.selectedMeshIds = [];
+         refreshAll();
+       } else if (act === "toggleOverlay") {
+         ui.showOverlay = !ui.showOverlay;
+@@ -3006,6 +3681,44 @@
+         var sn = snapWorld(w[0], w[1]);
+ 
+         if (ui.tool === "select") {
++          // 0a. 第 2 步：点选/框选上部柱与墙构件
++          if (ui.activeStep === 2) {
++            var hitSp = hitTestSuperPoint(sx, sy, w[0], w[1]);
++            if (hitSp) {
++              if (e.shiftKey || e.ctrlKey || e.metaKey) {
++                var idxC = ui.selectedCols.indexOf(hitSp.id);
++                if (idxC >= 0) { ui.selectedCols.splice(idxC, 1); }
++                else { ui.selectedCols.push(hitSp.id); }
++              } else {
++                ui.selectedCols = [hitSp.id];
++              }
++              ui.selected = ui.selectedCols.length ? { type: "col", id: ui.selectedCols[0] } : null;
++              refreshAll();
++              return;
++            }
++            // 空白处按下启动框选
++            ui.boxSelect = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: !!(e.shiftKey || e.ctrlKey || e.metaKey) };
++            return;
++          }
++          // 0b. 第 4 步：点选/框选有限元网格单元
++          if (ui.activeStep === 4 && fnd.mesh && fnd.mesh.data) {
++            var hitIdxM = hitTestMeshElem(w[0], w[1]);
++            if (hitIdxM >= 0) {
++              var hitEl = fnd.mesh.data.elems[hitIdxM];
++              if (e.shiftKey || e.ctrlKey || e.metaKey) {
++                var idxM = ui.selectedMeshIds.indexOf(hitEl.id);
++                if (idxM >= 0) { ui.selectedMeshIds.splice(idxM, 1); }
++                else { ui.selectedMeshIds.push(hitEl.id); }
++                refreshAll();
++                return;
++              }
++              // 同时支持拖拽框选多个网格（若松手位移<=5px则单选该网格）
++              ui.boxSelect = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: false, clickElemId: hitEl.id };
++              return;
++            }
++            ui.boxSelect = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: !!(e.shiftKey || e.ctrlKey || e.metaKey), clickElemId: null };
++            return;
++          }
+           // 1. 拖拽选中筏板顶点
+           if (ui.activeStep === 3 && ui.selected && ui.selected.type === "raft") {
+             var sr = fnd.rafts.find(function (r) { return r.id === ui.selected.id; });
+@@ -3106,6 +3819,21 @@
+           refreshAll();
+           return;
+         }
++        if (ui.tool === "addCol") {
++          pushUndo();
++          var ncC = ui.newCompForm || {};
++          var newC = RF.addCustomSuperPoint(fnd, {
++            kind: "col", x: sn.x, y: sn.y,
++            bx: ncC.bx || 0.5, by: ncC.by || 0.5,
++            caseId: ui.loadCase, N: ncC.N != null ? ncC.N : 1000, Mx: ncC.Mx || 0, My: ncC.My || 0
++          });
++          if (newC) {
++            ui.selectedCols = [newC.id];
++            ui.selected = { type: "col", id: newC.id };
++          }
++          refreshAll();
++          return;
++        }
+         if (ui.tool === "extraPoint") {
+           var Nv = parseFloat(prompt("输入附加集中力 N (kN，向下为正)：", "200"));
+           if (!isFinite(Nv)) { return; }
+@@ -3178,6 +3906,18 @@
+             var bid = "DL" + (fnd.beams.length + 1);
+             fnd.beams.push({ id: bid, name: "地基梁 " + bid, x1: a[0], y1: a[1], x2: b[0], y2: b[1], b: 0.5, h: 1.2, dir: "up" });
+             RF.markDirty(fnd, 4);
++          } else if (ui.tool === "addWall") {
++            pushUndo();
++            var ncW = ui.newCompForm || {};
++            var newW = RF.addCustomSuperPoint(fnd, {
++              kind: "wall", x1: a[0], y1: a[1], x2: b[0], y2: b[1],
++              t: ncW.t || 0.25,
++              caseId: ui.loadCase, N: ncW.N != null ? ncW.N : 1500, Mx: ncW.Mx || 0, My: ncW.My || 0
++            });
++            if (newW) {
++              ui.selectedCols = [newW.id];
++              ui.selected = { type: "col", id: newW.id };
++            }
+           } else if (ui.tool === "extraLine") {
+             var ql = parseFloat(prompt("输入附加线荷载 q (kN/m，向下为正)：", "50"));
+             if (isFinite(ql)) {
+@@ -3268,6 +4008,11 @@
+           ui.cam3d.pitch = Math.max(0.1, Math.min(1.45, ui.orbitDrag.pitch + (sy - ui.orbitDrag.y) * 0.008));
+           draw(); return;
+         }
++        if (ui.boxSelect) {
++          ui.boxSelect.sx1 = sx;
++          ui.boxSelect.sy1 = sy;
++          draw(); return;
++        }
+         if (ui.dragVertex) {
+           var wv = s2w(sx, sy);
+           var snv = snapWorld(wv[0], wv[1]);
+@@ -3293,6 +4038,57 @@
+       });
+ 
+       window.addEventListener("mouseup", function () {
++        if (ui.boxSelect) {
++          var bs = ui.boxSelect;
++          ui.boxSelect = null;
++          var distPx = Math.hypot(bs.sx1 - bs.sx0, bs.sy1 - bs.sy0);
++          var xMin = Math.min(bs.sx0, bs.sx1), xMax = Math.max(bs.sx0, bs.sx1);
++          var yMin = Math.min(bs.sy0, bs.sy1), yMax = Math.max(bs.sy0, bs.sy1);
++          if (ui.activeStep === 2) {
++            if (distPx > 5) {
++              var picked = [];
++              (fnd.loads && fnd.loads.superPoints || []).forEach(function (sp) {
++                var p = w2s(sp.x, sp.y);
++                var inside = (p[0] >= xMin && p[0] <= xMax && p[1] >= yMin && p[1] <= yMax);
++                if (!inside && sp.kind === "wall" && sp.x1 != null && sp.x2 != null) {
++                  var pa = w2s(sp.x1, sp.y1), pb = w2s(sp.x2, sp.y2);
++                  inside = (pa[0] >= xMin && pa[0] <= xMax && pa[1] >= yMin && pa[1] <= yMax) ||
++                           (pb[0] >= xMin && pb[0] <= xMax && pb[1] >= yMin && pb[1] <= yMax);
++                }
++                if (inside) { picked.push(sp.id); }
++              });
++              if (bs.additive) {
++                picked.forEach(function (id) { if (ui.selectedCols.indexOf(id) < 0) { ui.selectedCols.push(id); } });
++              } else {
++                ui.selectedCols = picked;
++              }
++            } else if (!bs.additive) {
++              ui.selectedCols = [];
++            }
++            ui.selected = ui.selectedCols.length ? { type: "col", id: ui.selectedCols[0] } : null;
++            refreshAll();
++          } else if (ui.activeStep === 4 && fnd.mesh && fnd.mesh.data) {
++            if (distPx > 5) {
++              var pickedM = [];
++              fnd.mesh.data.elems.forEach(function (el) {
++                var pc = w2s(el.cx, el.cy);
++                if (pc[0] >= xMin && pc[0] <= xMax && pc[1] >= yMin && pc[1] <= yMax) {
++                  pickedM.push(el.id);
++                }
++              });
++              if (bs.additive) {
++                pickedM.forEach(function (id) { if (ui.selectedMeshIds.indexOf(id) < 0) { ui.selectedMeshIds.push(id); } });
++              } else {
++                ui.selectedMeshIds = pickedM;
++              }
++            } else if (bs.clickElemId != null) {
++              ui.selectedMeshIds = [bs.clickElemId];
++            } else if (!bs.additive) {
++              ui.selectedMeshIds = [];
++            }
++            refreshAll();
++          }
++        }
+         if (ui.dragVertex) { ui.dragVertex = null; refreshAll(); }
+         ui.panDrag = null;
+         ui.orbitDrag = null;
+@@ -3300,7 +4096,11 @@
+ 
+       document.addEventListener("keydown", function (e) {
+         if ($("raftStage") && $("raftStage").classList.contains("hidden")) { return; }
+-        if (e.key === "Escape") { ui.draftPts = []; setTool("select"); }
++        if (e.key === "Escape") { ui.draftPts = []; ui.boxSelect = null; setTool("select"); }
++        if ((e.key === "Delete" || e.key === "Backspace") && ui.activeStep === 2 && ui.selectedCols.length && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement && document.activeElement.tagName) || "")) {
++          e.preventDefault();
++          handleAction("deleteSelCols");
++        }
+         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
+       });
+@@ -3327,7 +4127,7 @@
+       }
+       if (hitIdx < 0) { hb.classList.add("hidden"); return; }
+       var el = md.elems[hitIdx];
+-      var lines = ["单元 #" + el.id + " (" + wx.toFixed(2) + ", " + wy.toFixed(2) + ")", "h=" + Math.round(el.h * 1000) + "mm · k=" + el.k];
++      var lines = ["单元 #" + el.id + " (" + wx.toFixed(2) + ", " + wy.toFixed(2) + ")", "h=" + Math.round(el.h * 1000) + "mm · k=" + el.k + (el.qAdd ? (" · q=" + el.qAdd + "kPa") : "") + (el.customOverride ? " [改]" : "")];
+       if (fnd.results) {
+         if (ui.activeStep === 6 && ui.rebarViewMode === "strip") {
+           var stResList = (fnd.results.rebar && fnd.results.rebar.strips) || [];
+@@ -3421,6 +4221,30 @@
+ 
+       // 左侧面板表单/列表委托
+       if ($("raftStepBody")) {
++        $("raftStepBody").addEventListener("input", function (e) {
++          var t = e.target;
++          if (t && t.id === "raft-deform-slider") {
++            ui.deformScale3d = Number(t.value) || 0;
++            ui.deformScaleManual = true;
++            var vEl = $("raft-deform-val");
++            if (vEl) { vEl.textContent = "×" + Math.round(ui.deformScale3d); }
++            var hEl = $("raft-deform-hint");
++            if (hEl && fnd.results && fnd.results.combos) {
++              var cbH = fnd.results.combos[ui.comboId] || fnd.results.combos.SLS;
++              var wM = 0;
++              if (cbH && cbH.data && cbH.data.wNodes) {
++                cbH.data.wNodes.forEach(function (wv) { if (Math.abs(wv) > wM) { wM = Math.abs(wv); } });
++              }
++              hEl.textContent = "当前 3D 显示最大变形垂度 ≈ " + ((wM / 1000) * ui.deformScale3d).toFixed(2) + " m（3D 与 3D拉伸同步生效）";
++            }
++            if (!ui.view3d) {
++              ui.view3d = true;
++              syncFixedRibbonState();
++            }
++            draw();
++          }
++        });
++
+         $("raftStepBody").addEventListener("change", function (e) {
+           var t = e.target;
+           var rp = t.getAttribute("data-rp");
+@@ -3448,6 +4272,20 @@
+               RF.markDirty(fnd, 4);
+               refreshAll();
+             }
++          } else if (t.getAttribute("data-spforce")) {
++            var fk = t.getAttribute("data-spforce");
++            var fv = Number(t.value);
++            if (isFinite(fv) && ui.selectedCols && ui.selectedCols.length === 1) {
++              pushUndo();
++              var patchF = {}; patchF[fk] = fv;
++              RF.modifySuperPointLoad(fnd, ui.selectedCols[0], ui.loadCase, patchF);
++              refreshAll();
++            }
++          } else if (t.getAttribute("data-newcomp")) {
++            var nk = t.getAttribute("data-newcomp");
++            ui.newCompForm = ui.newCompForm || {};
++            ui.newCompForm[nk] = (nk === "kind") ? t.value : Number(t.value);
++            if (nk === "kind") { renderLeftPanel(); }
+           } else if (rmesh) {
+             fnd.mesh[rmesh] = (rmesh === "mode") ? t.value : (Number(t.value) || 1.0);
+           } else if (t.getAttribute("data-rview")) {
+@@ -3594,7 +4432,17 @@
+           var sel = e.target.closest("[data-rsel]");
+           if (sel) {
+             var sp = sel.getAttribute("data-rsel").split(":");
+-            ui.selected = { type: sp[0], id: sp[1] };
++            if (sp[0] === "col") {
++              if (e.shiftKey || e.ctrlKey || e.metaKey) {
++                var ci = ui.selectedCols.indexOf(sp[1]);
++                if (ci >= 0) { ui.selectedCols.splice(ci, 1); } else { ui.selectedCols.push(sp[1]); }
++              } else {
++                ui.selectedCols = [sp[1]];
++              }
++              ui.selected = ui.selectedCols.length ? { type: "col", id: ui.selectedCols[0] } : null;
++            } else {
++              ui.selected = { type: sp[0], id: sp[1] };
++            }
+             refreshAll();
+             return;
+           }
+@@ -3617,11 +4465,11 @@
+           if (act === "view3d") {
+             ui.view3d = !ui.view3d;
+             if (!ui.view3d) { ui.extrude3d = false; }
+-            syncFixedRibbonState(); draw();
++            syncFixedRibbonState(); if (ui.activeStep === 5) { renderLeftPanel(); } draw();
+           } else if (act === "extrude3d") {
+             ui.extrude3d = !ui.extrude3d;
+             if (ui.extrude3d) { ui.view3d = true; }
+-            syncFixedRibbonState(); draw();
++            syncFixedRibbonState(); if (ui.activeStep === 5) { renderLeftPanel(); } draw();
+           } else if (act === "axes") { ui.showAxes = !ui.showAxes; syncFixedRibbonState(); draw(); }
+           else if (act === "mesh") { ui.showMesh = !ui.showMesh; syncFixedRibbonState(); draw(); }
+           else if (act === "loads") { ui.showLoads = !ui.showLoads; syncFixedRibbonState(); draw(); }
+@@ -3652,7 +4500,18 @@
+               refreshAll();
+             }
+           } else if (t.id === "raft-rib-case") {
+-            ui.loadCase = t.value; refreshAll();
++            ui.loadCase = t.value; ui.loadComboId = ""; refreshAll();
++          } else if (t.id === "raft-rib-loadcombo") {
++            ui.loadComboId = t.value; refreshAll();
++          } else if (t.id === "raft-rib-newcomp") {
++            if (t.value === "addCol" || t.value === "addWall") {
++              ui.newCompForm = ui.newCompForm || {};
++              ui.newCompForm.kind = (t.value === "addWall") ? "wall" : "col";
++              setTool(t.value);
++              renderLeftPanel();
++            } else {
++              setTool("select");
++            }
+           } else if (t.id === "raft-rib-contour" || t.id === "raft-rib-rebarvar") {
+             if (t.id === "raft-rib-rebarvar") { ui.rebarViewMode = "contour"; }
+             ui.contourVar = t.value; ui.legendLo = null; ui.legendHi = null; draw();
