@@ -839,3 +839,14 @@ body.light .bgt-modal {
   outline: none;
   border-color: var(--accent);
 }
+
+.bgt-row-dedup {
+  opacity: 0.82;
+  background: var(--bg-surface, rgba(148, 163, 184, 0.06));
+}
+.bgt-dedup-tag {
+  font-size: 10.5px;
+  color: var(--warn-tx, #d97706);
+  font-weight: 600;
+  white-space: nowrap;
+}

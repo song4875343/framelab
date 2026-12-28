@@ -135,6 +135,675 @@
     return [nMem, nArea, nCh, dr ? 1 : 0, JSON.stringify(cfg)].join("|");
   }
 
+
+  /* =========================================================================
+   * 楼板配筋拆分增强：复用设计模块真实四边连续性(fixedEdges)与配筋结果，
+   * 将支座负筋与分布筋直接关联至单块板四边（公共支座按归属去重、邻板保留引用跳转），
+   * 同步更新平面图负筋叠加数据、汇总工程量与直接费预算。
+   * ========================================================================= */
+
+  function normalizeSlabSpecObj(raw, defDia, defGap) {
+    var dia = defDia || 8, gap = defGap || 200, grade = "HRB400", tag = "C";
+    if (raw && typeof raw === "object") {
+      if (isFinite(raw.dia) && raw.dia > 0) { dia = Math.round(Number(raw.dia)); }
+      if (isFinite(raw.gap) && raw.gap > 0) { gap = Math.round(Number(raw.gap)); }
+      else if (isFinite(raw.spacing) && raw.spacing > 0) { gap = Math.round(Number(raw.spacing)); }
+      if (raw.grade) { grade = String(raw.grade); }
+      if (raw.tag) { tag = String(raw.tag); }
+      else if (typeof raw.text === "string") {
+        var m0 = raw.text.match(/([A-Za-zΦφ])?\s*(\d+)\s*@\s*(\d+)/);
+        if (m0) {
+          dia = Number(m0[2]) || dia;
+          gap = Number(m0[3]) || gap;
+        }
+      }
+    } else if (typeof raw === "string") {
+      var m = raw.match(/([A-Za-zΦφ])?\s*(\d+)\s*@\s*(\d+)/);
+      if (m) {
+        if (m[1] === "A" || m[1] === "a") { tag = "A"; grade = "HPB300"; }
+        else if (m[1] === "B" || m[1] === "b") { tag = "B"; grade = "HRB335"; }
+        else if (m[1] === "D" || m[1] === "d") { tag = "D"; grade = "HRB500"; }
+        dia = Number(m[2]) || dia;
+        gap = Number(m[3]) || gap;
+      }
+    }
+    if (grade === "HPB300") { tag = "A"; }
+    else if (grade === "HRB500") { tag = "D"; }
+    else { grade = "HRB400"; tag = "C"; }
+    return { dia: dia, spacing: gap, grade: grade, tag: tag, text: tag + dia + "@" + gap };
+  }
+
+  function makeBudgetBarItem(opts, cfg, RT) {
+    var dia = Number(opts.dia) || 8;
+    var grade = opts.grade || "HRB400";
+    var count = Math.max(0, Math.round(Number(opts.count) || 0));
+    var rawLen = Math.max(0, Math.round(Number(opts.rawLenMm) || 0));
+    var bendDeduct = (cfg && cfg.caliber === "centerline_fabric") ? Math.round(Number(opts.bendDeductMm) || 0) : 0;
+    var singleLen = Math.max(0, rawLen - bendDeduct);
+    var unitW = (RT && RT.lookupUnitWeight) ? RT.lookupUnitWeight(dia) : (0.006165 * dia * dia);
+    var weightKg = opts.isSharedDedup ? 0 : Number(((singleLen / 1000) * count * unitW).toFixed(3));
+    return {
+      barNo: opts.barNo || 1,
+      role: opts.role || "rebar",
+      roleLabel: opts.roleLabel || "钢筋",
+      specText: opts.specText || ("C" + dia),
+      grade: grade,
+      dia: dia,
+      count: count,
+      rawLenMm: rawLen,
+      bendDeductMm: bendDeduct,
+      singleLenMm: singleLen,
+      unitWeightKgM: Number(unitW.toFixed(4)),
+      weightKg: weightKg,
+      shapeCode: opts.shapeCode || "STRAIGHT",
+      shapeSegsMm: opts.shapeSegsMm || null,
+      couplers: 0,
+      welds: 0,
+      isMeasure: !!opts.isMeasure,
+      isSharedDedup: !!opts.isSharedDedup,
+      refCompId: opts.refCompId || null,
+      refCode: opts.refCode || null,
+      edgeSide: opts.edgeSide || null,
+      clause: opts.clause || "",
+      formula: opts.formula || ""
+    };
+  }
+
+  function calcSlabBarCount(netSpanMm, spacingMm, startOffsetMm, cfg) {
+    var s = Math.max(50, Number(spacingMm) || 200);
+    var off = (startOffsetMm != null) ? Number(startOffsetMm) : 50;
+    var avail = Math.max(0, Number(netSpanMm) - 2 * off);
+    var nRaw = avail / s;
+    var mode = (cfg && cfg.countRoundMode) || "ceil_plus_1";
+    if (mode === "floor_plus_1") { return Math.max(1, Math.floor(nRaw) + 1); }
+    if (mode === "round_plus_1") { return Math.max(1, Math.round(nRaw) + 1); }
+    return Math.max(1, Math.ceil(nRaw) + 1);
+  }
+
+  function polyBBox2D(pts) {
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    (pts || []).forEach(function (p) {
+      if (p.x < minX) { minX = p.x; }
+      if (p.x > maxX) { maxX = p.x; }
+      if (p.y < minY) { minY = p.y; }
+      if (p.y > maxY) { maxY = p.y; }
+    });
+    if (!isFinite(minX)) { return { minX: 0, maxX: 4, minY: 0, maxY: 4, lx: 4, ly: 4, cx: 2, cy: 2 }; }
+    return {
+      minX: minX, maxX: maxX, minY: minY, maxY: maxY,
+      lx: Math.max(0.2, maxX - minX),
+      ly: Math.max(0.2, maxY - minY),
+      cx: (minX + maxX) / 2,
+      cy: (minY + maxY) / 2
+    };
+  }
+
+  function polyArea2D(pts) {
+    if (!pts || pts.length < 3) { return 0; }
+    var a = 0;
+    for (var i = 0; i < pts.length; i++) {
+      var p1 = pts[i], p2 = pts[(i + 1) % pts.length];
+      a += (p1.x * p2.y - p2.x * p1.y);
+    }
+    return Math.abs(a) * 0.5;
+  }
+
+  function rebuildSlabComponentsFromScenes(res, ctx) {
+    var RT = getRT();
+    var RP = getRP();
+    if (!RT || !RP || !res || !Array.isArray(res.components) || !ctx || !ctx.model) { return false; }
+    var stories = getPlanStories(ctx);
+    if (!stories.length) { return false; }
+
+    var cfg = getCfg();
+    var codeEd = (cfg && cfg.codeEdition) || "22G101";
+    var seismicId = (ctx && ctx.seismicId) || "g2";
+    var ratioInt = Number((cfg && cfg.slabNegRatioInterior) || 0.25);
+    var measureFrom = (cfg && cfg.slabNegMeasureFrom) || "beam_center";
+    var startOff = (cfg && cfg.startOffsetMm != null) ? Number(cfg.startOffsetMm) : 50;
+
+    var rebuiltStorySet = {};
+    var newSlabComps = [];
+
+    stories.forEach(function (stObj) {
+      var sc = buildBudgetPlanScene(ctx, stObj);
+      if (!sc || !Array.isArray(sc.slabs) || !sc.slabs.length) { return; }
+      var validSlabs = sc.slabs.filter(function (sl) { return sl && !sl.isOpening && sl.pts && sl.pts.length >= 3; });
+      if (!validSlabs.length) { return; }
+
+      rebuiltStorySet[String(stObj.storyNo)] = true;
+      var storyNo = Number(stObj.storyNo);
+      var storyLabel = stObj.name || (storyNo + "F");
+
+      // 估算支座梁宽（从本层梁中取典型梁宽，默认 300mm）
+      var beamWidths = (sc.beams || []).map(function (b) { return Math.round(Number((b.sec && b.sec.b) || 0.3) * 1000); }).filter(function (w) { return w >= 150 && w <= 1200; });
+      var defaultBSup = beamWidths.length ? beamWidths[Math.floor(beamWidths.length / 2)] : 300;
+
+      // 第 1 步：整理每块板的几何与真实设计配筋
+      var slabMetaList = validSlabs.map(function (sl, sIdx) {
+        var bb = polyBBox2D(sl.pts);
+        var lxMm = Math.round(bb.lx * 1000);
+        var lyMm = Math.round(bb.ly * 1000);
+        var tMm = Math.round(Number(sl.t || (sl.r && sl.r.t) || 0.12) * 1000);
+        var cMm = Math.round(Number((sl.r && sl.r.env && sl.r.env.cSlab) || 15));
+        var concGrade = (sl.mat && sl.mat.label) || (typeof sl.mat === "string" ? sl.mat : null) || (sl.r && sl.r.mat) || "C30";
+        var r = sl.r || null;
+        if (!r && typeof globalThis !== "undefined" && globalThis.FrameDesign && globalThis.FrameDesign.designClassicSlab) {
+          try {
+            r = globalThis.FrameDesign.designClassicSlab({
+              pts: sl.pts, t: tMm / 1000, mat: concGrade,
+              loads: sl.loads || { D: -(25 * (tMm / 1000) + 1.5), L: -2.0 },
+              fixedEdges: sl.fixedEdges || { L: false, R: false, B: false, T: false }
+            });
+          } catch (_e) { r = null; }
+        }
+        var codeBase = sl.yjkSlabId || sl.label || ("LB" + storyNo + "_" + (sIdx + 1));
+        var code = /^LB/i.test(codeBase) ? codeBase : ("LB-" + codeBase);
+        var compId = "SLAB:" + storyLabel + ":" + code;
+        return {
+          idx: sIdx,
+          sl: sl,
+          yjkSlabId: sl.yjkSlabId || null,
+          areaId: sl.areaId != null ? sl.areaId : null,
+          code: code,
+          shortLabel: sl.label || sl.yjkSlabId || code,
+          compId: compId,
+          pts: sl.pts,
+          bb: bb,
+          lxMm: lxMm,
+          lyMm: lyMm,
+          lnx: Math.max(200, lxMm - defaultBSup),
+          lny: Math.max(200, lyMm - defaultBSup),
+          tMm: tMm,
+          cMm: cMm,
+          bSup: defaultBSup,
+          areaM2: polyArea2D(sl.pts),
+          concGrade: concGrade,
+          specX: normalizeSlabSpecObj(r && r.specX, 8, 200),
+          specY: normalizeSlabSpecObj(r && r.specY, 8, 200),
+          specTopL: normalizeSlabSpecObj(r && r.specTopL, 8, 200),
+          specTopR: normalizeSlabSpecObj(r && r.specTopR, 8, 200),
+          specTopB: normalizeSlabSpecObj(r && r.specTopB, 8, 200),
+          specTopT: normalizeSlabSpecObj(r && r.specTopT, 8, 200),
+          edges: { L: null, R: null, B: null, T: null }
+        };
+      });
+
+      // 第 2 步：提取每块板四边并按几何位置匹配公共支座（合并去重）
+      var rawEdges = [];
+      slabMetaList.forEach(function (sm) {
+        var shortSpanMm = Math.min(sm.lxMm, sm.lyMm);
+        var shortNetMm = Math.min(sm.lnx, sm.lny);
+        rawEdges.push(
+          { slabIdx: sm.idx, side: "L", dir: "x", coord: Math.round(sm.bb.minX * 1000), segA: Math.round(sm.bb.minY * 1000), segB: Math.round(sm.bb.maxY * 1000), inward: 1, l0: shortSpanMm, ln0: shortNetMm, spec: sm.specTopL, x1: sm.bb.minX, y1: sm.bb.minY, x2: sm.bb.minX, y2: sm.bb.maxY },
+          { slabIdx: sm.idx, side: "R", dir: "x", coord: Math.round(sm.bb.maxX * 1000), segA: Math.round(sm.bb.minY * 1000), segB: Math.round(sm.bb.maxY * 1000), inward: -1, l0: shortSpanMm, ln0: shortNetMm, spec: sm.specTopR, x1: sm.bb.maxX, y1: sm.bb.minY, x2: sm.bb.maxX, y2: sm.bb.maxY },
+          { slabIdx: sm.idx, side: "B", dir: "y", coord: Math.round(sm.bb.minY * 1000), segA: Math.round(sm.bb.minX * 1000), segB: Math.round(sm.bb.maxX * 1000), inward: 1, l0: shortSpanMm, ln0: shortNetMm, spec: sm.specTopB, x1: sm.bb.minX, y1: sm.bb.minY, x2: sm.bb.maxX, y2: sm.bb.minY },
+          { slabIdx: sm.idx, side: "T", dir: "y", coord: Math.round(sm.bb.maxY * 1000), segA: Math.round(sm.bb.minX * 1000), segB: Math.round(sm.bb.maxX * 1000), inward: -1, l0: shortSpanMm, ln0: shortNetMm, spec: sm.specTopT, x1: sm.bb.minX, y1: sm.bb.maxY, x2: sm.bb.maxX, y2: sm.bb.maxY }
+        );
+      });
+
+      // 配对公共支座边（方向一致、轴线坐标差 <= 150mm、线段重叠 > 300mm 且法向相反）
+      var paired = {};
+      var mergedGroups = [];
+      for (var i = 0; i < rawEdges.length; i++) {
+        if (paired[i]) { continue; }
+        var eA = rawEdges[i];
+        var matchIdx = -1;
+        for (var j = i + 1; j < rawEdges.length; j++) {
+          if (paired[j]) { continue; }
+          var eB = rawEdges[j];
+          if (eA.dir !== eB.dir || eA.inward === eB.inward) { continue; }
+          if (Math.abs(eA.coord - eB.coord) > 150) { continue; }
+          var ov = Math.min(eA.segB, eB.segB) - Math.max(eA.segA, eB.segA);
+          if (ov > 300) { matchIdx = j; break; }
+        }
+        if (matchIdx >= 0) {
+          paired[i] = true;
+          paired[matchIdx] = true;
+          var e2 = rawEdges[matchIdx];
+          // 归属权固定给索引更小的板，避免重复计重
+          var ownerE = (eA.slabIdx <= e2.slabIdx) ? eA : e2;
+          var peerE = (eA.slabIdx <= e2.slabIdx) ? e2 : eA;
+          var areaA = (ownerE.spec.dia * ownerE.spec.dia) / ownerE.spec.spacing;
+          var areaB = (peerE.spec.dia * peerE.spec.dia) / peerE.spec.spacing;
+          var winSpec = (areaB > areaA) ? peerE.spec : ownerE.spec;
+          var posE = (ownerE.inward > 0) ? ownerE : peerE;
+          var negE = (ownerE.inward < 0) ? ownerE : peerE;
+          mergedGroups.push({
+            isShared: true,
+            ownerE: ownerE,
+            peerE: peerE,
+            spec: winSpec,
+            dir: ownerE.dir,
+            segA: Math.min(ownerE.segA, peerE.segA),
+            segB: Math.max(ownerE.segB, peerE.segB),
+            posL0: posE.l0, negL0: negE.l0,
+            posLn0: posE.ln0, negLn0: negE.ln0,
+            x1: ownerE.x1, y1: ownerE.y1, x2: ownerE.x2, y2: ownerE.y2
+          });
+        } else {
+          paired[i] = true;
+          mergedGroups.push({
+            isShared: false,
+            ownerE: eA,
+            peerE: null,
+            spec: eA.spec,
+            dir: eA.dir,
+            segA: eA.segA,
+            segB: eA.segB,
+            posL0: eA.inward > 0 ? eA.l0 : 0,
+            negL0: eA.inward < 0 ? eA.l0 : 0,
+            posLn0: eA.inward > 0 ? eA.ln0 : 0,
+            negLn0: eA.inward < 0 ? eA.ln0 : 0,
+            x1: eA.x1, y1: eA.y1, x2: eA.x2, y2: eA.y2
+          });
+        }
+      }
+
+      var sideLabelMap = { L: "左支座(-X)", R: "右支座(+X)", B: "下支座(-Y)", T: "上支座(+Y)" };
+
+      // 第 3 步：计算每道支座负筋及其分布筋，挂载到对应板四边
+      mergedGroups.forEach(function (mg) {
+        var ownerSm = slabMetaList[mg.ownerE.slabIdx];
+        var peerSm = mg.peerE ? slabMetaList[mg.peerE.slabIdx] : null;
+        var Wseg = Math.max(300, mg.segB - mg.segA);
+        var sp = mg.spec;
+        var hookDown = Math.max(40, ownerSm.tMm - 2 * ownerSm.cMm);
+        var nNeg = calcSlabBarCount(Wseg, sp.spacing, startOff, cfg);
+        var dDist = (ownerSm.tMm <= 120) ? 6 : 8;
+        var sDist = 250;
+
+        if (mg.isShared && peerSm) {
+          var ext1, ext2, flatLen;
+          if (measureFrom === "beam_face") {
+            ext1 = Math.ceil(ratioInt * mg.posLn0);
+            ext2 = Math.ceil(ratioInt * mg.negLn0);
+            flatLen = ext1 + ownerSm.bSup + ext2;
+          } else {
+            ext1 = Math.ceil(ratioInt * mg.posL0);
+            ext2 = Math.ceil(ratioInt * mg.negL0);
+            flatLen = ext1 + ext2;
+          }
+          var totalNegLen = flatLen + 2 * hookDown;
+          var wing1 = Math.max(200, ext1 - (measureFrom === "beam_center" ? ownerSm.bSup / 2 : 0));
+          var wing2 = Math.max(200, ext2 - (measureFrom === "beam_center" ? ownerSm.bSup / 2 : 0));
+          var rowsDist = Math.max(1, Math.floor((wing1 - 50) / sDist) + 1) + Math.max(1, Math.floor((wing2 - 50) / sDist) + 1);
+          var lenDist = Math.max(300, Wseg - 2 * Math.round(ratioInt * Wseg) + 300);
+
+          var edgeObjOwner = {
+            side: mg.ownerE.side,
+            dir: mg.dir,
+            isShared: true,
+            isOwner: true,
+            ownerCode: ownerSm.code,
+            ownerCompId: ownerSm.compId,
+            peerCode: peerSm.code,
+            peerCompId: peerSm.compId,
+            spec: sp,
+            specText: sp.text,
+            ext1Mm: ext1,
+            ext2Mm: ext2,
+            flatLenMm: flatLen,
+            hookDownMm: hookDown,
+            totalLenMm: totalNegLen,
+            count: nNeg,
+            distSpecText: "A" + dDist + "@" + sDist,
+            distDia: dDist,
+            distCount: rowsDist,
+            distLenMm: lenDist,
+            x1: mg.x1, y1: mg.y1, x2: mg.x2, y2: mg.y2,
+            inward: mg.ownerE.inward,
+            bSup: ownerSm.bSup,
+            formula: "跨梁两侧延伸(" + ext1 + "+" + ext2 + (measureFrom === "beam_face" ? ("+" + ownerSm.bSup) : "") + ") + 2×弯折(" + ownerSm.tMm + "-2×" + ownerSm.cMm + ") = " + totalNegLen + "mm；根数 " + nNeg + "（" + ownerSm.shortLabel + "/" + peerSm.shortLabel + " 公共支座去重仅计1次）",
+            clause: codeEd + "-1 P103 公共支座跨梁负筋(两侧延伸取邻跨短向" + Math.round(ratioInt * 100) + "%)",
+            distFormula: "双侧翼缘分布筋共 " + rowsDist + " 根 × 单长 " + lenDist + "mm",
+            distClause: codeEd + "-1 P103 板负筋分布筋(与正交负筋搭接150mm)"
+          };
+          ownerSm.edges[mg.ownerE.side] = edgeObjOwner;
+
+          peerSm.edges[mg.peerE.side] = Object.assign({}, edgeObjOwner, {
+            side: mg.peerE.side,
+            isOwner: false,
+            inward: mg.peerE.inward,
+            formula: "与 " + ownerSm.code + " 共用跨梁负筋（" + sp.text + "，单长 " + totalNegLen + "mm × " + nNeg + " 根），已归入 " + ownerSm.code + " 计重，本板不重复计入"
+          });
+        } else {
+          var l0Side = Math.max(mg.posL0, mg.negL0);
+          var ln0Side = Math.max(mg.posLn0, mg.negLn0);
+          var extSide = Math.ceil(ratioInt * (measureFrom === "beam_face" ? ln0Side : l0Side));
+          var ancSide = RT.lookupAnchorage(ownerSm.concGrade, sp.grade, sp.dia, seismicId, cfg);
+          var availEdge = Math.max(50, ownerSm.bSup - 20);
+          var aEdge = (availEdge >= ancSide.la) ? ancSide.la : (availEdge + 15 * sp.dia);
+          var lenEdge = aEdge + extSide + hookDown;
+          var wingE = Math.max(200, extSide - (measureFrom === "beam_center" ? ownerSm.bSup / 2 : 0));
+          var rowsDistE = Math.max(1, Math.floor((wingE - 50) / sDist) + 1);
+          var lenDistE = Math.max(300, Wseg - 2 * Math.round(ratioInt * Wseg) + 300);
+
+          ownerSm.edges[mg.ownerE.side] = {
+            side: mg.ownerE.side,
+            dir: mg.dir,
+            isShared: false,
+            isOwner: true,
+            ownerCode: ownerSm.code,
+            ownerCompId: ownerSm.compId,
+            peerCode: null,
+            peerCompId: null,
+            spec: sp,
+            specText: sp.text,
+            ext1Mm: extSide,
+            ext2Mm: 0,
+            flatLenMm: extSide,
+            aEdgeMm: aEdge,
+            hookDownMm: hookDown,
+            totalLenMm: lenEdge,
+            count: nNeg,
+            distSpecText: "A" + dDist + "@" + sDist,
+            distDia: dDist,
+            distCount: rowsDistE,
+            distLenMm: lenDistE,
+            x1: mg.x1, y1: mg.y1, x2: mg.x2, y2: mg.y2,
+            inward: mg.ownerE.inward,
+            bSup: ownerSm.bSup,
+            formula: "外边梁锚固(" + aEdge + ") + 板内延伸(" + extSide + ") + 端钩(" + hookDown + ") = " + lenEdge + "mm；根数 " + nNeg,
+            clause: codeEd + "-1 P103 外边梁端支座负筋",
+            distFormula: rowsDistE + " 根 × 单长 " + lenDistE + "mm",
+            distClause: codeEd + "-1 P103 边支座负筋分布筋"
+          };
+        }
+      });
+
+      // 第 4 步：组装每块板的完整 bars（底筋 + 四边支座负筋 + 分布筋 + 马凳筋）
+      slabMetaList.forEach(function (sm) {
+        var bars = [];
+        var seq = 1;
+        function pushB(o) {
+          o.barNo = seq++;
+          var it = makeBudgetBarItem(o, cfg, RT);
+          if (it.count > 0 || it.isSharedDedup) { bars.push(it); }
+        }
+
+        // 板底 X 向
+        var sx = sm.specX;
+        var ancX = Math.max(5 * sx.dia, Math.round(sm.bSup / 2));
+        var lenBotX = sm.lnx + 2 * ancX;
+        var nBotX = calcSlabBarCount(sm.lny, sx.spacing, startOff, cfg);
+        pushB({
+          role: "slab_bot_x", roleLabel: "板底X向受力筋",
+          specText: sx.text, grade: sx.grade, dia: sx.dia, count: nBotX,
+          rawLenMm: lenBotX, shapeCode: "STRAIGHT",
+          clause: codeEd + "-1 P103 板底筋伸入支座 max(5d, b/2)",
+          formula: "净跨(" + sm.lnx + ") + 2×max(5×" + sx.dia + "," + (sm.bSup / 2) + ") = " + lenBotX + "mm；根数 " + nBotX
+        });
+
+        // 板底 Y 向
+        var sy = sm.specY;
+        var ancY = Math.max(5 * sy.dia, Math.round(sm.bSup / 2));
+        var lenBotY = sm.lny + 2 * ancY;
+        var nBotY = calcSlabBarCount(sm.lnx, sy.spacing, startOff, cfg);
+        pushB({
+          role: "slab_bot_y", roleLabel: "板底Y向受力筋",
+          specText: sy.text, grade: sy.grade, dia: sy.dia, count: nBotY,
+          rawLenMm: lenBotY, shapeCode: "STRAIGHT",
+          clause: codeEd + "-1 P103 板底筋伸入支座 max(5d, b/2)",
+          formula: "净跨(" + sm.lny + ") + 2×max(5×" + sy.dia + "," + (sm.bSup / 2) + ") = " + lenBotY + "mm；根数 " + nBotY
+        });
+
+        // 四边支座负筋 + 分布筋（顺序：左 L / 右 R / 下 B / 上 T）
+        ["L", "R", "B", "T"].forEach(function (sdKey) {
+          var eg = sm.edges[sdKey];
+          if (!eg) { return; }
+          var sLbl = sideLabelMap[sdKey] || sdKey;
+          if (eg.isShared && !eg.isOwner) {
+            // 公共支座已归入邻板：显示去重引用行，重量为 0，支持一键跳转核对
+            pushB({
+              role: "slab_top_neg_shared_ref",
+              roleLabel: sLbl + "跨梁负筋（与 " + eg.ownerCode + " 公共·已去重）",
+              specText: eg.specText,
+              grade: eg.spec.grade, dia: eg.spec.dia,
+              count: 0, rawLenMm: eg.totalLenMm,
+              shapeCode: "BEND_BOTH_90",
+              shapeSegsMm: [
+                { type: "v_down", len: eg.hookDownMm, label: String(eg.hookDownMm) },
+                { type: "h", len: eg.flatLenMm, label: String(eg.flatLenMm) },
+                { type: "v_down", len: eg.hookDownMm, label: String(eg.hookDownMm) }
+              ],
+              isSharedDedup: true,
+              refCompId: eg.ownerCompId,
+              refCode: eg.ownerCode,
+              edgeSide: sdKey,
+              clause: eg.clause,
+              formula: eg.formula
+            });
+            return;
+          }
+          var bendD = RT.calcBendDeductMm ? (2 * RT.calcBendDeductMm(90, eg.spec.dia, eg.spec.grade, cfg)) : 0;
+          pushB({
+            role: eg.isShared ? "slab_top_neg_shared" : "slab_top_neg_edge",
+            roleLabel: eg.isShared
+              ? (sLbl + "跨梁负筋（" + sm.shortLabel + "/" + (eg.peerCode ? eg.peerCode.replace(/^LB-/, "") : "") + " 公共）")
+              : (sLbl + "外边梁负筋"),
+            specText: eg.specText,
+            grade: eg.spec.grade, dia: eg.spec.dia,
+            count: eg.count, rawLenMm: eg.totalLenMm,
+            bendDeductMm: bendD,
+            shapeCode: "BEND_BOTH_90",
+            shapeSegsMm: eg.isShared ? [
+              { type: "v_down", len: eg.hookDownMm, label: String(eg.hookDownMm) },
+              { type: "h", len: eg.flatLenMm, label: String(eg.flatLenMm) },
+              { type: "v_down", len: eg.hookDownMm, label: String(eg.hookDownMm) }
+            ] : null,
+            edgeSide: sdKey,
+            clause: eg.clause,
+            formula: eg.formula
+          });
+          pushB({
+            role: "slab_dist",
+            roleLabel: sLbl + "负筋分布筋",
+            specText: eg.distSpecText,
+            grade: "HPB300", dia: eg.distDia,
+            count: eg.distCount, rawLenMm: eg.distLenMm,
+            shapeCode: "STRAIGHT",
+            edgeSide: sdKey,
+            clause: eg.distClause,
+            formula: eg.distFormula
+          });
+        });
+
+        // 楼板措施马凳筋
+        if (!cfg || cfg.includeMeasureBars !== false) {
+          var dCh = (sm.tMm <= 140) ? 8 : 10;
+          var sChM = Number((cfg && cfg.slabChairSpacingMm) || 1000) / 1000;
+          var Hm = Math.max(40, sm.tMm - 2 * sm.cMm - 2 * Math.max(sx.dia, sy.dia));
+          var lChair = 200 + 2 * Hm + 200;
+          var nChair = Math.max(1, Math.ceil(sm.areaM2 / (sChM * sChM)));
+          pushB({
+            role: "slab_chair", roleLabel: "楼板措施马凳筋",
+            specText: "C" + dCh + "@" + Math.round(sChM * 1000),
+            grade: "HRB400", dia: dCh, count: nChair,
+            rawLenMm: lChair, shapeCode: "CHAIR", isMeasure: true,
+            clause: "施工措施筋 Ⅰ型几字马凳",
+            formula: "L=200+2×" + Hm + "+2×100=" + lChair + "mm；面积 " + sm.areaM2.toFixed(1) + "m² → " + nChair + " 个"
+          });
+        }
+
+        var concNet = sm.areaM2 * (sm.tMm / 1000);
+        var rebarKg = bars.reduce(function (s, b) { return s + (Number(b.weightKg) || 0); }, 0);
+        var negSummary = ["L", "R", "B", "T"].map(function (k) {
+          var e = sm.edges[k];
+          return e ? (k + ":" + e.specText) : "";
+        }).filter(Boolean).join(" ");
+
+        newSlabComps.push({
+          compId: sm.compId,
+          category: "slab",
+          subType: "LB",
+          code: sm.code,
+          yjkSlabId: sm.yjkSlabId,
+          dimText: "h=" + sm.tMm + " (" + sm.bb.lx.toFixed(1) + "×" + sm.bb.ly.toFixed(1) + "m)",
+          storyNo: storyNo,
+          storyLabel: storyLabel,
+          concGrade: sm.concGrade,
+          seismicId: seismicId,
+          memberIds: [],
+          areaIds: sm.areaId != null ? [sm.areaId] : [],
+          concNetVolM3: Number(concNet.toFixed(3)),
+          concRawVolM3: Number(concNet.toFixed(3)),
+          formworkM2: Number(sm.areaM2.toFixed(2)),
+          rebarTotalKg: Number(rebarKg.toFixed(3)),
+          couplersTotal: 0,
+          weldsTotal: 0,
+          pingfaSummary: sm.code + " h=" + sm.tMm + " 底筋 X:" + sx.text + " Y:" + sy.text + " | 支座负筋 " + negSummary,
+          bars: bars,
+          slabLayoutModel: {
+            code: sm.code,
+            shortLabel: sm.shortLabel,
+            lxMm: sm.lxMm,
+            lyMm: sm.lyMm,
+            lnxMm: sm.lnx,
+            lnyMm: sm.lny,
+            tMm: sm.tMm,
+            bSupMm: sm.bSup,
+            pts: sm.pts,
+            bb: sm.bb,
+            botX: sx.text,
+            botY: sy.text,
+            edges: sm.edges
+          }
+        });
+      });
+    });
+
+    if (!newSlabComps.length) { return false; }
+
+    // 替换已重建楼层的旧楼板构件（含旧 SLAB_NEG 黑盒汇总项），保留其他构件与未重建楼层
+    var kept = res.components.filter(function (c) {
+      if (c.category === "slab" && rebuiltStorySet[String(c.storyNo)]) { return false; }
+      return true;
+    });
+    res.components = kept.concat(newSlabComps);
+
+    // 同步重算全楼汇总指标（byCategory / byGradeDia / byStory / totals / budget）
+    var catKeys = ["beam", "col", "wall", "slab", "foundation", "measure"];
+    var byCat = {
+      beam:       { label: "梁系 (KL/L/LL)", rebarKg: 0, pct: 0, concM3: 0, couplers: 0, welds: 0 },
+      col:        { label: "框架柱 (KZ)", rebarKg: 0, pct: 0, concM3: 0, couplers: 0, welds: 0 },
+      wall:       { label: "剪力墙 (含暗柱)", rebarKg: 0, pct: 0, concM3: 0, couplers: 0, welds: 0 },
+      slab:       { label: "现浇楼板 (底筋+负筋+分布)", rebarKg: 0, pct: 0, concM3: 0, couplers: 0, welds: 0 },
+      foundation: { label: "基础工程 (筏板/独基/承台)", rebarKg: 0, pct: 0, concM3: 0, couplers: 0, welds: 0 },
+      measure:    { label: "施工措施筋 (马凳/拉钩)", rebarKg: 0, pct: 0, concM3: 0, couplers: 0, welds: 0 }
+    };
+    var gdMap = {};
+    var totRbKg = 0, totConcNet = 0, totConcRaw = 0, totFw = 0, totCoup = 0, totWeld = 0;
+
+    res.components.forEach(function (comp) {
+      var cat = byCat[comp.category] ? comp.category : "slab";
+      byCat[cat].concM3 += Number(comp.concNetVolM3 || 0);
+      totConcNet += Number(comp.concNetVolM3 || 0);
+      totConcRaw += Number(comp.concRawVolM3 || comp.concNetVolM3 || 0);
+      totFw += Number(comp.formworkM2 || 0);
+      totCoup += Number(comp.couplersTotal || 0);
+      totWeld += Number(comp.weldsTotal || 0);
+      byCat[cat].couplers += Number(comp.couplersTotal || 0);
+      byCat[cat].welds += Number(comp.weldsTotal || 0);
+
+      (comp.bars || []).forEach(function (b) {
+        if (b.isSharedDedup) { return; }
+        var wt = Number(b.weightKg || 0);
+        var bCat = b.isMeasure ? "measure" : cat;
+        byCat[bCat].rebarKg += wt;
+        totRbKg += wt;
+        var gk = (b.grade || "HRB400") + ":" + (b.dia || 8);
+        if (!gdMap[gk]) {
+          var grd = b.grade || "HRB400";
+          var gTag = (grd === "HPB300") ? "A" : (grd === "HRB500" ? "D" : (grd === "HRB335" ? "B" : "C"));
+          gdMap[gk] = {
+            grade: grd,
+            tag: gTag,
+            dia: Number(b.dia || 8),
+            totalLenM: 0, totalKg: 0, weightKg: 0, totalTon: 0, pct: 0,
+            beamKg: 0, colKg: 0, wallKg: 0, slabKg: 0, fndMeasureKg: 0
+          };
+        }
+        var g = gdMap[gk];
+        g.totalLenM += ((Number(b.singleLenMm || 0) / 1000) * Number(b.count || 0));
+        g.totalKg += wt;
+        g.weightKg += wt;
+        if (bCat === "beam") { g.beamKg += wt; }
+        else if (bCat === "col") { g.colKg += wt; }
+        else if (bCat === "wall") { g.wallKg += wt; }
+        else if (bCat === "slab") { g.slabKg += wt; }
+        else { g.fndMeasureKg += wt; }
+      });
+    });
+
+    catKeys.forEach(function (k) {
+      byCat[k].rebarKg = Number(byCat[k].rebarKg.toFixed(2));
+      byCat[k].concM3 = Number(byCat[k].concM3.toFixed(2));
+      byCat[k].pct = totRbKg > 0 ? Number(((byCat[k].rebarKg / totRbKg) * 100).toFixed(1)) : 0;
+    });
+    res.byCategory = byCat;
+    res.byGradeDia = Object.keys(gdMap).map(function (k) {
+      var g = gdMap[k];
+      g.totalLenM = Number(g.totalLenM.toFixed(1));
+      g.totalKg = Number(g.totalKg.toFixed(2));
+      g.weightKg = g.totalKg;
+      g.totalTon = Number((g.totalKg / 1000).toFixed(3));
+      g.pct = totRbKg > 0 ? Number(((g.weightKg / totRbKg) * 100).toFixed(1)) : 0;
+      g.beamKg = Number(g.beamKg.toFixed(2));
+      g.colKg = Number(g.colKg.toFixed(2));
+      g.wallKg = Number(g.wallKg.toFixed(2));
+      g.slabKg = Number(g.slabKg.toFixed(2));
+      g.fndMeasureKg = Number(g.fndMeasureKg.toFixed(2));
+      return g;
+    }).sort(function (a, b) {
+      if (a.grade !== b.grade) { return a.grade < b.grade ? -1 : 1; }
+      return a.dia - b.dia;
+    });
+
+    // 同步重算清单定额分档小计 byQuotaBand
+    var qb = [
+      { key: "hpb300_le10", label: "HPB300 光圆钢筋 Φ≤10", weightKg: 0, weightTon: 0, pct: 0 },
+      { key: "hrb400_le10", label: "HRB400 盘螺/箍筋/板筋 d≤10", weightKg: 0, weightTon: 0, pct: 0 },
+      { key: "hrb400_12_25", label: "HRB400 螺纹主筋 12≤d≤25", weightKg: 0, weightTon: 0, pct: 0 },
+      { key: "hrb400_gt25", label: "HRB400 粗直径螺纹 d>25", weightKg: 0, weightTon: 0, pct: 0 },
+      { key: "hrb500", label: "HRB500 高强钢筋", weightKg: 0, weightTon: 0, pct: 0 }
+    ];
+    res.byGradeDia.forEach(function (g) {
+      if (g.grade === "HPB300") { qb[0].weightKg += g.weightKg; }
+      else if (g.grade === "HRB500") { qb[4].weightKg += g.weightKg; }
+      else if (g.dia <= 10) { qb[1].weightKg += g.weightKg; }
+      else if (g.dia <= 25) { qb[2].weightKg += g.weightKg; }
+      else { qb[3].weightKg += g.weightKg; }
+    });
+    res.byQuotaBand = qb.filter(function (q) { return q.weightKg > 0; }).map(function (q) {
+      q.weightKg = Number(q.weightKg.toFixed(2));
+      q.weightTon = Number((q.weightKg / 1000).toFixed(3));
+      q.pct = totRbKg > 0 ? Number(((q.weightKg / totRbKg) * 100).toFixed(1)) : 0;
+      return q;
+    });
+
+    var floorArea = Number((res.totals && res.totals.floorAreaM2) || 0);
+    res.totals = Object.assign({}, res.totals || {}, {
+      rebarTotalKg: Number(totRbKg.toFixed(2)),
+      rebarTotalTon: Number((totRbKg / 1000).toFixed(3)),
+      rebarKgPerM2: floorArea > 0 ? Number((totRbKg / floorArea).toFixed(2)) : 0,
+      concNetVolM3: Number(totConcNet.toFixed(2)),
+      concRawVolM3: Number(totConcRaw.toFixed(2)),
+      concM3PerM2: floorArea > 0 ? Number((totConcNet / floorArea).toFixed(4)) : 0,
+      formworkAreaM2: Number(totFw.toFixed(1)),
+      formworkCoeff: totConcNet > 0 ? Number((totFw / totConcNet).toFixed(2)) : 0,
+      couplersTotal: totCoup,
+      weldsTotal: totWeld
+    });
+
+    if (RT.computeBudgetCost) {
+      try {
+        res.budget = RT.computeBudgetCost(res, getPriceCfg());
+      } catch (_e) { /* keep existing budget */ }
+    }
+    return true;
+  }
+
   function normalizeTakeoffStoriesAndIds(res, ctx) {
     if (!res || !Array.isArray(res.components)) { return res; }
     var model = ctx && ctx.model;
@@ -237,8 +906,19 @@
     res.indexByMemberId = newIdxMem;
     res.indexByAreaId = newIdxArea;
 
-    // 若修正了楼层归属，同步重算 res.byStory 保证分层含钢表与左侧树完全一致
-    if (storyChanged && Array.isArray(res.byStory)) {
+    var slabsRebuilt = rebuildSlabComponentsFromScenes(res, ctx);
+    if (slabsRebuilt) {
+      // 重建索引以确保新楼板 areaId 同步生效
+      res.components.forEach(function (c) {
+        (c.areaIds || []).forEach(function (aid) {
+          newIdxArea[String(aid)] = { compId: c.compId, code: c.code };
+        });
+      });
+      res.indexByAreaId = newIdxArea;
+    }
+
+    // 若修正了楼层归属或重建了楼板拆分，同步重算 res.byStory 保证分层含钢表与左侧树完全一致
+    if ((storyChanged || slabsRebuilt) && Array.isArray(res.byStory)) {
       var oldArea = {};
       res.byStory.forEach(function (s) { oldArea[String(s.storyNo)] = Number(s.areaM2 || 0); });
       var map = {};
@@ -569,9 +1249,24 @@
       cid = idxArea[String(item.areaId)].compId;
     }
     if (!cid && kind === "slab" && state.planStoryNo != null) {
-      var slComp = (state.takeoffRes.components || []).find(function (c) {
+      var storySlabs = (state.takeoffRes.components || []).filter(function (c) {
         return c.category === "slab" && Number(c.storyNo) === Number(state.planStoryNo);
       });
+      var slComp = null;
+      if (item.yjkSlabId) {
+        slComp = storySlabs.find(function (c) { return c.yjkSlabId === item.yjkSlabId; });
+      }
+      if (!slComp && item.pts && item.pts.length >= 3) {
+        var bbItem = polyBBox2D(item.pts);
+        var bestDist = Infinity;
+        storySlabs.forEach(function (c) {
+          if (c.slabLayoutModel && c.slabLayoutModel.bb) {
+            var d = Math.hypot(c.slabLayoutModel.bb.cx - bbItem.cx, c.slabLayoutModel.bb.cy - bbItem.cy);
+            if (d < bestDist && d < 1.0) { bestDist = d; slComp = c; }
+          }
+        });
+      }
+      if (!slComp) { slComp = storySlabs[0] || null; }
       if (slComp) { cid = slComp.compId; }
     }
     if (!cid) { return null; }
@@ -797,11 +1492,13 @@
       }
     });
 
-    // 2. 楼板轮廓
+    // 2. 楼板轮廓（精准高亮当前选中板块，支持板号显示）
+    var showSlabOverlay = (selComp && selComp.category === "slab") || state.catFilter === "slab";
     (scene.slabs || []).forEach(function (sl) {
       if (!sl.pts || sl.pts.length < 3) { return; }
-      var isSel = (sl.areaId != null && selAreaSet[String(sl.areaId)]) || (selComp && selComp.category === "slab" && Number(selComp.storyNo) === Number(state.planStoryNo));
-      var isHov = sl.areaId != null && hovAreaSet[String(sl.areaId)];
+      var slCompMatch = resolveCompForSceneItem("slab", sl);
+      var isSel = !!(slCompMatch && selComp && slCompMatch.compId === selComp.compId);
+      var isHov = !!(slCompMatch && state.planHoverCompId && slCompMatch.compId === state.planHoverCompId);
       g.beginPath();
       sl.pts.forEach(function (p, i) {
         var sx = tf.toX(p.x), sy = tf.toY(p.y);
@@ -810,9 +1507,20 @@
       g.closePath();
       g.fillStyle = isSel ? pal.selGlow : (isHov ? pal.hovGlow : pal.slabFill);
       g.fill();
-      g.strokeStyle = isSel ? pal.selStroke : pal.slabStroke;
-      g.lineWidth = isSel ? 1.5 : 0.8;
+      g.strokeStyle = isSel ? pal.selStroke : (isHov ? pal.hovStroke : pal.slabStroke);
+      g.lineWidth = isSel ? 1.8 : 0.8;
       g.stroke();
+      if (showSlabOverlay && slCompMatch) {
+        var bbS = polyBBox2D(sl.pts);
+        var cxS = tf.toX(bbS.cx), cyS = tf.toY(bbS.cy);
+        g.save();
+        g.font = (isSel ? "700 11px" : "600 10px") + " 'Segoe UI','Microsoft YaHei',sans-serif";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillStyle = isSel ? pal.selStroke : pal.gridTxt;
+        g.fillText(slCompMatch.code, cxS, cyS);
+        g.restore();
+      }
     });
 
     // 3. 剪力墙
@@ -966,6 +1674,83 @@
       var isSel = grp.compId && grp.compId === state.selectedCompId;
       if (isSel) { drawBeamBadge(grp, true, false); }
     });
+
+    // 7. 楼板支座负筋叠加层（选中楼板时，在平面图对应支座梁上直接绘出四边负筋线与伸出标注）
+    if (selComp && selComp.category === "slab" && selComp.slabLayoutModel && Number(selComp.storyNo) === Number(state.planStoryNo)) {
+      var edgesObj = selComp.slabLayoutModel.edges || {};
+      var selBarObj = (state.selectedBarNo != null)
+        ? (selComp.bars || []).find(function (b) { return b.barNo === state.selectedBarNo; })
+        : null;
+      var activeEdgeSide = selBarObj && selBarObj.edgeSide ? selBarObj.edgeSide : null;
+      ["L", "R", "B", "T"].forEach(function (sdKey) {
+        var eg = edgesObj[sdKey];
+        if (!eg) { return; }
+        var isFocus = (activeEdgeSide === sdKey);
+        var mxW = (eg.x1 + eg.x2) / 2;
+        var myW = (eg.y1 + eg.y2) / 2;
+        var mxP = tf.toX(mxW), myP = tf.toY(myW);
+        var extM1 = Math.max(0.5, (eg.ext1Mm || 1000) / 1000);
+        var extM2 = eg.isShared ? Math.max(0.5, (eg.ext2Mm || 1000) / 1000) : 0;
+
+        var ax1, ay1, ax2, ay2;
+        if (eg.dir === "x") {
+          var wxLeft = eg.isShared ? (mxW - extM2) : (eg.inward > 0 ? mxW : mxW - extM1);
+          var wxRight = eg.isShared ? (mxW + extM1) : (eg.inward > 0 ? mxW + extM1 : mxW);
+          ax1 = tf.toX(wxLeft); ay1 = myP;
+          ax2 = tf.toX(wxRight); ay2 = myP;
+        } else {
+          var wyBot = eg.isShared ? (myW - extM2) : (eg.inward > 0 ? myW : myW - extM1);
+          var wyTop = eg.isShared ? (myW + extM1) : (eg.inward > 0 ? myW + extM1 : myW);
+          ax1 = mxP; ay1 = tf.toY(wyBot);
+          ax2 = mxP; ay2 = tf.toY(wyTop);
+        }
+
+        g.save();
+        var negCol = eg.isOwner ? (light ? "#dc2626" : "#f87171") : (light ? "#d97706" : "#fbbf24");
+        if (isFocus) {
+          g.strokeStyle = eg.isOwner ? "rgba(220,38,38,0.28)" : "rgba(217,119,6,0.28)";
+          g.lineWidth = 8;
+          g.beginPath(); g.moveTo(ax1, ay1); g.lineTo(ax2, ay2); g.stroke();
+        }
+        g.strokeStyle = negCol;
+        g.lineWidth = isFocus ? 3 : 2.2;
+        if (!eg.isOwner) { g.setLineDash([5, 3]); }
+        g.beginPath();
+        g.moveTo(ax1, ay1);
+        g.lineTo(ax2, ay2);
+        g.stroke();
+        // 端弯钩短竖线
+        g.setLineDash([]);
+        var tick = 5;
+        g.beginPath();
+        if (eg.dir === "x") {
+          g.moveTo(ax1, ay1); g.lineTo(ax1, ay1 + tick);
+          g.moveTo(ax2, ay2); g.lineTo(ax2, ay2 + tick);
+        } else {
+          g.moveTo(ax1, ay1); g.lineTo(ax1 + tick, ay1);
+          g.moveTo(ax2, ay2); g.lineTo(ax2 + tick, ay2);
+        }
+        g.stroke();
+
+        // 负筋规格胶囊标注
+        var lblTxt = eg.specText + (eg.isOwner ? "" : " (已去重)");
+        g.font = "600 9.5px 'Segoe UI','Microsoft YaHei',sans-serif";
+        var twN = g.measureText(lblTxt).width;
+        var lxP = (ax1 + ax2) / 2;
+        var lyP = (ay1 + ay2) / 2 + (eg.dir === "x" ? -9 : 0);
+        if (eg.dir === "y") { lxP += 12 + twN / 2; }
+        g.fillStyle = light ? "rgba(255,255,255,0.92)" : "rgba(20,22,26,0.90)";
+        g.fillRect(lxP - twN / 2 - 3, lyP - 7, twN + 6, 13);
+        g.strokeStyle = negCol;
+        g.lineWidth = 0.7;
+        g.strokeRect(lxP - twN / 2 - 3, lyP - 7, twN + 6, 13);
+        g.fillStyle = negCol;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(lblTxt, lxP, lyP);
+        g.restore();
+      });
+    }
 
     g.restore();
   }
@@ -1216,6 +2001,91 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" data-base-vb="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">' + parts.join("") + '</svg>';
   }
 
+
+  function renderBudgetSlabLayoutSVG(comp) {
+    if (!comp || !comp.slabLayoutModel) { return ""; }
+    var m = comp.slabLayoutModel;
+    var W = 820, H = 264;
+    var parts = [];
+    parts.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="6" fill="var(--rt-svg-bg, #f8fafc)" stroke="var(--rt-border, #cbd5e1)" stroke-width="1"/>');
+
+    // 按真实长宽比居中绘制板块（四周留足负筋伸出与文字空间）
+    var maxW = 360, maxH = 136;
+    var ratio = Math.max(0.35, Math.min(2.6, m.lxMm / Math.max(1, m.lyMm)));
+    var rectW, rectH;
+    if (maxW / maxH > ratio) {
+      rectH = maxH;
+      rectW = Math.max(130, Math.round(rectH * ratio));
+    } else {
+      rectW = maxW;
+      rectH = Math.max(84, Math.round(rectW / ratio));
+    }
+    var x0 = Math.round((W - rectW) / 2);
+    var y0 = Math.round((H - 22 - rectH) / 2) + 6;
+    var x1 = x0 + rectW, y1 = y0 + rectH;
+    var cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+
+    // 四周支座梁底纹
+    var bw = 10;
+    parts.push('<rect x="' + (x0 - bw) + '" y="' + (y0 - bw) + '" width="' + (rectW + 2 * bw) + '" height="' + (rectH + 2 * bw) + '" fill="rgba(100,116,139,0.14)" stroke="#64748b" stroke-width="1"/>');
+    // 楼板净区
+    parts.push('<rect x="' + x0 + '" y="' + y0 + '" width="' + rectW + '" height="' + rectH + '" fill="rgba(59,130,246,0.06)" stroke="#475569" stroke-width="1.4"/>');
+
+    // 板底双向正筋（绿色）
+    parts.push('<line x1="' + (x0 + 10) + '" y1="' + (cy + 14) + '" x2="' + (x1 - 10) + '" y2="' + (cy + 14) + '" stroke="#059669" stroke-width="2.2"/>');
+    parts.push('<line x1="' + (cx - 18) + '" y1="' + (y0 + 10) + '" x2="' + (cx - 18) + '" y2="' + (y1 - 10) + '" stroke="#059669" stroke-width="2.2"/>');
+    parts.push('<text class="bgt-svg-halo" x="' + cx + '" y="' + (cy + 29) + '" font-size="10.5" font-weight="600" text-anchor="middle" fill="#059669">底筋X: ' + esc(m.botX) + ' (lnx=' + m.lnxMm + 'mm)</text>');
+    parts.push('<text class="bgt-svg-halo" x="' + (cx - 24) + '" y="' + (cy - 4) + '" font-size="10.5" font-weight="600" text-anchor="end" fill="#059669">底筋Y: ' + esc(m.botY) + '</text>');
+
+    // 四边支座负筋（实线红=本板计重，虚线橙=公共支座已归邻板去重）
+    var edges = m.edges || {};
+    var extPxX = Math.min(rectW * 0.30, 74);
+    var extPxY = Math.min(rectH * 0.32, 42);
+
+    function drawNegEdge(eg, side) {
+      if (!eg) { return; }
+      var col = eg.isOwner ? "#dc2626" : "#d97706";
+      var dash = eg.isOwner ? "" : ' stroke-dasharray="5,3"';
+      var tag = eg.isShared
+        ? (eg.isOwner ? ("跨梁公共·计入本板") : ("已归 " + eg.ownerCode + " 去重"))
+        : "外边梁";
+      var extTxt = eg.isShared ? (eg.ext1Mm + "+" + eg.ext2Mm) : ("锚" + (eg.aEdgeMm || 0) + "+伸" + eg.ext1Mm);
+
+      if (side === "L") {
+        var lxA = eg.isShared ? (x0 - 38) : (x0 - bw + 3);
+        var lxB = x0 + extPxX;
+        var ly = y0 + rectH * 0.34;
+        parts.push('<path d="M' + lxA + ',' + (ly + 7) + ' L' + lxA + ',' + ly + ' L' + lxB + ',' + ly + ' L' + lxB + ',' + (ly + 7) + '" fill="none" stroke="' + col + '" stroke-width="2.2"' + dash + '/>');
+        parts.push('<text class="bgt-svg-halo" x="' + (lxA - 8) + '" y="' + (ly - 4) + '" font-size="10" font-weight="600" text-anchor="end" fill="' + col + '">左支座 ' + esc(eg.specText) + '</text>');
+        parts.push('<text class="bgt-svg-halo" x="' + (lxA - 8) + '" y="' + (ly + 10) + '" font-size="9" text-anchor="end" fill="' + col + '">' + esc(extTxt + " · " + tag) + '</text>');
+      } else if (side === "R") {
+        var rxA = x1 - extPxX;
+        var rxB = eg.isShared ? (x1 + 38) : (x1 + bw - 3);
+        var ry = y0 + rectH * 0.34;
+        parts.push('<path d="M' + rxA + ',' + (ry + 7) + ' L' + rxA + ',' + ry + ' L' + rxB + ',' + ry + ' L' + rxB + ',' + (ry + 7) + '" fill="none" stroke="' + col + '" stroke-width="2.2"' + dash + '/>');
+        parts.push('<text class="bgt-svg-halo" x="' + (rxB + 8) + '" y="' + (ry - 4) + '" font-size="10" font-weight="600" text-anchor="start" fill="' + col + '">右支座 ' + esc(eg.specText) + '</text>');
+        parts.push('<text class="bgt-svg-halo" x="' + (rxB + 8) + '" y="' + (ry + 10) + '" font-size="9" text-anchor="start" fill="' + col + '">' + esc(extTxt + " · " + tag) + '</text>');
+      } else if (side === "T") {
+        var tx = cx + 24;
+        var tyA = eg.isShared ? (y0 - 26) : (y0 - bw + 3);
+        var tyB = y0 + extPxY;
+        parts.push('<path d="M' + (tx + 7) + ',' + tyA + ' L' + tx + ',' + tyA + ' L' + tx + ',' + tyB + ' L' + (tx + 7) + ',' + tyB + '" fill="none" stroke="' + col + '" stroke-width="2.2"' + dash + '/>');
+        parts.push('<text class="bgt-svg-halo" x="' + (tx + 12) + '" y="' + (y0 - 17) + '" font-size="10" font-weight="600" text-anchor="start" fill="' + col + '">上支座 ' + esc(eg.specText) + ' (' + esc(extTxt + " · " + tag) + ')</text>');
+      } else if (side === "B") {
+        var bx = cx + 24;
+        var byA = y1 - extPxY;
+        var byB = eg.isShared ? (y1 + 26) : (y1 + bw - 3);
+        parts.push('<path d="M' + (bx + 7) + ',' + byA + ' L' + bx + ',' + byA + ' L' + bx + ',' + byB + ' L' + (bx + 7) + ',' + byB + '" fill="none" stroke="' + col + '" stroke-width="2.2"' + dash + '/>');
+        parts.push('<text class="bgt-svg-halo" x="' + (bx + 12) + '" y="' + (y1 + 24) + '" font-size="10" font-weight="600" text-anchor="start" fill="' + col + '">下支座 ' + esc(eg.specText) + ' (' + esc(extTxt + " · " + tag) + ')</text>');
+      }
+    }
+    ["L", "R", "T", "B"].forEach(function (k) { drawNegEdge(edges[k], k); });
+
+    parts.push('<text x="20" y="20" font-size="10.5" font-weight="600" fill="#334155">' + esc(comp.storyLabel + " · " + comp.code) + ' 板底双向正筋与四边支座负筋排布图 (h=' + m.tMm + 'mm, ' + m.lxMm + '×' + m.lyMm + 'mm)</text>');
+    parts.push('<text x="20" y="' + (H - 10) + '" font-size="9.5" fill="#64748b">图例：绿线=板底X/Y正筋 · 实线红=本板计重支座负筋 · 虚线橙=公共支座负筋(已归入邻板去重，不重复计重)</text>');
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" data-base-vb="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">' + parts.join("") + '</svg>';
+  }
+
   function makeResponsiveSvg(svgStr) {
     if (!svgStr) { return ""; }
     return String(svgStr).replace(/<svg\b([^>]*)>/i, function (_m, attrs) {
@@ -1445,7 +2315,17 @@
         return '<option value="' + s.storyNo + '"' + (Number(s.storyNo) === Number(state.planStoryNo) ? ' selected' : '') + '>' + esc(s.name) + '</option>';
       }).join("");
 
-      var svgHtml = comp ? makeResponsiveSvg((comp.category === "beam" && comp.elevLayoutModel && comp.elevLayoutModel.spans && comp.elevLayoutModel.spans.length) ? renderBudgetBeamElevationSVG(comp) : RT.renderComponentLayoutSVG(comp)) : '<div style="padding:20px;color:var(--tx-3)">无构件</div>';
+      var rawCompSvg = "";
+      if (comp) {
+        if (comp.category === "beam" && comp.elevLayoutModel && comp.elevLayoutModel.spans && comp.elevLayoutModel.spans.length) {
+          rawCompSvg = renderBudgetBeamElevationSVG(comp);
+        } else if (comp.category === "slab" && comp.slabLayoutModel) {
+          rawCompSvg = renderBudgetSlabLayoutSVG(comp);
+        } else {
+          rawCompSvg = RT.renderComponentLayoutSVG(comp);
+        }
+      }
+      var svgHtml = comp ? makeResponsiveSvg(rawCompSvg) : '<div style="padding:20px;color:var(--tx-3)">无构件</div>';
       var derivHtml = "";
       if (comp && state.selectedBarNo != null) {
         var bObj = (comp.bars || []).find(function (b) { return b.barNo === state.selectedBarNo; });
@@ -1453,16 +2333,22 @@
       }
 
       var rowsHtml = comp ? (comp.bars || []).map(function (b) {
-        return '<tr data-bgt-bar="' + b.barNo + '">'
+        var rowCls = b.isSharedDedup ? ' class="bgt-row-dedup"' : '';
+        var jumpBtn = (b.isSharedDedup && b.refCompId)
+          ? (' <button type="button" class="bgt-btn" style="padding:1px 6px;font-size:10.5px;margin-left:4px" data-bgt-jump-comp="' + esc(b.refCompId) + '">→ 定位 ' + esc(b.refCode || "归属板") + '</button>')
+          : '';
+        var wtCell = b.isSharedDedup ? '<span class="bgt-dedup-tag">0.00 (已去重)</span>' : ('<b>' + fx(b.weightKg, 2) + '</b>');
+        var cntCell = b.isSharedDedup ? '—' : fmtInt(b.count);
+        return '<tr' + rowCls + ' data-bgt-bar="' + b.barNo + '">'
           + '<td style="text-align:center">#' + b.barNo + '</td>'
-          + '<td><b>' + esc(b.roleLabel) + '</b> <button type="button" class="bgt-btn" style="padding:1px 5px;font-size:10.5px;margin-left:4px" data-bgt-deriv="' + b.barNo + '">🔍 拆解</button>'
+          + '<td><b>' + esc(b.roleLabel) + '</b> <button type="button" class="bgt-btn" style="padding:1px 5px;font-size:10.5px;margin-left:4px" data-bgt-deriv="' + b.barNo + '">🔍 拆解</button>' + jumpBtn
           + '<div class="rt-formula">↳ 计算式：' + esc(b.formula) + '</div>'
           + '<div class="rt-clause">↳ 依据：' + esc(b.clause) + '</div></td>'
           + '<td style="text-align:center">' + esc(b.specText) + '</td>'
           + '<td style="text-align:center">' + RT.renderBarShapeSVG(b) + '</td>'
           + '<td style="text-align:right">' + fmtInt(b.singleLenMm) + '</td>'
-          + '<td style="text-align:right">' + fmtInt(b.count) + '</td>'
-          + '<td style="text-align:right"><b>' + fx(b.weightKg, 2) + '</b></td>'
+          + '<td style="text-align:right">' + cntCell + '</td>'
+          + '<td style="text-align:right">' + wtCell + '</td>'
           + '<td style="text-align:center">' + (b.couplers ? ('套筒×' + b.couplers) : (b.welds ? ('电渣焊×' + b.welds) : '—')) + '</td>'
           + '</tr>';
       }).join("") : "";
@@ -1499,6 +2385,7 @@
         + (comp && comp.pingfaSummary ? ('<div class="bgt-svg-subbar" title="' + esc(comp.pingfaSummary) + '">平法：' + esc(comp.pingfaSummary) + '</div>') : '')
         + '    <div class="bgt-svg-viewport" id="bgtSvgViewport">'
         + '      <div class="bgt-svg-inner" id="bgtSvgInner">' + svgHtml + '</div>'
+
         + '    </div>'
         + '  </div>'
         + '</div>'
@@ -1522,6 +2409,12 @@
           var bn = Number(btn.getAttribute("data-bgt-deriv"));
           state.selectedBarNo = (state.selectedBarNo === bn) ? null : bn;
           renderStage();
+        };
+      });
+      Array.prototype.forEach.call(stage.querySelectorAll("[data-bgt-jump-comp]"), function (btn) {
+        btn.onclick = function () {
+          var targetCid = btn.getAttribute("data-bgt-jump-comp");
+          if (targetCid) { selectComponent(targetCid, false, { keepPlanStory: true }); }
         };
       });
       var bdBtn = $("bgtBackDesignBtn");
