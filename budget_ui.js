@@ -1096,24 +1096,166 @@
    * 三窗可拖拽分隔条控制器（水平 + 垂直自由调节窗口大小）
    * ========================================================================= */
 
+  function renderBudgetBeamElevationSVG(comp) {
+    if (!comp || !comp.elevLayoutModel || !comp.elevLayoutModel.spans || !comp.elevLayoutModel.spans.length) {
+      return "";
+    }
+    var W = 820, H = 228;
+    var padX = 32, topY = 44, beamH = 82, botY = topY + beamH;
+    var model = comp.elevLayoutModel;
+    var spans = model.spans;
+    var sups = model.supports || [];
+
+    var totalLenMm = 0;
+    sups.forEach(function (s) { totalLenMm += Math.max(200, (s && s.hc) || 300); });
+    spans.forEach(function (sp) { totalLenMm += sp.lnMm; });
+    if (totalLenMm <= 0) { return ""; }
+
+    var scale = (W - 2 * padX) / totalLenMm;
+    var parts = [];
+    parts.push('<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" rx="6" fill="var(--rt-svg-bg, #f8fafc)" stroke="var(--rt-border, #cbd5e1)" stroke-width="1"/>');
+
+    var supX = [], spanX = [];
+    var curX = padX;
+    for (var i = 0; i < spans.length; i++) {
+      var sw = Math.max(200, (sups[i] && sups[i].hc) || 300) * scale;
+      supX.push({ x1: curX, x2: curX + sw, w: sw, hc: (sups[i] && sups[i].hc) || 0 });
+      curX += sw;
+      var lw = spans[i].lnMm * scale;
+      spanX.push({ x1: curX, x2: curX + lw, w: lw, ln: spans[i].lnMm });
+      curX += lw;
+    }
+    var lastSup = sups[spans.length] || {};
+    var lastSw = Math.max(200, lastSup.hc || 300) * scale;
+    supX.push({ x1: curX, x2: curX + lastSw, w: lastSw, hc: lastSup.hc || 0 });
+
+    // 1. 梁轮廓与支座柱
+    parts.push('<rect x="' + supX[0].x1.toFixed(1) + '" y="' + topY + '" width="' + (supX[supX.length - 1].x2 - supX[0].x1).toFixed(1) + '" height="' + beamH + '" fill="rgba(148,163,184,0.12)" stroke="#64748b" stroke-width="1.2"/>');
+    supX.forEach(function (sx, idx) {
+      if (sx.hc > 0) {
+        parts.push('<rect x="' + sx.x1.toFixed(1) + '" y="' + (topY - 16) + '" width="' + sx.w.toFixed(1) + '" height="' + (beamH + 46) + '" fill="rgba(100,116,139,0.20)" stroke="#475569" stroke-width="1"/>');
+        parts.push('<text class="bgt-svg-halo" x="' + (sx.x1 + sx.w / 2).toFixed(1) + '" y="' + (botY + 46) + '" font-size="10" text-anchor="middle" fill="#64748b">支座' + (idx + 1) + '(' + sx.hc + ')</text>');
+      }
+    });
+
+    // 2. 各跨加密区阴影与净跨标注
+    spanX.forEach(function (sp, idx) {
+      var lnePx = Math.min(sp.w * 0.4, (Math.max(1.5 * spans[idx].hMm, 500)) * scale);
+      parts.push('<rect x="' + sp.x1.toFixed(1) + '" y="' + topY + '" width="' + lnePx.toFixed(1) + '" height="' + beamH + '" fill="rgba(245,158,11,0.12)"/>');
+      parts.push('<rect x="' + (sp.x2 - lnePx).toFixed(1) + '" y="' + topY + '" width="' + lnePx.toFixed(1) + '" height="' + beamH + '" fill="rgba(245,158,11,0.12)"/>');
+      parts.push('<text class="bgt-svg-halo" x="' + (sp.x1 + sp.w / 2).toFixed(1) + '" y="' + (botY + 20) + '" font-size="10.5" text-anchor="middle" fill="#334155">ln=' + sp.ln + 'mm</text>');
+    });
+
+    // 3. 纵筋分组去重防重叠（特别是同跨多排/双规格底筋）
+    var botBySpan = {};
+    var otherBars = [];
+    (model.bars || []).forEach(function (b) {
+      if (b.role === "bot_span") {
+        var sk = String(b.spanIdx);
+        if (!botBySpan[sk]) { botBySpan[sk] = []; }
+        botBySpan[sk].push(b);
+      } else {
+        otherBars.push(b);
+      }
+    });
+
+    otherBars.forEach(function (b) {
+      if (b.role === "top_through") {
+        var xA = supX[b.sA].x1 + 3, xB = supX[b.sB + 1].x2 - 3;
+        var yT = topY + 10;
+        var dPath = (b.bendL ? ("M" + xA.toFixed(1) + "," + (yT + 16) + " L" + xA.toFixed(1) + "," + yT) : ("M" + xA.toFixed(1) + "," + yT))
+          + " L" + xB.toFixed(1) + "," + yT
+          + (b.bendR ? (" L" + xB.toFixed(1) + "," + (yT + 16)) : "");
+        parts.push('<path d="' + dPath + '" fill="none" stroke="#2563eb" stroke-width="2.2"/>');
+        parts.push('<text class="bgt-svg-halo" x="' + ((xA + xB) / 2).toFixed(1) + '" y="' + (topY - 10) + '" font-size="10.5" font-weight="600" text-anchor="middle" fill="#2563eb">通长 ' + esc(b.label) + '</text>');
+      } else if (b.role === "end_neg") {
+        var sp = spanX[b.spanIdx];
+        if (!sp) { return; }
+        var row = Number(b.row || 0);
+        var yN = topY + 24 + row * 15;
+        if (b.side === "L") {
+          var xEnd = sp.x1 + sp.w * b.extRatio;
+          parts.push('<path d="M' + (supX[0].x1 + 6).toFixed(1) + ',' + (yN + 11) + ' L' + (supX[0].x1 + 6).toFixed(1) + ',' + yN + ' L' + xEnd.toFixed(1) + ',' + yN + '" fill="none" stroke="#dc2626" stroke-width="1.8"/>');
+          parts.push('<text class="bgt-svg-halo" x="' + (xEnd + 4).toFixed(1) + '" y="' + (yN + 3.5).toFixed(1) + '" font-size="9.5" fill="#dc2626">ln/' + Math.round(1 / b.extRatio) + ' ' + esc(b.label) + '</text>');
+        } else {
+          var xStart = sp.x2 - sp.w * b.extRatio;
+          parts.push('<path d="M' + xStart.toFixed(1) + ',' + yN + ' L' + (supX[supX.length - 1].x2 - 6).toFixed(1) + ',' + yN + ' L' + (supX[supX.length - 1].x2 - 6).toFixed(1) + ',' + (yN + 11) + '" fill="none" stroke="#dc2626" stroke-width="1.8"/>');
+          parts.push('<text class="bgt-svg-halo" x="' + (xStart - 4).toFixed(1) + '" y="' + (yN + 3.5).toFixed(1) + '" font-size="9.5" text-anchor="end" fill="#dc2626">' + esc(b.label) + ' ln/' + Math.round(1 / b.extRatio) + '</text>');
+        }
+      } else if (b.role === "mid_neg") {
+        var sx = supX[b.supIdx];
+        var spL = spanX[b.supIdx - 1], spR = spanX[b.supIdx];
+        if (!sx || !spL || !spR) { return; }
+        var extPx = Math.max(spL.w, spR.w) * b.extRatio;
+        var rowM = Number(b.row || 0);
+        var yM = topY + 24 + rowM * 15;
+        parts.push('<line x1="' + (sx.x1 - extPx).toFixed(1) + '" y1="' + yM + '" x2="' + (sx.x2 + extPx).toFixed(1) + '" y2="' + yM + '" stroke="#dc2626" stroke-width="1.8"/>');
+        // 标注置于负筋下方并带微描边，彻底避开上方蓝色通长筋与柱边线
+        parts.push('<text class="bgt-svg-halo" x="' + (sx.x1 + sx.w / 2).toFixed(1) + '" y="' + (yM + 11).toFixed(1) + '" font-size="9.5" text-anchor="middle" fill="#dc2626">' + esc(b.label) + ' (ln/' + Math.round(1 / b.extRatio) + ')</text>');
+      }
+    });
+
+    // 同跨底筋：多排/双规格分线绘制并合并为单行清晰标注，杜绝文字叠压
+    Object.keys(botBySpan).forEach(function (sk) {
+      var list = botBySpan[sk];
+      var spB = spanX[Number(sk)];
+      if (!spB || !list.length) { return; }
+      var labels = [];
+      list.forEach(function (b, idx) {
+        var yB = botY - 9 - idx * 7;
+        parts.push('<line x1="' + (spB.x1 - 7).toFixed(1) + '" y1="' + yB + '" x2="' + (spB.x2 + 7).toFixed(1) + '" y2="' + yB + '" stroke="#059669" stroke-width="2"/>');
+        if (b.label) { labels.push(b.label); }
+      });
+      var topBotY = botY - 9 - (list.length - 1) * 7;
+      parts.push('<text class="bgt-svg-halo" x="' + (spB.x1 + spB.w / 2).toFixed(1) + '" y="' + (topBotY - 6).toFixed(1) + '" font-size="10" font-weight="600" text-anchor="middle" fill="#059669">底筋 ' + esc(labels.join(" + ")) + '</text>');
+    });
+
+    // 底部图例留足边距，避免与工具栏或视口边缘重叠
+    parts.push('<text x="' + padX + '" y="' + (H - 12) + '" font-size="9.5" fill="#64748b">图例：蓝色=上部通长筋 · 红色=支座负筋截断(ln/3,ln/4) · 绿色=跨内底筋 · 橙色底纹=箍筋加密区</text>');
+
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" data-base-vb="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">' + parts.join("") + '</svg>';
+  }
+
   function makeResponsiveSvg(svgStr) {
     if (!svgStr) { return ""; }
     return String(svgStr).replace(/<svg\b([^>]*)>/i, function (_m, attrs) {
+      var vbMatch = attrs.match(/viewBox="([^"]+)"/i);
+      var baseVb = vbMatch ? vbMatch[1].trim() : "0 0 760 175";
       var cleaned = attrs
         .replace(/\s+width="[^"]*"/gi, "")
         .replace(/\s+height="[^"]*"/gi, "")
+        .replace(/\s+style="[^"]*"/gi, "")
+        .replace(/\s+data-base-vb="[^"]*"/gi, "")
         .replace(/\s+preserveAspectRatio="[^"]*"/gi, "");
-      return '<svg' + cleaned + ' preserveAspectRatio="xMidYMid meet">';
+      if (!vbMatch) {
+        cleaned += ' viewBox="' + baseVb + '"';
+      }
+      return '<svg' + cleaned + ' data-base-vb="' + baseVb + '" preserveAspectRatio="xMidYMid meet">';
     });
+  }
+
+  function getSvgBaseViewBox(svgEl) {
+    if (!svgEl) { return [0, 0, 760, 175]; }
+    var raw = svgEl.getAttribute("data-base-vb") || svgEl.getAttribute("viewBox") || "0 0 760 175";
+    var nums = raw.trim().split(/[\s,]+/).map(Number);
+    if (nums.length === 4 && nums.every(isFinite) && nums[2] > 0 && nums[3] > 0) {
+      return nums;
+    }
+    return [0, 0, 760, 175];
   }
 
   function applySvgTransform() {
     var inner = $("bgtSvgInner");
-    if (!inner) { return; }
-    var sc = state.svgCam.scale || 1;
-    var tx = state.svgCam.panX || 0;
-    var ty = state.svgCam.panY || 0;
-    inner.style.transform = "translate(" + tx.toFixed(1) + "px, " + ty.toFixed(1) + "px) scale(" + sc.toFixed(3) + ")";
+    var svg = inner && inner.querySelector("svg");
+    if (!svg) { return; }
+    var vb = getSvgBaseViewBox(svg);
+    var sc = Math.max(0.5, Math.min(8, Number(state.svgCam.scale) || 1));
+    var curW = vb[2] / sc;
+    var curH = vb[3] / sc;
+    var curX = vb[0] + (vb[2] - curW) / 2 - (Number(state.svgCam.panX) || 0);
+    var curY = vb[1] + (vb[3] - curH) / 2 - (Number(state.svgCam.panY) || 0);
+    // 直接修改矢量 viewBox 而非 CSS transform，保证任意倍率下线条与文字 100% 锐利不模糊
+    svg.setAttribute("viewBox", curX.toFixed(2) + " " + curY.toFixed(2) + " " + curW.toFixed(2) + " " + curH.toFixed(2));
   }
 
   function bindSvgViewportInteractions() {
@@ -1128,7 +1270,20 @@
     if (!vp) { return; }
     applySvgTransform();
 
-    var dragging = false, downX = 0, downY = 0, startX = 0, startY = 0;
+    function getSvgUnitsPerPx() {
+      var svg = vp.querySelector("svg");
+      if (!svg) { return 1; }
+      var vb = getSvgBaseViewBox(svg);
+      var sc = Math.max(0.5, Math.min(8, Number(state.svgCam.scale) || 1));
+      var curW = vb[2] / sc;
+      var curH = vb[3] / sc;
+      var r = vp.getBoundingClientRect();
+      var w = Math.max(1, r.width - 24);
+      var h = Math.max(1, r.height - 20);
+      return Math.max(curW / w, curH / h);
+    }
+
+    var dragging = false, downX = 0, downY = 0, startX = 0, startY = 0, startUnits = 1;
     vp.onmousedown = function (ev) {
       if (ev.button !== 0 && ev.button !== 1) { return; }
       dragging = true;
@@ -1136,13 +1291,14 @@
       downY = ev.clientY;
       startX = state.svgCam.panX || 0;
       startY = state.svgCam.panY || 0;
+      startUnits = getSvgUnitsPerPx();
       vp.classList.add("dragging");
       ev.preventDefault();
     };
     var onMove = function (ev) {
       if (!dragging) { return; }
-      state.svgCam.panX = startX + (ev.clientX - downX);
-      state.svgCam.panY = startY + (ev.clientY - downY);
+      state.svgCam.panX = startX + (ev.clientX - downX) * startUnits;
+      state.svgCam.panY = startY + (ev.clientY - downY) * startUnits;
       applySvgTransform();
     };
     var onUp = function () {
@@ -1160,14 +1316,18 @@
     vp.onwheel = function (ev) {
       ev.preventDefault();
       var r = vp.getBoundingClientRect();
-      var mx = ev.clientX - r.left - r.width / 2;
-      var my = ev.clientY - r.top - r.height / 2;
-      var oldSc = state.svgCam.scale || 1;
-      var factor = ev.deltaY < 0 ? 1.15 : (1 / 1.15);
-      var newSc = Math.max(0.5, Math.min(5, oldSc * factor));
+      var mxPx = ev.clientX - r.left - r.width / 2;
+      var myPx = ev.clientY - r.top - r.height / 2;
+      var unitsBefore = getSvgUnitsPerPx();
+      var oldSc = Math.max(0.5, Math.min(8, Number(state.svgCam.scale) || 1));
+      var factor = ev.deltaY < 0 ? 1.18 : (1 / 1.18);
+      var newSc = Math.max(0.5, Math.min(8, oldSc * factor));
       var ratio = newSc / oldSc;
-      state.svgCam.panX = mx - (mx - (state.svgCam.panX || 0)) * ratio;
-      state.svgCam.panY = my - (my - (state.svgCam.panY || 0)) * ratio;
+      // 保持鼠标指针所在的矢量坐标点不动
+      var cursorSvgOffX = mxPx * unitsBefore;
+      var cursorSvgOffY = myPx * unitsBefore;
+      state.svgCam.panX = (state.svgCam.panX || 0) - cursorSvgOffX * (1 - 1 / ratio);
+      state.svgCam.panY = (state.svgCam.panY || 0) - cursorSvgOffY * (1 - 1 / ratio);
       state.svgCam.scale = newSc;
       applySvgTransform();
     };
@@ -1285,7 +1445,7 @@
         return '<option value="' + s.storyNo + '"' + (Number(s.storyNo) === Number(state.planStoryNo) ? ' selected' : '') + '>' + esc(s.name) + '</option>';
       }).join("");
 
-      var svgHtml = comp ? makeResponsiveSvg(RT.renderComponentLayoutSVG(comp)) : '<div style="padding:20px;color:var(--tx-3)">无构件</div>';
+      var svgHtml = comp ? makeResponsiveSvg((comp.category === "beam" && comp.elevLayoutModel && comp.elevLayoutModel.spans && comp.elevLayoutModel.spans.length) ? renderBudgetBeamElevationSVG(comp) : RT.renderComponentLayoutSVG(comp)) : '<div style="padding:20px;color:var(--tx-3)">无构件</div>';
       var derivHtml = "";
       if (comp && state.selectedBarNo != null) {
         var bObj = (comp.bars || []).find(function (b) { return b.barNo === state.selectedBarNo; });
@@ -1339,7 +1499,6 @@
         + (comp && comp.pingfaSummary ? ('<div class="bgt-svg-subbar" title="' + esc(comp.pingfaSummary) + '">平法：' + esc(comp.pingfaSummary) + '</div>') : '')
         + '    <div class="bgt-svg-viewport" id="bgtSvgViewport">'
         + '      <div class="bgt-svg-inner" id="bgtSvgInner">' + svgHtml + '</div>'
-        + '      <div class="bgt-plan-tip">滚轮缩放 · 拖拽平移 · 拖动分隔条自适应居中放大</div>'
         + '    </div>'
         + '  </div>'
         + '</div>'

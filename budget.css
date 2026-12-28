@@ -300,8 +300,7 @@ body.light .bgt-svg-viewport {
   display: flex;
   align-items: center;
   justify-content: center;
-  transform-origin: center center;
-  will-change: transform;
+  overflow: hidden;
 }
 
 .bgt-svg-inner svg {
@@ -387,6 +386,14 @@ body.light .bgt-table-pane {
 
 body.bgt-resizing {
   user-select: none !important;
+}
+
+/* 矢量 SVG 标注微描边防遮挡（亮/暗主题自适应） */
+.bgt-svg-pane svg text.bgt-svg-halo {
+  paint-order: stroke fill;
+  stroke: var(--rt-svg-bg, #f8fafc);
+  stroke-width: 3.2px;
+  stroke-linejoin: round;
 }
 
 /* 暗色模式下改善内置 SVG 标注可读性 */
