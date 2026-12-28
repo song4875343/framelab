@@ -54,6 +54,11 @@
   }
   function roundUp5(v) { return Math.ceil(v / 5 - 1e-9) * 5; }
   function roundUp10(v) { return Math.ceil(v / 10 - 1e-9) * 10; }
+  function floor5(v) { return Math.floor(v / 5 + 1e-9) * 5; }
+  function normalizeEaveCapMode(m) {
+    if (m === "flush_top" || m === "flush_roof") { return "flush_top"; }
+    return "standard_top_ext";
+  }
   function escHtml(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -134,7 +139,11 @@
       eaveConnType: "vertical",       // 边柱梁柱默认连接：'vertical'（竖接）| 'horizontal'（平接）
       colAlignMode: "outer_flush",    // 边柱轴线定位：'outer_flush'（外皮压轴线）| 'outer_offset' | 'bot_center'
       colOuterOffsetMm: 0,            // outer_offset 时外皮距轴线偏心 mm
-      eaveCapMode: "flush_roof",      // 檐口构造：'flush_roof'（屋面齐平无突出）| 'raised_cap'（柱顶加高包覆）
+      eaveCapMode: "standard_top_ext", // 檐口构造：'standard_top_ext'（标准上外伸+水平封口板，默认）| 'flush_top'（屋面齐平无外伸）
+      useErectionLug: true,           // 柱侧安装定位牛腿 S_lug（默认开启）
+      hazClearMm: 100,                // 端板底/定位牛腿下焊缝热影响区净空 L_haz（≥max(100, 5*tep)）
+      epBotMarginMm: 30,              // 无下外伸螺栓时端板底缘最小余量 d_ep,bot（25~35mm）
+      panelShearMode: "diag_rib",     // 节点域抗剪构造：'diag_rib'（自动设S3对角斜肋）| 'thick_web'（局部加厚柱腹板）
       maxTransportLenM: 12,           // 单段斜梁运输限长 m（≤限长变截面折角仅设S6，不误报J-S）
       boltGrade: "10.9S",             // '10.9S' | '8.8S'
       boltWorkType: "friction",       // 'friction'（摩擦型）| 'bearing'（承压型）
@@ -918,64 +927,86 @@
   // 4. 端板螺栓排布与力学验算核心（通用竖接 / 平接 / 屋脊 / 分段拼接）
   // =========================================================================
   function buildBoltRows(params, HbeamVert, tfMm, isHorizontal) {
-    // 坐标系：y = 0 在受压基准翼缘外皮（或端板底缘），向上为正
-    // 竖接/屋脊/分段拼接：端板下缘 y = 0，梁下翼缘中心 y_bot = extBot + tf/2，梁上翼缘中心 y_top = extBot + HbeamVert - tf/2
-    // 平接（水平端板）：x = 0 在柱外翼缘外皮（受拉外侧），向跨内延伸；梁底坐于柱顶，柱外翼缘中心 = tf_c/2，柱内翼缘中心 = Hc - tf_c/2
-    // 严格 5mm 工程模数化（消灭 43/71/114/181 等奇葩非模数尺寸）
-    var ef = Math.max(45, Math.round(num(params.ef, 55) / 5) * 5);
-    var pitch = Math.max(65, Math.round(num(params.pitch, 75) / 5) * 5);
+    // 坐标系：y = 0 在端板底缘，y = Lep 在端板顶缘（自上而下按 5mm/10mm 模数化排布，端板总长 Lep 恒为 10mm 整倍数）
+    // 消灭 706 / 631 / 577 / 199 / 203 等非模数奇葩尺寸，确保右侧纯钻孔尺寸链每一段均为 5mm/10mm 整倍数且 0mm 闭合！
+    var ef = Math.max(45, roundUp5(num(params.ef, 55)));
+    var pitch = Math.max(65, roundUp5(num(params.pitch, 75)));
     var nTopExt = Math.max(0, Math.round(num(params.nTopExt, 1)));
     var nTopIn = Math.max(1, Math.round(num(params.nTopIn, 2)));
     var nBotIn = Math.max(1, Math.round(num(params.nBotIn, 2)));
     var nBotExt = Math.max(0, Math.round(num(params.nBotExt, 0)));
-    var eEnd = Math.max(40, Math.round(num(params.eEnd, 45) / 5) * 5);
+    var eEnd = Math.max(40, roundUp5(num(params.eEnd, 45)));
+    var isFlushTop = !!params._isFlushTop;
+    var epBotMarginMin = Math.max(25, roundUp5(num(params.epBotMarginMm, 30)));
 
-    var extBot = nBotExt > 0 ? (ef + (nBotExt - 1) * pitch + eEnd) : 15;
-    var extTop = nTopExt > 0 ? (ef + (nTopExt - 1) * pitch + eEnd) : 15;
-    var yFlangeBot = extBot + tfMm * 0.5;
-    var yFlangeTop = extBot + HbeamVert - tfMm * 0.5;
-    var Lep = Math.round(extBot + HbeamVert + extTop);
+    var Hface = Math.round(HbeamVert);
+    var tfFace = Math.round(tfMm);
 
-    var rows = [];
-    // 1. 下翼缘外伸栓排
-    for (var i = nBotExt - 1; i >= 0; i--) {
-      rows.push({
-        group: "botExt",
-        y: Math.round(extBot - ef - i * pitch),
+    // 上外伸高度：有上外伸栓排时 ef + (nTopExt-1)*pitch + eEnd（5mm模数）；齐平模式严格 0mm；其余无外伸取 15mm
+    var extTop;
+    if (nTopExt > 0) {
+      extTop = ef + (nTopExt - 1) * pitch + eEnd;
+    } else if (isFlushTop) {
+      extTop = 0;
+    } else {
+      extTop = 15;
+    }
+
+    // 下外伸最小高度：有下外伸栓排时按栓排计算，无下外伸时取 epBotMarginMin（默认 30mm，满足 25~35mm）
+    var extBotMin = nBotExt > 0 ? (ef + (nBotExt - 1) * pitch + eEnd) : epBotMarginMin;
+    // 端板总长 Lep 严格向上取 10mm 整倍数，余量全部由下缘 d_ep,bot 吸收
+    var Lep = roundUp10(extTop + Hface + extBotMin);
+    var extBot = Lep - extTop - Hface;
+
+    // 按距端板顶缘距离 dTop（严格 5mm 整倍数）自上而下排布全部螺栓排
+    var rowSpecs = [];
+
+    // 1. 上翼缘外伸栓排（自上而下）
+    for (var t = 0; t < nTopExt; t++) {
+      rowSpecs.push({
+        group: "topExt",
+        dTop: eEnd + t * pitch,
         ext: true,
-        isTopZone: false,
-        rankInZone: i + 1
+        isTopZone: true,
+        rankInZone: nTopExt - t
       });
     }
-    // 2. 下翼缘内侧栓排
-    for (var j = 0; j < nBotIn; j++) {
-      rows.push({
-        group: "botIn",
-        y: Math.round(extBot + tfMm + ef + j * pitch),
-        ext: false,
-        isTopZone: false,
-        rankInZone: j + 1
-      });
-    }
-    // 3. 上翼缘内侧栓排（自下而上排）
-    var topInYs = [];
+
+    // 2. 上翼缘内侧栓排（自上而下，首排距梁上翼缘内皮 ≥ ef 且取 5mm 整倍数）
+    var dTopIn0 = roundUp5(extTop + tfFace + ef);
+    var topInDs = [];
     for (var k = 0; k < nTopIn; k++) {
-      topInYs.push(Math.round(extBot + HbeamVert - tfMm - ef - (nTopIn - 1 - k) * pitch));
+      var dVal = dTopIn0 + k * pitch;
+      topInDs.push(dVal);
+      rowSpecs.push({
+        group: "topIn",
+        dTop: dVal,
+        ext: false,
+        isTopZone: true,
+        rankInZone: k + 1
+      });
     }
-    // 4. GB 51022 §10.2.8 强条：若上下栓群间腹板空白距 > 400mm，自动增设中部防翘曲构造栓
-    var maxBotInY = rows.length ? rows[rows.length - 1].y : (extBot + tfMm + ef);
-    var minTopInY = topInYs.length ? topInYs[0] : (extBot + HbeamVert - tfMm - ef);
-    var midGap = minTopInY - maxBotInY;
+
+    // 3. 下翼缘内侧栓排（最下排距梁下翼缘内皮 ≥ ef 且向下取 5mm 整倍数）
+    var dBotInLast = floor5(extTop + Hface - tfFace - ef);
+    var dBotInFirst = dBotInLast - (nBotIn - 1) * pitch;
+    var maxTopInD = topInDs.length ? topInDs[topInDs.length - 1] : dTopIn0;
+    // 若梁高极浅导致上下内排间距不足，保底拉出最小间距 65mm（仍保持 5mm 模数）
+    if (dBotInFirst < maxTopInD + 65) {
+      dBotInFirst = maxTopInD + 65;
+      dBotInLast = dBotInFirst + (nBotIn - 1) * pitch;
+    }
+
+    // 4. GB 51022 §10.2.8：若上下栓群间腹板空白距 > 400mm，按 5mm 模数自动增设中部防翘曲构造栓
+    var midGap = dBotInFirst - maxTopInD;
     var midRowsAdded = 0;
     if (params.autoMidBolt !== false && midGap > 400) {
       var nMid = Math.floor(midGap / 380);
       for (var m = 1; m <= nMid; m++) {
-        // 中部构造栓按 5mm 模数居中对称排布
-        var rawMidY = maxBotInY + (midGap * m) / (nMid + 1);
-        var modMidY = Math.round(rawMidY / 5) * 5;
-        rows.push({
+        var modMidD = Math.round((maxTopInD + (midGap * m) / (nMid + 1)) / 5) * 5;
+        rowSpecs.push({
           group: "mid",
-          y: modMidY,
+          dTop: modMidD,
           ext: false,
           isTopZone: false,
           isMidConst: true,
@@ -984,44 +1015,68 @@
         midRowsAdded++;
       }
     }
-    // 插入上翼缘内侧排
-    for (var k2 = 0; k2 < topInYs.length; k2++) {
-      rows.push({
-        group: "topIn",
-        y: topInYs[k2],
+
+    for (var j = 0; j < nBotIn; j++) {
+      rowSpecs.push({
+        group: "botIn",
+        dTop: dBotInFirst + j * pitch,
         ext: false,
-        isTopZone: true,
-        rankInZone: nTopIn - k2
-      });
-    }
-    // 5. 上翼缘外伸栓排
-    for (var t = 0; t < nTopExt; t++) {
-      rows.push({
-        group: "topExt",
-        y: Math.round(extBot + HbeamVert + ef + t * pitch),
-        ext: true,
-        isTopZone: true,
-        rankInZone: t + 1
+        isTopZone: false,
+        rankInZone: nBotIn - j
       });
     }
 
-    // 排序防重叠
+    // 5. 下翼缘外伸栓排（自上而下，首排距梁下翼缘外皮 ≥ ef 且取 5mm 整倍数）
+    if (nBotExt > 0) {
+      var dBotExt0 = roundUp5(extTop + Hface + ef);
+      var dBotExtLast = dBotExt0 + (nBotExt - 1) * pitch;
+      // 确保最下排距端板底缘 ≥ eEnd，若不足则将 Lep 向上取 10mm 整倍数
+      if (Lep - dBotExtLast < eEnd) {
+        Lep = roundUp10(dBotExtLast + eEnd);
+        extBot = Lep - extTop - Hface;
+      }
+      for (var i = 0; i < nBotExt; i++) {
+        rowSpecs.push({
+          group: "botExt",
+          dTop: dBotExt0 + i * pitch,
+          ext: true,
+          isTopZone: false,
+          rankInZone: i + 1
+        });
+      }
+    }
+
+    // 转换回以端板底缘为 y = 0 的坐标系（由于 Lep 为 10mm 整倍数、所有 dTop 为 5mm 整倍数，所有 y 与间距必为 5mm 整倍数！）
+    var rows = rowSpecs.map(function (rs) {
+      return {
+        group: rs.group,
+        y: Lep - rs.dTop,
+        dTop: rs.dTop,
+        ext: rs.ext,
+        isTopZone: rs.isTopZone,
+        isMidConst: !!rs.isMidConst,
+        rankInZone: rs.rankInZone
+      };
+    });
     rows.sort(function (a, b) { return a.y - b.y; });
+
+    var yFlangeBot = extBot + tfFace * 0.5;
+    var yFlangeTop = extBot + Hface - tfFace * 0.5;
 
     return {
       rows: rows,
       Lep: Lep,
       extBot: Math.round(extBot),
       extTop: Math.round(extTop),
-      Hface: Math.round(HbeamVert),
-      tfFace: Math.round(tfMm),
+      Hface: Hface,
+      tfFace: tfFace,
       ef: ef,
       pitch: pitch,
       eEnd: eEnd,
       yFlangeBotOuter: Math.round(extBot),
-      yFlangeBotInner: Math.round(extBot + tfMm),
-      yFlangeTopInner: Math.round(extBot + HbeamVert - tfMm),
-      yFlangeTopOuter: Math.round(extBot + HbeamVert),
+      yFlangeBotInner: Math.round(extBot + tfFace),
+      yFlangeTopInner: Math.round(extBot + Hface - tfFace),
+      yFlangeTopOuter: Math.round(extBot + Hface),
       yFlangeBot: yFlangeBot,
       yFlangeTop: yFlangeTop,
       midGap: Math.round(midGap),
@@ -1099,6 +1154,7 @@
   function calcEndplateJoint(joint, params, cfg) {
     var p = Object.assign({
       connType: (joint.kind === "J-E" || joint.kind === "J-M") ? (cfg.eaveConnType || "vertical") : "vertical",
+      eaveCapMode: normalizeEaveCapMode((params && params.eaveCapMode) || cfg.eaveCapMode),
       extMode: joint.kind === "J-R" ? "bot_ext" : (joint.kind === "J-S" ? "flush" : "top_ext"),
       boltD: cfg.boltDiaMode === "auto" ? 22 : num(cfg.boltDiaMode, 22),
       boltGrade: cfg.boltGrade || "10.9S",
@@ -1116,15 +1172,26 @@
       nBotExt: 0,
       autoMidBolt: true,
       colFlangeMatch: "match_ep", // 'match_ep'（节点域柱内翼缘局部换等厚板）| 'keep_col'
-      // 9 类加劲板开关与厚度
+      // 下部五段式构造与定位牛腿 S_lug 参数
+      epBotMarginMm: num(cfg.epBotMarginMm, 30),
+      useErectionLug: cfg.useErectionLug !== false,
+      lugGap: 2,
+      lugH: 45,
+      lugW: 100,
+      lugT: 12,
+      lugHf: 6,
+      hazClearMm: num(cfg.hazClearMm, 100),
+      panelShearMode: cfg.panelShearMode || "diag_rib", // 'diag_rib' | 'thick_web'
+      // 设计级加劲板开关与厚度
       useS1ColHoriz: true,   s1T: 12,
       useS2CapOrBoot: true,  s2T: 12,
       useS3DiagRib: "auto",  s3T: 10, s3B: 100, // 'auto' | true | false
-      useS4ExtRib: "auto",   s4T: 10, s4L: 150, s4H: 110,
+      useS4ExtRib: "auto",   s4T: 10, s4L: 150, s4H: 100,
       useS5InnerRib: false,  s5T: 10, s5L: 120,
       hfWeb: 8,
       hfRib: 6
     }, params || {});
+    p.eaveCapMode = normalizeEaveCapMode(p.eaveCapMode);
 
     var env = joint.envelope || { Mneg: -120, Mpos: 30, Vmax: 60, MnegN: -20, MnegV: 55, MposN: 10, MposV: -20, colVmax: 40, dMmax: 120 };
     var beamSec = joint.beamSec || joint.beamLSec || { h: 500, b: 220, tw: 8, tf: 12 };
@@ -1190,6 +1257,7 @@
     }
 
     var boltSpec = getBoltSpec(p.boltD, p.boltGrade);
+    p._isFlushTop = (joint.kind === "J-E" || joint.kind === "J-M") && !isHorizontal && p.eaveCapMode === "flush_top" && num(p.nTopExt, 0) === 0;
     var layout = buildBoltRows(p, Hface, tfFace, isHorizontal);
     var nTot = layout.rows.length * 2;
 
@@ -1295,10 +1363,12 @@
     var tColFlangeEff = (colSec && p.colFlangeMatch === "match_ep") ? Math.max(colSec.tf, p.tep) : (colSec ? colSec.tf : p.tep);
     var rColFlange = colFlangeZone ? (colFlangeZone.tReq / Math.max(6, tColFlangeEff)) : 0;
 
-    // 6. 节点域柱腹板抗剪与 S3 对角斜加劲肋自动触发（GB 51022 §10.2.12）
+    // 6. 节点域柱腹板抗剪与 S3 对角斜加劲肋 / 局部加厚柱腹板（GB 51022 §10.2.12）
     var panelCheck = null;
     var useS3 = false;
     var s3Data = null;
+    var panelThickWebData = null;
+    var panelShearMode = p.panelShearMode === "thick_web" ? "thick_web" : "diag_rib";
     if (colSec && (joint.kind === "J-E" || (joint.kind === "J-M" && !joint.isRocker))) {
       var hc0 = Math.max(120, colSec.h - 2 * colSec.tf);
       var hb0 = Math.max(120, (isHorizontal ? beamSec.h : Hface) - 2 * beamSec.tf);
@@ -1306,33 +1376,51 @@
       var Vj = Math.max(0, (Mpanel * 1e3 / hb0) - (env.colVmax || 0)); // kN
       var matColWeb = getSteelMat(cfg.steelGrade, colSec.tw);
       var tauRaw = (Vj * 1000) / (colSec.tw * hc0); // MPa
-      var needS3 = tauRaw > matColWeb.fv;
-      useS3 = (p.useS3DiagRib === true) || (p.useS3DiagRib === "auto" && needS3);
+      var needReinforce = tauRaw > matColWeb.fv;
 
-      var thetaD = Math.atan2(hb0, hc0);
-      var cosTd = Math.cos(thetaD);
-      var AsReq = needS3 ? Math.max(0, ((Vj * 1000) - colSec.tw * hc0 * matColWeb.fv) / (matColWeb.f * Math.max(0.3, cosTd))) : 0;
-      var s3B = Math.round(Math.max(40, (colSec.b - colSec.tw) / 2 - 8));
-      var s3T = p.s3T ? num(p.s3T, 10) : roundUpPlate(Math.max(8, AsReq / (2 * s3B), s3B / (15 * matColWeb.epsK)), 8);
-      var AsProv = useS3 ? (2 * s3B * s3T) : 0;
-      var VcapPanel = (colSec.tw * hc0 * matColWeb.fv + AsProv * matColWeb.f * cosTd) / 1000; // kN
-      var rPanel = Vj / Math.max(1, VcapPanel);
+      var twPanel = colSec.tw;
+      var AsReq = 0, AsProv = 0, VcapPanel = 0, rPanel = 0;
+      if (panelShearMode === "thick_web") {
+        useS3 = (p.useS3DiagRib === true);
+        if (needReinforce) {
+          twPanel = roundUpPlate((Vj * 1000) / (hc0 * matColWeb.fv), colSec.tw);
+        }
+        var matPanelWeb = getSteelMat(cfg.steelGrade, twPanel);
+        VcapPanel = (twPanel * hc0 * matPanelWeb.fv) / 1000;
+        rPanel = Vj / Math.max(1, VcapPanel);
+        if (twPanel > colSec.tw) {
+          panelThickWebData = { code: "PW", name: "节点域柱腹板局部加厚板(→" + twPanel + "mm)", count: 1, t: twPanel - colSec.tw, b: hc0, h: hb0, L: hb0, cope: 0 };
+        }
+      } else {
+        useS3 = (p.useS3DiagRib === true) || (p.useS3DiagRib === "auto" && needReinforce);
+        var thetaD = Math.atan2(hb0, hc0);
+        var cosTd = Math.cos(thetaD);
+        AsReq = needReinforce ? Math.max(0, ((Vj * 1000) - colSec.tw * hc0 * matColWeb.fv) / (matColWeb.f * Math.max(0.3, cosTd))) : 0;
+        var s3B = Math.round(Math.max(40, (colSec.b - colSec.tw) / 2 - 8));
+        var s3T = p.s3T ? num(p.s3T, 10) : roundUpPlate(Math.max(8, AsReq / (2 * s3B), s3B / (15 * matColWeb.epsK)), 8);
+        AsProv = useS3 ? (2 * s3B * s3T) : 0;
+        VcapPanel = (colSec.tw * hc0 * matColWeb.fv + AsProv * matColWeb.f * cosTd) / 1000; // kN
+        rPanel = Vj / Math.max(1, VcapPanel);
+        if (useS3) {
+          s3Data = { code: "S3", name: "节点域对角斜加劲肋", count: 2, t: s3T, b: s3B, L: Math.round(Math.hypot(hc0, hb0)), cope: 20 };
+        }
+      }
 
       panelCheck = {
+        mode: panelShearMode,
         Vj: Math.round(Vj * 10) / 10,
         tauRaw: Math.round(tauRaw * 10) / 10,
         fv: matColWeb.fv,
-        needS3: needS3,
+        needS3: needReinforce,
         useS3: useS3,
+        twOrig: colSec.tw,
+        twPanel: twPanel,
         AsReq: Math.round(AsReq),
         AsProv: Math.round(AsProv),
         Vcap: Math.round(VcapPanel * 10) / 10,
         ratio: rPanel,
         ok: rPanel <= 1.001
       };
-      if (useS3) {
-        s3Data = { code: "S3", name: "节点域对角斜加劲肋", count: 2, t: s3T, b: s3B, L: Math.round(Math.hypot(hc0, hb0)), cope: 20 };
-      }
     }
 
     // 7. 翼缘与腹板焊缝验算（GB 50017 §11.2）
@@ -1351,32 +1439,85 @@
     var stiffFlags = { useExtRib: useS4 };
     var clr = checkBoltClearances(layout, p, isHorizontal && colSec ? colSec : beamSec, boltSpec, stiffFlags);
 
-    // 9. 汇总 9 大类设计级加劲板清单（本节点范围内 S1~S5 / S8）
+    // 8.5 下部五段式构造与柱内翼缘竖直延伸段长度 L_col_ext（23G518-1 / PKPM-STS）
+    var lowerZone = null;
+    if (!isHorizontal && colSec && (joint.kind === "J-E" || (joint.kind === "J-M" && !joint.isRocker))) {
+      var useLug = p.useErectionLug !== false;
+      var lugGap = Math.max(1, num(p.lugGap, 2));
+      var lugH = Math.max(35, roundUp5(num(p.lugH, 45)));
+      var lugW = Math.max(80, roundUp10(num(p.lugW, 100)));
+      var lugT = Math.min(Math.max(12, num(p.lugT, 12)), Math.max(12, p.tep));
+      var lugHf = clamp(Math.round(num(p.lugHf, 6)), 6, 8);
+      var hazClearMm = Math.max(roundUp5(num(p.hazClearMm, 100)), roundUp5(5 * p.tep));
+      var tFc0 = colSec.tf;
+      var tFc1 = tColFlangeEff;
+      var lTaper = tFc1 > tFc0 ? roundUp5(2.5 * (tFc1 - tFc0)) : 0;
+      var lColExt = useLug
+        ? roundUp10(lugGap + lugH + lugHf + hazClearMm + lTaper)
+        : roundUp10(hazClearMm + lTaper);
+      lowerZone = {
+        dEpBot: layout.extBot,
+        useErectionLug: useLug,
+        lugGap: lugGap,
+        lugH: lugH,
+        lugW: lugW,
+        lugT: lugT,
+        lugHf: lugHf,
+        hazClearMm: hazClearMm,
+        tFc0: tFc0,
+        tFc1: tFc1,
+        L_taper: lTaper,
+        L_col_ext: lColExt
+      };
+    }
+
+    // 9. 汇总设计级加劲板清单（S1~S5 + S_lug 定位牛腿 + 柱换厚板/加厚腹板）
     var stiffeners = [];
     if (colSec && (joint.kind === "J-E" || (joint.kind === "J-M" && !joint.isRocker))) {
       if (!isHorizontal && p.useS1ColHoriz !== false) {
         var s1T = roundUpPlate(Math.max(num(p.s1T, 0), beamSec.tf, 8), 8);
         var s1B = Math.round((colSec.b - colSec.tw) / 2 - 5);
-        var s1H = Math.round(colSec.h - 2 * colSec.tf);
+        var s1H = Math.round(colSec.h - colSec.tf - tColFlangeEff);
         stiffeners.push({ code: "S1", name: "柱腹板对位横向加劲肋", count: 4, t: s1T, b: s1B, h: s1H, cope: 20 });
       }
       if (p.useS2CapOrBoot !== false) {
-        var s2T = roundUpPlate(Math.max(num(p.s2T, 0), colSec.tf, beamSec.tf, 10), 10);
+        var s2T = roundUpPlate(Math.max(num(p.s2T, 0), colSec.tf, 12), 12);
         if (!isHorizontal) {
-          stiffeners.push({ code: "S2", name: "柱顶封口冠板", count: 1, t: s2T, b: colSec.b + 20, L: colSec.h + 20, cope: 0 });
+          var s2Over = 15; // 外侧及前后挑出 15mm，内侧与柱内翼缘外皮平齐
+          stiffeners.push({
+            code: "S2",
+            name: p._isFlushTop ? "柱顶斜封口板(与屋面齐平)" : "柱顶水平封口板",
+            count: 1, t: s2T, b: colSec.b + 2 * s2Over, L: colSec.h + s2Over, overhang: s2Over, cope: 0
+          });
         } else {
           stiffeners.push({ code: "S2", name: "平接梁端竖向靴板+承压竖肋", count: 3, t: s2T, b: beamSec.b, h: beamSec.h, cope: 20 });
         }
       }
       if (s3Data) { stiffeners.push(s3Data); }
+      if (panelThickWebData) { stiffeners.push(panelThickWebData); }
+      if (lowerZone && lowerZone.useErectionLug) {
+        stiffeners.push({
+          code: "S_lug",
+          name: "柱侧安装定位牛腿(三面围焊、顶面不焊)",
+          count: 1, t: lowerZone.lugT, b: lowerZone.lugW, h: lowerZone.lugH, L: lowerZone.lugW, hf: lowerZone.lugHf, cope: 0
+        });
+      }
+      if (lowerZone && lowerZone.tFc1 > lowerZone.tFc0) {
+        stiffeners.push({
+          code: "CF_ext",
+          name: "柱内翼缘局部换等厚板(t=" + lowerZone.tFc1 + "mm,1:2.5削斜)",
+          count: 1, t: lowerZone.tFc1 - lowerZone.tFc0, b: colSec.b, h: layout.Lep + lowerZone.L_col_ext, L: layout.Lep + lowerZone.L_col_ext, cope: 0
+        });
+      }
     }
     if (useS4) {
       var s4T = roundUpPlate(Math.max(num(p.s4T, 0), twFace, 10), 10);
       var s4H = Math.round(extHMax);
       var s4L = Math.max(roundUp10(s4H * 1.25), num(p.s4L, 140));
+      var s4Hf = Math.max(6, Math.ceil(0.7 * s4T));
       var nS4 = (p.nTopExt > 0 ? 1 : 0) + (p.nBotExt > 0 ? 1 : 0);
       if (joint.kind === "J-R" || joint.kind === "J-S") { nS4 *= 2; }
-      stiffeners.push({ code: "S4", name: "端板外伸梯形背肋", count: nS4, t: s4T, L: s4L, h: s4H, tipFlat: 30, cope: 15 });
+      stiffeners.push({ code: "S4", name: "端板外伸小三角加劲肋", count: nS4, t: s4T, L: s4L, h: s4H, tipFlat: 15, cope: 15, hf: s4Hf });
     }
     if (useS5) {
       var s5T = roundUpPlate(Math.max(num(p.s5T, 0), 8), 8);
@@ -1396,7 +1537,7 @@
     if (panelCheck) {
       checks.splice(3, 0, {
         id: "panel_shear",
-        name: "节点域柱腹板抗剪" + (panelCheck.useS3 ? "(含对角斜肋S3)" : ""),
+        name: "节点域柱腹板抗剪" + (panelCheck.mode === "thick_web" && panelCheck.twPanel > panelCheck.twOrig ? ("(加厚至" + panelCheck.twPanel + "mm)") : (panelCheck.useS3 ? "(含对角斜肋S3)" : "")),
         val: fx(panelCheck.Vj, 1) + " kN (τ₀=" + fx(panelCheck.tauRaw, 1) + "MPa)",
         lim: fx(panelCheck.Vcap, 1) + " kN",
         ratio: panelCheck.ratio,
@@ -1441,6 +1582,7 @@
       colFlangeZone: colFlangeZone,
       tReqMin: Math.round(tReqMin * 10) / 10,
       panelCheck: panelCheck,
+      lowerZone: lowerZone,
       clearances: clr,
       stiffeners: stiffeners,
       checks: checks,
@@ -1477,8 +1619,9 @@
         [1, 3, 2, 1]
       ];
     } else {
-      // 边柱 J-E / 中柱刚接 J-M：若采用屋面齐平模式 (flush_roof) 且竖接，禁止上外伸端板捅破屋面（nTopExt=0）
-      var forbidTopExt = (joint.kind === "J-E" || joint.kind === "J-M") && connType !== "horizontal" && (cfg.eaveCapMode || "flush_roof") === "flush_roof" && ov.nTopExt == null;
+      // 边柱 J-E / 中柱刚接 J-M：默认 standard_top_ext（标准1排上外伸+S4+水平封口板）；仅当选 flush_top 时 nTopExt=0
+      var capModeNorm = normalizeEaveCapMode(ov.eaveCapMode || cfg.eaveCapMode);
+      var forbidTopExt = (joint.kind === "J-E" || joint.kind === "J-M") && connType !== "horizontal" && capModeNorm === "flush_top" && ov.nTopExt == null;
       if (forbidTopExt) {
         candLayouts = hasUplift ? [
           [0, 2, 2, 0],
@@ -1515,13 +1658,18 @@
         var ly = candLayouts[li];
         var baseP = Object.assign({
           connType: connType,
+          eaveCapMode: normalizeEaveCapMode(ov.eaveCapMode || cfg.eaveCapMode),
+          useErectionLug: ov.useErectionLug !== undefined ? ov.useErectionLug : (cfg.useErectionLug !== false),
+          hazClearMm: ov.hazClearMm != null ? ov.hazClearMm : num(cfg.hazClearMm, 100),
+          epBotMarginMm: ov.epBotMarginMm != null ? ov.epBotMarginMm : num(cfg.epBotMarginMm, 30),
+          panelShearMode: ov.panelShearMode || cfg.panelShearMode || "diag_rib",
           boltD: d,
           boltGrade: cfg.boltGrade || "10.9S",
           boltWorkType: cfg.boltWorkType || "friction",
           mu: num(cfg.muFriction, 0.45),
           ef: efDef,
           pitch: pitchDef,
-          eEnd: Math.max(40, Math.ceil(1.6 * getBoltSpec(d, cfg.boltGrade).d0 / 5) * 5),
+          eEnd: Math.max(40, roundUp5(2.0 * getBoltSpec(d, cfg.boltGrade).d0)),
           nTopExt: ly[0],
           nTopIn: ly[1],
           nBotIn: ly[2],
