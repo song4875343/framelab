@@ -35,6 +35,7 @@ const CORE_MODULES = [
   "raft_model.js",
   "steel_conn_toolbox.js",
   "dxf_io.js",
+  "portal_geometry.js",
   "portal_joint_engine.js",
   "portal_detail_scene.js"
 ];
