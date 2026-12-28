@@ -32,7 +32,11 @@ const CORE_MODULES = [
   "rebar_takeoff.js",
   "project_io.js",
   "raft_mesher.js",
-  "raft_model.js"
+  "raft_model.js",
+  "steel_conn_toolbox.js",
+  "dxf_io.js",
+  "portal_joint_engine.js",
+  "portal_detail_scene.js"
 ];
 
 for (const file of CORE_MODULES) {
@@ -753,6 +757,36 @@ function runPipeline(input, opts) {
         return abs;
       }
       return xml;
+    },
+    designPortalJoints(pdOpts) {
+      const eng = globalThis.FramePortalJoint;
+      if (!eng || typeof eng.designPortalFrame !== "function") throw new Error("portal_joint_engine.js 未加载");
+      return eng.designPortalFrame({
+        model: st.model, memSec: st.memSec, memMat: st.memMat, memReleases: st.memReleases,
+        ana, caseAnas, combos, designRes: design, portalMeta: st.model && st.model.portalMeta
+      }, pdOpts || {});
+    },
+    renderPortalDetailSVG(pdOpts) {
+      const scMod = globalThis.FramePortalDetailScene;
+      if (!scMod) throw new Error("portal_detail_scene.js 未加载");
+      const resPD = pack.designPortalJoints(pdOpts);
+      const scene = scMod.buildDetailSheetScene(resPD, resPD.config);
+      return scMod.renderSheetSVG(scene, Object.assign({ theme: resPD.config.theme }, pdOpts || {}));
+    },
+    exportPortalDetailDXF(filePath, pdOpts) {
+      const scMod = globalThis.FramePortalDetailScene;
+      const dxfMod = globalThis.FrameDXF;
+      if (!scMod || !dxfMod || !dxfMod.exportPortalDetailDXF) throw new Error("portal_detail_scene.js 或 dxf_io.js 未加载");
+      const resPD = pack.designPortalJoints(pdOpts);
+      const scene = scMod.buildDetailSheetScene(resPD, resPD.config);
+      const dxf = dxfMod.exportPortalDetailDXF(scene, pdOpts || {});
+      if (filePath) {
+        const abs = path.resolve(filePath);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, dxf, "utf8");
+        return abs;
+      }
+      return dxf;
     },
     exportTakeoffReportHTML(filePath, title) {
       if (!takeoff || !FrameRebarTakeoff) return null;
