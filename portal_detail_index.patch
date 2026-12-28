@@ -1,0 +1,148 @@
+diff --git a/index.html b/index.html
+index 66ccef7..535bf47 100644
+--- a/index.html
++++ b/index.html
+@@ -9,6 +9,7 @@
+ <link rel="stylesheet" href="app.css" />
+ <link rel="stylesheet" href="raft.css" />
+ <link rel="stylesheet" href="budget.css" />
++<link rel="stylesheet" href="portal_detail.css" />
+ </head>
+ <body>
+   <!-- 顶栏：左侧醒目克制的软件标识 + 右侧精确对齐的「菜单栏 + 命令工具栏」 -->
+@@ -625,6 +626,7 @@
+           <div id="host-design-main"></div>
+           <div id="host-design-sel"></div>
+           <div id="host-design-toolbox" class="hidden"></div>
++          <div id="host-design-portal-detail" class="hidden"></div>
+         </div>
+ 
+         <!-- F. 设置面板 -->
+@@ -1433,6 +1435,7 @@
+     <div class="panel stage" id="stagePanel">
+       <div id="toolboxView" class="hidden"></div>
+       <div id="budgetStage" class="hidden"></div>
++      <div id="portalDetailStage" class="hidden"></div>
+       <div id="raftStage" class="hidden">
+         <div class="raft-canvas-wrap">
+           <canvas id="raftCanvas"></canvas>
+@@ -2077,6 +2080,9 @@
+ <script src="raft_model.js"></script>
+ <script src="raft_ui.js"></script>
+ <script src="budget_ui.js"></script>
++<script src="portal_joint_engine.js"></script>
++<script src="portal_detail_scene.js"></script>
++<script src="portal_detail_ui.js"></script>
+ <script>
+ (function () {
+   function _t(key, vars) { return (window.FrameI18n && window.FrameI18n.t) ? window.FrameI18n.t(key, vars) : key; }
+@@ -8692,6 +8698,7 @@
+     syncViewOpts();
+     if (window.FrameYJKUI && FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
+     if (window.FrameRaftUI && FrameRaftUI.loadData) { FrameRaftUI.loadData(s.foundation || null); }
++    if (window.FramePortalDetailUI && FramePortalDetailUI.setData) { FramePortalDetailUI.setData(s.portalDetail || null); }
+     if (typeof window.__updateRibbonOverflowUI === "function") { window.__updateRibbonOverflowUI(); }
+     draw();
+     drawForceCharts();
+@@ -10647,6 +10654,60 @@
+     if (c.structMat === "steel") { return true; }
+     return c.structSys === "portal_frame" || c.structSys === "steel_frame" || c.structSys === "steel_brace";
+   }
++  // 门式刚架项目精准识别（仅门刚模式下将「挠度裂缝」动态切换为「门刚详图」，混凝土与非门刚项目一丝不变）
++  function isPortalOverallProject() {
++    var c = D.overallCfg;
++    if (c && (c.structSys === "portal_frame" || c.presetMode === "portal" || c.codeSteel === "GB51022-2015")) {
++      return true;
++    }
++    if (window.FrameModelCheck && typeof FrameModelCheck.detectPortalMode === "function") {
++      try {
++        return !!FrameModelCheck.detectPortalMode({ model: model, memSec: memSec, memMat: memMat, D: D, overallCfg: c });
++      } catch (_e) { /* ignore */ }
++    }
++    return false;
++  }
++  function isPortalDetailActive() {
++    return D.menu === "design" && D.designMode === "crack" && isPortalOverallProject() && !toolboxOpen;
++  }
++  function syncPortalDetailView() {
++    var active = isPortalDetailActive();
++    var pHost = $("host-design-portal-detail");
++    var pStage = $("portalDetailStage");
++    var dMain = $("host-design-main");
++    var dSel = $("host-design-sel");
++    if (pHost) { pHost.classList.toggle("hidden", !active); }
++    if (pStage) { pStage.classList.toggle("hidden", !active); }
++    if (D.menu === "design" && !toolboxOpen) {
++      if (dMain) { dMain.classList.toggle("hidden", active); }
++      if (dSel) { dSel.classList.toggle("hidden", active); }
++    }
++    if ($("stageRight")) {
++      $("stageRight").classList.toggle("hidden", D.menu === "raft" || active);
++    }
++    if (window.FramePortalDetailUI) {
++      if (active) {
++        FramePortalDetailUI.activate({
++          getContext: function () {
++            return {
++              model: model,
++              memSec: memSec,
++              memMat: memMat,
++              memReleases: memReleases,
++              ana: ana,
++              caseAnas: caseAnas,
++              combos: loadCombos,
++              designRes: designRes,
++              portalMeta: (model && model.portalMeta) || null
++            };
++          },
++          setStatusHelp: function (txt) { var el = $("status-help"); if (el) { el.textContent = txt; } }
++        });
++      } else {
++        FramePortalDetailUI.deactivate();
++      }
++    }
++  }
+   function syncDesignModeLabels() {
+     var steelProj = isSteelOverallProject();
+     var txt = steelProj ? _t("rib.dLen") : _t("rib.dReal");
+@@ -10656,6 +10717,14 @@
+       btns[i].textContent = txt;
+       if (tip) { btns[i].setAttribute("title", tip); } else { btns[i].removeAttribute("title"); }
+     }
++    var portalProj = isPortalOverallProject();
++    var cTxt = portalProj ? _t("rib.dPortalDetail") : _t("rib.dCrack");
++    var cTip = portalProj ? _t("rib.dPortalDetailTip") : "";
++    var cBtns = qAll("#rib-dmodes [data-rdmode='crack'], #designModes [data-dmode='crack']");
++    for (var j = 0; j < cBtns.length; j++) {
++      cBtns[j].textContent = cTxt;
++      if (cTip) { cBtns[j].setAttribute("title", cTip); } else { cBtns[j].removeAttribute("title"); }
++    }
+   }
+   function syncRibbonToggles() {
+     var btns = qAll("#ribbonBar [data-rchk]");
+@@ -10888,6 +10957,7 @@
+     if ($("raftStage")) { $("raftStage").classList.toggle("hidden", m !== "raft"); }
+     if ($("budgetStage")) { $("budgetStage").classList.toggle("hidden", m !== "budget"); }
+     if ($("stageRight")) { $("stageRight").classList.toggle("hidden", m === "raft"); }
++    syncPortalDetailView();
+     if ($("pp-del")) { $("pp-del").classList.toggle("hidden", m !== "model" && m !== "load"); }
+     if ($("modelOverallBar")) { $("modelOverallBar").classList.toggle("hidden", m !== "model"); }
+     if ($("modelSubTabs")) { $("modelSubTabs").classList.toggle("hidden", m !== "model"); }
+@@ -11458,6 +11528,7 @@
+             for (var i = 0; i < btns.length; i++) { btns[i].className = btns[i].getAttribute("data-dmode") === D.designMode ? "active" : ""; }
+           });
+           syncRibbonToggles();
++          syncPortalDetailView();
+           draw();
+           return;
+         }
+@@ -12051,7 +12122,8 @@
+       memDesignKind: memDesignKind, memDesignOverrides: memDesignOverrides,
+       memDiv: memDiv, areaDiv: areaDiv, memRebar: memRebar, areaRebar: areaRebar,
+       yjkProject: yjkProject ? JSON.parse(JSON.stringify(yjkProject)) : null,
+-      foundation: (window.FrameRaftUI && FrameRaftUI.getData) ? FrameRaftUI.getData() : null
++      foundation: (window.FrameRaftUI && FrameRaftUI.getData) ? FrameRaftUI.getData() : null,
++      portalDetail: (window.FramePortalDetailUI && FramePortalDetailUI.getData) ? FramePortalDetailUI.getData() : null
+     };
+   }
+   function cloneSnap(s) { return JSON.parse(JSON.stringify(s)); }

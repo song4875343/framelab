@@ -1137,13 +1137,71 @@
     return out.join("\r\n");
   }
 
+  function addCircleDxf(out, layer, cx, cy, r, color) {
+    if (!isFinite(cx) || !isFinite(cy) || !isFinite(r) || r <= 0) { return; }
+    out.push(
+      "0", "CIRCLE",
+      "8", layer,
+      "10", Number(cx).toFixed(2),
+      "20", Number(cy).toFixed(2),
+      "30", "0.0",
+      "40", Number(r).toFixed(2)
+    );
+    if (color != null) { out.push("62", String(color)); }
+  }
+
+  // ── 门式刚架单榀设计详图 1:1 分图层 DXF 导出（对标 AutoCAD 施工图标准图层） ──
+  function exportPortalDetailDXF(sheetScene, opts) {
+    opts = opts || {};
+    var sc = sheetScene || { width: 841, height: 594, entities: [] };
+    var layers = [
+      { name: "STEEL_MAIN", color: 4, ltype: "CONTINUOUS" },
+      { name: "STIFFENER",  color: 2, ltype: "CONTINUOUS" },
+      { name: "BOLT",       color: 3, ltype: "CONTINUOUS" },
+      { name: "HIDDEN",     color: 8, ltype: "DASHED" },
+      { name: "WELD_SYM",   color: 30, ltype: "CONTINUOUS" },
+      { name: "DIM",        color: 5, ltype: "CONTINUOUS" },
+      { name: "AXIS",       color: 1, ltype: "CENTER" },
+      { name: "TEXT",       color: 7, ltype: "CONTINUOUS" },
+      { name: "TABLE",      color: 7, ltype: "CONTINUOUS" },
+      { name: "BORDER",     color: 7, ltype: "CONTINUOUS" },
+      { name: "ALERT",      color: 1, ltype: "CONTINUOUS" }
+    ];
+    var colorMap = {};
+    layers.forEach(function (ly) { colorMap[ly.name] = ly.color; });
+
+    var out = dxfHeader(layers);
+    var scale = Number(opts.scale || 1);
+    (sc.entities || []).forEach(function (e) {
+      if (!e || !e.type) { return; }
+      var ly = colorMap[e.layer] != null ? e.layer : "TEXT";
+      var col = colorMap[ly];
+      if (e.type === "line") {
+        if (!isFinite(e.x1) || !isFinite(e.y1) || !isFinite(e.x2) || !isFinite(e.y2)) { return; }
+        addLine(out, ly, e.x1 * scale, e.y1 * scale, e.x2 * scale, e.y2 * scale, col);
+      } else if (e.type === "polyline" && Array.isArray(e.pts) && e.pts.length >= 2) {
+        var pts = e.pts.map(function (pt) { return [Number(pt[0]) * scale, Number(pt[1]) * scale]; });
+        var valid = pts.every(function (pt) { return isFinite(pt[0]) && isFinite(pt[1]); });
+        if (valid) { addPolyline(out, ly, pts, !!e.closed, col); }
+      } else if (e.type === "circle") {
+        addCircleDxf(out, ly, Number(e.cx) * scale, Number(e.cy) * scale, Number(e.r) * scale, col);
+      } else if (e.type === "text" && e.text) {
+        if (!isFinite(e.x) || !isFinite(e.y)) { return; }
+        addText(out, ly, Number(e.x) * scale, Number(e.y) * scale, e.text, Math.max(0.8, Number(e.h || 2.5) * scale), Number(e.rot || 0), col);
+      }
+    });
+    return dxfFooter(out);
+  }
+
   global.FrameDXF = {
     exportRebarPlanDXF: exportRebarPlanDXF,
     exportSceneDXF: exportSceneDXF,
     exportAllFloorsDXF: exportAllFloorsDXF,
     exportMatrixRebarDXF: exportMatrixRebarDXF,
     exportLoadPlanDXF: exportLoadPlanDXF,
+    exportPortalDetailDXF: exportPortalDetailDXF,
     parseDXF: parseDXF,
     downloadTextFile: downloadTextFile
   };
+  if (typeof module !== "undefined" && module.exports) { module.exports = global.FrameDXF; }
 })(typeof window !== "undefined" ? window : global);
