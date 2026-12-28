@@ -50,7 +50,8 @@
     cfg = cfg || {};
     var colAlignMode = cfg.colAlignMode || "outer_flush";
     var colOuterOffset = num(cfg.colOuterOffsetMm, 0);
-    var eaveCapMode = cfg.eaveCapMode || "flush_roof";
+    var rawCap = cfg.eaveCapMode || "standard_top_ext";
+    var eaveCapMode = (rawCap === "flush_top" || rawCap === "flush_roof") ? "flush_top" : "standard_top_ext";
     var eaveConnType = cfg.eaveConnType || "vertical";
 
     var colXListMm = (topo.colXList || []).map(function (x) { return x * 1000; });
@@ -360,29 +361,38 @@
           var refPt = ch.side === "L" ? ch.beamRightRoofPt : ch.beamLeftRoofPt;
           var zTopOut = z1;
           var zTopIn = z1;
+          var tCapMm = Math.max(sTop.tf || 12, num(cfg.eaveCapThickMm, 12));
           if (isTopSeg && refPt) {
             if (eaveConnType === "horizontal") {
               // 平接：柱顶截于梁下翼缘切点水平面
               var zBotBeam = ch.side === "L" ? num(ch.beamRightBotZ, z1 - 500) : num(ch.beamLeftBotZ, z1 - 500);
               zTopOut = zBotBeam;
               zTopIn = zBotBeam;
-            } else if (eaveCapMode === "raised_cap") {
-              // 柱顶加高包覆上外伸端板（柱顶高出屋面约 120mm 示意）
+            } else if (eaveCapMode === "standard_top_ext") {
+              // 默认 standard_top_ext：柱顶水平截于端板顶面扣减封口板厚，使水平封口板顶面与上外伸端板顶齐平
+              var hExtTop = num(cfg.eaveTopExtMm, 100);
               var zRoofIn = refPt.z + (xInTop - refPt.x) * slopeR;
-              zTopOut = zRoofIn + 110;
-              zTopIn = zRoofIn + 110;
+              zTopOut = zRoofIn + hExtTop - tCapMm;
+              zTopIn = zRoofIn + hExtTop - tCapMm;
             } else {
-              // 默认 flush_roof：柱顶沿屋面坡线精确斜切，与梁上翼缘顶皮拉平
-              zTopOut = refPt.z + (xOut - refPt.x) * slopeR;
-              zTopIn = refPt.z + (xInTop - refPt.x) * slopeR;
+              // flush_top：柱顶沿屋面坡线扣减斜封口板竖向投影厚 t_cap/cosα，使斜封口板顶面与屋面梁上翼缘顶皮 0mm 齐平
+              var cosA = 1 / Math.hypot(1, slopeR);
+              var dzCap = tCapMm / cosA;
+              zTopOut = refPt.z + (xOut - refPt.x) * slopeR - dzCap;
+              zTopIn = refPt.z + (xInTop - refPt.x) * slopeR - dzCap;
             }
           }
 
-          // 节点域内翼缘折直点（与梁下翼缘交点齐平）
+          // 节点域内翼缘折直点（下延至端板底 + 下部五段延伸长度 L_col_ext，保证定位牛腿、热影响区与 1:2.5 削斜全在铅垂段内）
           var zKink = null;
           var zBeamBot = ch.side === "L" ? ch.beamRightBotZ : ch.beamLeftBotZ;
-          if (isTopSeg && eaveConnType !== "horizontal" && zBeamBot != null && zBeamBot > z0 + 300 && zBeamBot < zTopIn - 100) {
-            zKink = zBeamBot;
+          var dEpBotMm = num(cfg.epBotMarginMm, 30);
+          var lColExtMm = num(cfg.eaveColExtMm, (cfg.useErectionLug === false) ? 140 : 190);
+          if (isTopSeg && eaveConnType !== "horizontal" && zBeamBot != null) {
+            var zKinkTarget = zBeamBot - dEpBotMm - lColExtMm;
+            if (zKinkTarget > z0 + 250 && zKinkTarget < zTopIn - 100) {
+              zKink = zKinkTarget;
+            }
           }
 
           // 构建外轮廓多边形（严格保证外翼缘两点 X 恒等于 xOut）

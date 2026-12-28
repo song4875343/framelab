@@ -283,10 +283,10 @@ const all5mmMod = epGroups24.length > 0 && epGroups24.every((g) => {
   return (pm.Bep % 10 === 0) && (pm.sb % 10 === 0) && (eLeft === eRight) && (eLeft % 5 === 0) && (pm.ef % 5 === 0);
 });
 check("所有端板节点严格满足 5mm 模数且水平边距 eLeft === eRight", all5mmMod, `epGroups=${epGroups24.length}`);
-const eaveFlush = pd24.groups.find((g) => g.kind === "J-E");
-check("flush_roof 默认檐口模式下上外伸螺栓排数 nTopExt === 0",
-  !!eaveFlush && eaveFlush.calc.params.nTopExt === 0,
-  `nTopExt=${eaveFlush && eaveFlush.calc.params.nTopExt}`);
+const eaveStd = pd24.groups.find((g) => g.kind === "J-E");
+check("默认 standard_top_ext 檐口模式采用 1 排上外伸 + S4 + 水平封口板 S2",
+  !!eaveStd && eaveStd.calc.params.eaveCapMode === "standard_top_ext" && eaveStd.calc.params.nTopExt === 1 && eaveStd.calc.params.useS4Actual === true,
+  `mode=${eaveStd && eaveStd.calc.params.eaveCapMode}, nTopExt=${eaveStd && eaveStd.calc.params.nTopExt}, S4=${eaveStd && eaveStd.calc.params.useS4Actual}`);
 const ridgeGrp = pd24.groups.find((g) => g.kind === "J-R");
 check("存在外伸螺栓时默认开启 S4 外伸梯形背肋",
   !!ridgeGrp && ((ridgeGrp.calc.params.nTopExt + ridgeGrp.calc.params.nBotExt === 0) || ridgeGrp.calc.params.useS4Actual === true),
@@ -328,6 +328,57 @@ const svgDet3F = PortalScene.renderSheetSVG(scDet3F, { theme: "dark" });
 check("三跨含 J-M 与刚接靴梁柱脚详图页无 NaN 且真实比例有效",
   svgDet3F.startsWith("<svg") && !svgDet3F.includes("NaN") && scDet3F.audit.actualDetailScale >= 10 && scComb.audit.actualDetailScale >= 10,
   `splitScale=1:${scDet3F.audit.actualDetailScale}, combScale=1:${scComb.audit.actualDetailScale}`);
+
+
+console.log("\n=== 12. 梁柱节点修改意见（23G518-1 / PKPM-STS 三视图与下部五段式构造）专项验收 ===");
+
+// 12.1 端板总长 Lep 恒为 10mm 整倍数 + 右侧纯钻孔尺寸链每一段严格 5mm 整倍数且 0mm 闭合
+const allLep10Mod = epGroups24.every((g) => g.calc.layout && (g.calc.layout.Lep % 10 === 0));
+check("所有端板总长 Lep 严格为 10mm 整倍数 (消灭 706/631/577 等非模数尺寸)", allLep10Mod,
+  epGroups24.map((g) => `${g.code}:Lep=${g.calc.layout.Lep}`).join(","));
+
+const rightBoltChains = scDet.audit.dimChains.filter((dc) => dc.tag === "ep_right_bolts");
+const allDrill5mm = rightBoltChains.length > 0 && rightBoltChains.every((dc) => dc.sum === dc.total && dc.segments.every((v) => v % 5 === 0));
+check("A-A 右侧纯钻孔尺寸链每段均为 5mm 整倍数且 0mm 闭合 (绝不混入翼缘厚/碎段)", allDrill5mm,
+  `chains=${rightBoltChains.length}, sample=${rightBoltChains[0] ? rightBoltChains[0].segments.join("|") + "=" + rightBoltChains[0].total : ""}`);
+
+// 12.2 下部五段式构造 + 安装定位牛腿 S_lug + 柱内翼缘换厚板 CF_ext 计入加劲板与 BOM
+const lzEave = eaveStd && eaveStd.calc && eaveStd.calc.lowerZone;
+const hasSlug = !!(eaveStd && eaveStd.calc.stiffeners.some((s) => s.code === "S_lug"));
+check("边柱 J-E 下部五段式构造参数与 L_col_ext (10mm模数) 及 S_lug 定位牛腿完整生成",
+  !!lzEave && lzEave.useErectionLug === true && lzEave.lugGap === 2 && lzEave.lugH === 45 && lzEave.lugW === 100 && lzEave.hazClearMm >= 100 && (lzEave.L_col_ext % 10 === 0) && hasSlug,
+  lzEave ? `dEpBot=${lzEave.dEpBot}, L_col_ext=${lzEave.L_col_ext}, haz=${lzEave.hazClearMm}, S_lug=${hasSlug}` : "missing");
+
+// 12.3 几何引擎：边柱内翼缘铅垂段下延至 zBeamBot - dEpBot - L_col_ext，且 flush_top 精确 0mm 齐平
+const pd24Flush = res24.designPortalJoints({ config: { eaveCapMode: "flush_top" } });
+const eaveFlush2 = pd24Flush.groups.find((g) => g.kind === "J-E");
+check("切换 flush_top 屋面齐平模式时 nTopExt === 0 且 extTop === 0 (0mm 齐平无 15mm 小台阶)",
+  !!eaveFlush2 && eaveFlush2.calc.params.nTopExt === 0 && eaveFlush2.calc.layout.extTop === 0,
+  `nTopExt=${eaveFlush2 && eaveFlush2.calc.params.nTopExt}, extTop=${eaveFlush2 && eaveFlush2.calc.layout.extTop}`);
+
+// 12.4 节点域抗剪构造 panelShearMode = "thick_web"（局部加厚柱腹板免设 S3）
+const thinWebJoint = {
+  kind: "J-E",
+  colSec: { h: 550, b: 220, tw: 6, tf: 12 },
+  beamSec: { h: 500, b: 220, tw: 8, tf: 12 },
+  alphaRad: Math.atan(0.1),
+  envelope: { Mneg: -340, Mpos: 60, Vmax: 110, MnegN: -30, MnegV: 110, MposN: 10, MposV: -30, colVmax: 45, colNmaxComp: 160 }
+};
+const thickWebRes = PortalJoint.autoDesignEndplateJoint(thinWebJoint, PortalJoint.defaultConfig({ panelShearMode: "thick_web" }), {});
+check("panelShearMode='thick_web' 时节点域超剪自动局部加厚柱腹板且不设 S3 对角斜肋",
+  !!thickWebRes && thickWebRes.panelCheck && thickWebRes.panelCheck.mode === "thick_web" && thickWebRes.panelCheck.twPanel > 6 && !thickWebRes.panelCheck.useS3 && thickWebRes.panelCheck.ok,
+  thickWebRes && thickWebRes.panelCheck ? `tw=${thickWebRes.panelCheck.twOrig}->${thickWebRes.panelCheck.twPanel}mm, useS3=${thickWebRes.panelCheck.useS3}, ok=${thickWebRes.panelCheck.ok}` : "missing");
+
+// 12.5 三视图图面验收：含 A-A 与 B-B 剖面、零 UI 状态串 (✔ η=)、且 activeSheet='detail' 与 'details' 均生效
+const detTexts = scDet.entities.filter((e) => e.type === "text").map((e) => e.text || "");
+const hasAA = detTexts.some((t) => t.includes("A-A"));
+const hasBB = detTexts.some((t) => t.includes("B-B"));
+const hasUiLeak = detTexts.some((t) => t.includes("✔ η=") || t.includes("✘ 超限"));
+const scDetAlias = PortalScene.buildDetailSheetScene(pd24, Object.assign({}, pd24.config, { sheetLayoutMode: "split", activeSheet: "details" }));
+const detAliasOk = scDetAlias.entities.some((e) => e.type === "text" && (e.text || "").includes("主节点设计详图"));
+check("J-E 三视图包含 A-A 钻孔剖视与 B-B 节点域水平剖面，且 CAD 图面零 UI 状态串",
+  hasAA && hasBB && !hasUiLeak && detAliasOk,
+  `A-A=${hasAA}, B-B=${hasBB}, uiLeak=${hasUiLeak}, aliasOk=${detAliasOk}`);
 
 console.log(`\n=== 验收结果：PASS ${pass} / FAIL ${fail} ===`);
 if (fail > 0) process.exit(1);
