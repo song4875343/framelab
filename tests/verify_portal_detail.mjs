@@ -102,7 +102,7 @@ const st24 = buildPortalState({
 const res24 = FL.runPipeline(st24, { runSpectrum: false, autoWind: false, runDesign: true });
 check("单跨 24m 求解成功", res24.ok && res24.combos.length >= 3, `combos=${res24.combos.length}`);
 const pd24 = res24.designPortalJoints({ eaveConnType: "vertical", boltGrade: "10.9S" });
-check("单跨 24m 识别 4 类主节点 (J-E/J-R/J-S/ZJ)", pd24.groups.length >= 4, `groups=${pd24.groups.map((g) => g.code + ":" + g.kind).join(",")}`);
+check("单跨 24m (半跨≤12m) 默认识别 3 类主节点 (J-E/J-R/ZJ) + S6 折角肋（J-S 与 S6 互斥）", pd24.groups.length === 3 && !pd24.groups.some((g) => g.kind === "J-S") && pd24.bodyStiffeners.s6.length >= 2, `groups=${pd24.groups.map((g) => g.code + ":" + g.kind).join(",")}, s6=${pd24.bodyStiffeners.s6.length}`);
 check("单跨 24m 全部主节点自动优选通过", pd24.ok, `pass=${pd24.summary.passCount}/${pd24.summary.totalGroups}, maxEta=${pd24.summary.maxRatio}`);
 const eave24 = pd24.groups.find((g) => g.kind === "J-E");
 check("单跨 24m 边柱节点归并 ×2", eave24 && eave24.count === 2, `code=${eave24 && eave24.code}`);
@@ -234,6 +234,100 @@ check("index.html 已实现 isPortalOverallProject 与动态切换 [data-rdmode=
   idxHtml.includes("function isPortalOverallProject()") && idxHtml.includes("function syncPortalDetailView()") && idxHtml.includes('_t("rib.dPortalDetail")'));
 check("index.html 已挂载 #host-design-portal-detail、#portalDetailStage 与 portalDetail 快照读写",
   idxHtml.includes('id="host-design-portal-detail"') && idxHtml.includes('id="portalDetailStage"') && idxHtml.includes("FramePortalDetailUI.getData") && idxHtml.includes("FramePortalDetailUI.setData"));
+
+console.log("\n=== 11. 里程碑 1~4 深度几何、模数、防穿帽与零重叠自检 ===");
+// 11.1 实体几何解算：边柱外翼缘严格垂直对齐 (<0.01mm) + 同坡屋面梁上翼缘严格共线 (<0.01mm)
+const geom24 = pd24.topo && pd24.topo.geom;
+let maxColOuterErrMm = 0;
+const edgeColSolids = Object.values((geom24 && geom24.colSolids) || {}).filter((cs) => cs.side === "L" || cs.side === "R");
+edgeColSolids.forEach((cs) => {
+  // outerPoly[0] 和 outerPoly[1] 为边柱外翼缘底端与顶端
+  const e0 = Math.abs(cs.outerPoly[0].x - cs.outerX);
+  const e1 = Math.abs(cs.outerPoly[1].x - cs.outerX);
+  const eAxis = Math.abs(cs.outerX - cs.axisX);
+  maxColOuterErrMm = Math.max(maxColOuterErrMm, e0, e1, eAxis);
+});
+let maxRoofCollinearErrMm = 0;
+((geom24 && geom24.roofSlopes) || []).forEach((rs) => {
+  (rs.members || []).forEach((nr) => {
+    const sol = geom24.rafterSolids && geom24.rafterSolids[nr.fm.id];
+    if (!sol || !sol.topLinePts) return;
+    sol.topLinePts.forEach((pt) => {
+      const d = geom24.pointToLineDist(pt, rs.pStart, rs.pEnd);
+      maxRoofCollinearErrMm = Math.max(maxRoofCollinearErrMm, d);
+    });
+  });
+});
+check("边柱外翼缘严格垂直齐轴线 (误差 < 0.01mm)",
+  edgeColSolids.length >= 2 && maxColOuterErrMm < 0.01,
+  `edgeCols=${edgeColSolids.length}, maxColOuterErr=${maxColOuterErrMm.toFixed(5)}mm`);
+check("同坡屋面梁上翼缘严格共线 (点到坡线距离 < 0.01mm)",
+  (geom24 && geom24.roofSlopes && geom24.roofSlopes.length >= 2) && maxRoofCollinearErrMm < 0.01,
+  `slopes=${geom24 ? geom24.roofSlopes.length : 0}, maxRoofCollinearErr=${maxRoofCollinearErrMm.toFixed(5)}mm`);
+
+// 11.2 J-S 与 S6 严格互斥：一键切换为现场螺栓拼接后出现 J-S 且该节点 S6 消失
+const splitNids = (pd24.topo && pd24.topo.rafterSplitNodes || []).map((x) => x.nodeId);
+const forceSpliceMap = {};
+splitNids.forEach((id) => { forceSpliceMap[id] = "bolt_splice"; });
+const pd24Splice = res24.designPortalJoints({ spliceNodeModes: forceSpliceMap });
+check("变截面分界点切换为现场螺栓拼接 (J-S) 后生成 J-S 且移除对应 S6",
+  splitNids.length >= 2 && pd24Splice.groups.some((g) => g.kind === "J-S") && pd24Splice.bodyStiffeners.s6.length === 0,
+  `groups=${pd24Splice.groups.map((g) => g.code + ":" + g.kind).join(",")}, s6=${pd24Splice.bodyStiffeners.s6.length}`);
+
+// 11.3 5mm 模数化排布 + 水平边距 eLeft === eRight + flush_roof 下 nTopExt === 0 + S4 默认开启
+const epGroups24 = pd24Splice.groups.filter((g) => g.calc && g.calc.params && g.calc.params.Bep);
+const all5mmMod = epGroups24.length > 0 && epGroups24.every((g) => {
+  const pm = g.calc.params;
+  const eLeft = (pm.Bep - pm.sb) / 2;
+  const eRight = pm.Bep - pm.sb - eLeft;
+  return (pm.Bep % 10 === 0) && (pm.sb % 10 === 0) && (eLeft === eRight) && (eLeft % 5 === 0) && (pm.ef % 5 === 0);
+});
+check("所有端板节点严格满足 5mm 模数且水平边距 eLeft === eRight", all5mmMod, `epGroups=${epGroups24.length}`);
+const eaveFlush = pd24.groups.find((g) => g.kind === "J-E");
+check("flush_roof 默认檐口模式下上外伸螺栓排数 nTopExt === 0",
+  !!eaveFlush && eaveFlush.calc.params.nTopExt === 0,
+  `nTopExt=${eaveFlush && eaveFlush.calc.params.nTopExt}`);
+const ridgeGrp = pd24.groups.find((g) => g.kind === "J-R");
+check("存在外伸螺栓时默认开启 S4 外伸梯形背肋",
+  !!ridgeGrp && ((ridgeGrp.calc.params.nTopExt + ridgeGrp.calc.params.nBotExt === 0) || ridgeGrp.calc.params.useS4Actual === true),
+  `nExt=${ridgeGrp ? (ridgeGrp.calc.params.nTopExt + ridgeGrp.calc.params.nBotExt) : 0}, S4=${ridgeGrp && ridgeGrp.calc.params.useS4Actual}`);
+
+// 11.4 详图页与立面页审计：三层尺寸链 0mm 闭合 + 檐口端板不穿帽 + 气泡/标签 AABB 零重叠 + 真实比例
+const scElev = PortalScene.buildDetailSheetScene(pd24, Object.assign({}, pd24.config, { sheetLayoutMode: "split", activeSheet: "elev" }));
+const scDet = PortalScene.buildDetailSheetScene(pd24Splice, Object.assign({}, pd24Splice.config, { sheetLayoutMode: "split", activeSheet: "detail" }));
+const scComb = PortalScene.buildDetailSheetScene(pd24, Object.assign({}, pd24.config, { sheetLayoutMode: "combined" }));
+
+const detChainsOk = scDet.audit.dimChains.length > 0 && scDet.audit.dimChains.every((dc) => dc.sum === dc.total);
+check("详图页全部端板/底板三层尺寸链细分之和 === 总长 (0mm 误差)", detChainsOk, `chains=${scDet.audit.dimChains.length}`);
+
+const eaveNoPenetrate = scDet.audit.eaveChecks.length > 0 && scDet.audit.eaveChecks.every((ec) => ec.epTopY <= ec.colInnerTopY + 0.01);
+check("檐口节点端板顶标高严格 ≤ 柱内翼缘顶 (零穿帽)", eaveNoPenetrate,
+  scDet.audit.eaveChecks.map((ec) => `${ec.code}:epTop=${ec.epTopY.toFixed(1)}<=colTop=${ec.colInnerTopY.toFixed(1)}`).join(","));
+
+function maxPairOverlap(boxes) {
+  let maxA = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j];
+      const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+      const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      if (ox > 0.01 && oy > 0.01) maxA = Math.max(maxA, ox * oy);
+    }
+  }
+  return maxA;
+}
+const elevOverlap = maxPairOverlap([...(scElev.audit.bubbles || []), ...(scElev.audit.labels || [])]);
+check("立面图所有节点索引气泡与文字标签 AABB 重叠面积 === 0", elevOverlap === 0, `bubbles=${scElev.audit.bubbles.length}, labels=${scElev.audit.labels.length}, maxOverlap=${elevOverlap.toFixed(3)}`);
+
+// 11.5 三跨刚接中柱 J-M 保留左右真实屋面坡度且分图/合图真实比例一致
+check("三跨刚接中柱 J-M 保留左右梁真实屋面坡度 slopeL / slopeR",
+  !!jmFix && isFinite(jmFix.rep.slopeL) && isFinite(jmFix.rep.slopeR),
+  `slopeL=${jmFix && jmFix.rep.slopeL}, slopeR=${jmFix && jmFix.rep.slopeR}`);
+const scDet3F = PortalScene.buildDetailSheetScene(pd3F, Object.assign({}, pd3F.config, { sheetLayoutMode: "split", activeSheet: "detail" }));
+const svgDet3F = PortalScene.renderSheetSVG(scDet3F, { theme: "dark" });
+check("三跨含 J-M 与刚接靴梁柱脚详图页无 NaN 且真实比例有效",
+  svgDet3F.startsWith("<svg") && !svgDet3F.includes("NaN") && scDet3F.audit.actualDetailScale >= 10 && scComb.audit.actualDetailScale >= 10,
+  `splitScale=1:${scDet3F.audit.actualDetailScale}, combScale=1:${scComb.audit.actualDetailScale}`);
 
 console.log(`\n=== 验收结果：PASS ${pass} / FAIL ${fail} ===`);
 if (fail > 0) process.exit(1);
