@@ -137,3 +137,14 @@ res.saveSnapshot("out/frame2d.framelab.json");
   - `FL.loadSnapshotFile(fp)` — 读取已有 `.framelab.json` 进行增量修改再重算
   - `FL.saveSnapshot(stateOrSnap, fp)` — 导出浏览器 100% 兼容的工程文件
 - **底层引擎直调**：`FL.FrameYJK`、`FL.FrameModelCheck`、`FL.FrameLoadCases`、`FL.FrameSolver`、`FL.FrameResponseSpectrum`、`FL.FrameDesign`、`FL.FrameOverallReport`、`FL.FrameRebarPlan`、`FL.FrameCalcBook`。
+
+
+## 精细化钢筋算量与主体预算 (22G101 / 广联达 GTJ 对标)
+
+`FL.runPipeline(...)` 在配筋设计完成后自动运行 `FrameRebarTakeoff.computeBuildingTakeoff(...)`：
+
+- `res.takeoff`：完整算量与预算结果（`totals` / `byCategory` / `byGradeDia` / `byQuotaBand` / `byStory` / `components` / `budget`）。
+- `res.summary.takeoff`：`{ rebarTotalTon, rebarKgPerM2, concNetVolM3, couplersTotal, totalDirectCostWan }`。
+- `res.exportTakeoffExcel("out/takeoff.xls")`：导出 4 工作表原生 Excel 预算与计算式清单。
+- `res.exportTakeoffReportHTML("out/takeoff.html")`：导出可打印送审的独立 HTML 预算与计算式手册。
+- `FL.runRebarTakeoff(res, takeoffCfg, priceCfg)`：按自定义口径（如 `lengthMode: "shop_centerline"`、`foundationScope: "superOnly"`）重算。

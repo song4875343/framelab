@@ -8,6 +8,7 @@
 <script src="i18n.js"></script>
 <link rel="stylesheet" href="app.css" />
 <link rel="stylesheet" href="raft.css" />
+<link rel="stylesheet" href="budget.css" />
 </head>
 <body>
   <!-- 顶栏：左侧醒目克制的软件标识 + 右侧精确对齐的「菜单栏 + 命令工具栏」 -->
@@ -36,6 +37,7 @@
           <button type="button" data-menu="result" data-i18n="menu.result">结果</button>
           <button type="button" data-menu="design" data-i18n="menu.design">设计</button>
           <button type="button" data-menu="raft" data-i18n="menu.raft" title="筏板基础交互建模、弹性地基板计算、规范验算与配筋出图">筏板</button>
+          <button type="button" data-menu="budget" data-i18n="menu.budget" title="22G101 钢筋精细化算量、广联达 GTJ 对量与主体直接工程费预算">预算</button>
           <span class="m-sep"></span>
           <button type="button" data-menu="settings" data-i18n="menu.settings">设置</button>
         </nav>
@@ -288,6 +290,43 @@
           </div>
           <span class="rib-sep"></span>
           <div class="rib-group" id="raftRibDynamic"></div>
+        </div>
+
+        <!-- 5.6 钢筋精细化算量与主体预算命令条 -->
+        <div class="rib-strip" data-rib="budget">
+          <button type="button" class="rbtn primary" id="rib-bgt-run" title="按最新平法配筋与基础结果重新执行全楼算量与组价">▶ 刷新算量</button>
+          <span class="rib-sep"></span>
+          <div class="rib-seg" id="rib-bgt-views">
+            <button type="button" data-bgt-view="overview" class="active">预算总价</button>
+            <button type="button" data-bgt-view="gradeDia">钢筋汇总</button>
+            <button type="button" data-bgt-view="byStory">分层含钢</button>
+            <button type="button" data-bgt-view="details">构件拆分</button>
+            <button type="button" data-bgt-view="compare">方案对比</button>
+          </div>
+          <span class="rib-sep"></span>
+          <select class="rbtn" id="rib-bgt-scope" title="统计范围（仅上部 / 上部+基础插筋 / 含实体基础）" style="padding:2px 6px">
+            <option value="withDowels">范围: 上部+插筋</option>
+            <option value="superOnly">范围: 仅±0.000以上</option>
+            <option value="fullBuilding">范围: 全楼含实体基础</option>
+          </select>
+          <select class="rbtn" id="rib-bgt-lenmode" title="钢筋长度口径（广联达外皮预算 / 施工翻样中心线）" style="padding:2px 6px">
+            <option value="budget_outer">口径: 预算外皮(GTJ)</option>
+            <option value="shop_centerline">口径: 翻样中心线</option>
+          </select>
+          <select class="rbtn" id="rib-bgt-stock" title="水平筋定尺断料长度" style="padding:2px 6px">
+            <option value="9000">定尺: 9m</option>
+            <option value="12000">定尺: 12m</option>
+            <option value="0">定尺: 不限</option>
+          </select>
+          <span class="rib-sep"></span>
+          <button type="button" class="rbtn toggle" id="rib-bgt-3dlink" title="开启/关闭三维模型同屏双向联动视窗">👁 三维联动</button>
+          <button type="button" class="rbtn" id="rib-bgt-cfg" title="打开 22G101 算量规则与综合单价深度设置">⚙ 规则与单价</button>
+          <button type="button" class="rbtn" id="rib-bgt-lock" title="锁定当前用钢量与造价为对比基准">📌 锁为基准</button>
+          <span class="rib-sep"></span>
+          <button type="button" class="rbtn" id="rib-bgt-xls" title="导出 4 工作表原生 Excel 预算与计算式清单 (.xls)">📥 导出Excel</button>
+          <button type="button" class="rbtn" id="rib-bgt-html" title="生成可打印送审的独立 HTML 预算与计算式手册">🖨 预算手册</button>
+          <span class="rib-spacer"></span>
+          <span class="rib-badge" id="rib-bgt-badge">22G101 · GTJ外皮</span>
         </div>
 
         <!-- 6. 设置常用命令 -->
@@ -1380,6 +1419,8 @@
             <button type="button" class="ibtn pri" id="raftBtnNext">下一步 →</button>
           </div>
         </div>
+        <!-- G. 预算一级菜单左侧构件导航树面板 -->
+        <div id="pane-budget" class="subpane hidden"></div>
       </div>
     </div>
 
@@ -1391,6 +1432,7 @@
     <!-- 右侧最大化图形舞台 -->
     <div class="panel stage" id="stagePanel">
       <div id="toolboxView" class="hidden"></div>
+      <div id="budgetStage" class="hidden"></div>
       <div id="raftStage" class="hidden">
         <div class="raft-canvas-wrap">
           <canvas id="raftCanvas"></canvas>
@@ -2021,6 +2063,7 @@
 <script src="yjk_model.js"></script>
 <script src="model_check.js"></script>
 <script src="rebar_plan.js"></script>
+<script src="rebar_takeoff.js"></script>
 <script src="dxf_io.js"></script>
 <script src="pro_tools.js"></script>
 <script src="yjk_ui.js"></script>
@@ -2033,6 +2076,7 @@
 <script src="raft_mesher.js"></script>
 <script src="raft_model.js"></script>
 <script src="raft_ui.js"></script>
+<script src="budget_ui.js"></script>
 <script>
 (function () {
   function _t(key, vars) { return (window.FrameI18n && window.FrameI18n.t) ? window.FrameI18n.t(key, vars) : key; }
@@ -10782,6 +10826,50 @@
         setStatusHelp: function (txt) { var el = $("status-help"); if (el) { el.textContent = txt; } }
       });
       FrameRaftUI.onActivate();
+    } else if (m === "budget" && typeof FrameBudgetUI !== "undefined") {
+      FrameBudgetUI.mount({
+        getD: function () { return D; },
+        getContext: function () {
+          return {
+            model: model, memMat: memMat, memSec: memSec,
+            areaMat: areaMat, areaSec: areaSec,
+            yjkProject: typeof yjkProject !== "undefined" ? yjkProject : null,
+            compileMap: typeof yjkCompileMap !== "undefined" ? yjkCompileMap : null,
+            designRes: designRes,
+            foundation: typeof foundation !== "undefined" ? foundation : null,
+            seismicId: (D && D.designSeismic) || "g2",
+            isDirty: !!(typeof dirtyFlags !== "undefined" && dirtyFlags && dirtyFlags.static)
+          };
+        },
+        setMenu: function (nm) { setMenu(nm); },
+        runFullProcess: function () {
+          if ($("top-full-process")) { $("top-full-process").click(); }
+          setTimeout(function () { if (typeof FrameBudgetUI !== "undefined") { FrameBudgetUI.refresh(true); } }, 600);
+        },
+        highlightComponent: function (comp) {
+          if (!comp) { return; }
+          if (comp.memberIds && comp.memberIds.length && typeof sel !== "undefined") {
+            sel.members = comp.memberIds.slice();
+            sel.areas = [];
+            if (typeof draw === "function") { draw(); }
+          } else if (comp.areaIds && comp.areaIds.length && typeof sel !== "undefined") {
+            sel.areas = comp.areaIds.slice();
+            sel.members = [];
+            if (typeof draw === "function") { draw(); }
+          }
+        },
+        openDesignForMember: function (mid) {
+          setMenu("design");
+          if (typeof sel !== "undefined") { sel.members = [mid]; }
+          if (typeof draw === "function") { draw(); }
+          if ($("btn-calcbook")) { $("btn-calcbook").click(); }
+        },
+        onResizeCanvas: function () {
+          if (typeof resize === "function") { resize(); }
+          if (typeof draw === "function") { draw(); }
+        }
+      });
+      FrameBudgetUI.onActivate();
     } else if (typeof updateStatusHelp === "function") {
       updateStatusHelp();
     }
@@ -10790,12 +10878,15 @@
   function syncViewOpts() {
     var m = D.menu || "result";
     document.body.classList.toggle("raft-mode", m === "raft");
-    ["model", "load", "check", "analyze", "result", "design", "raft", "settings"].forEach(function (k) {
+    document.body.classList.toggle("budget-mode", m === "budget");
+    if (m !== "budget") { document.body.classList.remove("budget-3d-split"); }
+    ["model", "load", "check", "analyze", "result", "design", "raft", "budget", "settings"].forEach(function (k) {
       var p = $("pane-" + k);
       if (p) { p.classList.toggle("hidden", k !== m); }
     });
-    if ($("selBar")) { $("selBar").classList.toggle("hidden", m === "settings" || m === "analyze" || m === "raft"); }
+    if ($("selBar")) { $("selBar").classList.toggle("hidden", m === "settings" || m === "analyze" || m === "raft" || m === "budget"); }
     if ($("raftStage")) { $("raftStage").classList.toggle("hidden", m !== "raft"); }
+    if ($("budgetStage")) { $("budgetStage").classList.toggle("hidden", m !== "budget"); }
     if ($("stageRight")) { $("stageRight").classList.toggle("hidden", m === "raft"); }
     if ($("pp-del")) { $("pp-del").classList.toggle("hidden", m !== "model" && m !== "load"); }
     if ($("modelOverallBar")) { $("modelOverallBar").classList.toggle("hidden", m !== "model"); }

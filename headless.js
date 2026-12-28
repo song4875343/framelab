@@ -29,6 +29,7 @@ const CORE_MODULES = [
   "yjk_model.js",
   "model_check.js",
   "rebar_plan.js",
+  "rebar_takeoff.js",
   "project_io.js",
   "raft_mesher.js",
   "raft_model.js"
@@ -53,6 +54,7 @@ const FrameBuckling = globalThis.FrameBuckling;
 const FrameDesign = globalThis.FrameDesign;
 const FrameOverallReport = globalThis.FrameOverallReport;
 const FrameRebarPlan = globalThis.FrameRebarPlan;
+const FrameRebarTakeoff = globalThis.FrameRebarTakeoff;
 const FrameCalcBook = globalThis.FrameCalcBook;
 const FrameColumnPMM = globalThis.FrameColumnPMM;
 const FrameSteelToolbox = globalThis.FrameSteelToolbox;
@@ -498,6 +500,16 @@ function buildCompactSummary(pack) {
       memberCount: Object.keys(ds.members || {}).length,
       overLimitCount: overLimitMembers.length,
       overLimitMembers: overLimitMembers.slice(0, 20)
+    } : null,
+    takeoff: pack.takeoff ? {
+      rebarTotalKg: pack.takeoff.totals.rebarTotalKg,
+      rebarTotalTon: pack.takeoff.totals.rebarTotalTon,
+      rebarKgPerM2: pack.takeoff.totals.rebarKgPerM2,
+      concNetVolM3: pack.takeoff.totals.concNetVolM3,
+      couplersTotal: pack.takeoff.totals.couplersTotal,
+      weldsTotal: pack.takeoff.totals.weldsTotal,
+      totalDirectWan: pack.takeoff.budget ? pack.takeoff.budget.totalDirectWan : 0,
+      costPerM2Yuan: pack.takeoff.budget ? pack.takeoff.budget.costPerM2Yuan : 0
     } : null
   };
 }
@@ -655,6 +667,20 @@ function runPipeline(input, opts) {
     });
   }
 
+  // 5.5 22G101 精细化钢筋算量与主体直接工程费预算
+  let takeoff = null;
+  if (opts.runTakeoff !== false && design && FrameRebarTakeoff && FrameRebarTakeoff.computeBuildingTakeoff) {
+    takeoff = FrameRebarTakeoff.computeBuildingTakeoff({
+      model: st.model, memMat: st.memMat, memSec: st.memSec,
+      areaMat: st.areaMat, areaSec: st.areaSec,
+      yjkProject: st.yjkProject || null,
+      compileMap: st.compileMap || null,
+      designRes: design,
+      foundation: st.foundation || null,
+      seismicId: st.D.designSeismic || (cfg && cfg.frameSeismicGrade) || "g2"
+    }, opts.takeoffCfg || st.D.takeoffCfg || null, opts.takeoffPriceCfg || st.D.takeoffPriceCfg || null);
+  }
+
   // 6. 10 章总体指标评估
   let overall = null;
   if (opts.runOverall !== false && design && FrameOverallReport && FrameOverallReport.evaluate) {
@@ -663,6 +689,7 @@ function runPipeline(input, opts) {
       areaMat: st.areaMat, areaSec: st.areaSec,
       ana, caseAnas, loadCaseStore: st.loadCaseStore,
       combos, designRes: design, overallCfg: cfg,
+      takeoffRes: takeoff, yjkProject: st.yjkProject || null, foundation: st.foundation || null,
       modalSpectrum: spectrum && spectrum.ok ? spectrum.modalSpectrum : null,
       dim: st.D.dim || "3d", autoSelfWeight: !!st.D.autoSelfWeight
     });
@@ -695,6 +722,7 @@ function runPipeline(input, opts) {
     combos,
     spectrum,
     design,
+    takeoff,
     overall,
     saveSnapshot(filePath) { return saveSnapshot(snapshot, filePath); },
     saveProject(dirPath, projectName) {
@@ -714,6 +742,28 @@ function runPipeline(input, opts) {
     exportOverallReportHTML() {
       if (!overall || !FrameOverallReport || !FrameOverallReport.renderReportHtml) return null;
       return FrameOverallReport.renderReportHtml(overall, { mode: "detail", isLight: true });
+    },
+    exportTakeoffExcel(filePath) {
+      if (!takeoff || !FrameRebarTakeoff) return null;
+      const xml = FrameRebarTakeoff.exportExcelXML(takeoff);
+      if (filePath) {
+        const abs = path.resolve(filePath);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, xml, "utf8");
+        return abs;
+      }
+      return xml;
+    },
+    exportTakeoffReportHTML(filePath, title) {
+      if (!takeoff || !FrameRebarTakeoff) return null;
+      const html = FrameRebarTakeoff.exportStandaloneReportHTML(takeoff, { title: title || "FrameLab 钢筋精细化算量与主体预算手册" });
+      if (filePath) {
+        const abs = path.resolve(filePath);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, html, "utf8");
+        return abs;
+      }
+      return html;
     },
     renderRebarSVG(storyIdOrIndex, mode, extraOpts) {
       if (!FrameRebarPlan) return null;
@@ -743,6 +793,18 @@ const api = {
   FrameDesign,
   FrameOverallReport,
   FrameRebarPlan,
+  FrameRebarTakeoff,
+  runRebarTakeoff(resOrState, takeoffCfg, priceCfg) {
+    if (!FrameRebarTakeoff) return null;
+    const st = (resOrState && resOrState.state) ? resOrState.state : (resOrState || {});
+    const designRes = (resOrState && resOrState.design) ? resOrState.design : st.designRes;
+    return FrameRebarTakeoff.computeBuildingTakeoff({
+      model: st.model, memMat: st.memMat, memSec: st.memSec,
+      areaMat: st.areaMat, areaSec: st.areaSec,
+      yjkProject: st.yjkProject || null, compileMap: st.compileMap || null,
+      designRes: designRes, foundation: st.foundation || null
+    }, takeoffCfg || (st.D && st.D.takeoffCfg), priceCfg || (st.D && st.D.takeoffPriceCfg));
+  },
   FrameCalcBook,
   FrameColumnPMM,
   FrameSteelToolbox,

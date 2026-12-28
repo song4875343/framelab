@@ -2070,6 +2070,38 @@
     });
     var gradeMaterials = Object.keys(gradeMap).map(function (k) { return gradeMap[k]; });
 
+    // 若 FrameRebarTakeoff 已加载且存在 designRes，使用 22G101 精细化算量同源回写第 10 章工程量
+    var takeoffExact = null;
+    var rtEngine = (typeof window !== "undefined" && window.FrameRebarTakeoff) || (typeof globalThis !== "undefined" && globalThis.FrameRebarTakeoff) || null;
+    if (((args && args.takeoffRes) || rtEngine) && designRes) {
+      try {
+        takeoffExact = (args && args.takeoffRes) || rtEngine.computeBuildingTakeoff({
+          model: model, memMat: memMat, memSec: memSec,
+          areaMat: areaMat, areaSec: areaSec,
+          yjkProject: (args && args.yjkProject) || null,
+          designRes: designRes,
+          foundation: (args && args.foundation) || null,
+          seismicId: (cfg && cfg.frameSeismicGrade) || "g2"
+        }, (args && args.takeoffCfg) || null, (args && args.takeoffPriceCfg) || null);
+        if (takeoffExact && takeoffExact.byStory && takeoffExact.byStory.length) {
+          var tStoryMap = {};
+          takeoffExact.byStory.forEach(function (ts) { tStoryMap[ts.storyNo] = ts; });
+          storyMatBuckets.forEach(function (sb) {
+            var ts = tStoryMap[sb.story || 1];
+            if (ts) {
+              sb.beamConc = ts.beamConcM3;
+              sb.colConc = ts.colConcM3;
+              sb.wallConc = Number((ts.wallConcM3 + ts.slabConcM3).toFixed(2));
+              sb.totConc = ts.totalConcM3;
+              sb.rebarKg = ts.totalRebarKg;
+              sb.couplers = ts.couplers || 0;
+              sb.welds = ts.welds || 0;
+            }
+          });
+        }
+      } catch (_eTakeoff) { takeoffExact = null; }
+    }
+
     // 空间层构件独立统计（YJK 模式下区分“楼层主体”与“空间层”）
     var spaceLayerStats = {
       hasSpace: false, nNodes: 0, nMembers: 0, nAreas: 0,
@@ -3222,6 +3254,11 @@
       })(),
       storyMaterials: storyMatBuckets,
       gradeMaterials: gradeMaterials,
+      takeoffSummary: takeoffExact ? {
+        totals: takeoffExact.totals,
+        byGradeDia: takeoffExact.byGradeDia,
+        budget: takeoffExact.budget
+      } : null,
       spaceLayerStats: spaceLayerStats,
       memberStats: {
         total: totalMembers, designed: designedMembers, passed: passedMembers, failed: failedCount,
@@ -4458,7 +4495,7 @@
       h.push('</div>');
 
       // 第 10 章：分楼层与分材料等级工程量统计与经济指标
-      h.push('<div class="cb-sec" id="or-ch10"><h3>第 10 章 分楼层材料工程量与技术经济指标</h3>');
+      h.push('<div class="cb-sec" id="or-ch10"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h3 style="margin:0">第 10 章 分楼层材料工程量与技术经济指标' + (rep.takeoffSummary ? ' <span style="font-size:11px;font-weight:500;color:#059669">（22G101精细算量同源）</span>' : '') + '</h3>' + (rep.takeoffSummary ? '<button type="button" class="cb-btn" onclick="if(window.FrameBudgetUI)window.FrameBudgetUI.openWorkspace(\'overview\')">📊 打开全楼预算与广联达对量表 →</button>' : '') + '</div>');
       h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
       h.push('<th>楼层</th><th>梁砼(m³)</th><th>柱砼(m³)</th><th>撑砼(m³)</th><th>墙/板砼(m³)</th><th>本层总砼(m³)</th><th>钢筋估算(kg)</th><th>型钢估算(kg)</th><th>单方砼(m³/m²)</th><th>单方含钢(kg/m²)</th>');
       h.push('</tr></thead><tbody>');
@@ -4488,6 +4525,10 @@
           h.push('<tr><td style="text-align:center"><b>' + esc(gm.grade) + '</b></td><td style="text-align:center">' + gm.count + '</td><td>' + (gm.concVol > 0 ? fx(gm.concVol, 2) : '—') + '</td><td>' + (gm.rebarKg > 0 ? fx(gm.rebarKg / 1000, 3) : '—') + '</td><td>' + (gm.steelKg > 0 ? fx(gm.steelKg / 1000, 3) : '—') + '</td></tr>');
         });
         h.push('</tbody></table></div>');
+      }
+      if (rep.takeoffSummary && rep.takeoffSummary.byGradeDia && rep.takeoffSummary.byGradeDia.length) {
+        var ts = rep.takeoffSummary;
+        h.push('<div class="cb-subcell" style="margin-top:6px"><b>📊 22G101 精细化算量与主体直接工程费参考摘要</b>：全楼钢筋净重 <b>' + fx(ts.totals.rebarTotalTon, 2) + ' t</b>（' + fx(ts.totals.rebarKgPerM2, 2) + ' kg/m²），扣减重叠后混凝土净量 <b>' + fx(ts.totals.concNetVolM3, 1) + ' m³</b>，直螺纹套筒 <b>' + (ts.totals.couplersTotal || 0) + ' 个</b>，电渣焊 <b>' + (ts.totals.weldsTotal || 0) + ' 个</b>，主体参考直接工程费 <b>¥ ' + fx(ts.budget.totalDirectWan, 2) + ' 万元</b>（' + fx(ts.budget.costPerM2Yuan, 1) + ' 元/m²）。</div>');
       }
       h.push('</div>');
 

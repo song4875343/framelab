@@ -2080,12 +2080,38 @@
     return h.join("");
   }
 
+  function renderTakeoffSummaryCard(m, r, opts) {
+    var comp = opts && opts.compTakeoff;
+    if (!comp && opts && opts.takeoffRes && m && m.id != null) {
+      var idx = (opts.takeoffRes.indexByMemberId && opts.takeoffRes.indexByMemberId[String(m.id)])
+        || (opts.takeoffRes.indexByAreaId && opts.takeoffRes.indexByAreaId[String(m.id)]);
+      if (idx && opts.takeoffRes.components) {
+        comp = opts.takeoffRes.components.find(function (c) { return c.compId === idx.compId; }) || null;
+      }
+    }
+    if (!comp || typeof globalThis === "undefined" || !globalThis.FrameRebarTakeoff) { return ""; }
+    var midArg = (m && m.id != null) ? ("'" + String(m.id).replace(/'/g, "") + "'") : "null";
+    var cidArg = "'" + String(comp.compId || "").replace(/'/g, "") + "'";
+    return '<div class="cb-sec" style="margin-top:10px;border:1px solid rgba(37,99,235,0.28);border-radius:8px;padding:10px;background:rgba(37,99,235,0.04)">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
+      + '<div><b>📦 本构件 22G101 精细算量</b>：钢筋 <b>' + Number(comp.rebarTotalKg || 0).toFixed(2) + ' kg</b> · 砼净量 <b>' + Number(comp.concNetVolM3 || 0).toFixed(2) + ' m³</b>'
+      + (comp.couplersTotal ? (' · 套筒 <b>' + comp.couplersTotal + ' 个</b>') : '')
+      + (comp.weldsTotal ? (' · 电渣焊 <b>' + comp.weldsTotal + ' 个</b>') : '')
+      + '</div>'
+      + '<button type="button" class="cb-btn" onclick="if(window.FrameBudgetUI)window.FrameBudgetUI.openForComponent(' + cidArg + ',' + midArg + ')">📊 在预算模块查看拆分排布与计算式 →</button>'
+      + '</div>'
+      + '<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:#2563eb">展开《22G101 钢筋拆分、锚固长度与算量明细》(' + (comp.bars ? comp.bars.length : 0) + ' 号钢筋)</summary>'
+      + '<div style="margin-top:6px">' + globalThis.FrameRebarTakeoff.renderComponentTakeoffHTML(comp) + '</div>'
+      + '</details></div>';
+  }
+
   function renderSlabHtml(sl, r, opts) {
     opts = opts || {};
     var h = ['<div class="cb-doc">'];
     h.push(renderSlabToolbar(sl, r, opts));
     h.push(renderSlabHeaderCard(sl, r, opts));
     h.push(renderSlabBody(sl, r, opts));
+    h.push(renderTakeoffSummaryCard(sl, r, opts));
     h.push('</div>');
     return h.join("");
   }
@@ -2111,6 +2137,7 @@
     } else {
       h.push(renderBeamBody(m, r, opts));
     }
+    h.push(renderTakeoffSummaryCard(m, r, opts));
     h.push(renderFooter(m, r, opts));
     h.push('</div>');
     return h.join("");

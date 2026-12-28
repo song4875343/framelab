@@ -38,6 +38,7 @@
     "menu.result": "结果",
     "menu.design": "设计",
     "menu.raft": "筏板",
+    "menu.budget": "预算",
     "menu.settings": "设置",
 
     "rib.select": "▸ 选择",
@@ -427,6 +428,7 @@
     "menu.result": "Results",
     "menu.design": "Design",
     "menu.raft": "Raft",
+    "menu.budget": "Budget",
     "menu.settings": "Settings",
 
     "rib.select": "▸ Select",
