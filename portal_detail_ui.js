@@ -20,6 +20,7 @@
     config: null,             // FramePortalJoint.defaultConfig()
     jointOverrides: {},       // { [code]: params }
     splitNodeIds: {},         // { [nodeId]: true }
+    spliceNodeModes: {},      // { [nodeId]: "welded_kink" | "bolt_splice" }
     result: null,             // designPortalFrame() 结果
     scene: null,              // buildDetailSheetScene() 场景树
     highlightCode: "",
@@ -61,7 +62,8 @@
     state.result = global.FramePortalJoint.designPortalFrame(ctx, {
       config: cfg,
       jointOverrides: state.jointOverrides,
-      splitNodeIds: state.splitNodeIds
+      splitNodeIds: state.splitNodeIds,
+      spliceNodeModes: state.spliceNodeModes
     });
     state.scene = global.FramePortalDetailScene.buildDetailSheetScene(state.result, cfg);
     return state.result;
@@ -142,6 +144,17 @@
         '<option value="grade1"' + (cfg.weldGrade === "grade1" ? ' selected' : '') + '>一级全熔透</option>' +
         '</select></div>');
       h.push('<div class="pd-field"><label>摩擦面系数 μ</label><input type="number" step="0.05" min="0.30" max="0.55" id="pd-cfg-mu" value="' + cfg.muFriction + '"/></div>');
+      h.push('<div class="pd-field"><label>边柱轴线定位</label><select id="pd-cfg-colalign">' +
+        '<option value="outer_flush"' + (cfg.colAlignMode !== "outer_offset" && cfg.colAlignMode !== "bot_center" ? ' selected' : '') + '>外翼缘齐轴线(默认)</option>' +
+        '<option value="outer_offset"' + (cfg.colAlignMode === "outer_offset" ? ' selected' : '') + '>外翼缘偏出轴线</option>' +
+        '<option value="bot_center"' + (cfg.colAlignMode === "bot_center" ? ' selected' : '') + '>柱底截面居中</option>' +
+        '</select></div>');
+      h.push('<div class="pd-field"><label>柱外偏距 (mm)</label><input type="number" step="10" min="0" max="400" id="pd-cfg-coloff" value="' + (cfg.colOuterOffsetMm || 0) + '"/></div>');
+      h.push('<div class="pd-field"><label>檐口构造方式</label><select id="pd-cfg-eavecap">' +
+        '<option value="flush_roof"' + (cfg.eaveCapMode !== "raised_cap" ? ' selected' : '') + '>平齐屋面(默认)</option>' +
+        '<option value="raised_cap"' + (cfg.eaveCapMode === "raised_cap" ? ' selected' : '') + '>柱顶出头外伸端板</option>' +
+        '</select></div>');
+      h.push('<div class="pd-field"><label>单段最大运输长 (m)</label><input type="number" step="0.5" min="6" max="18" id="pd-cfg-maxlen" value="' + (cfg.maxTransportLenM || 12.0) + '"/></div>');
       h.push('</div>');
 
       h.push('<button type="button" class="pd-btn-primary" id="pd-btn-autogen">⚡ 一键自动生成本榀节点与详图</button>');
@@ -181,6 +194,20 @@
           h.push('<div class="pd-eta-bar"><div class="pd-eta-fill" style="width:' + pct + '%;background:' + barCol + '"></div></div>');
           h.push('</div>');
         });
+
+        var splitNodes = (res.topo && res.topo.rafterSplitNodes) || [];
+        if (splitNodes.length) {
+          h.push('<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--bd-soft);border-radius:5px;background:var(--bg-card)">');
+          h.push('<div style="font-size:11px;font-weight:700;margin-bottom:5px">屋面梁变截面分界点（J-S 拼接 / S6 折角肋二选一）</div>');
+          splitNodes.forEach(function (sn) {
+            var isBolt = sn.mode === "bolt_splice";
+            h.push('<div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;margin-bottom:4px;gap:6px">' +
+              '<span>X=' + fx(sn.x, 2) + 'm (' + (isBolt ? '现场螺栓 J-S' : '工厂焊接 S6') + ')</span>' +
+              '<button type="button" class="ibtn" data-pd-splice-toggle="' + sn.nodeId + '" data-pd-splice-mode="' + (isBolt ? 'welded_kink' : 'bolt_splice') + '" style="height:20px;font-size:10px;padding:0 6px">' +
+              (isBolt ? '切为工厂焊接 S6' : '切为螺栓拼接 J-S') + '</button></div>');
+          });
+          h.push('</div>');
+        }
       }
 
     } else if (state.step === 2) {
@@ -211,6 +238,14 @@
       // ── ④ 出图与导出 ──
       h.push('<div style="font-size:11.5px;font-weight:700;margin-bottom:8px">4 图面排版与施工图导出</div>');
       h.push('<div class="pd-grid2">');
+      h.push('<div class="pd-field"><label>图面排版模式</label><select id="pd-out-layout">' +
+        '<option value="split"' + (cfg.sheetLayoutMode !== "combined" ? ' selected' : '') + '>分图(PKPM 推荐)</option>' +
+        '<option value="combined"' + (cfg.sheetLayoutMode === "combined" ? ' selected' : '') + '>单张合图</option>' +
+        '</select></div>');
+      h.push('<div class="pd-field"><label>当前显示图页</label><select id="pd-out-sheet">' +
+        '<option value="elev"' + (cfg.activeSheet !== "detail" ? ' selected' : '') + '>01 刚架立面图</option>' +
+        '<option value="detail"' + (cfg.activeSheet === "detail" ? ' selected' : '') + '>02 节点详图</option>' +
+        '</select></div>');
       h.push('<div class="pd-field"><label>标准图幅(横版)</label><select id="pd-out-size">' +
         '<option value="A1"' + (cfg.sheetSize !== "A2" ? ' selected' : '') + '>A1 (841×594)</option>' +
         '<option value="A2"' + (cfg.sheetSize === "A2" ? ' selected' : '') + '>A2 (594×420)</option>' +
@@ -287,6 +322,10 @@
     bindCfg("pd-cfg-bstyle", "fixedBaseStyle", null, false);
     bindCfg("pd-cfg-weld", "weldGrade", null, false);
     bindCfg("pd-cfg-mu", "muFriction", function (e) { return Number(e.value) || 0.45; }, false);
+    bindCfg("pd-cfg-colalign", "colAlignMode", null, true);
+    bindCfg("pd-cfg-coloff", "colOuterOffsetMm", function (e) { return Math.max(0, Number(e.value) || 0); }, true);
+    bindCfg("pd-cfg-eavecap", "eaveCapMode", null, true);
+    bindCfg("pd-cfg-maxlen", "maxTransportLenM", function (e) { return Math.max(6, Number(e.value) || 12); }, true);
 
     var autoBtn = $("pd-btn-autogen");
     if (autoBtn) {
@@ -326,6 +365,18 @@
       });
       card.addEventListener("click", function () { openJointModal(code); });
     });
+    host.querySelectorAll("[data-pd-splice-toggle]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var nid = btn.getAttribute("data-pd-splice-toggle");
+        var nextMode = btn.getAttribute("data-pd-splice-mode");
+        if (nid) {
+          state.spliceNodeModes[nid] = nextMode;
+          runCompute();
+          renderSidebar();
+          renderStage();
+        }
+      });
+    });
 
     // ③ 加劲肋绑定（实时重画立面图）
     bindCfg("pd-s6-en", "enableKinkStiffener", function (e) { return !!e.checked; }, true);
@@ -336,6 +387,8 @@
     bindCfg("pd-s7-cut", "webStiffCutbackMm", function (e) { return Number(e.value) || 60; }, true);
 
     // ④ 出图绑定
+    bindCfg("pd-out-layout", "sheetLayoutMode", null, true);
+    bindCfg("pd-out-sheet", "activeSheet", null, true);
     bindCfg("pd-out-size", "sheetSize", null, true);
     bindCfg("pd-out-escale", "elevScale", function (e) { return e.value === "auto" ? "auto" : Number(e.value); }, true);
     bindCfg("pd-out-dscale", "detailScale", function (e) { return Number(e.value) || 10; }, true);
@@ -372,6 +425,11 @@
         '<div class="pd-stage-bar">' +
           '<div class="pd-stage-bar-grp"><b id="pd-stage-title">门式刚架设计详图</b><span id="pd-stage-hint" style="color:var(--tx-2)">滚轮缩放 · 拖拽平移 · 单击任意节点圈/大样框弹出详细设置</span></div>' +
           '<div class="pd-stage-bar-grp">' +
+            '<div id="pd-sheet-tabs" style="display:inline-flex;gap:3px;margin-right:6px">' +
+              '<button type="button" class="ibtn" id="pd-tab-elev" style="height:22px;padding:0 8px">立面图</button>' +
+              '<button type="button" class="ibtn" id="pd-tab-detail" style="height:22px;padding:0 8px">节点详图</button>' +
+              '<button type="button" class="ibtn" id="pd-btn-layout-mode" style="height:22px;padding:0 7px" title="切换分图/合图">分图</button>' +
+            '</div>' +
             '<span id="pd-zoom-lbl" style="font-family:monospace;min-width:42px;text-align:right">100%</span>' +
             '<button type="button" class="ibtn" id="pd-btn-fit" style="height:22px;padding:0 7px">适应画布</button>' +
             '<button type="button" class="ibtn" id="pd-btn-theme" style="height:22px;padding:0 7px">深/浅底色</button>' +
@@ -384,6 +442,21 @@
     var ttl = $("pd-stage-title");
     if (ttl && state.result) {
       ttl.textContent = state.result.frameTag + " 单榀设计详图 · " + state.result.summary.passCount + "/" + state.result.summary.totalGroups + " 节点通过";
+    }
+    var isSplitMode = cfg.sheetLayoutMode !== "combined";
+    var tabElev = $("pd-tab-elev"), tabDet = $("pd-tab-detail"), btnLay = $("pd-btn-layout-mode");
+    if (tabElev) {
+      tabElev.style.display = isSplitMode ? "" : "none";
+      tabElev.style.borderColor = (isSplitMode && cfg.activeSheet !== "detail") ? "var(--accent)" : "";
+      tabElev.style.fontWeight = (isSplitMode && cfg.activeSheet !== "detail") ? "700" : "";
+    }
+    if (tabDet) {
+      tabDet.style.display = isSplitMode ? "" : "none";
+      tabDet.style.borderColor = (isSplitMode && cfg.activeSheet === "detail") ? "var(--accent)" : "";
+      tabDet.style.fontWeight = (isSplitMode && cfg.activeSheet === "detail") ? "700" : "";
+    }
+    if (btnLay) {
+      btnLay.textContent = isSplitMode ? "分图模式" : "合图模式";
     }
     renderStageSVGOnly();
     applyTransform();
@@ -445,6 +518,30 @@
       }
     });
 
+    if ($("pd-tab-elev")) {
+      $("pd-tab-elev").addEventListener("click", function () {
+        var cfg = ensureConfig();
+        cfg.activeSheet = "elev";
+        runCompute(); resetView(); renderStage();
+        if (state.step === 3) { renderSidebar(); }
+      });
+    }
+    if ($("pd-tab-detail")) {
+      $("pd-tab-detail").addEventListener("click", function () {
+        var cfg = ensureConfig();
+        cfg.activeSheet = "detail";
+        runCompute(); resetView(); renderStage();
+        if (state.step === 3) { renderSidebar(); }
+      });
+    }
+    if ($("pd-btn-layout-mode")) {
+      $("pd-btn-layout-mode").addEventListener("click", function () {
+        var cfg = ensureConfig();
+        cfg.sheetLayoutMode = cfg.sheetLayoutMode === "combined" ? "split" : "combined";
+        runCompute(); resetView(); renderStage();
+        if (state.step === 3) { renderSidebar(); }
+      });
+    }
     if ($("pd-btn-fit")) { $("pd-btn-fit").addEventListener("click", resetView); }
     if ($("pd-btn-theme")) {
       $("pd-btn-theme").addEventListener("click", function () {
@@ -841,7 +938,8 @@
       step: state.step,
       config: state.config ? JSON.parse(JSON.stringify(state.config)) : null,
       jointOverrides: JSON.parse(JSON.stringify(state.jointOverrides || {})),
-      splitNodeIds: JSON.parse(JSON.stringify(state.splitNodeIds || {}))
+      splitNodeIds: JSON.parse(JSON.stringify(state.splitNodeIds || {})),
+      spliceNodeModes: JSON.parse(JSON.stringify(state.spliceNodeModes || {}))
     };
   }
 
@@ -852,6 +950,7 @@
       state.config = null;
       state.jointOverrides = {};
       state.splitNodeIds = {};
+      state.spliceNodeModes = {};
       state.result = null;
       state.scene = null;
       return;
@@ -860,6 +959,7 @@
     state.config = saved.config ? JSON.parse(JSON.stringify(saved.config)) : null;
     state.jointOverrides = saved.jointOverrides ? JSON.parse(JSON.stringify(saved.jointOverrides)) : {};
     state.splitNodeIds = saved.splitNodeIds ? JSON.parse(JSON.stringify(saved.splitNodeIds)) : {};
+    state.spliceNodeModes = saved.spliceNodeModes ? JSON.parse(JSON.stringify(saved.spliceNodeModes)) : {};
     state.result = null;
     state.scene = null;
     if (state.active) {
