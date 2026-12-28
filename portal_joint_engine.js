@@ -132,6 +132,10 @@
       frameIdx: 0,                    // 3D 模型时提取的第几榀（0-based）
       steelGrade: "Q355B",            // 节点板材牌号
       eaveConnType: "vertical",       // 边柱梁柱默认连接：'vertical'（竖接）| 'horizontal'（平接）
+      colAlignMode: "outer_flush",    // 边柱轴线定位：'outer_flush'（外皮压轴线）| 'outer_offset' | 'bot_center'
+      colOuterOffsetMm: 0,            // outer_offset 时外皮距轴线偏心 mm
+      eaveCapMode: "flush_roof",      // 檐口构造：'flush_roof'（屋面齐平无突出）| 'raised_cap'（柱顶加高包覆）
+      maxTransportLenM: 12,           // 单段斜梁运输限长 m（≤限长变截面折角仅设S6，不误报J-S）
       boltGrade: "10.9S",             // '10.9S' | '8.8S'
       boltWorkType: "friction",       // 'friction'（摩擦型）| 'bearing'（承压型）
       muFriction: 0.45,               // 摩擦面抗滑移系数 μ（Q355 喷砂 0.45 / Q235 0.40）
@@ -147,6 +151,8 @@
       webStiffCutbackMm: 60,          // 受拉翼缘侧断开距离（50~100mm，默认 60mm）
       // 第 ④ 步：图面排版选项
       sheetSize: "A1",                // 'A1' | 'A2'
+      sheetLayoutMode: "split",       // "split"（PKPM分图：立面+详图）| "combined"（单张合图）
+      activeSheet: "elev",            // split 模式下当前页签："elev" | "details"
       elevScale: "auto",              // 'auto' | 50 | 60 | 80 | 100
       detailScale: 10,                // 10 | 15
       showElev: true,
@@ -302,9 +308,12 @@
 
     // ── 识别 6 类主受力节点 + 2 类构件加劲肋位置 ──
     var joints = [];
-    var kinkRibs = [];    // S6 变截面翼缘折角横肋
-    var webRibZones = []; // S7 腹板支承/抗剪中间横肋
+    var kinkRibs = [];         // S6 变截面翼缘折角横肋（工厂焊接折角，与 J-S 互斥）
+    var rafterSplitNodes = []; // 所有斜梁同坡分段候选点（供 UI 一键切换 S6 / J-S）
+    var webRibZones = [];      // S7 腹板支承/抗剪中间横肋
     var corbelNodeSet = {};
+    var spliceModes = (cfg && cfg.spliceNodeModes) || {};
+    var maxTransLen = num(cfg && cfg.maxTransportLenM, 12);
 
     // 检查 portalMeta.corbels 或 nodeLoads 中的吊车牛腿节点
     var metaCorbels = (portalMeta && Array.isArray(portalMeta.corbels)) ? portalMeta.corbels : [];
@@ -410,8 +419,13 @@
         });
         var bL = sortedB[0], bR = sortedB[sortedB.length - 1];
         var isRocker = colM.fm.role === "colRocker" || !!(colM.fm.rel && (colM.fm.rel.startM || colM.fm.rel.endM));
-        var slL = Math.abs(bL.fm.dx) > 1e-4 ? Math.abs(bL.fm.dz / bL.fm.dx) : 0.1;
-        var slR = Math.abs(bR.fm.dx) > 1e-4 ? Math.abs(bR.fm.dz / bR.fm.dx) : 0.1;
+        // 保留左右梁真实带符号坡度（从左向右：上坡为正、下坡为负；屋谷为 slopeL<0 && slopeR>0）
+        var ldxM = bL.atEnd === "a" ? -bL.fm.dx : bL.fm.dx;
+        var ldzM = bL.atEnd === "a" ? -bL.fm.dz : bL.fm.dz;
+        var rdxM = bR.atEnd === "a" ? bR.fm.dx : -bR.fm.dx;
+        var rdzM = bR.atEnd === "a" ? bR.fm.dz : -bR.fm.dz;
+        var slL = Math.abs(ldxM) > 1e-4 ? (ldzM / ldxM) : 0.0;
+        var slR = Math.abs(rdxM) > 1e-4 ? (rdzM / rdxM) : 0.0;
         eaveHs.push(num(nd.z, 0) - minZ);
         joints.push({
           kind: "J-M",
@@ -431,7 +445,7 @@
           beamRSec: bR.atEnd === "a" ? bR.fm.secA : bR.fm.secB,
           slopeL: slL,
           slopeR: slR,
-          alphaRad: Math.atan(0.5 * (slL + slR))
+          alphaRad: Math.atan(0.5 * (Math.abs(slL) + Math.abs(slR)))
         });
         return;
       }
@@ -472,32 +486,52 @@
             alphaRad: Math.atan(0.5 * (Math.abs(slopeLeft) + Math.abs(slopeRight)))
           });
         } else {
-          // 同坡斜梁分段点：既作为 J-S 螺栓分段拼接，也检测翼缘折角变化（若连续焊接时为 S6 折角横肋）
+          // 同坡斜梁分段点：工程上「工厂焊接变截面折角 (S6)」与「现场高强螺栓拼接 (J-S)」严格互斥！
           var hChangeL = leftB.fm.isCol ? 0 : Math.abs(leftB.fm.secB.h - leftB.fm.secA.h) / (leftB.fm.L * 1000);
           var hChangeR = rightB.fm.isCol ? 0 : Math.abs(rightB.fm.secB.h - rightB.fm.secA.h) / (rightB.fm.L * 1000);
           var dThetaRad = Math.abs(Math.atan(hChangeL) - Math.atan(hChangeR));
           var dThetaDeg = dThetaRad * 180 / Math.PI;
-          var hasSecDiff = Math.abs(secL.h - secR.h) >= 5 || Math.abs(secL.tf - secR.tf) >= 1 || dThetaDeg > 1.0;
-          joints.push({
-            kind: "J-S",
+          var hasSecDiff = Math.abs(secL.h - secR.h) >= 5 || Math.abs(secL.tf - secR.tf) >= 1 || dThetaDeg > 0.5;
+          var pairLenM = leftB.fm.L + rightB.fm.L;
+          var signedSlope = 0.5 * (slopeLeft + slopeRight);
+          // 自动判别：单坡两段合并长度 <= 运输限长（默认12m）→ 工厂焊接折角 (welded_kink，仅S6)；超长或用户指定 → 现场螺栓拼接 (bolt_splice，仅J-S)
+          var explicitMode = spliceModes[nd.id] || spliceModes[String(nd.id)] || null;
+          var nodeConnMode = explicitMode || ((pairLenM > maxTransLen + 0.05) ? "bolt_splice" : "welded_kink");
+
+          rafterSplitNodes.push({
             nodeId: nd.id,
             x: num(nd.x, 0),
             z: num(nd.z, 0),
-            side: slopeLeft >= 0 ? "UP" : "DN",
-            beamL: leftB.fm,
-            beamLEnd: leftB.atEnd,
-            beamLSec: secL,
-            beamR: rightB.fm,
-            beamREnd: rightB.atEnd,
-            beamRSec: secR,
-            slope: 0.5 * (Math.abs(slopeLeft) + Math.abs(slopeRight)),
-            alphaRad: Math.atan(0.5 * (Math.abs(slopeLeft) + Math.abs(slopeRight))),
-            dThetaDeg: dThetaDeg,
-            hasSecDiff: hasSecDiff
+            mode: nodeConnMode,
+            pairLenM: Math.round(pairLenM * 100) / 100,
+            dThetaDeg: Math.round(dThetaDeg * 100) / 100,
+            secL: secL,
+            secR: secR
           });
-          if (dThetaDeg > 1.0) {
+
+          if (nodeConnMode === "bolt_splice") {
+            joints.push({
+              kind: "J-S",
+              nodeConnMode: "bolt_splice",
+              nodeId: nd.id,
+              x: num(nd.x, 0),
+              z: num(nd.z, 0),
+              side: signedSlope >= 0 ? "UP" : "DN",
+              beamL: leftB.fm,
+              beamLEnd: leftB.atEnd,
+              beamLSec: secL,
+              beamR: rightB.fm,
+              beamREnd: rightB.atEnd,
+              beamRSec: secR,
+              slope: signedSlope,
+              alphaRad: Math.atan(Math.abs(signedSlope)),
+              dThetaDeg: dThetaDeg,
+              hasSecDiff: hasSecDiff
+            });
+          } else if (hasSecDiff || dThetaDeg > 0.5) {
             kinkRibs.push({
               nodeId: nd.id,
+              nodeConnMode: "welded_kink",
               x: num(nd.x, 0),
               z: num(nd.z, 0),
               dThetaDeg: dThetaDeg,
@@ -558,6 +592,7 @@
       slope: Math.round(avgSlope * 1000) / 1000,
       joints: joints,
       kinkRibs: kinkRibs,
+      rafterSplitNodes: rafterSplitNodes,
       webRibZones: webRibZones,
       portalMeta: portalMeta
     };
@@ -886,13 +921,14 @@
     // 坐标系：y = 0 在受压基准翼缘外皮（或端板底缘），向上为正
     // 竖接/屋脊/分段拼接：端板下缘 y = 0，梁下翼缘中心 y_bot = extBot + tf/2，梁上翼缘中心 y_top = extBot + HbeamVert - tf/2
     // 平接（水平端板）：x = 0 在柱外翼缘外皮（受拉外侧），向跨内延伸；梁底坐于柱顶，柱外翼缘中心 = tf_c/2，柱内翼缘中心 = Hc - tf_c/2
-    var ef = num(params.ef, 55);
-    var pitch = num(params.pitch, 75);
+    // 严格 5mm 工程模数化（消灭 43/71/114/181 等奇葩非模数尺寸）
+    var ef = Math.max(45, Math.round(num(params.ef, 55) / 5) * 5);
+    var pitch = Math.max(65, Math.round(num(params.pitch, 75) / 5) * 5);
     var nTopExt = Math.max(0, Math.round(num(params.nTopExt, 1)));
     var nTopIn = Math.max(1, Math.round(num(params.nTopIn, 2)));
     var nBotIn = Math.max(1, Math.round(num(params.nBotIn, 2)));
     var nBotExt = Math.max(0, Math.round(num(params.nBotExt, 0)));
-    var eEnd = Math.max(35, num(params.eEnd, 45));
+    var eEnd = Math.max(40, Math.round(num(params.eEnd, 45) / 5) * 5);
 
     var extBot = nBotExt > 0 ? (ef + (nBotExt - 1) * pitch + eEnd) : 15;
     var extTop = nTopExt > 0 ? (ef + (nTopExt - 1) * pitch + eEnd) : 15;
@@ -934,9 +970,12 @@
     if (params.autoMidBolt !== false && midGap > 400) {
       var nMid = Math.floor(midGap / 380);
       for (var m = 1; m <= nMid; m++) {
+        // 中部构造栓按 5mm 模数居中对称排布
+        var rawMidY = maxBotInY + (midGap * m) / (nMid + 1);
+        var modMidY = Math.round(rawMidY / 5) * 5;
         rows.push({
           group: "mid",
-          y: Math.round(maxBotInY + (midGap * m) / (nMid + 1)),
+          y: modMidY,
           ext: false,
           isTopZone: false,
           isMidConst: true,
@@ -974,6 +1013,15 @@
       Lep: Lep,
       extBot: Math.round(extBot),
       extTop: Math.round(extTop),
+      Hface: Math.round(HbeamVert),
+      tfFace: Math.round(tfMm),
+      ef: ef,
+      pitch: pitch,
+      eEnd: eEnd,
+      yFlangeBotOuter: Math.round(extBot),
+      yFlangeBotInner: Math.round(extBot + tfMm),
+      yFlangeTopInner: Math.round(extBot + HbeamVert - tfMm),
+      yFlangeTopOuter: Math.round(extBot + HbeamVert),
       yFlangeBot: yFlangeBot,
       yFlangeTop: yFlangeTop,
       midGap: Math.round(midGap),
@@ -1124,10 +1172,21 @@
 
     if (!params || params.Bep == null) {
       p.Bep = roundUp10(Math.max(bFace + 20, colSec ? colSec.b : 200));
+    } else {
+      p.Bep = Math.round(num(p.Bep, 240) / 5) * 5;
     }
     if (!params || params.sb == null) {
       var bsTmp = getBoltSpec(p.boltD, p.boltGrade);
-      p.sb = roundUp5(clamp(Math.max(bFace * 0.52, twFace + 2 * (bsTmp.wrenchR + 10)), 90, p.Bep - 2 * Math.ceil(1.5 * bsTmp.d0)));
+      var sbRaw = clamp(Math.max(bFace * 0.52, twFace + 2 * (bsTmp.wrenchR + 10)), 90, p.Bep - 2 * roundUp5(1.5 * bsTmp.d0));
+      // 强制 10mm 模数（保证 Bep - sb 为 10mm 整倍数 → 左右边距 eSide 严格为 5mm 整数倍且完全对称）
+      var sbMod = Math.round(sbRaw / 10) * 10;
+      if ((p.Bep - sbMod) % 10 !== 0) { sbMod += 5; }
+      if ((p.Bep - sbMod) / 2 < Math.ceil(1.5 * bsTmp.d0)) { sbMod -= 10; }
+      p.sb = Math.max(80, sbMod);
+    } else {
+      var sbIn = Math.round(num(p.sb, 120) / 5) * 5;
+      if ((p.Bep - sbIn) % 10 !== 0) { sbIn -= 5; }
+      p.sb = Math.max(80, sbIn);
     }
 
     var boltSpec = getBoltSpec(p.boltD, p.boltGrade);
@@ -1196,7 +1255,8 @@
     var extHMax = Math.max(p.nTopExt > 0 ? layout.extTop : 0, p.nBotExt > 0 ? layout.extBot : 0);
     // 先算无肋时的外伸需厚以决定 auto 触发
     var testZone1 = calcEndplateZoneThickness({ Nt: NtMax, zone: 1, ef: p.ef, ew: ew, Bep: p.Bep, eSide: eSide, sPitch: p.pitch, f: matEp.f });
-    var useS4 = hasExtBolts && (p.useS4ExtRib === true || (p.useS4ExtRib === "auto" && (testZone1.tReq > 22 || extHMax > 90)));
+    // 23G518-1 工程习惯：只要存在外伸栓排，默认启用 S4 梯形背肋（除非用户显式关闭）
+    var useS4 = hasExtBolts && (p.useS4ExtRib !== false);
     var useS5 = !!p.useS5InnerRib;
 
     var zoneResults = [];
@@ -1417,18 +1477,33 @@
         [1, 3, 2, 1]
       ];
     } else {
-      // 边柱 J-E / 中柱刚接 J-M：负弯矩为主，风吸反弯时配齐下栓排
-      candLayouts = hasUplift ? [
-        [1, 2, 2, 0],
-        [1, 2, 2, 1],
-        [1, 3, 2, 1],
-        [1, 3, 3, 1]
-      ] : [
-        [1, 2, 1, 0],
-        [1, 2, 2, 0],
-        [1, 3, 2, 0],
-        [1, 3, 2, 1]
-      ];
+      // 边柱 J-E / 中柱刚接 J-M：若采用屋面齐平模式 (flush_roof) 且竖接，禁止上外伸端板捅破屋面（nTopExt=0）
+      var forbidTopExt = (joint.kind === "J-E" || joint.kind === "J-M") && connType !== "horizontal" && (cfg.eaveCapMode || "flush_roof") === "flush_roof" && ov.nTopExt == null;
+      if (forbidTopExt) {
+        candLayouts = hasUplift ? [
+          [0, 2, 2, 0],
+          [0, 3, 2, 0],
+          [0, 3, 2, 1],
+          [0, 4, 2, 1]
+        ] : [
+          [0, 2, 1, 0],
+          [0, 2, 2, 0],
+          [0, 3, 2, 0],
+          [0, 4, 2, 0]
+        ];
+      } else {
+        candLayouts = hasUplift ? [
+          [1, 2, 2, 0],
+          [1, 2, 2, 1],
+          [1, 3, 2, 1],
+          [1, 3, 3, 1]
+        ] : [
+          [1, 2, 1, 0],
+          [1, 2, 2, 0],
+          [1, 3, 2, 0],
+          [1, 3, 2, 1]
+        ];
+      }
     }
 
     var best = null;
@@ -1881,10 +1956,14 @@
   function designPortalFrame(ctx, opts) {
     var options = opts || {};
     var cfg = defaultConfig(options.config || options);
+    if (options.spliceNodeModes) { cfg.spliceNodeModes = options.spliceNodeModes; }
     var overridesByGroup = options.jointOverrides || {};
     var splitNodeIds = options.splitNodeIds || {};
 
     var topo = extractPortalFrameTopology(ctx, cfg);
+    if (global.FramePortalGeom && typeof global.FramePortalGeom.resolvePortalFrameGeometry === "function") {
+      topo.geom = global.FramePortalGeom.resolvePortalFrameGeometry(topo, cfg);
+    }
 
     // 1. 提取每个节点的多组合包络内力
     topo.joints.forEach(function (j) {
