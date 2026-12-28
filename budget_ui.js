@@ -64,6 +64,7 @@
     planStoryNo: null,         // 左上角平面布置图当前显示楼层号
     planHoverCompId: null,
     planCam: { scale: 1, panX: 0, panY: 0 },
+    svgCam: { scale: 1, panX: 0, panY: 0 },
     planScene: null,
     planTf: null,
     collapsedStories: {},
@@ -134,6 +135,152 @@
     return [nMem, nArea, nCh, dr ? 1 : 0, JSON.stringify(cfg)].join("|");
   }
 
+  function normalizeTakeoffStoriesAndIds(res, ctx) {
+    if (!res || !Array.isArray(res.components)) { return res; }
+    var model = ctx && ctx.model;
+    var stories = (model && model.storyMeta && Array.isArray(model.storyMeta.stories)) ? model.storyMeta.stories : [];
+    var memStory = {};
+    var areaStory = {};
+    var storyByNo = {};
+    stories.forEach(function (st, idx) {
+      var sn = Number(st.storyNo != null ? st.storyNo : (idx + 1));
+      var info = {
+        storyNo: sn,
+        label: st.name || (sn + "F"),
+        zBot: Number(st.baseElev != null ? st.baseElev : (st.zBot != null ? st.zBot : 0)),
+        zTop: Number(st.topElev != null ? st.topElev : (st.zTop != null ? st.zTop : (sn * 3.6)))
+      };
+      storyByNo[sn] = info;
+      (st.memberIds || []).forEach(function (mid) { memStory[String(mid)] = info; });
+      (st.areaIds || []).forEach(function (aid) { areaStory[String(aid)] = info; });
+    });
+
+    // 若未在 storyMeta.memberIds 中命中，再按真实节点 Z 标高对比 baseElev/topElev 精确反查
+    var nodeZMap = {};
+    if (model && Array.isArray(model.nodes)) {
+      model.nodes.forEach(function (nd) {
+        nodeZMap[String(nd.id)] = Number(nd.z != null ? nd.z : (nd.y != null ? nd.y : 0));
+      });
+    }
+    var memMap = {};
+    if (model && Array.isArray(model.members)) {
+      model.members.forEach(function (m) { memMap[String(m.id)] = m; });
+    }
+    function findStoryByRealZ(zVal, isVert) {
+      if (!stories.length) { return null; }
+      var best = null, bestD = Infinity;
+      Object.keys(storyByNo).forEach(function (k) {
+        var st = storyByNo[k];
+        if (isVert) {
+          var midZ = (st.zBot + st.zTop) / 2;
+          var dV = Math.abs(zVal - midZ);
+          if (dV < bestD) { bestD = dV; best = st; }
+        } else {
+          var dH = Math.abs(zVal - st.zTop);
+          if (dH < bestD) { bestD = dH; best = st; }
+        }
+      });
+      return best;
+    }
+
+    var seenIds = {};
+    var storyChanged = false;
+    res.components.forEach(function (c, idx) {
+      // 1) 精确修正 storyNo / storyLabel（修复 storyMeta 字段 baseElev/topElev 未读导致全楼梁归到顶层的缺陷）
+      if (c.category !== "foundation" && stories.length) {
+        var stInfo = null;
+        if (c.memberIds && c.memberIds.length) {
+          stInfo = memStory[String(c.memberIds[0])] || null;
+          if (!stInfo) {
+            var m0 = memMap[String(c.memberIds[0])];
+            if (m0 && nodeZMap[String(m0.a)] != null && nodeZMap[String(m0.b)] != null) {
+              var zA = nodeZMap[String(m0.a)], zB = nodeZMap[String(m0.b)];
+              stInfo = findStoryByRealZ((zA + zB) / 2, Math.abs(zA - zB) > 0.3);
+            }
+          }
+        } else if (c.areaIds && c.areaIds.length) {
+          stInfo = areaStory[String(c.areaIds[0])] || null;
+        }
+        if (stInfo && (Number(c.storyNo) !== stInfo.storyNo || c.storyLabel !== stInfo.label)) {
+          c.storyNo = stInfo.storyNo;
+          c.storyLabel = stInfo.label;
+          storyChanged = true;
+        }
+      }
+
+      // 2) 保证每个构件 compId 严格唯一（修复同编号归并梁如多根 KL2(3) 共用 compId 导致双高亮与错跳）
+      var baseId = String(c.compId || (c.category + ":" + c.storyLabel + ":" + c.code));
+      if (storyChanged && baseId.indexOf(":") >= 0) {
+        var parts = baseId.split(":");
+        if (parts.length >= 3) { parts[1] = c.storyLabel; baseId = parts.join(":"); }
+      }
+      if (seenIds[baseId]) {
+        var suf = (c.memberIds && c.memberIds.length) ? ("#M" + c.memberIds[0]) : ("#" + idx);
+        c.compId = baseId + suf;
+      } else {
+        c.compId = baseId;
+      }
+      seenIds[c.compId] = true;
+    });
+
+    // 重建 indexByMemberId / indexByAreaId
+    var newIdxMem = {};
+    var newIdxArea = {};
+    res.components.forEach(function (c) {
+      (c.memberIds || []).forEach(function (mid, si) {
+        newIdxMem[String(mid)] = { compId: c.compId, spanIndex: si, code: c.code };
+      });
+      (c.areaIds || []).forEach(function (aid) {
+        newIdxArea[String(aid)] = { compId: c.compId, code: c.code };
+      });
+    });
+    res.indexByMemberId = newIdxMem;
+    res.indexByAreaId = newIdxArea;
+
+    // 若修正了楼层归属，同步重算 res.byStory 保证分层含钢表与左侧树完全一致
+    if (storyChanged && Array.isArray(res.byStory)) {
+      var oldArea = {};
+      res.byStory.forEach(function (s) { oldArea[String(s.storyNo)] = Number(s.areaM2 || 0); });
+      var map = {};
+      res.components.forEach(function (c) {
+        var sn = Number(c.storyNo != null ? c.storyNo : 0);
+        if (!map[sn]) {
+          map[sn] = {
+            storyNo: sn,
+            label: c.storyLabel || (sn > 0 ? (sn + "F") : "基础"),
+            areaM2: oldArea[String(sn)] || (res.totals && res.totals.floorAreaM2 && stories.length ? res.totals.floorAreaM2 / stories.length : 0),
+            beamKg: 0, colKg: 0, wallKg: 0, slabKg: 0, fndKg: 0, measureKg: 0,
+            totalRebarKg: 0, rebarKgPerM2: 0,
+            beamConcM3: 0, colConcM3: 0, wallConcM3: 0, slabConcM3: 0, fndConcM3: 0, totalConcM3: 0,
+            couplers: 0, welds: 0, estCostWan: 0
+          };
+        }
+        var b = map[sn];
+        var wt = Number(c.rebarTotalKg || 0);
+        var cv = Number(c.concNetVolM3 || 0);
+        if (c.category === "beam") { b.beamKg += wt; b.beamConcM3 += cv; }
+        else if (c.category === "col") { b.colKg += wt; b.colConcM3 += cv; }
+        else if (c.category === "wall") { b.wallKg += wt; b.wallConcM3 += cv; }
+        else if (c.category === "slab") { b.slabKg += wt; b.slabConcM3 += cv; }
+        else if (c.category === "foundation") { b.fndKg += wt; b.fndConcM3 += cv; }
+        else { b.measureKg += wt; }
+        b.totalRebarKg += wt;
+        b.totalConcM3 += cv;
+        b.couplers += Number(c.couplersTotal || 0);
+        b.welds += Number(c.weldsTotal || 0);
+      });
+      var totRb = Number((res.totals && res.totals.rebarTotalKg) || 0);
+      var totWan = Number((res.budget && res.budget.totalDirectWan) || 0);
+      res.byStory = Object.keys(map).map(function (k) {
+        var b = map[k];
+        b.rebarKgPerM2 = b.areaM2 > 0 ? Number((b.totalRebarKg / b.areaM2).toFixed(2)) : 0;
+        b.estCostWan = totRb > 0 ? Number(((b.totalRebarKg / totRb) * totWan).toFixed(2)) : 0;
+        return b;
+      }).sort(function (a, b) { return a.storyNo - b.storyNo; });
+    }
+    return res;
+  }
+
   function recompute(force) {
     var RT = getRT();
     if (!RT || !host || !host.getContext) { return null; }
@@ -147,7 +294,7 @@
     if (!force && state.takeoffRes && state.lastFingerprint === fp) {
       return state.takeoffRes;
     }
-    state.takeoffRes = RT.computeBuildingTakeoff(ctx, getCfg(), getPriceCfg());
+    state.takeoffRes = normalizeTakeoffStoriesAndIds(RT.computeBuildingTakeoff(ctx, getCfg(), getPriceCfg()), ctx);
     state.lastFingerprint = fp;
     if (host.onTakeoffUpdated) { host.onTakeoffUpdated(state.takeoffRes); }
     if (!state.selectedCompId && state.takeoffRes.components.length) {
@@ -329,16 +476,18 @@
     });
   }
 
-  function selectComponent(compId, switchToDetails) {
+  function selectComponent(compId, switchToDetails, opts) {
+    opts = opts || {};
     state.selectedCompId = compId;
     state.selectedBarNo = null;
+    state.svgCam = { scale: 1, panX: 0, panY: 0 };
     if (switchToDetails && state.view !== "details") {
       state.view = "details";
       syncRibbonControls();
     }
     var comp = state.takeoffRes && state.takeoffRes.components.find(function (c) { return c.compId === compId; });
     if (comp) {
-      if (comp.storyNo != null && Number(comp.storyNo) > 0 && state.planStoryNo !== comp.storyNo) {
+      if (!opts.keepPlanStory && comp.storyNo != null && Number(comp.storyNo) > 0 && Number(state.planStoryNo) !== Number(comp.storyNo)) {
         state.planStoryNo = comp.storyNo;
         state.planCam = { scale: 1, panX: 0, panY: 0 };
       }
@@ -764,6 +913,7 @@
     });
 
     var drawBeamBadge = function (grp, isSel, isHov) {
+      // 连续多跨梁取中跨（若跨数>=3可取中跨，保证梁号清晰不扎堆）
       var sp = grp.spans[Math.floor(grp.spans.length / 2)];
       if (!sp) { return; }
       var x1 = tf.toX(sp.x1), y1 = tf.toY(sp.y1), x2 = tf.toX(sp.x2), y2 = tf.toY(sp.y2);
@@ -889,7 +1039,7 @@
         var r = cv.getBoundingClientRect();
         var hit = hitTestBudgetPlan(state.planScene, state.planTf, ev.clientX - r.left, ev.clientY - r.top);
         if (hit && hit.comp) {
-          selectComponent(hit.comp.compId, false);
+          selectComponent(hit.comp.compId, false, { keepPlanStory: true });
         }
       }
     };
@@ -945,6 +1095,83 @@
   /* =========================================================================
    * 三窗可拖拽分隔条控制器（水平 + 垂直自由调节窗口大小）
    * ========================================================================= */
+
+  function makeResponsiveSvg(svgStr) {
+    if (!svgStr) { return ""; }
+    return String(svgStr).replace(/<svg\b([^>]*)>/i, function (_m, attrs) {
+      var cleaned = attrs
+        .replace(/\s+width="[^"]*"/gi, "")
+        .replace(/\s+height="[^"]*"/gi, "")
+        .replace(/\s+preserveAspectRatio="[^"]*"/gi, "");
+      return '<svg' + cleaned + ' preserveAspectRatio="xMidYMid meet">';
+    });
+  }
+
+  function applySvgTransform() {
+    var inner = $("bgtSvgInner");
+    if (!inner) { return; }
+    var sc = state.svgCam.scale || 1;
+    var tx = state.svgCam.panX || 0;
+    var ty = state.svgCam.panY || 0;
+    inner.style.transform = "translate(" + tx.toFixed(1) + "px, " + ty.toFixed(1) + "px) scale(" + sc.toFixed(3) + ")";
+  }
+
+  function bindSvgViewportInteractions() {
+    var vp = $("bgtSvgViewport");
+    var btnReset = $("bgtSvgResetBtn");
+    if (btnReset) {
+      btnReset.onclick = function () {
+        state.svgCam = { scale: 1, panX: 0, panY: 0 };
+        applySvgTransform();
+      };
+    }
+    if (!vp) { return; }
+    applySvgTransform();
+
+    var dragging = false, downX = 0, downY = 0, startX = 0, startY = 0;
+    vp.onmousedown = function (ev) {
+      if (ev.button !== 0 && ev.button !== 1) { return; }
+      dragging = true;
+      downX = ev.clientX;
+      downY = ev.clientY;
+      startX = state.svgCam.panX || 0;
+      startY = state.svgCam.panY || 0;
+      vp.classList.add("dragging");
+      ev.preventDefault();
+    };
+    var onMove = function (ev) {
+      if (!dragging) { return; }
+      state.svgCam.panX = startX + (ev.clientX - downX);
+      state.svgCam.panY = startY + (ev.clientY - downY);
+      applySvgTransform();
+    };
+    var onUp = function () {
+      if (!dragging) { return; }
+      dragging = false;
+      vp.classList.remove("dragging");
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    vp._bgtCleanup = function () {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    vp.onwheel = function (ev) {
+      ev.preventDefault();
+      var r = vp.getBoundingClientRect();
+      var mx = ev.clientX - r.left - r.width / 2;
+      var my = ev.clientY - r.top - r.height / 2;
+      var oldSc = state.svgCam.scale || 1;
+      var factor = ev.deltaY < 0 ? 1.15 : (1 / 1.15);
+      var newSc = Math.max(0.5, Math.min(5, oldSc * factor));
+      var ratio = newSc / oldSc;
+      state.svgCam.panX = mx - (mx - (state.svgCam.panX || 0)) * ratio;
+      state.svgCam.panY = my - (my - (state.svgCam.panY || 0)) * ratio;
+      state.svgCam.scale = newSc;
+      applySvgTransform();
+    };
+  }
 
   function bindSplitters() {
     var wrap = $("bgtDetailsWrap");
@@ -1008,6 +1235,8 @@
     // 清理上一次画布全局事件监听，防止内存泄漏
     var prevCv = $("bgtPlanCanvas");
     if (prevCv && prevCv._bgtCleanup) { prevCv._bgtCleanup(); }
+    var prevVp = $("bgtSvgViewport");
+    if (prevVp && prevVp._bgtCleanup) { prevVp._bgtCleanup(); }
 
     var RT = getRT();
     syncSplitLayoutClass();
@@ -1056,7 +1285,7 @@
         return '<option value="' + s.storyNo + '"' + (Number(s.storyNo) === Number(state.planStoryNo) ? ' selected' : '') + '>' + esc(s.name) + '</option>';
       }).join("");
 
-      var svgHtml = comp ? RT.renderComponentLayoutSVG(comp) : '<div style="padding:20px;color:var(--tx-3)">无构件</div>';
+      var svgHtml = comp ? makeResponsiveSvg(RT.renderComponentLayoutSVG(comp)) : '<div style="padding:20px;color:var(--tx-3)">无构件</div>';
       var derivHtml = "";
       if (comp && state.selectedBarNo != null) {
         var bObj = (comp.bars || []).find(function (b) { return b.barNo === state.selectedBarNo; });
@@ -1079,7 +1308,7 @@
       }).join("") : "";
 
       var backDesignBtn = (comp && comp.memberIds && comp.memberIds.length)
-        ? '<button type="button" class="bgt-btn" id="bgtBackDesignBtn">🔧 返回设计微调配筋/截面</button>'
+        ? '<button type="button" class="bgt-btn" id="bgtBackDesignBtn" style="padding:2px 7px;font-size:11px">🔧 返回设计</button>'
         : '';
 
       stage.innerHTML = '<div class="bgt-details-wrap" id="bgtDetailsWrap">'
@@ -1100,9 +1329,18 @@
         + '  </div>'
         + '  <div class="bgt-split-v" id="bgtSplitV" title="拖动调节左右窗口宽度"></div>'
         + '  <div class="bgt-svg-pane" id="bgtSvgPane">'
-        + '    <div class="bgt-sec-head" style="margin-top:0"><h3>' + esc(comp ? (comp.storyLabel + ' · ' + comp.code + ' (' + comp.dimText + ', ' + comp.concGrade + ')') : '构件排布详图') + '</h3><div class="bgt-actions">' + backDesignBtn + '</div></div>'
-        + (comp && comp.pingfaSummary ? ('<div style="font-size:11.5px;color:var(--tx-2);margin-bottom:6px">平法：' + esc(comp.pingfaSummary) + '</div>') : '')
-        + svgHtml
+        + '    <div class="bgt-plan-bar">'
+        + '      <div class="bgt-plan-bar-left"><b>' + esc(comp ? (comp.storyLabel + ' · ' + comp.code + ' (' + comp.dimText + ', ' + comp.concGrade + ')') : '构件排布详图') + '</b></div>'
+        + '      <div class="bgt-plan-bar-right">'
+        + '        <button type="button" class="bgt-btn" id="bgtSvgResetBtn" style="padding:2px 7px;font-size:11px" title="复位拆筋详图缩放与平移">复位</button>'
+        + backDesignBtn
+        + '      </div>'
+        + '    </div>'
+        + (comp && comp.pingfaSummary ? ('<div class="bgt-svg-subbar" title="' + esc(comp.pingfaSummary) + '">平法：' + esc(comp.pingfaSummary) + '</div>') : '')
+        + '    <div class="bgt-svg-viewport" id="bgtSvgViewport">'
+        + '      <div class="bgt-svg-inner" id="bgtSvgInner">' + svgHtml + '</div>'
+        + '      <div class="bgt-plan-tip">滚轮缩放 · 拖拽平移 · 拖动分隔条自适应居中放大</div>'
+        + '    </div>'
         + '  </div>'
         + '</div>'
         + '<div class="bgt-split-h" id="bgtSplitH" title="拖动调节上下窗口高度"></div>'
@@ -1118,6 +1356,7 @@
       bindSplitters();
       bindPlanInteractions(ctx, stories);
       drawBudgetFloorPlan();
+      bindSvgViewportInteractions();
 
       Array.prototype.forEach.call(stage.querySelectorAll("[data-bgt-deriv]"), function (btn) {
         btn.onclick = function () {
