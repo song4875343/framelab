@@ -151,8 +151,8 @@
         '</select></div>');
       h.push('<div class="pd-field"><label>柱外偏距 (mm)</label><input type="number" step="10" min="0" max="400" id="pd-cfg-coloff" value="' + (cfg.colOuterOffsetMm || 0) + '"/></div>');
       h.push('<div class="pd-field"><label>檐口构造方式</label><select id="pd-cfg-eavecap">' +
-        '<option value="flush_roof"' + (cfg.eaveCapMode !== "raised_cap" ? ' selected' : '') + '>平齐屋面(默认)</option>' +
-        '<option value="raised_cap"' + (cfg.eaveCapMode === "raised_cap" ? ' selected' : '') + '>柱顶出头外伸端板</option>' +
+        '<option value="standard_top_ext"' + (cfg.eaveCapMode !== "flush_top" && cfg.eaveCapMode !== "flush_roof" ? ' selected' : '') + '>标准上外伸+水平封口板(默认)</option>' +
+        '<option value="flush_top"' + (cfg.eaveCapMode === "flush_top" || cfg.eaveCapMode === "flush_roof" ? ' selected' : '') + '>屋面齐平无外伸(斜封口板)</option>' +
         '</select></div>');
       h.push('<div class="pd-field"><label>单段最大运输长 (m)</label><input type="number" step="0.5" min="6" max="18" id="pd-cfg-maxlen" value="' + (cfg.maxTransportLenM || 12.0) + '"/></div>');
       h.push('</div>');
@@ -740,12 +740,21 @@
       h.push('<div class="pd-sec-hdr"><span>1. 连接方式与端板尺寸</span><button type="button" class="ibtn" id="pd-m-autoopt" style="height:20px;font-size:10.5px;padding:0 6px">⚡自动优选</button></div>');
       h.push('<div class="pd-grid2">');
       if (g.kind === "J-E" || g.kind === "J-M") {
+        var isFlushM = (dp.eaveCapMode === "flush_top" || dp.eaveCapMode === "flush_roof");
         h.push('<div class="pd-field"><label>梁柱连接方式</label><select data-pf="connType">' +
           '<option value="vertical"' + (dp.connType !== "horizontal" ? ' selected' : '') + '>竖接（端板竖放）</option>' +
           '<option value="horizontal"' + (dp.connType === "horizontal" ? ' selected' : '') + '>平接（柱顶水平端板）</option></select></div>');
+        if (dp.connType !== "horizontal") {
+          h.push('<div class="pd-field"><label>檐口顶部构造</label><select data-pf="eaveCapMode">' +
+            '<option value="standard_top_ext"' + (!isFlushM ? ' selected' : '') + '>标准上外伸+水平封口板</option>' +
+            '<option value="flush_top"' + (isFlushM ? ' selected' : '') + '>屋面齐平无外伸(斜封口板)</option></select></div>');
+        }
         h.push('<div class="pd-field"><label>柱翼缘连接区</label><select data-pf="colFlangeMatch">' +
           '<option value="match_ep"' + (dp.colFlangeMatch !== "keep_col" ? ' selected' : '') + '>局部换等厚板(同端板)</option>' +
           '<option value="keep_col"' + (dp.colFlangeMatch === "keep_col" ? ' selected' : '') + '>保持原柱翼缘厚</option></select></div>');
+        h.push('<div class="pd-field"><label>节点域抗剪构造</label><select data-pf="panelShearMode">' +
+          '<option value="diag_rib"' + (dp.panelShearMode !== "thick_web" ? ' selected' : '') + '>自动设 S3 对角斜肋</option>' +
+          '<option value="thick_web"' + (dp.panelShearMode === "thick_web" ? ' selected' : '') + '>局部加厚柱腹板(免斜肋)</option></select></div>');
       }
       h.push('<div class="pd-field"><label>端板宽 Bep (mm)</label><input type="number" step="10" data-pf="Bep" value="' + (dp.Bep || 240) + '"/></div>');
       h.push('<div class="pd-field"><label>端板厚 tep (mm)</label><input type="number" step="2" data-pf="tep" value="' + (dp.tep || 22) + '"/></div>');
@@ -774,6 +783,9 @@
           h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS2CapOrBoot"' + (dp.useS2CapOrBoot !== false ? ' checked' : '') + '/>S2 平接竖靴板+承压竖肋</label><input type="number" step="2" data-pf="s2T" value="' + (dp.s2T || 12) + '"/></div>');
         }
         h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS3DiagRib"' + (liveCalc.params && liveCalc.params.useS3Actual ? ' checked' : '') + '/>S3 节点域对角斜加劲肋</label><input type="number" step="2" data-pf="s3T" value="' + (dp.s3T || 10) + '"/></div>');
+        if (dp.connType !== "horizontal") {
+          h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useErectionLug"' + (dp.useErectionLug !== false ? ' checked' : '') + '/>S_lug 柱侧安装定位牛腿(顶面不焊)</label><input type="number" step="10" min="100" data-pf="hazClearMm" value="' + (dp.hazClearMm || 100) + '" title="焊缝热影响区净空 L_haz (mm)"/></div>');
+        }
       }
       h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS4ExtRib"' + (liveCalc.params && liveCalc.params.useS4Actual ? ' checked' : '') + '/>S4 端板外伸梯形背肋</label><input type="number" step="2" data-pf="s4T" value="' + (dp.s4T || 10) + '"/></div>');
       h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS5InnerRib"' + (dp.useS5InnerRib ? ' checked' : '') + '/>S5 端板内排栓间横向小肋</label><input type="number" step="2" data-pf="s5T" value="' + (dp.s5T || 10) + '"/></div>');
@@ -822,8 +834,15 @@
         } else {
           state.modalDraftParams[key] = inp.value;
         }
-        // 若切换了竖接/平接，重建右侧自适应表单
-        if (key === "connType" || key === "baseStyle") {
+        if (key === "eaveCapMode") {
+          if (state.modalDraftParams.eaveCapMode === "flush_top") {
+            state.modalDraftParams.nTopExt = 0;
+          } else if (!state.modalDraftParams.nTopExt) {
+            state.modalDraftParams.nTopExt = 1;
+          }
+        }
+        // 若切换了竖接/平接/檐口模式/抗剪模式，重建右侧自适应表单
+        if (key === "connType" || key === "baseStyle" || key === "eaveCapMode" || key === "panelShearMode") {
           renderJointModal();
         } else {
           refreshModalLiveOnly(g);
