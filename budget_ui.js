@@ -1,6 +1,7 @@
 /**
  * FrameLab 一级菜单「预算」交互工作台控制器 (FrameBudgetUI)
- * 并列 raft_ui.js，负责专属 Ribbon、左侧构件导航树、双态舞台、三维画布复用联动、
+ * 并列 raft_ui.js，负责专属 Ribbon、左侧构件导航树、可拖拽三窗构件分拆工作台
+ * （左上角简化平面布置图含梁号与选中高亮 + 右上角拆筋立面大样 + 下方 22G101 计算式明细）、
  * 综合单价内联编辑与本地模板库、方案对比及「设计 ↔ 预算」双向深链。
  */
 (function (root, factory) {
@@ -15,18 +16,56 @@
   "use strict";
 
   var PRICE_STORAGE_KEY = "framelab_budget_price_tpl_v1";
+  var SPLIT_STORAGE_KEY = "framelab_budget_split_v1";
 
   var host = null;
   var bound = false;
+  var themeObs = null;
+  var planResizeObs = null;
+
+  function loadSplitPrefs() {
+    var def = { leftPct: 46, topPct: 50 };
+    try {
+      var raw = typeof localStorage !== "undefined" && localStorage.getItem(SPLIT_STORAGE_KEY);
+      if (raw) {
+        var o = JSON.parse(raw);
+        if (o && isFinite(o.leftPct) && isFinite(o.topPct)) {
+          return {
+            leftPct: Math.max(20, Math.min(80, Number(o.leftPct))),
+            topPct: Math.max(22, Math.min(78, Number(o.topPct)))
+          };
+        }
+      }
+    } catch (_e) { /* ignore */ }
+    return def;
+  }
+
+  function saveSplitPrefs(leftPct, topPct) {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(SPLIT_STORAGE_KEY, JSON.stringify({ leftPct: leftPct, topPct: topPct }));
+      }
+    } catch (_e) { /* ignore */ }
+  }
+
+  var initSplit = loadSplitPrefs();
+
   var state = {
     view: "overview",          // "overview" | "gradeDia" | "byStory" | "details" | "compare"
-    split3D: false,            // 👁 三维联动开关
+    split3D: false,            // 👁 三维联动开关（默认关闭，构件分拆左上角优先显示简化平面布置图）
+    leftPct: initSplit.leftPct,
+    topPct: initSplit.topPct,
     search: "",
     catFilter: "all",          // "all" | "beam" | "col" | "wall" | "slab" | "foundation"
     storyFilter: "all",
-    diaFilter: null,           // e.g. 20
+    diaFilter: null,
     selectedCompId: null,
     selectedBarNo: null,
+    planStoryNo: null,         // 左上角平面布置图当前显示楼层号
+    planHoverCompId: null,
+    planCam: { scale: 1, panX: 0, panY: 0 },
+    planScene: null,
+    planTf: null,
     collapsedStories: {},
     takeoffRes: null,
     baselineRes: null,
@@ -53,8 +92,16 @@
     return Math.round(Number(v) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   }
 
+  function isLightTheme() {
+    return typeof document !== "undefined" && document.body && document.body.classList.contains("light");
+  }
+
   function getRT() {
     return (typeof globalThis !== "undefined" && globalThis.FrameRebarTakeoff) || null;
+  }
+
+  function getRP() {
+    return (typeof globalThis !== "undefined" && globalThis.FrameRebarPlan) || null;
   }
 
   function getCfg() {
@@ -104,7 +151,11 @@
     state.lastFingerprint = fp;
     if (host.onTakeoffUpdated) { host.onTakeoffUpdated(state.takeoffRes); }
     if (!state.selectedCompId && state.takeoffRes.components.length) {
-      state.selectedCompId = state.takeoffRes.components[0].compId;
+      // 优先选中首根梁构件，便于打开构件分拆即看到平面图梁号高亮与梁立面拆解
+      var firstBeam = state.takeoffRes.components.find(function (c) { return c.category === "beam"; });
+      var firstComp = firstBeam || state.takeoffRes.components[0];
+      state.selectedCompId = firstComp.compId;
+      state.planStoryNo = firstComp.storyNo;
     }
     updateRibbonBadge();
     return state.takeoffRes;
@@ -139,19 +190,39 @@
     }
     var btn3d = $("rib-bgt-3dlink");
     if (btn3d) {
-      btn3d.classList.toggle("on", state.split3D || state.view === "details");
+      btn3d.classList.toggle("on", !!state.split3D);
     }
     var btnLock = $("rib-bgt-lock");
     if (btnLock) {
-      btnLock.textContent = state.baselineRes ? ("📌 已锁基准") : "📌 锁为基准";
+      btnLock.textContent = state.baselineRes ? "📌 已锁基准" : "📌 锁为基准";
+    }
+  }
+
+  function applySplitCssVars() {
+    if (typeof document === "undefined") { return; }
+    var sp = $("stagePanel");
+    if (sp) {
+      sp.style.setProperty("--bgt-left-pct", state.leftPct + "%");
+      sp.style.setProperty("--bgt-top-pct", state.topPct + "%");
+    }
+    var wrap = $("bgtDetailsWrap");
+    if (wrap) {
+      wrap.style.setProperty("--bgt-left-pct", state.leftPct + "%");
+      wrap.style.setProperty("--bgt-top-pct", state.topPct + "%");
     }
   }
 
   function syncSplitLayoutClass() {
     if (typeof document === "undefined") { return; }
-    var useSplit = Boolean(state.takeoffRes && (state.view === "details" || state.split3D));
-    document.body.classList.toggle("budget-3d-split", useSplit);
-    if (useSplit && host && host.onResizeCanvas) {
+    var use3DSplit = Boolean(state.takeoffRes && state.split3D);
+    document.body.classList.toggle("budget-3d-split", use3DSplit);
+    var stage = $("budgetStage");
+    if (stage) {
+      var isDetails = Boolean(state.takeoffRes && (state.view === "details" || state.split3D));
+      stage.classList.toggle("bgt-details-mode", isDetails);
+    }
+    applySplitCssVars();
+    if (use3DSplit && host && host.onResizeCanvas) {
       setTimeout(function () { host.onResizeCanvas(); }, 40);
     }
   }
@@ -178,14 +249,13 @@
     var pane = $("pane-budget");
     if (!pane) { return; }
     if (!state.takeoffRes) {
-      pane.innerHTML = '<div style="padding:16px;font-size:12px;color:var(--muted,#94a3b8)">请先运行规范配筋设计，或点击右侧「一键运行全过程并生成预算」。</div>';
+      pane.innerHTML = '<div style="padding:16px;font-size:12px;color:var(--tx-2)">请先运行规范配筋设计，或点击右侧「一键运行全过程并生成预算」。</div>';
       return;
     }
     var tot = state.takeoffRes.totals;
     var bud = state.takeoffRes.budget;
     var comps = getFilteredComponents();
 
-    // 按楼层分组树
     var bySt = {};
     var stOrder = [];
     comps.forEach(function (c) {
@@ -226,7 +296,7 @@
       + '</div>'
       + '<input type="text" class="bgt-search" id="bgtSearchInput" placeholder="🔍 搜构件号 (如 KL1, KZ2)..." value="' + esc(state.search) + '"/>'
       + '<div class="bgt-chips">' + chipsHtml + '</div>'
-      + '<div class="bgt-tree" id="bgtCompTree">' + (treeHtml || '<div style="padding:12px;text-align:center;font-size:12px;color:var(--muted,#94a3b8)">无匹配构件</div>') + '</div>';
+      + '<div class="bgt-tree" id="bgtCompTree">' + (treeHtml || '<div style="padding:12px;text-align:center;font-size:12px;color:var(--tx-3)">无匹配构件</div>') + '</div>';
 
     var sIn = $("bgtSearchInput");
     if (sIn) {
@@ -267,15 +337,678 @@
       syncRibbonControls();
     }
     var comp = state.takeoffRes && state.takeoffRes.components.find(function (c) { return c.compId === compId; });
-    if (comp && host && host.highlightComponent) {
-      host.highlightComponent(comp);
+    if (comp) {
+      if (comp.storyNo != null && Number(comp.storyNo) > 0 && state.planStoryNo !== comp.storyNo) {
+        state.planStoryNo = comp.storyNo;
+        state.planCam = { scale: 1, panX: 0, panY: 0 };
+      }
+      if (host && host.highlightComponent) {
+        host.highlightComponent(comp);
+      }
     }
     renderAll();
+  }
+
+  /* =========================================================================
+   * 左上角：简化平法楼层平面布置图（仅显示结构轮廓 + 梁号 + 选中高亮 + 切换平面）
+   * ========================================================================= */
+
+  function getPlanStories(ctx) {
+    var RP = getRP();
+    var list = [];
+    if (ctx && ctx.yjkProject && ctx.yjkProject.storyAssembly && ctx.yjkProject.storyAssembly.length) {
+      ctx.yjkProject.storyAssembly.forEach(function (st, idx) {
+        var sn = st.storyNo != null ? st.storyNo : (idx + 1);
+        list.push({
+          storyNo: sn,
+          storyId: st.id || ("ST" + sn),
+          name: st.name || (sn + "F"),
+          zElev: Number(st.topElev != null ? st.topElev : (Number(st.baseElev || 0) + Number(st.height || 3.6)))
+        });
+      });
+    } else if (RP && RP.listModelStories && ctx && ctx.model) {
+      list = (RP.listModelStories(ctx.model) || []).map(function (s, idx) {
+        var sn = s.storyNo != null ? s.storyNo : (idx + 1);
+        return {
+          storyNo: sn,
+          storyId: s.storyId || ("L" + sn),
+          name: s.name || (sn + "F"),
+          zElev: Number(s.zElev != null ? s.zElev : (s.topElev || 0))
+        };
+      });
+    }
+    if (!list.length && state.takeoffRes && state.takeoffRes.byStory) {
+      state.takeoffRes.byStory.forEach(function (s) {
+        if (s.storyNo > 0) {
+          list.push({ storyNo: s.storyNo, storyId: "L" + s.storyNo, name: s.label || (s.storyNo + "F"), zElev: 0 });
+        }
+      });
+    }
+    list.sort(function (a, b) { return b.storyNo - a.storyNo; });
+    return list;
+  }
+
+  function buildBudgetPlanScene(ctx, storyObj) {
+    var RP = getRP();
+    if (!RP || !ctx || !ctx.model || !storyObj) { return null; }
+    try {
+      if (ctx.yjkProject && ctx.compileMap && RP.buildFloorRebarSceneFromYJK) {
+        return RP.buildFloorRebarSceneFromYJK(
+          ctx.yjkProject, ctx.compileMap, ctx.model, ctx.designRes,
+          { kind: "story", storyId: storyObj.storyId },
+          { memSec: ctx.memSec, areaSec: ctx.areaSec }
+        );
+      }
+      if (RP.buildFloorRebarSceneFromModel) {
+        return RP.buildFloorRebarSceneFromModel(
+          ctx.model, ctx.designRes, storyObj.zElev,
+          { memSec: ctx.memSec, areaSec: ctx.areaSec, storyObj: storyObj }
+        );
+      }
+    } catch (_e) { /* fallback null */ }
+    return null;
+  }
+
+  function resolveCompForSceneItem(kind, item) {
+    if (!state.takeoffRes || !item) { return null; }
+    var idxMem = state.takeoffRes.indexByMemberId || {};
+    var idxArea = state.takeoffRes.indexByAreaId || {};
+    var cid = null;
+    if (item.memberId != null && idxMem[String(item.memberId)]) {
+      cid = idxMem[String(item.memberId)].compId;
+    } else if (item.areaId != null && idxArea[String(item.areaId)]) {
+      cid = idxArea[String(item.areaId)].compId;
+    }
+    if (!cid && kind === "slab" && state.planStoryNo != null) {
+      var slComp = (state.takeoffRes.components || []).find(function (c) {
+        return c.category === "slab" && Number(c.storyNo) === Number(state.planStoryNo);
+      });
+      if (slComp) { cid = slComp.compId; }
+    }
+    if (!cid) { return null; }
+    return (state.takeoffRes.components || []).find(function (c) { return c.compId === cid; }) || null;
+  }
+
+  function computePlanTransform(scene, cssW, cssH) {
+    var bd = (scene && scene.bounds) || { minX: 0, maxX: 12, minY: 0, maxY: 12 };
+    var spanX = Math.max(0.5, bd.maxX - bd.minX);
+    var spanY = Math.max(0.5, bd.maxY - bd.minY);
+    var pad = 34;
+    var availW = Math.max(40, cssW - pad * 2);
+    var availH = Math.max(40, cssH - pad * 2);
+    var baseScale = Math.min(availW / spanX, availH / spanY);
+    var sc = baseScale * (state.planCam.scale || 1);
+    var cx = (bd.minX + bd.maxX) / 2;
+    var cy = (bd.minY + bd.maxY) / 2;
+    var ox = cssW / 2 + (state.planCam.panX || 0);
+    var oy = cssH / 2 + (state.planCam.panY || 0);
+    return {
+      scale: sc,
+      toX: function (wx) { return ox + (wx - cx) * sc; },
+      toY: function (wy) { return oy - (wy - cy) * sc; }
+    };
+  }
+
+  function pointSegDist(px, py, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var len2 = dx * dx + dy * dy;
+    if (len2 < 1e-6) { return Math.hypot(px - x1, py - y1); }
+    var t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function pointInPoly(px, py, pts) {
+    var inside = false;
+    for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      var xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+      var inter = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-9) + xi);
+      if (inter) { inside = !inside; }
+    }
+    return inside;
+  }
+
+  function hitTestBudgetPlan(scene, tf, px, py) {
+    if (!scene || !tf) { return null; }
+    // 1. 优先命中梁（核心对象）
+    var bestBeam = null, bestBD = 11;
+    (scene.beams || []).forEach(function (b) {
+      var x1 = tf.toX(b.x1), y1 = tf.toY(b.y1), x2 = tf.toX(b.x2), y2 = tf.toY(b.y2);
+      var d = pointSegDist(px, py, x1, y1, x2, y2);
+      if (d < bestBD) { bestBD = d; bestBeam = b; }
+    });
+    if (bestBeam) {
+      var bc = resolveCompForSceneItem("beam", bestBeam);
+      if (bc) { return { kind: "beam", item: bestBeam, comp: bc }; }
+    }
+    // 2. 命中柱
+    var cols = scene.columns || [];
+    for (var ci = 0; ci < cols.length; ci++) {
+      var c = cols[ci];
+      var cx = tf.toX(c.x), cy = tf.toY(c.y);
+      var hw = Math.max(7, (Number((c.sec && c.sec.b) || c.b || 0.5) * tf.scale) / 2 + 4);
+      var hh = Math.max(7, (Number((c.sec && c.sec.h) || c.h || 0.5) * tf.scale) / 2 + 4);
+      if (Math.abs(px - cx) <= hw && Math.abs(py - cy) <= hh) {
+        var cc = resolveCompForSceneItem("col", c);
+        if (cc) { return { kind: "col", item: c, comp: cc }; }
+      }
+    }
+    // 3. 命中剪力墙
+    var walls = scene.walls || [];
+    for (var wi = 0; wi < walls.length; wi++) {
+      var w = walls[wi];
+      if (w.x1 != null && w.x2 != null) {
+        var wd = pointSegDist(px, py, tf.toX(w.x1), tf.toY(w.y1), tf.toX(w.x2), tf.toY(w.y2));
+        if (wd < 9) {
+          var wc = resolveCompForSceneItem("wall", w);
+          if (wc) { return { kind: "wall", item: w, comp: wc }; }
+        }
+      }
+    }
+    // 4. 命中楼板
+    var slabs = scene.slabs || [];
+    for (var si = 0; si < slabs.length; si++) {
+      var sl = slabs[si];
+      if (sl.pts && sl.pts.length >= 3) {
+        var sPts = sl.pts.map(function (p) { return { x: tf.toX(p.x), y: tf.toY(p.y) }; });
+        if (pointInPoly(px, py, sPts)) {
+          var sc = resolveCompForSceneItem("slab", sl);
+          if (sc) { return { kind: "slab", item: sl, comp: sc }; }
+        }
+      }
+    }
+    return null;
+  }
+
+  function drawBudgetFloorPlan() {
+    var cv = $("bgtPlanCanvas");
+    var wrap = $("bgtPlanCanvasWrap");
+    if (!cv || !wrap) { return; }
+    var rect = wrap.getBoundingClientRect();
+    var cssW = Math.max(120, Math.floor(rect.width));
+    var cssH = Math.max(100, Math.floor(rect.height));
+    var dpr = (typeof window !== "undefined" && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+      cv.width = Math.round(cssW * dpr);
+      cv.height = Math.round(cssH * dpr);
+    }
+    var g = cv.getContext("2d");
+    if (!g) { return; }
+    g.save();
+    g.scale(dpr, dpr);
+
+    var light = isLightTheme();
+    var pal = light ? {
+      bg: "#f8f9fb",
+      grid: "rgba(148, 163, 184, 0.38)",
+      gridBubbleBg: "#ffffff",
+      gridBubbleBd: "#94a3b8",
+      gridTxt: "#475569",
+      slabFill: "rgba(37, 99, 235, 0.04)",
+      slabStroke: "rgba(148, 163, 184, 0.35)",
+      wallStroke: "#64748b",
+      colFill: "#334155",
+      colStroke: "#0f172a",
+      beamStroke: "#475569",
+      beamCodeTxt: "#1e293b",
+      beamCodeBg: "rgba(248, 249, 251, 0.92)",
+      beamCodeBd: "rgba(148, 163, 184, 0.55)",
+      selStroke: "#2563eb",
+      selGlow: "rgba(37, 99, 235, 0.22)",
+      selBadgeBg: "#2563eb",
+      selBadgeTxt: "#ffffff",
+      hovStroke: "#0284c7",
+      hovGlow: "rgba(2, 132, 199, 0.18)",
+      emptyTxt: "#64748b"
+    } : {
+      bg: "#121418",
+      grid: "rgba(148, 163, 184, 0.16)",
+      gridBubbleBg: "#1a1d23",
+      gridBubbleBd: "#4a5264",
+      gridTxt: "#9ba3b4",
+      slabFill: "rgba(59, 130, 246, 0.06)",
+      slabStroke: "rgba(148, 163, 184, 0.20)",
+      wallStroke: "#7d899c",
+      colFill: "#94a3b8",
+      colStroke: "#cbd5e1",
+      beamStroke: "#6e7c91",
+      beamCodeTxt: "#e4e7ee",
+      beamCodeBg: "rgba(20, 22, 26, 0.90)",
+      beamCodeBd: "rgba(100, 116, 139, 0.45)",
+      selStroke: "#3b82f6",
+      selGlow: "rgba(59, 130, 246, 0.32)",
+      selBadgeBg: "#2563eb",
+      selBadgeTxt: "#ffffff",
+      hovStroke: "#38bdf8",
+      hovGlow: "rgba(56, 189, 248, 0.22)",
+      emptyTxt: "#9ba3b4"
+    };
+
+    g.fillStyle = pal.bg;
+    g.fillRect(0, 0, cssW, cssH);
+
+    var scene = state.planScene;
+    if (!scene || (!(scene.beams && scene.beams.length) && !(scene.columns && scene.columns.length) && !(scene.walls && scene.walls.length))) {
+      g.fillStyle = pal.emptyTxt;
+      g.font = "12px 'Segoe UI','Microsoft YaHei',sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText("当前楼层无可展示的平面结构布置", cssW / 2, cssH / 2);
+      g.restore();
+      return;
+    }
+
+    var tf = computePlanTransform(scene, cssW, cssH);
+    state.planTf = tf;
+
+    var selComp = state.takeoffRes && (state.takeoffRes.components || []).find(function (c) { return c.compId === state.selectedCompId; });
+    var selMemSet = {};
+    var selAreaSet = {};
+    if (selComp) {
+      (selComp.memberIds || []).forEach(function (id) { selMemSet[String(id)] = true; });
+      (selComp.areaIds || []).forEach(function (id) { selAreaSet[String(id)] = true; });
+    }
+    var hovComp = state.planHoverCompId && state.takeoffRes && (state.takeoffRes.components || []).find(function (c) { return c.compId === state.planHoverCompId; });
+    var hovMemSet = {};
+    var hovAreaSet = {};
+    if (hovComp) {
+      (hovComp.memberIds || []).forEach(function (id) { hovMemSet[String(id)] = true; });
+      (hovComp.areaIds || []).forEach(function (id) { hovAreaSet[String(id)] = true; });
+    }
+
+    // 1. 轴网线与轴号圆圈
+    (scene.gridLines || []).forEach(function (gl) {
+      var x1 = tf.toX(gl.x1), y1 = tf.toY(gl.y1), x2 = tf.toX(gl.x2), y2 = tf.toY(gl.y2);
+      g.save();
+      g.strokeStyle = pal.grid;
+      g.lineWidth = 1;
+      g.setLineDash([5, 4]);
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.stroke();
+      g.restore();
+      if (gl.label) {
+        var r = 9;
+        var dx = x2 - x1, dy = y2 - y1;
+        var len = Math.hypot(dx, dy) || 1;
+        var bx = x1 - (dx / len) * 12;
+        var by = y1 - (dy / len) * 12;
+        g.beginPath();
+        g.arc(bx, by, r, 0, Math.PI * 2);
+        g.fillStyle = pal.gridBubbleBg;
+        g.fill();
+        g.strokeStyle = pal.gridBubbleBd;
+        g.lineWidth = 1;
+        g.stroke();
+        g.fillStyle = pal.gridTxt;
+        g.font = "10px 'Segoe UI',sans-serif";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(String(gl.label), bx, by + 0.5);
+      }
+    });
+
+    // 2. 楼板轮廓
+    (scene.slabs || []).forEach(function (sl) {
+      if (!sl.pts || sl.pts.length < 3) { return; }
+      var isSel = (sl.areaId != null && selAreaSet[String(sl.areaId)]) || (selComp && selComp.category === "slab" && Number(selComp.storyNo) === Number(state.planStoryNo));
+      var isHov = sl.areaId != null && hovAreaSet[String(sl.areaId)];
+      g.beginPath();
+      sl.pts.forEach(function (p, i) {
+        var sx = tf.toX(p.x), sy = tf.toY(p.y);
+        if (i === 0) { g.moveTo(sx, sy); } else { g.lineTo(sx, sy); }
+      });
+      g.closePath();
+      g.fillStyle = isSel ? pal.selGlow : (isHov ? pal.hovGlow : pal.slabFill);
+      g.fill();
+      g.strokeStyle = isSel ? pal.selStroke : pal.slabStroke;
+      g.lineWidth = isSel ? 1.5 : 0.8;
+      g.stroke();
+    });
+
+    // 3. 剪力墙
+    (scene.walls || []).forEach(function (w) {
+      if (w.x1 == null || w.x2 == null) { return; }
+      var isSel = w.areaId != null && selAreaSet[String(w.areaId)];
+      var isHov = w.areaId != null && hovAreaSet[String(w.areaId)];
+      var x1 = tf.toX(w.x1), y1 = tf.toY(w.y1), x2 = tf.toX(w.x2), y2 = tf.toY(w.y2);
+      var thickPx = Math.max(4, Number(w.t || 0.25) * tf.scale);
+      if (isSel || isHov) {
+        g.strokeStyle = isSel ? pal.selGlow : pal.hovGlow;
+        g.lineWidth = thickPx + 6;
+        g.lineCap = "round";
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+      g.strokeStyle = isSel ? pal.selStroke : (isHov ? pal.hovStroke : pal.wallStroke);
+      g.lineWidth = thickPx;
+      g.lineCap = "butt";
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    });
+
+    // 4. 梁骨架（普通梁先画，悬停/选中梁后画置顶）
+    var beams = scene.beams || [];
+    var drawBeamLine = function (b, mode) {
+      var x1 = tf.toX(b.x1), y1 = tf.toY(b.y1), x2 = tf.toX(b.x2), y2 = tf.toY(b.y2);
+      var bw = Math.max(2.2, Math.min(8, Number((b.sec && b.sec.b) || 0.3) * tf.scale));
+      if (mode === "sel") {
+        g.strokeStyle = pal.selGlow;
+        g.lineWidth = bw + 8;
+        g.lineCap = "round";
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+        g.strokeStyle = pal.selStroke;
+        g.lineWidth = Math.max(3.5, bw + 1.5);
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      } else if (mode === "hov") {
+        g.strokeStyle = pal.hovGlow;
+        g.lineWidth = bw + 6;
+        g.lineCap = "round";
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+        g.strokeStyle = pal.hovStroke;
+        g.lineWidth = Math.max(3, bw + 1);
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      } else {
+        g.strokeStyle = pal.beamStroke;
+        g.lineWidth = bw;
+        g.lineCap = "butt";
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+    };
+
+    beams.forEach(function (b) {
+      var mid = String(b.memberId);
+      if (!selMemSet[mid] && !hovMemSet[mid]) { drawBeamLine(b, "norm"); }
+    });
+    beams.forEach(function (b) {
+      var mid = String(b.memberId);
+      if (hovMemSet[mid] && !selMemSet[mid]) { drawBeamLine(b, "hov"); }
+    });
+    beams.forEach(function (b) {
+      var mid = String(b.memberId);
+      if (selMemSet[mid]) { drawBeamLine(b, "sel"); }
+    });
+
+    // 5. 框架柱
+    (scene.columns || []).forEach(function (c) {
+      var isSel = c.memberId != null && selMemSet[String(c.memberId)];
+      var isHov = c.memberId != null && hovMemSet[String(c.memberId)];
+      var cx = tf.toX(c.x), cy = tf.toY(c.y);
+      var w = Math.max(6, Number((c.sec && c.sec.b) || c.b || 0.5) * tf.scale);
+      var h = Math.max(6, Number((c.sec && c.sec.h) || c.h || 0.5) * tf.scale);
+      if (isSel || isHov) {
+        g.fillStyle = isSel ? pal.selGlow : pal.hovGlow;
+        g.fillRect(cx - w / 2 - 4, cy - h / 2 - 4, w + 8, h + 8);
+      }
+      g.fillStyle = isSel ? pal.selStroke : (isHov ? pal.hovStroke : pal.colFill);
+      g.fillRect(cx - w / 2, cy - h / 2, w, h);
+      g.strokeStyle = isSel ? pal.selBadgeTxt : pal.colStroke;
+      g.lineWidth = 1;
+      g.strokeRect(cx - w / 2, cy - h / 2, w, h);
+    });
+
+    // 6. 简化平法标注：仅显示梁号（连续梁按构件归并到代表跨居中显示，避免满屏重叠；选中梁置顶高亮）
+    var idxMem = (state.takeoffRes && state.takeoffRes.indexByMemberId) || {};
+    var compById = {};
+    ((state.takeoffRes && state.takeoffRes.components) || []).forEach(function (c) { compById[c.compId] = c; });
+    var chainGroups = {};
+    var groupOrder = [];
+    beams.forEach(function (b) {
+      var info = idxMem[String(b.memberId)];
+      var compObj = info ? compById[info.compId] : null;
+      var key = info ? info.compId : ("M_" + b.memberId);
+      var code = (compObj && compObj.code) || b.code || b.label || ("L" + b.memberId);
+      if (!chainGroups[key]) {
+        chainGroups[key] = { compId: info ? info.compId : null, code: code, spans: [] };
+        groupOrder.push(key);
+      }
+      chainGroups[key].spans.push(b);
+    });
+
+    var drawBeamBadge = function (grp, isSel, isHov) {
+      var sp = grp.spans[Math.floor(grp.spans.length / 2)];
+      if (!sp) { return; }
+      var x1 = tf.toX(sp.x1), y1 = tf.toY(sp.y1), x2 = tf.toX(sp.x2), y2 = tf.toY(sp.y2);
+      var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      var ang = Math.atan2(y2 - y1, x2 - x1);
+      if (ang > Math.PI / 2) { ang -= Math.PI; }
+      if (ang <= -Math.PI / 2) { ang += Math.PI; }
+
+      g.save();
+      g.translate(mx, my);
+      g.rotate(ang);
+      g.font = (isSel ? "700 " : "600 ") + "11px 'Segoe UI','Microsoft YaHei',sans-serif";
+      var tw = g.measureText(grp.code).width;
+      var padX = 4, bh = 15, bw = tw + padX * 2;
+      var offY = -11;
+
+      g.beginPath();
+      if (g.roundRect) {
+        g.roundRect(-bw / 2, offY - bh / 2, bw, bh, 3);
+      } else {
+        g.rect(-bw / 2, offY - bh / 2, bw, bh);
+      }
+      g.fillStyle = isSel ? pal.selBadgeBg : pal.beamCodeBg;
+      g.fill();
+      g.strokeStyle = isSel ? pal.selBadgeBg : (isHov ? pal.hovStroke : pal.beamCodeBd);
+      g.lineWidth = isSel ? 1.2 : 0.8;
+      g.stroke();
+
+      g.fillStyle = isSel ? pal.selBadgeTxt : (isHov ? pal.hovStroke : pal.beamCodeTxt);
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(grp.code, 0, offY + 0.5);
+      g.restore();
+    };
+
+    groupOrder.forEach(function (k) {
+      var grp = chainGroups[k];
+      var isSel = grp.compId && grp.compId === state.selectedCompId;
+      var isHov = grp.compId && grp.compId === state.planHoverCompId;
+      if (!isSel && !isHov) { drawBeamBadge(grp, false, false); }
+    });
+    groupOrder.forEach(function (k) {
+      var grp = chainGroups[k];
+      var isSel = grp.compId && grp.compId === state.selectedCompId;
+      var isHov = grp.compId && grp.compId === state.planHoverCompId;
+      if (isHov && !isSel) { drawBeamBadge(grp, false, true); }
+    });
+    groupOrder.forEach(function (k) {
+      var grp = chainGroups[k];
+      var isSel = grp.compId && grp.compId === state.selectedCompId;
+      if (isSel) { drawBeamBadge(grp, true, false); }
+    });
+
+    g.restore();
+  }
+
+  function bindPlanInteractions(ctx, stories) {
+    var cv = $("bgtPlanCanvas");
+    var wrap = $("bgtPlanCanvasWrap");
+    var sel = $("bgtPlanStorySel");
+    var btnReset = $("bgtPlanResetBtn");
+    var tip = $("bgtPlanTip");
+
+    if (sel) {
+      sel.onchange = function () {
+        state.planStoryNo = Number(sel.value);
+        state.planCam = { scale: 1, panX: 0, panY: 0 };
+        state.planHoverCompId = null;
+        var stObj = stories.find(function (s) { return Number(s.storyNo) === Number(state.planStoryNo); }) || stories[0];
+        state.planScene = buildBudgetPlanScene(ctx, stObj);
+        drawBudgetFloorPlan();
+      };
+    }
+
+    if (btnReset) {
+      btnReset.onclick = function () {
+        state.planCam = { scale: 1, panX: 0, panY: 0 };
+        drawBudgetFloorPlan();
+      };
+    }
+
+    if (planResizeObs) {
+      try { planResizeObs.disconnect(); } catch (_e) { /* ignore */ }
+      planResizeObs = null;
+    }
+    if (wrap && typeof ResizeObserver !== "undefined") {
+      planResizeObs = new ResizeObserver(function () { drawBudgetFloorPlan(); });
+      planResizeObs.observe(wrap);
+    }
+
+    if (!cv) { return; }
+    var dragging = false;
+    var downX = 0, downY = 0, startPanX = 0, startPanY = 0, moved = false;
+
+    cv.onmousedown = function (ev) {
+      if (ev.button !== 0 && ev.button !== 1) { return; }
+      dragging = true;
+      moved = false;
+      downX = ev.clientX;
+      downY = ev.clientY;
+      startPanX = state.planCam.panX || 0;
+      startPanY = state.planCam.panY || 0;
+      cv.classList.add("dragging");
+    };
+
+    var onWinMove = function (ev) {
+      if (!dragging) { return; }
+      var dx = ev.clientX - downX;
+      var dy = ev.clientY - downY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) { moved = true; }
+      if (moved) {
+        state.planCam.panX = startPanX + dx;
+        state.planCam.panY = startPanY + dy;
+        drawBudgetFloorPlan();
+      }
+    };
+
+    var onWinUp = function (ev) {
+      if (!dragging) { return; }
+      dragging = false;
+      cv.classList.remove("dragging");
+      if (!moved) {
+        var r = cv.getBoundingClientRect();
+        var hit = hitTestBudgetPlan(state.planScene, state.planTf, ev.clientX - r.left, ev.clientY - r.top);
+        if (hit && hit.comp) {
+          selectComponent(hit.comp.compId, false);
+        }
+      }
+    };
+
+    window.addEventListener("mousemove", onWinMove);
+    window.addEventListener("mouseup", onWinUp);
+    cv._bgtCleanup = function () {
+      window.removeEventListener("mousemove", onWinMove);
+      window.removeEventListener("mouseup", onWinUp);
+    };
+
+    cv.onmousemove = function (ev) {
+      if (dragging) { return; }
+      var r = cv.getBoundingClientRect();
+      var hit = hitTestBudgetPlan(state.planScene, state.planTf, ev.clientX - r.left, ev.clientY - r.top);
+      var nextId = (hit && hit.comp) ? hit.comp.compId : null;
+      cv.classList.toggle("hovering", !!nextId);
+      if (tip) {
+        tip.textContent = (hit && hit.comp)
+          ? (hit.comp.storyLabel + " · " + hit.comp.code + " (" + hit.comp.dimText + ") · " + fx(hit.comp.rebarTotalKg, 1) + " kg — 点击联动查看分拆")
+          : "滚轮缩放 · 拖拽平移 · 点击梁/柱/墙/板联动分拆";
+      }
+      if (nextId !== state.planHoverCompId) {
+        state.planHoverCompId = nextId;
+        drawBudgetFloorPlan();
+      }
+    };
+
+    cv.onmouseleave = function () {
+      cv.classList.remove("hovering");
+      if (state.planHoverCompId != null) {
+        state.planHoverCompId = null;
+        drawBudgetFloorPlan();
+      }
+    };
+
+    cv.onwheel = function (ev) {
+      ev.preventDefault();
+      var r = cv.getBoundingClientRect();
+      var mx = ev.clientX - r.left - r.width / 2;
+      var my = ev.clientY - r.top - r.height / 2;
+      var oldSc = state.planCam.scale || 1;
+      var factor = ev.deltaY < 0 ? 1.15 : (1 / 1.15);
+      var newSc = Math.max(0.45, Math.min(6, oldSc * factor));
+      var ratio = newSc / oldSc;
+      state.planCam.panX = mx - (mx - (state.planCam.panX || 0)) * ratio;
+      state.planCam.panY = my - (my - (state.planCam.panY || 0)) * ratio;
+      state.planCam.scale = newSc;
+      drawBudgetFloorPlan();
+    };
+  }
+
+  /* =========================================================================
+   * 三窗可拖拽分隔条控制器（水平 + 垂直自由调节窗口大小）
+   * ========================================================================= */
+
+  function bindSplitters() {
+    var wrap = $("bgtDetailsWrap");
+    var topRow = $("bgtTopRow");
+    var splitV = $("bgtSplitV");
+    var splitH = $("bgtSplitH");
+    if (!wrap) { return; }
+
+    if (splitV && topRow) {
+      splitV.onmousedown = function (ev) {
+        ev.preventDefault();
+        splitV.classList.add("active");
+        document.body.classList.add("bgt-resizing");
+        var rowRect = topRow.getBoundingClientRect();
+        var onMove = function (mv) {
+          var pct = ((mv.clientX - rowRect.left) / Math.max(1, rowRect.width)) * 100;
+          state.leftPct = Math.max(20, Math.min(80, Math.round(pct * 10) / 10));
+          applySplitCssVars();
+          drawBudgetFloorPlan();
+        };
+        var onUp = function () {
+          splitV.classList.remove("active");
+          document.body.classList.remove("bgt-resizing");
+          saveSplitPrefs(state.leftPct, state.topPct);
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
+
+    if (splitH) {
+      splitH.onmousedown = function (ev) {
+        ev.preventDefault();
+        splitH.classList.add("active");
+        document.body.classList.add("bgt-resizing");
+        var wrapRect = wrap.getBoundingClientRect();
+        var onMove = function (mv) {
+          var pct = ((mv.clientY - wrapRect.top) / Math.max(1, wrapRect.height)) * 100;
+          state.topPct = Math.max(22, Math.min(78, Math.round(pct * 10) / 10));
+          applySplitCssVars();
+          drawBudgetFloorPlan();
+        };
+        var onUp = function () {
+          splitH.classList.remove("active");
+          document.body.classList.remove("bgt-resizing");
+          saveSplitPrefs(state.leftPct, state.topPct);
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
   }
 
   function renderStage() {
     var stage = $("budgetStage");
     if (!stage) { return; }
+    // 清理上一次画布全局事件监听，防止内存泄漏
+    var prevCv = $("bgtPlanCanvas");
+    if (prevCv && prevCv._bgtCleanup) { prevCv._bgtCleanup(); }
+
     var RT = getRT();
     syncSplitLayoutClass();
 
@@ -309,7 +1042,21 @@
       var comp = comps.find(function (c) { return c.compId === state.selectedCompId; }) || comps[0] || state.takeoffRes.components[0];
       if (comp) { state.selectedCompId = comp.compId; }
 
-      var svgHtml = comp ? RT.renderComponentLayoutSVG(comp) : '<div style="padding:20px;color:var(--muted)">无构件</div>';
+      var stories = getPlanStories(ctx);
+      if (state.planStoryNo == null && comp && comp.storyNo > 0) {
+        state.planStoryNo = comp.storyNo;
+      }
+      if (!stories.some(function (s) { return Number(s.storyNo) === Number(state.planStoryNo); }) && stories.length) {
+        state.planStoryNo = stories[0].storyNo;
+      }
+      var activeStory = stories.find(function (s) { return Number(s.storyNo) === Number(state.planStoryNo); }) || stories[0] || null;
+      state.planScene = activeStory ? buildBudgetPlanScene(ctx, activeStory) : null;
+
+      var storyOptsHtml = stories.map(function (s) {
+        return '<option value="' + s.storyNo + '"' + (Number(s.storyNo) === Number(state.planStoryNo) ? ' selected' : '') + '>' + esc(s.name) + '</option>';
+      }).join("");
+
+      var svgHtml = comp ? RT.renderComponentLayoutSVG(comp) : '<div style="padding:20px;color:var(--tx-3)">无构件</div>';
       var derivHtml = "";
       if (comp && state.selectedBarNo != null) {
         var bObj = (comp.bars || []).find(function (b) { return b.barNo === state.selectedBarNo; });
@@ -335,17 +1082,42 @@
         ? '<button type="button" class="bgt-btn" id="bgtBackDesignBtn">🔧 返回设计微调配筋/截面</button>'
         : '';
 
-      stage.innerHTML = '<div class="bgt-svg-pane">'
-        + '<div class="bgt-sec-head" style="margin-top:0"><h3>' + esc(comp ? (comp.storyLabel + ' · ' + comp.code + ' (' + comp.dimText + ', ' + comp.concGrade + ')') : '构件排布详图') + '</h3><div class="bgt-actions">' + backDesignBtn + '</div></div>'
-        + (comp && comp.pingfaSummary ? ('<div style="font-size:11.5px;color:var(--muted,#94a3b8);margin-bottom:4px">平法：' + esc(comp.pingfaSummary) + '</div>') : '')
+      stage.innerHTML = '<div class="bgt-details-wrap" id="bgtDetailsWrap">'
+        + '<div class="bgt-top-row" id="bgtTopRow">'
+        + '  <div class="bgt-plan-pane" id="bgtPlanPane">'
+        + '    <div class="bgt-plan-bar">'
+        + '      <div class="bgt-plan-bar-left"><b>楼层平面布置（梁号）</b>'
+        + (storyOptsHtml ? ('<select class="bgt-plan-sel" id="bgtPlanStorySel" title="切换平面楼层">' + storyOptsHtml + '</select>') : '')
+        + '      </div>'
+        + '      <div class="bgt-plan-bar-right">'
+        + '        <button type="button" class="bgt-btn" id="bgtPlanResetBtn" style="padding:2px 7px;font-size:11px" title="复位缩放与平移">复位</button>'
+        + '      </div>'
+        + '    </div>'
+        + '    <div class="bgt-plan-canvas-wrap" id="bgtPlanCanvasWrap">'
+        + '      <canvas class="bgt-plan-canvas" id="bgtPlanCanvas"></canvas>'
+        + '      <div class="bgt-plan-tip" id="bgtPlanTip">滚轮缩放 · 拖拽平移 · 点击梁/柱/墙/板联动分拆</div>'
+        + '    </div>'
+        + '  </div>'
+        + '  <div class="bgt-split-v" id="bgtSplitV" title="拖动调节左右窗口宽度"></div>'
+        + '  <div class="bgt-svg-pane" id="bgtSvgPane">'
+        + '    <div class="bgt-sec-head" style="margin-top:0"><h3>' + esc(comp ? (comp.storyLabel + ' · ' + comp.code + ' (' + comp.dimText + ', ' + comp.concGrade + ')') : '构件排布详图') + '</h3><div class="bgt-actions">' + backDesignBtn + '</div></div>'
+        + (comp && comp.pingfaSummary ? ('<div style="font-size:11.5px;color:var(--tx-2);margin-bottom:6px">平法：' + esc(comp.pingfaSummary) + '</div>') : '')
         + svgHtml
+        + '  </div>'
         + '</div>'
-        + '<div class="bgt-table-pane">'
+        + '<div class="bgt-split-h" id="bgtSplitH" title="拖动调节上下窗口高度"></div>'
+        + '<div class="bgt-table-pane" id="bgtTablePane">'
         + staleHtml
         + '<div class="bgt-sec-head" style="margin-top:0"><h3>构件钢筋拆分与计算式明细表（共 ' + (comp ? comp.bars.length : 0) + ' 号 · 合计 ' + fx(comp ? comp.rebarTotalKg : 0, 2) + ' kg · 砼净量 ' + fx(comp ? comp.concNetVolM3 : 0, 2) + ' m³）</h3></div>'
         + derivHtml
         + '<table class="rt-tbl"><thead><tr><th style="width:42px">编号</th><th>钢筋部位与中文计算式</th><th style="width:72px">规格</th><th style="width:134px">钢筋简图</th><th style="width:68px">单长(mm)</th><th style="width:52px">根数</th><th style="width:72px">重量(kg)</th><th style="width:74px">接头</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>'
+        + '</div>'
         + '</div>';
+
+      applySplitCssVars();
+      bindSplitters();
+      bindPlanInteractions(ctx, stories);
+      drawBudgetFloorPlan();
 
       Array.prototype.forEach.call(stage.querySelectorAll("[data-bgt-deriv]"), function (btn) {
         btn.onclick = function () {
@@ -379,8 +1151,8 @@
         + '</div>'
         + '<div class="bgt-sec-head"><h3>主体结构直接工程费计价表（直接改单价 &lt;2ms 实时刷价）</h3><div class="bgt-actions">'
         + '<label><input type="checkbox" id="bgtChkFw"' + (pCfg.includeFormwork ? ' checked' : '') + '/> 计入模板参考费</label>'
-        + '<label>钢筋损耗% <input type="number" step="0.5" min="0" max="10" style="width:52px" id="bgtInRLoss" value="' + pCfg.rebarLossPct + '"/></label>'
-        + '<label>砼损耗% <input type="number" step="0.5" min="0" max="10" style="width:52px" id="bgtInCLoss" value="' + pCfg.concLossPct + '"/></label>'
+        + '<label>钢筋损耗% <input type="number" step="0.5" min="0" max="10" style="width:52px" class="rt-price-in" id="bgtInRLoss" value="' + pCfg.rebarLossPct + '"/></label>'
+        + '<label>砼损耗% <input type="number" step="0.5" min="0" max="10" style="width:52px" class="rt-price-in" id="bgtInCLoss" value="' + pCfg.concLossPct + '"/></label>'
         + '<button type="button" class="bgt-btn" data-bgt-preset="all_in">综合包干价</button>'
         + '<button type="button" class="bgt-btn" data-bgt-preset="material_only">纯主材价</button>'
         + '<button type="button" class="bgt-btn" id="bgtSavePriceTpl">💾 存为本地单价模板</button>'
@@ -444,6 +1216,7 @@
         td.onclick = function () {
           var p = td.getAttribute("data-bgt-jump").split(":");
           state.storyFilter = p[0];
+          state.planStoryNo = Number(p[0]);
           state.catFilter = p[1];
           state.view = "details";
           syncRibbonControls();
@@ -609,6 +1382,16 @@
     if (bound || typeof document === "undefined") { return; }
     bound = true;
 
+    // 监听全局暗色 / 浅色主题切换，实时重绘左上角平面布置图画布
+    if (typeof MutationObserver !== "undefined" && document.body && !themeObs) {
+      themeObs = new MutationObserver(function () {
+        if (document.body.classList.contains("budget-mode") && state.view === "details" && !state.split3D) {
+          drawBudgetFloorPlan();
+        }
+      });
+      themeObs.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    }
+
     var btnRun = $("rib-bgt-run");
     if (btnRun) { btnRun.onclick = function () { recompute(true); renderAll(); }; }
 
@@ -635,6 +1418,7 @@
     if (btn3d) {
       btn3d.onclick = function () {
         state.split3D = !state.split3D;
+        if (state.split3D) { state.view = "details"; }
         syncRibbonControls();
         renderAll();
       };
@@ -726,6 +1510,8 @@
         var idx = state.takeoffRes.indexByMemberId[String(memberId)];
         if (idx) { state.selectedCompId = idx.compId; }
       }
+      var comp = state.takeoffRes && (state.takeoffRes.components || []).find(function (c) { return c.compId === state.selectedCompId; });
+      if (comp && comp.storyNo > 0) { state.planStoryNo = comp.storyNo; }
       if (host && host.setMenu) { host.setMenu("budget"); }
       else { this.onActivate(); }
     },
