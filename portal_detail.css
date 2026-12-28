@@ -1,0 +1,312 @@
+/* FrameLab 单榀门式刚架设计详图模块样式（复用 raft.css 的 .raft-stepper 流程条样式） */
+
+#host-design-portal-detail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+#host-design-portal-detail.hidden { display: none !important; }
+
+/* 左侧面板卡片与摘要 */
+.pd-banner {
+  padding: 7px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pd-banner.ok { background: rgba(22, 163, 74, 0.14); color: #22c55e; border: 1px solid rgba(22, 163, 74, 0.35); }
+.pd-banner.fail { background: rgba(220, 38, 38, 0.14); color: #f87171; border: 1px solid rgba(220, 38, 38, 0.38); }
+body.light .pd-banner.ok { color: #15803d; }
+body.light .pd-banner.fail { color: #b91c1c; }
+
+.pd-grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+}
+.pd-field { display: flex; flex-direction: column; gap: 2px; }
+.pd-field label { font-size: 10.5px; color: var(--tx-2); }
+.pd-field input, .pd-field select {
+  height: 26px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  background: var(--bg-input);
+  color: var(--tx-1);
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 4px;
+}
+
+.pd-btn-primary {
+  width: 100%;
+  height: 32px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 6px;
+}
+.pd-btn-primary:hover { filter: brightness(1.08); }
+
+/* 节点卡片列表 */
+.pd-jcard {
+  border: 1px solid var(--bd-soft);
+  background: var(--bg-card);
+  border-radius: 5px;
+  padding: 7px 8px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.pd-jcard:hover, .pd-jcard.hl {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+}
+.pd-jcard-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.pd-jcard-sub {
+  font-size: 10.8px;
+  color: var(--tx-2);
+  margin-top: 3px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+.pd-eta-bar {
+  height: 4px;
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 5px;
+}
+.pd-eta-fill { height: 100%; border-radius: 2px; }
+
+/* 中央交互详图画布舞台 */
+#portalDetailStage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0b1220;
+  z-index: 12;
+  overflow: hidden;
+}
+#portalDetailStage.hidden { display: none !important; }
+#portalDetailStage.light { background: #e2e8f0; }
+
+.pd-stage-bar {
+  height: 32px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--bd-soft);
+  font-size: 11.5px;
+  color: var(--tx-1);
+  gap: 8px;
+}
+.pd-stage-bar-grp { display: flex; align-items: center; gap: 6px; }
+.pd-stage-viewport {
+  flex: 1 1 auto;
+  position: relative;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+}
+.pd-stage-viewport.dragging { cursor: grabbing; }
+.pd-stage-canvas {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pd-stage-canvas svg {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  display: block;
+}
+
+/* 节点详细设置双栏模态弹窗 #portalJointModal */
+#portalJointModal {
+  position: fixed;
+  inset: 0;
+  z-index: 9800;
+  background: rgba(2, 6, 23, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+#portalJointModal.hidden { display: none !important; }
+
+.pd-modal-box {
+  width: min(1060px, 96vw);
+  max-height: 86vh;
+  background: var(--bg-panel);
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 8px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--tx-1);
+}
+.pd-modal-head {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--bd-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bg-card);
+}
+.pd-modal-nav { display: flex; align-items: center; gap: 6px; }
+.pd-modal-nav select {
+  height: 26px;
+  background: var(--bg-input);
+  color: var(--tx-1);
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 4px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pd-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 54% 46%;
+  overflow: hidden;
+}
+.pd-modal-left {
+  border-right: 1px solid var(--bd-soft);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+}
+.pd-modal-right {
+  padding: 10px 14px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.pd-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--bd-soft);
+  padding-bottom: 6px;
+}
+.pd-tab-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border: 1px solid var(--bd-ctrl);
+  background: var(--bg-input);
+  color: var(--tx-2);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.pd-tab-btn.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.pd-modal-svg-box {
+  border: 1px solid var(--bd-soft);
+  border-radius: 5px;
+  overflow: hidden;
+  background: #0f172a;
+  min-height: 265px;
+}
+.pd-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+.pd-kpi {
+  border: 1px solid var(--bd-soft);
+  background: var(--bg-card);
+  border-radius: 5px;
+  padding: 6px 7px;
+  text-align: center;
+}
+.pd-kpi-lbl { font-size: 10px; color: var(--tx-2); }
+.pd-kpi-val { font-size: 11.5px; font-weight: 700; margin-top: 2px; }
+.pd-kpi-eta { font-size: 10.5px; margin-top: 2px; font-weight: 600; }
+.pd-sec-hdr {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  margin: 8px 0 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px dashed var(--bd-soft);
+  padding-bottom: 3px;
+}
+.pd-sec-hdr:first-child { margin-top: 0; }
+.pd-chk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  margin-bottom: 5px;
+}
+.pd-chk-row label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.pd-chk-row input[type="number"] {
+  width: 62px;
+  height: 23px;
+  padding: 0 5px;
+  font-size: 11px;
+  background: var(--bg-input);
+  color: var(--tx-1);
+  border: 1px solid var(--bd-ctrl);
+  border-radius: 3px;
+}
+.pd-modal-foot {
+  padding: 8px 14px;
+  border-top: 1px solid var(--bd-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-card);
+  gap: 10px;
+}
+.pd-calc-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.2px;
+  margin-top: 4px;
+}
+.pd-calc-tbl th, .pd-calc-tbl td {
+  border: 1px solid var(--bd-soft);
+  padding: 4px 6px;
+  text-align: left;
+}
+.pd-calc-tbl th { background: var(--bg-card); }
