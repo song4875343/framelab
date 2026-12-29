@@ -53,6 +53,18 @@
     var rawCap = cfg.eaveCapMode || "standard_top_ext";
     var eaveCapMode = (rawCap === "flush_top" || rawCap === "flush_roof") ? "flush_top" : "standard_top_ext";
     var eaveConnType = cfg.eaveConnType || "vertical";
+    var nodeConnTypeMap = cfg.nodeConnTypeMap || {};
+    var nodeJointMeta = cfg.nodeJointMeta || {};
+    function getNodeConnType(nodeId) {
+      if (nodeId != null && nodeConnTypeMap[nodeId]) { return nodeConnTypeMap[nodeId]; }
+      if (nodeId != null && nodeConnTypeMap[String(nodeId)]) { return nodeConnTypeMap[String(nodeId)]; }
+      return eaveConnType;
+    }
+    function getNodeJointMeta(nodeId) {
+      if (nodeId != null && nodeJointMeta[nodeId]) { return nodeJointMeta[nodeId]; }
+      if (nodeId != null && nodeJointMeta[String(nodeId)]) { return nodeJointMeta[String(nodeId)]; }
+      return null;
+    }
 
     var colXListMm = (topo.colXList || []).map(function (x) { return x * 1000; });
     var minXMm = num(topo.minX, 0) * 1000;
@@ -85,7 +97,7 @@
         var d = Math.abs(c.axisX - xMm);
         if (d < bestD) { bestD = d; best = c; }
       });
-      return bestD < 300 ? best : null;
+      return bestD < 800 ? best : null;
     }
 
     (topo.members || []).forEach(function (fm) {
@@ -230,10 +242,18 @@
     });
 
     // 3. 计算柱与斜梁在节点域的精确实体裁剪边界（mm）
-    var epGap = 24; // 立面端板占位示意宽度（mm）
+    var epGap = 22; // 立面端板半缝/单板厚裁剪基准（mm），与原位双端板精准贴合
     var colSolids = {};   // memberId -> solid
     var rafterSolids = {}; // memberId -> solid
     var nodeGeoms = {};   // nodeId -> resolved clip geometry
+
+    // 建立屋脊拼接 (J-R) 与斜梁高强螺栓拼接 (J-S) 节点索引，确保斜梁实体到拼接端板外皮严格截止（绝不穿透双端板！）
+    var ridgeNodeSet = {};
+    var spliceNodeSet = {};
+    (topo.joints || []).forEach(function (j) {
+      if (j.kind === "J-R") { ridgeNodeSet[j.nodeId] = true; }
+      else if (j.kind === "J-S") { spliceNodeSet[j.nodeId] = true; }
+    });
 
     // 先建立每个节点对应的柱轴线查找
     function colClipXAtEave(ch, isLeft) {
@@ -244,38 +264,67 @@
       return isLeft ? (ch.axisX - ch.hTop * 0.5) : (ch.axisX + ch.hTop * 0.5);
     }
 
-    // 求解每根斜梁的实体轮廓（带左/右端精确裁剪）
+    // 求解每根斜梁的实体轮廓（带左/右端精确裁剪：边柱/中柱/屋脊 J-R/拼接 J-S 均在端板外皮截止）
     normRafters.forEach(function (nr) {
       var rs = nr.roofSlope;
       var u = rs.u, nDn = rs.nDn;
       var xL = nr.topL.x, xR = nr.topR.x;
 
-      // 左端裁剪（检查是否接左边柱或中柱）
+      // 左端裁剪（检查边柱、中柱、屋脊 J-R、分段拼接 J-S；逐节点尊重单节点平接/竖接覆写！）
       var leftCol = findColAxis(nr.pL.x);
+      var leftConn = getNodeConnType(nr.pL.nodeId);
+      var leftMeta = getNodeJointMeta(nr.pL.nodeId);
+      var leftIsColVert = false, leftIsColHoriz = false;
+      var leftIsRidge = !!ridgeNodeSet[nr.pL.nodeId], leftIsSplice = !!spliceNodeSet[nr.pL.nodeId];
       var clipXL = xL;
       if (leftCol && Math.abs(nr.pL.z - leftCol.zTop) < 500) {
+        leftCol.connType = leftConn;
+        leftCol.jointMeta = leftMeta;
         if (leftCol.side === "L") {
-          clipXL = (eaveConnType === "horizontal") ? leftCol.outerX : (leftCol.outerX + leftCol.hTop + epGap);
+          clipXL = (leftConn === "horizontal") ? leftCol.outerX : (leftCol.outerX + leftCol.hTop + epGap);
+          leftIsColVert = (leftConn !== "horizontal");
+          leftIsColHoriz = (leftConn === "horizontal");
         } else if (leftCol.side === "M" && !leftCol.isRocker) {
-          clipXL = leftCol.axisX + leftCol.hTop * 0.5 + epGap;
+          clipXL = (leftConn === "horizontal") ? leftCol.axisX : (leftCol.axisX + leftCol.hTop * 0.5 + epGap);
+          leftIsColVert = (leftConn !== "horizontal");
+          leftIsColHoriz = (leftConn === "horizontal");
         }
+      } else if (leftIsRidge) {
+        clipXL = xL + epGap;
+      } else if (leftIsSplice) {
+        clipXL = xL + epGap * Math.max(0.5, Math.abs(u.x));
       }
 
-      // 右端裁剪（检查是否接右边柱或中柱）
+      // 右端裁剪（检查边柱、中柱、屋脊 J-R、分段拼接 J-S；逐节点尊重单节点平接/竖接覆写！）
       var rightCol = findColAxis(nr.pR.x);
+      var rightConn = getNodeConnType(nr.pR.nodeId);
+      var rightMeta = getNodeJointMeta(nr.pR.nodeId);
+      var rightIsColVert = false, rightIsColHoriz = false;
+      var rightIsRidge = !!ridgeNodeSet[nr.pR.nodeId], rightIsSplice = !!spliceNodeSet[nr.pR.nodeId];
       var clipXR = xR;
       if (rightCol && Math.abs(nr.pR.z - rightCol.zTop) < 500) {
+        rightCol.connType = rightConn;
+        rightCol.jointMeta = rightMeta;
         if (rightCol.side === "R") {
-          clipXR = (eaveConnType === "horizontal") ? rightCol.outerX : (rightCol.outerX - rightCol.hTop - epGap);
+          clipXR = (rightConn === "horizontal") ? rightCol.outerX : (rightCol.outerX - rightCol.hTop - epGap);
+          rightIsColVert = (rightConn !== "horizontal");
+          rightIsColHoriz = (rightConn === "horizontal");
         } else if (rightCol.side === "M" && !rightCol.isRocker) {
-          clipXR = rightCol.axisX - rightCol.hTop * 0.5 - epGap;
+          clipXR = (rightConn === "horizontal") ? rightCol.axisX : (rightCol.axisX - rightCol.hTop * 0.5 - epGap);
+          rightIsColVert = (rightConn !== "horizontal");
+          rightIsColHoriz = (rightConn === "horizontal");
         }
+      } else if (rightIsRidge) {
+        clipXR = xR - epGap;
+      } else if (rightIsSplice) {
+        clipXR = xR - epGap * Math.max(0.5, Math.abs(u.x));
       }
 
-      // 沿屋面线按 X 插值高度 h(x)
-      var spanX = Math.max(1, xR - xL);
+      // 沿屋面线按实际加工段左右端 [clipXL, clipXR] 插值截面高度 h(x)：
+      // 确保变截面斜梁在端板贴合面处的真实高度 === 标注截面高度 secL.h / secR.h（彻底消除立面下翼缘与 S1/S4/下排螺栓错位！）
+      var effSpanX = Math.max(1, clipXR - clipXL);
       function evalRafterSection(xMm) {
-        var frac = Math.max(0, Math.min(1, (xMm - xL) / spanX));
+        var frac = Math.max(0, Math.min(1, (xMm - clipXL) / effSpanX));
         var h = nr.secL.h + frac * (nr.secR.h - nr.secL.h);
         var tf = nr.secL.tf;
         var topPt = { x: xMm, z: rs.pStart.z + ((xMm - rs.pStart.x) / Math.max(1, rs.pEnd.x - rs.pStart.x)) * (rs.pEnd.z - rs.pStart.z) };
@@ -288,31 +337,35 @@
       var sL = evalRafterSection(clipXL);
       var sR = evalRafterSection(clipXR);
 
-      // 端面竖直截断（竖接/屋脊时竖直端面与下翼缘求交，消除尖角突刺）
+      // 端面竖直截断（柱竖接/平接柱中线/屋脊 J-R 时竖直端面与下翼缘求交，斜梁拼接 J-S 保持垂直上翼缘截面，绝不穿透双端板！）
       var botDir = { x: sR.botOut.x - sL.botOut.x, z: sR.botOut.z - sL.botOut.z };
       var botInDir = { x: sR.botIn.x - sL.botIn.x, z: sR.botIn.z - sL.botIn.z };
       var topInDir = { x: sR.topIn.x - sL.topIn.x, z: sR.topIn.z - sL.topIn.z };
       var vDir = { x: 0, z: 1 };
+      var vertCutL = leftIsColVert || leftIsColHoriz || leftIsRidge;
+      var vertCutR = rightIsColVert || rightIsColHoriz || rightIsRidge;
 
       var ptTopOutL = sL.topOut;
       var ptTopOutR = sR.topOut;
-      var ptBotOutL = (leftCol && Math.abs(nr.pL.z - leftCol.zTop) < 500) ? (intersectLines(sL.botOut, botDir, { x: clipXL, z: 0 }, vDir) || sL.botOut) : sL.botOut;
-      var ptBotOutR = (rightCol && Math.abs(nr.pR.z - rightCol.zTop) < 500) ? (intersectLines(sR.botOut, botDir, { x: clipXR, z: 0 }, vDir) || sR.botOut) : sR.botOut;
-      var ptTopInL = (leftCol && Math.abs(nr.pL.z - leftCol.zTop) < 500) ? (intersectLines(sL.topIn, topInDir, { x: clipXL, z: 0 }, vDir) || sL.topIn) : sL.topIn;
-      var ptTopInR = (rightCol && Math.abs(nr.pR.z - rightCol.zTop) < 500) ? (intersectLines(sR.topIn, topInDir, { x: clipXR, z: 0 }, vDir) || sR.topIn) : sR.topIn;
-      var ptBotInL = (leftCol && Math.abs(nr.pL.z - leftCol.zTop) < 500) ? (intersectLines(sL.botIn, botInDir, { x: clipXL, z: 0 }, vDir) || sL.botIn) : sL.botIn;
-      var ptBotInR = (rightCol && Math.abs(nr.pR.z - rightCol.zTop) < 500) ? (intersectLines(sR.botIn, botInDir, { x: clipXR, z: 0 }, vDir) || sR.botIn) : sR.botIn;
+      var ptBotOutL = vertCutL ? (intersectLines(sL.botOut, botDir, { x: clipXL, z: 0 }, vDir) || sL.botOut) : sL.botOut;
+      var ptBotOutR = vertCutR ? (intersectLines(sR.botOut, botDir, { x: clipXR, z: 0 }, vDir) || sR.botOut) : sR.botOut;
+      var ptTopInL = vertCutL ? (intersectLines(sL.topIn, topInDir, { x: clipXL, z: 0 }, vDir) || sL.topIn) : sL.topIn;
+      var ptTopInR = vertCutR ? (intersectLines(sR.topIn, topInDir, { x: clipXR, z: 0 }, vDir) || sR.topIn) : sR.topIn;
+      var ptBotInL = vertCutL ? (intersectLines(sL.botIn, botInDir, { x: clipXL, z: 0 }, vDir) || sL.botIn) : sL.botIn;
+      var ptBotInR = vertCutR ? (intersectLines(sR.botIn, botInDir, { x: clipXR, z: 0 }, vDir) || sR.botIn) : sR.botIn;
 
       // 记录端部标高信息供柱节点域裁剪使用
       if (leftCol) {
         leftCol.beamRightTopZ = ptTopOutL.z;
         leftCol.beamRightBotZ = ptBotOutL.z;
+        leftCol.beamRightBotInZ = ptBotInL.z;
         leftCol.beamRightSlope = rs.slope;
         leftCol.beamRightRoofPt = rs.pStart;
       }
       if (rightCol) {
         rightCol.beamLeftTopZ = ptTopOutR.z;
         rightCol.beamLeftBotZ = ptBotOutR.z;
+        rightCol.beamLeftBotInZ = ptBotInR.z;
         rightCol.beamLeftSlope = rs.slope;
         rightCol.beamLeftRoofPt = rs.pEnd;
       }
@@ -328,6 +381,10 @@
         slope: rs.slope,
         u: u,
         nDn: nDn,
+        leftIsHorizCol: leftIsColHoriz,
+        rightIsHorizCol: rightIsColHoriz,
+        leftColRef: leftCol,
+        rightColRef: rightCol,
         // 严格物理实体顶点（顺时针闭合：左上 → 右上 → 右下 → 左下）
         outerPoly: [ptTopOutL, ptTopOutR, ptBotOutR, ptBotOutL],
         topFlangeInner: [ptTopInL, ptTopInR],
@@ -356,39 +413,36 @@
           var xInBot = xOut + dir * sBot.h;
           var xInTop = xOut + dir * sTop.h;
 
-          // 柱顶屋面斜切标高计算
+          // 柱顶屋面斜切标高计算（逐柱尊重单节点平接/竖接覆写！）
+          var colConnE = ch.connType || eaveConnType;
+          var tepColE = (ch.jointMeta && ch.jointMeta.tep) ? ch.jointMeta.tep : 22;
           var slopeR = ch.side === "L" ? num(ch.beamRightSlope, 0.1) : num(ch.beamLeftSlope, -0.1);
           var refPt = ch.side === "L" ? ch.beamRightRoofPt : ch.beamLeftRoofPt;
           var zTopOut = z1;
           var zTopIn = z1;
+          var horizEpTopZE = null, horizSeamZE = null;
           var tCapMm = Math.max(sTop.tf || 12, num(cfg.eaveCapThickMm, 12));
           if (isTopSeg && refPt) {
-            if (eaveConnType === "horizontal") {
-              // 平接：柱顶截于梁下翼缘切点水平面
-              var zBotBeam = ch.side === "L" ? num(ch.beamRightBotZ, z1 - 500) : num(ch.beamLeftBotZ, z1 - 500);
-              zTopOut = zBotBeam;
-              zTopIn = zBotBeam;
-            } else if (eaveCapMode === "standard_top_ext") {
-              // 默认 standard_top_ext：柱顶水平截于端板顶面扣减封口板厚，使水平封口板顶面与上外伸端板顶齐平
-              var hExtTop = num(cfg.eaveTopExtMm, 100);
-              var zRoofIn = refPt.z + (xInTop - refPt.x) * slopeR;
-              zTopOut = zRoofIn + hExtTop - tCapMm;
-              zTopIn = zRoofIn + hExtTop - tCapMm;
+            if (colConnE === "horizontal") {
+              // 平接：上端板顶面与梁下翼缘内皮(顶面)齐平，柱顶严格止于下端板底面 (horizSeamZ - tep)！
+              var zBotInE = ch.side === "L" ? num(ch.beamRightBotInZ, z1 - 500) : num(ch.beamLeftBotInZ, z1 - 500);
+              horizEpTopZE = zBotInE;
+              horizSeamZE = zBotInE - tepColE;
+              zTopOut = horizSeamZE - tepColE;
+              zTopIn = horizSeamZE - tepColE;
             } else {
-              // flush_top：柱顶沿屋面坡线扣减斜封口板竖向投影厚 t_cap/cosα，使斜封口板顶面与屋面梁上翼缘顶皮 0mm 齐平
-              var cosA = 1 / Math.hypot(1, slopeR);
-              var dzCap = tCapMm / cosA;
-              zTopOut = refPt.z + (xOut - refPt.x) * slopeR - dzCap;
-              zTopIn = refPt.z + (xInTop - refPt.x) * slopeR - dzCap;
+              // PKPM 标准竖接（含上外伸与齐平两种模式）：柱顶顺屋面坡线与斜梁上翼缘 0mm 共线平齐（仅局部端板上外伸）
+              zTopOut = refPt.z + (xOut - refPt.x) * slopeR;
+              zTopIn = refPt.z + (xInTop - refPt.x) * slopeR;
             }
           }
 
-          // 节点域内翼缘折直点（下延至端板底 + 下部五段延伸长度 L_col_ext，保证定位牛腿、热影响区与 1:2.5 削斜全在铅垂段内）
+          // 节点域内翼缘折直点（紧贴柱下水平加劲肋/柱侧端板下伸对接段，杜绝 180mm 悬空无肋折角）
           var zKink = null;
           var zBeamBot = ch.side === "L" ? ch.beamRightBotZ : ch.beamLeftBotZ;
           var dEpBotMm = num(cfg.epBotMarginMm, 30);
-          var lColExtMm = num(cfg.eaveColExtMm, (cfg.useErectionLug === false) ? 140 : 190);
-          if (isTopSeg && eaveConnType !== "horizontal" && zBeamBot != null) {
+          var lColExtMm = num(cfg.eaveColExtMm, (cfg.useErectionLug === true) ? 80 : 60);
+          if (isTopSeg && colConnE !== "horizontal" && zBeamBot != null) {
             var zKinkTarget = zBeamBot - dEpBotMm - lColExtMm;
             if (zKinkTarget > z0 + 250 && zKinkTarget < zTopIn - 100) {
               zKink = zKinkTarget;
@@ -437,6 +491,9 @@
             zBot: z0,
             zTopOut: zTopOut,
             zTopIn: zTopIn,
+            horizSeamZ: horizSeamZE,
+            horizEpTopZ: horizEpTopZE,
+            connType: colConnE,
             zKink: zKink,
             secBot: sBot,
             secTop: sTop,
@@ -447,15 +504,26 @@
             midZ: 0.5 * (z0 + Math.min(zTopOut, zTopIn))
           };
         } else {
-          // 中柱：轴线居中对称展宽
+          // 中柱：轴线居中对称展宽（逐柱尊重单节点平接/竖接覆写！）
           var ax = ch.axisX;
+          var colConnM = ch.connType || eaveConnType;
+          var tepColM = (ch.jointMeta && ch.jointMeta.tep) ? ch.jointMeta.tep : 22;
           var xLBot = ax - sBot.h * 0.5, xRBot = ax + sBot.h * 0.5;
           var xLTop = ax - sTop.h * 0.5, xRTop = ax + sTop.h * 0.5;
           var zTopL = z1, zTopR = z1, zTopMid = z1;
+          var horizSeamZM = null, horizEpTopZM = null;
           if (isTopSeg) {
             if (ch.isRocker) {
-              var zBotM = Math.min(num(ch.beamLeftBotZ, z1 - 450), num(ch.beamRightBotZ, z1 - 450));
-              zTopL = zBotM; zTopR = zBotM; zTopMid = zBotM;
+              var zBotR = Math.min(num(ch.beamLeftBotZ, z1 - 450), num(ch.beamRightBotZ, z1 - 450));
+              zTopL = zBotR; zTopR = zBotR; zTopMid = zBotR;
+            } else if (colConnM === "horizontal") {
+              // 中柱平接：梁连续越过中柱顶，上水平端板顶面与梁下翼缘内皮(顶面)齐平，柱顶严格止于下水平端板底面！
+              var zBotInM = Math.min(num(ch.beamLeftBotInZ, z1 - 480), num(ch.beamRightBotInZ, z1 - 480));
+              horizEpTopZM = zBotInM;
+              horizSeamZM = zBotInM - tepColM;
+              zTopL = horizSeamZM - tepColM;
+              zTopR = horizSeamZM - tepColM;
+              zTopMid = horizSeamZM - tepColM;
             } else {
               if (ch.beamLeftRoofPt) { zTopL = ch.beamLeftRoofPt.z + (xLTop - ch.beamLeftRoofPt.x) * num(ch.beamLeftSlope, 0); }
               if (ch.beamRightRoofPt) { zTopR = ch.beamRightRoofPt.z + (xRTop - ch.beamRightRoofPt.x) * num(ch.beamRightSlope, 0); }
@@ -474,9 +542,12 @@
             zBot: z0,
             zTopOut: zTopMid,
             zTopIn: zTopMid,
+            horizSeamZ: horizSeamZM,
+            horizEpTopZ: horizEpTopZM,
+            connType: colConnM,
             secBot: sBot,
             secTop: sTop,
-            outerPoly: ch.isRocker ? [
+            outerPoly: (ch.isRocker || colConnM === "horizontal") ? [
               { x: xLBot, z: z0 }, { x: xLTop, z: zTopL }, { x: xRTop, z: zTopR }, { x: xRBot, z: z0 }
             ] : [
               { x: xLBot, z: z0 }, { x: xLTop, z: zTopL }, { x: ax, z: zTopMid }, { x: xRTop, z: zTopR }, { x: xRBot, z: z0 }

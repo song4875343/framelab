@@ -2263,6 +2263,38 @@
     };
   }
 
+  function estimateCraneBeamHFromAtlasUI(Q, baySpacingM) {
+    if (global.FramePortalJoint && typeof global.FramePortalJoint.estimateCraneGirderFromAtlas === "function") {
+      return global.FramePortalJoint.estimateCraneGirderFromAtlas(Q, baySpacingM);
+    }
+    var list = (global.FramePkpmSteelToolbox && Array.isArray(global.FramePkpmSteelToolbox.CRANE_ATLAS_PRESETS))
+      ? global.FramePkpmSteelToolbox.CRANE_ATLAS_PRESETS
+      : [
+          { span: 6.0, Q: 5, hw: 476, tt: 12, tb: 12, hRail: 100 },
+          { span: 6.0, Q: 10, hw: 600, tt: 12, tb: 12, hRail: 100 },
+          { span: 6.0, Q: 16, hw: 760, tt: 14, tb: 14, hRail: 100 },
+          { span: 6.0, Q: 20, hw: 800, tt: 16, tb: 14, hRail: 120 },
+          { span: 6.0, Q: 32, hw: 900, tt: 18, tb: 16, hRail: 120 },
+          { span: 7.5, Q: 10, hw: 700, tt: 12, tb: 12, hRail: 100 },
+          { span: 7.5, Q: 16, hw: 850, tt: 14, tb: 14, hRail: 100 },
+          { span: 7.5, Q: 20, hw: 900, tt: 16, tb: 14, hRail: 120 },
+          { span: 9.0, Q: 10, hw: 850, tt: 14, tb: 12, hRail: 100 },
+          { span: 9.0, Q: 16, hw: 1000, tt: 16, tb: 14, hRail: 100 },
+          { span: 9.0, Q: 20, hw: 1050, tt: 16, tb: 16, hRail: 120 },
+          { span: 12.0, Q: 10, hw: 1050, tt: 14, tb: 14, hRail: 100 },
+          { span: 12.0, Q: 16, hw: 1200, tt: 16, tb: 16, hRail: 120 },
+          { span: 12.0, Q: 20, hw: 1300, tt: 18, tb: 16, hRail: 120 }
+        ];
+    var qVal = Math.max(1, numVal(Q, 10));
+    var spVal = Math.max(3, numVal(baySpacingM, 6.0));
+    var stdSp = [6.0, 7.5, 9.0, 12.0];
+    var bestSp = stdSp[0], minD = Infinity;
+    stdSp.forEach(function (sp) { var d = Math.abs(sp - spVal); if (d < minD) { minD = d; bestSp = sp; } });
+    var pool = list.filter(function (it) { return Math.abs(it.span - bestSp) < 0.1; }).sort(function (a, b) { return a.Q - b.Q; });
+    var picked = pool.find(function (it) { return it.Q >= qVal - 0.1; }) || pool[pool.length - 1] || list[0];
+    return { H: picked.hw + picked.tt + picked.tb, hRail: picked.hRail || 120 };
+  }
+
   function applyPortalCraneDefaults(p) {
     if (!p) { return p; }
     p.hasCrane = true;
@@ -2275,6 +2307,10 @@
       if (!p.innerRocker) { p.midColSecStr = "H600×250×10×14"; }
       p.upperMidColSecStr = "H350×200×8×12";
       p.steppedColFlushOuter = true;
+      var estB = estimateCraneBeamHFromAtlasUI(p.craneQ, p.baySpacing);
+      if (estB && estB.H > 200) {
+        p.craneBeamH = Math.round((estB.H / 1000) * 1000) / 1000;
+      }
     }
     var pmInit = getPortalMeta(p);
     if (p.craneRailTopH >= pmInit.eaveH - 0.8) {
@@ -4168,6 +4204,8 @@
                   p.craneAlphaH = pickD.alphaH; p.cranePhiDyn = pickD.phiDyn;
                   p.craneMultiFactor = (pickD.duty === "A6_A7" || pickD.duty === "A8") ? 0.95 : 0.90;
                   p.craneRailH = Math.round((pickD.hRail / 1000) * 1000) / 1000;
+                  var estPickD = estimateCraneBeamHFromAtlasUI(pickD.Q, p.baySpacing);
+                  if (estPickD && estPickD.H > 200) { p.craneBeamH = Math.round((estPickD.H / 1000) * 1000) / 1000; }
                 } else {
                   p.craneLibId = "";
                 }
@@ -4198,6 +4236,8 @@
                 p.cranePhiDyn = recP.phiDyn;
                 p.craneMultiFactor = (recP.duty === "A6_A7" || recP.duty === "A8") ? 0.95 : 0.90;
                 p.craneRailH = Math.round((recP.hRail / 1000) * 1000) / 1000;
+                var estRecP = estimateCraneBeamHFromAtlasUI(recP.Q, p.baySpacing);
+                if (estRecP && estRecP.H > 200) { p.craneBeamH = Math.round((estRecP.H / 1000) * 1000) / 1000; }
                 p.craneBeamG = Math.round((recP.gTrack + (recP.Q >= 32 ? 1.6 : (recP.Q >= 16 ? 1.1 : 0.75))) * 100) / 100;
                 if (recP.isSuspended) { p.craneColMode = "corbel"; }
               }

@@ -24,17 +24,20 @@
     result: null,             // designPortalFrame() 结果
     scene: null,              // buildDetailSheetScene() 场景树
     highlightCode: "",
-    // 画布缩放平移状态
+    // 画布 viewBox 缩放平移状态（支持 20% ~ 10000% 矢量无损缩放）
     zoom: 1,
-    panX: 0,
-    panY: 0,
-    // 弹窗临时状态
+    vbX: 0,
+    vbY: 0,
+    // 弹窗临时状态（含弹窗 SVG 独立缩放平移状态）
     modalOpen: false,
     modalCode: "",
     modalTab: "svg",          // 'svg' | 'checks' | 'calc'
     modalDraftParams: null,
     modalSplitOne: false,
-    modalSplitNodeId: null
+    modalSplitNodeId: null,
+    modalZoom: 1,
+    modalVbX: 0,
+    modalVbY: 0
   };
 
   var hostApi = null; // 由 index.html 注入 { getContext, setStatusHelp }
@@ -50,7 +53,7 @@
     if (!state.config) {
       state.config = (global.FramePortalJoint && global.FramePortalJoint.defaultConfig)
         ? global.FramePortalJoint.defaultConfig()
-        : { frameIdx: 0, steelGrade: "Q355B", eaveConnType: "vertical", boltGrade: "10.9S", boltWorkType: "friction", muFriction: 0.45, boltDiaMode: "auto", fixedBaseStyle: "boot", weldGrade: "grade2", enableKinkStiffener: true, kinkStiffThick: 0, webStiffMode: "auto", webStiffSpacingMm: 1800, webStiffThick: 8, webStiffCutbackMm: 60, sheetSize: "A1", elevScale: "auto", detailScale: 10, showElev: true, showDetails: true, showBom: true, showNotes: true, theme: "dark" };
+        : { frameIdx: 0, steelGrade: "Q355B", eaveConnType: "vertical", boltGrade: "10.9S", boltWorkType: "friction", muFriction: 0.45, boltDiaMode: "auto", fixedBaseStyle: "boot", weldGrade: "grade2", enableKinkStiffener: true, kinkStiffThick: 0, webStiffMode: "off", webStiffSpacingMm: 1800, webStiffThick: 8, webStiffCutbackMm: 0, sheetSize: "A1", elevScale: "auto", detailScale: 10, showElev: true, showDetails: true, showBom: true, showNotes: true, theme: "dark" };
     }
     return state.config;
   }
@@ -136,8 +139,8 @@
         [20, 22, 24, 27].map(function (d) { return '<option value="' + d + '"' + (Number(cfg.boltDiaMode) === d ? ' selected' : '') + '>M' + d + '</option>'; }).join("") +
         '</select></div>');
       h.push('<div class="pd-field"><label>刚接柱脚构造</label><select id="pd-cfg-bstyle">' +
-        '<option value="boot"' + (cfg.fixedBaseStyle !== "plate" ? ' selected' : '') + '>靴梁式(默认)</option>' +
-        '<option value="plate"' + (cfg.fixedBaseStyle === "plate" ? ' selected' : '') + '>平板加劲肋式</option>' +
+        '<option value="plate"' + (cfg.fixedBaseStyle !== "boot" ? ' selected' : '') + '>平板加劲肋式(默认)</option>' +
+        '<option value="boot"' + (cfg.fixedBaseStyle === "boot" ? ' selected' : '') + '>靴梁式</option>' +
         '</select></div>');
       h.push('<div class="pd-field"><label>翼缘对接焊缝</label><select id="pd-cfg-weld">' +
         '<option value="grade2"' + (cfg.weldGrade !== "grade1" ? ' selected' : '') + '>二级全熔透</option>' +
@@ -151,8 +154,8 @@
         '</select></div>');
       h.push('<div class="pd-field"><label>柱外偏距 (mm)</label><input type="number" step="10" min="0" max="400" id="pd-cfg-coloff" value="' + (cfg.colOuterOffsetMm || 0) + '"/></div>');
       h.push('<div class="pd-field"><label>檐口构造方式</label><select id="pd-cfg-eavecap">' +
-        '<option value="standard_top_ext"' + (cfg.eaveCapMode !== "flush_top" && cfg.eaveCapMode !== "flush_roof" ? ' selected' : '') + '>标准上外伸+水平封口板(默认)</option>' +
-        '<option value="flush_top"' + (cfg.eaveCapMode === "flush_top" || cfg.eaveCapMode === "flush_roof" ? ' selected' : '') + '>屋面齐平无外伸(斜封口板)</option>' +
+        '<option value="standard_top_ext"' + (cfg.eaveCapMode !== "flush_top" && cfg.eaveCapMode !== "flush_roof" ? ' selected' : '') + '>双端板外伸+顺坡斜封板(PKPM默认)</option>' +
+        '<option value="flush_top"' + (cfg.eaveCapMode === "flush_top" || cfg.eaveCapMode === "flush_roof" ? ' selected' : '') + '>屋面齐平无上外伸(斜封板)</option>' +
         '</select></div>');
       h.push('<div class="pd-field"><label>单段最大运输长 (m)</label><input type="number" step="0.5" min="6" max="18" id="pd-cfg-maxlen" value="' + (cfg.maxTransportLenM || 12.0) + '"/></div>');
       h.push('</div>');
@@ -176,7 +179,7 @@
           var barCol = g.ok ? (g.maxRatio > 0.85 ? "#f59e0b" : "#22c55e") : "#ef4444";
           var subTxt = "";
           if (g.kind === "ZJ") {
-            subTxt = (c.isFixed ? (c.baseStyle === "boot" ? "靴梁刚接" : "平板刚接") : "铰接平板") + " · 底板" + c.params.Lbase + "×" + c.params.Bbase + "×" + c.params.tBase + " · " + c.nAnchors + "M" + c.anchorD;
+            subTxt = (c.isFixed ? (c.baseStyle === "boot" ? "靴梁刚接" : "平板刚接") : "铰接平板") + " · 底板" + c.params.Lbase + "×" + c.params.Bbase + "×" + c.params.tBase + " · " + c.nAnchors + "-Ø" + (c.holeD || (c.anchorD + 12)) + "孔";
           } else if (g.kind === "J-C") {
             subTxt = "实腹钢牛腿 · " + c.plateSpec + " · D=" + fx(c.params.Dmax, 0) + "kN";
           } else if (c.isRocker) {
@@ -198,41 +201,58 @@
         var splitNodes = (res.topo && res.topo.rafterSplitNodes) || [];
         if (splitNodes.length) {
           h.push('<div style="margin-top:8px;padding:7px 8px;border:1px solid var(--bd-soft);border-radius:5px;background:var(--bg-card)">');
-          h.push('<div style="font-size:11px;font-weight:700;margin-bottom:5px">屋面梁变截面分界点（J-S 拼接 / S6 折角肋二选一）</div>');
+          h.push('<div style="font-size:11px;font-weight:700;margin-bottom:5px">屋面梁变截面处构造选择（垂直上翼缘加劲肋 S6 / 拼接节点 J-S）</div>');
           splitNodes.forEach(function (sn) {
-            var isBolt = sn.mode === "bolt_splice";
+            var curM = sn.mode || "welded_kink";
             h.push('<div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;margin-bottom:4px;gap:6px">' +
-              '<span>X=' + fx(sn.x, 2) + 'm (' + (isBolt ? '现场螺栓 J-S' : '工厂焊接 S6') + ')</span>' +
-              '<button type="button" class="ibtn" data-pd-splice-toggle="' + sn.nodeId + '" data-pd-splice-mode="' + (isBolt ? 'welded_kink' : 'bolt_splice') + '" style="height:20px;font-size:10px;padding:0 6px">' +
-              (isBolt ? '切为工厂焊接 S6' : '切为螺栓拼接 J-S') + '</button></div>');
+              '<span>X=' + fx(sn.x, 2) + 'm</span>' +
+              '<select data-pd-splice-sel="' + sn.nodeId + '" style="height:22px;font-size:10.5px;padding:0 5px;background:var(--bg-input);color:var(--tx-1);border:1px solid var(--bd-ctrl);border-radius:3px">' +
+              '<option value="welded_kink"' + (curM === "welded_kink" ? ' selected' : '') + '>垂直上翼缘加劲肋 (S6)</option>' +
+              '<option value="bolt_splice"' + (curM === "bolt_splice" ? ' selected' : '') + '>高强螺栓拼接节点 (J-S)</option>' +
+              '<option value="none"' + (curM === "none" ? ' selected' : '') + '>直接焊接不设肋</option>' +
+              '</select></div>');
           });
           h.push('</div>');
         }
       }
 
     } else if (state.step === 2) {
-      // ── ③ 构件本体加劲肋（S6 折角横肋 + S7 腹板中间横向肋） ──
+      // ── ③ 构件本体加劲肋（S6 变截面折角横肋 + S7 腹板均匀垂直中间肋） ──
       var nS6 = res && res.bodyStiffeners ? res.bodyStiffeners.s6.length : 0;
       var nS7 = res && res.bodyStiffeners ? res.bodyStiffeners.s7.reduce(function (a, b) { return a + b.nPositions; }, 0) : 0;
-      h.push('<div style="font-size:11.5px;font-weight:700;margin-bottom:8px">3 构件本体设计级加劲肋（S6 / S7）</div>');
+      var splitNodes3 = (res && res.topo && res.topo.rafterSplitNodes) || [];
+      h.push('<div style="font-size:11.5px;font-weight:700;margin-bottom:8px">3 构件本体加劲肋设置（S6 变截面 / S7 腹板）</div>');
 
       h.push('<div style="padding:8px;border:1px solid var(--bd-soft);border-radius:5px;margin-bottom:8px;background:var(--bg-card)">');
-      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-s6-en"' + (cfg.enableKinkStiffener !== false ? ' checked' : '') + '/><b>S6 变截面翼缘折角横肋</b></label><span style="font-size:10.5px;color:var(--tx-2)">识别 ' + nS6 + ' 处</span></div>');
-      h.push('<div class="pd-field"><label>折角肋板厚 (mm，0=自动匹配 8~12mm)</label><input type="number" id="pd-s6-t" min="0" max="24" step="2" value="' + cfg.kinkStiffThick + '"/></div>');
+      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-s6-en"' + (cfg.enableKinkStiffener !== false ? ' checked' : '') + '/><b>S6 变截面处垂直上翼缘加劲肋</b></label><span style="font-size:10.5px;color:var(--tx-2)">当前 ' + nS6 + ' 处</span></div>');
+      h.push('<div class="pd-field" style="margin-bottom:6px"><label>折角肋板厚 (mm，0=自动匹配 8~12mm)</label><input type="number" id="pd-s6-t" min="0" max="24" step="2" value="' + cfg.kinkStiffThick + '"/></div>');
+      if (splitNodes3.length) {
+        h.push('<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:4px">各变截面处构造（可逐点切换为螺栓拼接 J-S 或垂直上翼缘加劲肋 S6）：</div>');
+        splitNodes3.forEach(function (sn) {
+          var curM = sn.mode || "welded_kink";
+          h.push('<div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;margin-bottom:4px;gap:6px">' +
+            '<span>X=' + fx(sn.x, 2) + 'm</span>' +
+            '<select data-pd-splice-sel="' + sn.nodeId + '" style="height:22px;font-size:10.5px;padding:0 5px;background:var(--bg-input);color:var(--tx-1);border:1px solid var(--bd-ctrl);border-radius:3px">' +
+            '<option value="welded_kink"' + (curM === "welded_kink" ? ' selected' : '') + '>垂直上翼缘加劲肋 (S6)</option>' +
+            '<option value="bolt_splice"' + (curM === "bolt_splice" ? ' selected' : '') + '>高强螺栓拼接节点 (J-S)</option>' +
+            '<option value="none"' + (curM === "none" ? ' selected' : '') + '>不设加劲肋</option>' +
+            '</select></div>');
+        });
+      }
       h.push('</div>');
 
       h.push('<div style="padding:8px;border:1px solid var(--bd-soft);border-radius:5px;margin-bottom:8px;background:var(--bg-card)">');
-      h.push('<div style="font-size:11.5px;font-weight:600;margin-bottom:6px">S7 腹板抗剪中间横向加劲肋 (当前 ' + nS7 + ' 道)</div>');
+      h.push('<div style="font-size:11.5px;font-weight:600;margin-bottom:6px">S7 截面中间腹板加劲肋 (当前 ' + nS7 + ' 道)</div>');
       h.push('<div class="pd-grid2">');
       h.push('<div class="pd-field"><label>布置方式</label><select id="pd-s7-mode">' +
-        '<option value="auto"' + (cfg.webStiffMode === "auto" ? ' selected' : '') + '>按 GB 51022 自动判别</option>' +
-        '<option value="manual"' + (cfg.webStiffMode === "manual" ? ' selected' : '') + '>手动指定间距</option>' +
-        '<option value="off"' + (cfg.webStiffMode === "off" ? ' selected' : '') + '>关闭中间肋</option>' +
+        '<option value="off"' + ((cfg.webStiffMode || "off") === "off" ? ' selected' : '') + '>不设置（门刚默认）</option>' +
+        '<option value="manual"' + (cfg.webStiffMode === "manual" ? ' selected' : '') + '>按均匀间距设置</option>' +
+        '<option value="auto"' + (cfg.webStiffMode === "auto" ? ' selected' : '') + '>按高厚比自动判别</option>' +
         '</select></div>');
-      h.push('<div class="pd-field"><label>间距 (mm)</label><input type="number" id="pd-s7-sp" min="600" max="4000" step="100" value="' + cfg.webStiffSpacingMm + '"/></div>');
+      h.push('<div class="pd-field"><label>均匀间距 (mm)</label><input type="number" id="pd-s7-sp" min="600" max="4000" step="100" value="' + cfg.webStiffSpacingMm + '"/></div>');
       h.push('<div class="pd-field"><label>肋板厚 ts (mm)</label><input type="number" id="pd-s7-t" min="6" max="16" step="2" value="' + cfg.webStiffThick + '"/></div>');
-      h.push('<div class="pd-field"><label>受拉侧断开 (mm)</label><input type="number" id="pd-s7-cut" min="50" max="100" step="5" value="' + cfg.webStiffCutbackMm + '"/></div>');
-      h.push('</div></div>');
+      h.push('<div class="pd-field"><label>下端断开 (0=顶紧下翼缘)</label><input type="number" id="pd-s7-cut" min="0" max="100" step="10" value="' + (cfg.webStiffCutbackMm || 0) + '"/></div>');
+      h.push('</div><div style="font-size:10px;color:var(--tx-2)">注：开启后每道加劲肋均垂直上翼缘、沿构件均匀排布并顶紧下翼缘。</div></div>');
 
     } else {
       // ── ④ 出图与导出 ──
@@ -365,12 +385,11 @@
       });
       card.addEventListener("click", function () { openJointModal(code); });
     });
-    host.querySelectorAll("[data-pd-splice-toggle]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var nid = btn.getAttribute("data-pd-splice-toggle");
-        var nextMode = btn.getAttribute("data-pd-splice-mode");
+    host.querySelectorAll("[data-pd-splice-sel]").forEach(function (sel) {
+      sel.addEventListener("change", function () {
+        var nid = sel.getAttribute("data-pd-splice-sel");
         if (nid) {
-          state.spliceNodeModes[nid] = nextMode;
+          state.spliceNodeModes[nid] = sel.value;
           runCompute();
           renderSidebar();
           renderStage();
@@ -384,7 +403,7 @@
     bindCfg("pd-s7-mode", "webStiffMode", null, true);
     bindCfg("pd-s7-sp", "webStiffSpacingMm", function (e) { return Number(e.value) || 1800; }, true);
     bindCfg("pd-s7-t", "webStiffThick", function (e) { return Number(e.value) || 8; }, true);
-    bindCfg("pd-s7-cut", "webStiffCutbackMm", function (e) { return Number(e.value) || 60; }, true);
+    bindCfg("pd-s7-cut", "webStiffCutbackMm", function (e) { return Math.max(0, Number(e.value) || 0); }, true);
 
     // ④ 出图绑定
     bindCfg("pd-out-layout", "sheetLayoutMode", null, true);
@@ -404,15 +423,150 @@
   }
 
   // =========================================================================
+  // 通用 CAD 矢量 SVG viewBox 无限无损缩放/拖拽引擎（支持主图框 & 节点设置弹窗）
+  // =========================================================================
+  function getSvgBaseDims(svg) {
+    if (!svg) { return { w: 841, h: 594 }; }
+    var bw = Number(svg.getAttribute("data-base-w"));
+    var bh = Number(svg.getAttribute("data-base-h"));
+    if (isFinite(bw) && bw > 0 && isFinite(bh) && bh > 0) { return { w: bw, h: bh }; }
+    var vb = (svg.getAttribute("viewBox") || "0 0 841 594").trim().split(/\s+/).map(Number);
+    return { w: (vb[2] > 0 ? vb[2] : 841), h: (vb[3] > 0 ? vb[3] : 594) };
+  }
+
+  function clientToSvgPoint(svg, clientX, clientY) {
+    if (!svg) { return { x: 0, y: 0 }; }
+    if (svg.getScreenCTM) {
+      var ctm = svg.getScreenCTM();
+      if (ctm && ctm.inverse) {
+        var pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        var out = pt.matrixTransform(ctm.inverse());
+        return { x: out.x, y: out.y };
+      }
+    }
+    var r = svg.getBoundingClientRect();
+    var vb = (svg.getAttribute("viewBox") || "0 0 841 594").trim().split(/\s+/).map(Number);
+    return {
+      x: vb[0] + ((clientX - r.left) / Math.max(1, r.width)) * vb[2],
+      y: vb[1] + ((clientY - r.top) / Math.max(1, r.height)) * vb[3]
+    };
+  }
+
+  function applySvgViewBox(svg, cam, labelEl) {
+    if (!svg) { return; }
+    var base = getSvgBaseDims(svg);
+    var vw = base.w / cam.zoom;
+    var vh = base.h / cam.zoom;
+    svg.setAttribute("viewBox", cam.vbX.toFixed(3) + " " + cam.vbY.toFixed(3) + " " + vw.toFixed(3) + " " + vh.toFixed(3));
+    if (labelEl) { labelEl.textContent = Math.round(cam.zoom * 100) + "%"; }
+  }
+
+  function resetCameraObj(cam, svg, labelEl) {
+    cam.zoom = 1;
+    cam.vbX = 0;
+    cam.vbY = 0;
+    applySvgViewBox(svg, cam, labelEl);
+  }
+
+  function bindSvgPanZoom(containerEl, getSvgFn, cam, getLabelFn, onClickFn) {
+    if (!containerEl || containerEl._pdPanZoomBound) { return; }
+    containerEl._pdPanZoomBound = true;
+    var dragging = false, moved = false, startClientX = 0, startClientY = 0, startSvgPt = null, startVbX = 0, startVbY = 0;
+
+    containerEl.addEventListener("wheel", function (ev) {
+      var svg = getSvgFn();
+      if (!svg) { return; }
+      ev.preventDefault();
+      var base = getSvgBaseDims(svg);
+      var beforePt = clientToSvgPoint(svg, ev.clientX, ev.clientY);
+      var fac = ev.deltaY < 0 ? 1.22 : (1 / 1.22);
+      var oldZ = cam.zoom;
+      var newZ = Math.max(0.2, Math.min(100, oldZ * fac));
+      if (Math.abs(newZ - oldZ) < 1e-6) { return; }
+      var oldW = base.w / oldZ, oldH = base.h / oldZ;
+      var newW = base.w / newZ, newH = base.h / newZ;
+      var rx = (beforePt.x - cam.vbX) / Math.max(1e-6, oldW);
+      var ry = (beforePt.y - cam.vbY) / Math.max(1e-6, oldH);
+      cam.zoom = newZ;
+      cam.vbX = beforePt.x - rx * newW;
+      cam.vbY = beforePt.y - ry * newH;
+      applySvgViewBox(svg, cam, getLabelFn ? getLabelFn() : null);
+    }, { passive: false });
+
+    containerEl.addEventListener("mousedown", function (ev) {
+      if (ev.button !== 0) { return; }
+      if (ev.target && ev.target.closest && ev.target.closest(".pd-modal-svg-tools")) { return; }
+      var svg = getSvgFn();
+      if (!svg) { return; }
+      dragging = true;
+      moved = false;
+      startClientX = ev.clientX;
+      startClientY = ev.clientY;
+      startSvgPt = clientToSvgPoint(svg, ev.clientX, ev.clientY);
+      startVbX = cam.vbX;
+      startVbY = cam.vbY;
+      containerEl.classList.add("dragging");
+    });
+
+    window.addEventListener("mousemove", function (ev) {
+      if (!dragging) { return; }
+      var svg = getSvgFn();
+      if (!svg || !startSvgPt) { return; }
+      if (Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) > 4) { moved = true; }
+      // 用起始 viewBox 计算像素→SVG 坐标换算比例，拖拽手势 1:1 跟手无抖动
+      var r = svg.getBoundingClientRect();
+      var base = getSvgBaseDims(svg);
+      var vw = base.w / cam.zoom, vh = base.h / cam.zoom;
+      var scale = Math.max(vw / Math.max(1, r.width), vh / Math.max(1, r.height));
+      cam.vbX = startVbX - (ev.clientX - startClientX) * scale;
+      cam.vbY = startVbY - (ev.clientY - startClientY) * scale;
+      applySvgViewBox(svg, cam, getLabelFn ? getLabelFn() : null);
+    });
+
+    window.addEventListener("mouseup", function () {
+      if (!dragging) { return; }
+      dragging = false;
+      containerEl.classList.remove("dragging");
+    });
+
+    containerEl.addEventListener("dblclick", function (ev) {
+      if (ev.target && ev.target.closest && ev.target.closest(".pd-modal-svg-tools")) { return; }
+      resetCameraObj(cam, getSvgFn(), getLabelFn ? getLabelFn() : null);
+    });
+
+    if (onClickFn) {
+      containerEl.addEventListener("click", function (ev) {
+        if (moved) { return; }
+        onClickFn(ev);
+      });
+    }
+  }
+
+  // =========================================================================
   // 中央交互详图画布 (#portalDetailStage)
   // =========================================================================
-  function resetView() { state.zoom = 1; state.panX = 0; state.panY = 0; applyTransform(); }
-  function applyTransform() {
-    var cv = $("pd-stage-canvas");
-    if (cv) { cv.style.transform = "translate(" + state.panX + "px," + state.panY + "px) scale(" + state.zoom + ")"; }
-    var zl = $("pd-zoom-lbl");
-    if (zl) { zl.textContent = Math.round(state.zoom * 100) + "%"; }
+  function getStageCam() {
+    return {
+      get zoom() { return state.zoom; }, set zoom(v) { state.zoom = v; },
+      get vbX() { return state.vbX; }, set vbX(v) { state.vbX = v; },
+      get vbY() { return state.vbY; }, set vbY(v) { state.vbY = v; }
+    };
   }
+  function getModalCam() {
+    return {
+      get zoom() { return state.modalZoom; }, set zoom(v) { state.modalZoom = v; },
+      get vbX() { return state.modalVbX; }, set vbX(v) { state.modalVbX = v; },
+      get vbY() { return state.modalVbY; }, set vbY(v) { state.modalVbY = v; }
+    };
+  }
+  function getStageSvg() {
+    var cv = $("pd-stage-canvas");
+    return cv ? cv.querySelector("svg") : null;
+  }
+  function resetView() { resetCameraObj(getStageCam(), getStageSvg(), $("pd-zoom-lbl")); }
+  function applyTransform() { applySvgViewBox(getStageSvg(), getStageCam(), $("pd-zoom-lbl")); }
 
   function renderStage() {
     var stg = $("portalDetailStage");
@@ -423,14 +577,14 @@
     if (!stg.querySelector(".pd-stage-bar")) {
       stg.innerHTML =
         '<div class="pd-stage-bar">' +
-          '<div class="pd-stage-bar-grp"><b id="pd-stage-title">门式刚架设计详图</b><span id="pd-stage-hint" style="color:var(--tx-2)">滚轮缩放 · 拖拽平移 · 单击任意节点圈/大样框弹出详细设置</span></div>' +
+          '<div class="pd-stage-bar-grp"><b id="pd-stage-title">门式刚架设计详图</b><span id="pd-stage-hint" style="color:var(--tx-2)">滚轮无级缩放(20%~10000%) · 拖拽平移 · 双击复位 · 单击节点弹窗设置</span></div>' +
           '<div class="pd-stage-bar-grp">' +
             '<div id="pd-sheet-tabs" style="display:inline-flex;gap:3px;margin-right:6px">' +
               '<button type="button" class="ibtn" id="pd-tab-elev" style="height:22px;padding:0 8px">立面图</button>' +
               '<button type="button" class="ibtn" id="pd-tab-detail" style="height:22px;padding:0 8px">节点详图</button>' +
               '<button type="button" class="ibtn" id="pd-btn-layout-mode" style="height:22px;padding:0 7px" title="切换分图/合图">分图</button>' +
             '</div>' +
-            '<span id="pd-zoom-lbl" style="font-family:monospace;min-width:42px;text-align:right">100%</span>' +
+            '<span id="pd-zoom-lbl" style="font-family:monospace;min-width:48px;text-align:right">100%</span>' +
             '<button type="button" class="ibtn" id="pd-btn-fit" style="height:22px;padding:0 7px">适应画布</button>' +
             '<button type="button" class="ibtn" id="pd-btn-theme" style="height:22px;padding:0 7px">深/浅底色</button>' +
             '<button type="button" class="ibtn" id="pd-btn-quick-dxf" style="height:22px;padding:0 7px">导出 DXF</button>' +
@@ -468,49 +622,16 @@
     var cfg = ensureConfig();
     cv.innerHTML = global.FramePortalDetailScene.renderSheetSVG(state.scene, {
       theme: cfg.theme,
-      highlightCode: state.highlightCode
+      highlightCode: state.highlightCode,
+      screenCad: true
     });
+    applyTransform();
   }
 
   function bindStageInteractions() {
     var vp = $("pd-stage-vp");
     if (!vp) { return; }
-    var dragging = false, moved = false, sx = 0, sy = 0, px0 = 0, py0 = 0;
-
-    vp.addEventListener("wheel", function (ev) {
-      ev.preventDefault();
-      var rect = vp.getBoundingClientRect();
-      var mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
-      var fac = ev.deltaY < 0 ? 1.15 : (1 / 1.15);
-      var nz = Math.max(0.4, Math.min(8, state.zoom * fac));
-      state.panX = mx - (mx - state.panX) * (nz / state.zoom);
-      state.panY = my - (my - state.panY) * (nz / state.zoom);
-      state.zoom = nz;
-      applyTransform();
-    }, { passive: false });
-
-    vp.addEventListener("mousedown", function (ev) {
-      if (ev.button !== 0) { return; }
-      dragging = true; moved = false;
-      sx = ev.clientX; sy = ev.clientY;
-      px0 = state.panX; py0 = state.panY;
-      vp.classList.add("dragging");
-    });
-    window.addEventListener("mousemove", function (ev) {
-      if (!dragging) { return; }
-      var dx = ev.clientX - sx, dy = ev.clientY - sy;
-      if (Math.hypot(dx, dy) > 4) { moved = true; }
-      state.panX = px0 + dx; state.panY = py0 + dy;
-      applyTransform();
-    });
-    window.addEventListener("mouseup", function () {
-      if (!dragging) { return; }
-      dragging = false;
-      vp.classList.remove("dragging");
-    });
-
-    vp.addEventListener("click", function (ev) {
-      if (moved) { return; }
+    bindSvgPanZoom(vp, getStageSvg, getStageCam(), function () { return $("pd-zoom-lbl"); }, function (ev) {
       var t = ev.target && ev.target.closest ? ev.target.closest("[data-joint-code]") : null;
       if (t) {
         var code = t.getAttribute("data-joint-code");
@@ -591,6 +712,9 @@
     state.modalDraftParams = JSON.parse(JSON.stringify((g.calc && g.calc.params) || {}));
     state.modalSplitOne = false;
     state.modalSplitNodeId = (g.instances && g.instances[0]) ? g.instances[0].nodeId : null;
+    state.modalZoom = 1;
+    state.modalVbX = 0;
+    state.modalVbY = 0;
     renderJointModal();
   }
 
@@ -668,7 +792,14 @@
     var c = liveGroup.calc;
     var h = [];
     if (state.modalTab === "svg") {
-      h.push('<div class="pd-modal-svg-box">' + global.FramePortalDetailScene.renderJointDetailSVG(liveGroup, cfg, { theme: cfg.theme }) + '</div>');
+      h.push('<div class="pd-modal-svg-box" id="pd-m-svg-box">' +
+        '<div class="pd-modal-svg-tools">' +
+          '<span style="opacity:0.75">滚轮缩放·拖拽</span>' +
+          '<span id="pd-m-zoom-lbl" style="font-family:monospace;min-width:38px;text-align:right">' + Math.round(state.modalZoom * 100) + '%</span>' +
+          '<button type="button" id="pd-m-svg-fit">适应</button>' +
+        '</div>' +
+        global.FramePortalDetailScene.renderJointDetailSVG(liveGroup, cfg, { theme: cfg.theme, screenCad: true }) +
+      '</div>');
       // 底部 4 张 KPI 卡片
       var kpis = (c.checks || []).slice(0, 4);
       h.push('<div class="pd-kpi-row">');
@@ -703,8 +834,8 @@
       h.push('<div class="pd-grid2">');
       if (g.rep.isFixed) {
         h.push('<div class="pd-field"><label>刚接柱脚型式</label><select data-pf="baseStyle">' +
-          '<option value="boot"' + (dp.baseStyle !== "plate" ? ' selected' : '') + '>靴梁式刚接</option>' +
-          '<option value="plate"' + (dp.baseStyle === "plate" ? ' selected' : '') + '>平板加劲肋刚接</option></select></div>');
+          '<option value="plate"' + (dp.baseStyle !== "boot" ? ' selected' : '') + '>平板加劲肋式刚接(默认)</option>' +
+          '<option value="boot"' + (dp.baseStyle === "boot" ? ' selected' : '') + '>靴梁式刚接</option></select></div>');
       }
       h.push('<div class="pd-field"><label>底板长 L (mm)</label><input type="number" step="10" data-pf="Lbase" value="' + (dp.Lbase || 560) + '"/></div>');
       h.push('<div class="pd-field"><label>底板宽 B (mm)</label><input type="number" step="10" data-pf="Bbase" value="' + (dp.Bbase || 360) + '"/></div>');
@@ -715,16 +846,19 @@
       h.push('</div>');
       h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useShearKey"' + (dp.useShearKey ? ' checked' : '') + '/>柱底设置抗剪键</label></div>');
     } else if (g.kind === "J-C") {
-      h.push('<div class="pd-sec-hdr"><span>1. 吊车实腹钢牛腿尺寸</span></div>');
+      h.push('<div class="pd-sec-hdr"><span>1. 吊车实腹钢牛腿与吊车梁尺寸</span></div>');
       h.push('<div class="pd-grid2">');
       h.push('<div class="pd-field"><label>最大轮压 Dmax (kN)</label><input type="number" step="5" data-pf="Dmax" value="' + (dp.Dmax || 180) + '"/></div>');
-      h.push('<div class="pd-field"><label>轨道偏心距 e (mm)</label><input type="number" step="10" data-pf="eccMm" value="' + (dp.eccMm || 500) + '"/></div>');
-      h.push('<div class="pd-field"><label>悬臂总长 L (mm)</label><input type="number" step="10" data-pf="cantL" value="' + (dp.cantL || 700) + '"/></div>');
+      h.push('<div class="pd-field"><label>下柱面至轨中 e (mm)</label><input type="number" step="10" data-pf="eccMm" value="' + (dp.eccMm || 450) + '"/></div>');
+      h.push('<div class="pd-field"><label>悬臂总长 L (mm)</label><input type="number" step="10" data-pf="cantL" value="' + (dp.cantL || 650) + '"/></div>');
       h.push('<div class="pd-field"><label>根部高度 hRoot (mm)</label><input type="number" step="10" data-pf="hRoot" value="' + (dp.hRoot || 500) + '"/></div>');
-      h.push('<div class="pd-field"><label>端部高度 hTip (mm)</label><input type="number" step="10" data-pf="hTip" value="' + (dp.hTip || 300) + '"/></div>');
+      h.push('<div class="pd-field"><label>端部高度 hTip (mm)</label><input type="number" step="10" data-pf="hTip" value="' + (dp.hTip || 280) + '"/></div>');
       h.push('<div class="pd-field"><label>翼缘厚 tf (mm)</label><input type="number" step="2" data-pf="tfCorbel" value="' + (dp.tfCorbel || 14) + '"/></div>');
       h.push('<div class="pd-field"><label>腹板厚 tw (mm)</label><input type="number" step="2" data-pf="twCorbel" value="' + (dp.twCorbel || 10) + '"/></div>');
-      h.push('<div class="pd-field"><label>柱水平肋/支承肋厚</label><input type="number" step="2" data-pf="bearRibT" value="' + (dp.bearRibT || 12) + '"/></div>');
+      h.push('<div class="pd-field"><label>吊车梁高 H (mm · 图集估算)</label><input type="number" step="10" data-pf="craneBeamH" value="' + (dp.craneBeamH || 624) + '"/></div>');
+      h.push('<div class="pd-field"><label>钢轨高度 hRail (mm)</label><input type="number" step="2" data-pf="railH" value="' + (dp.railH || 120) + '"/></div>');
+      h.push('<div class="pd-field"><label>支承肋厚 (mm)</label><input type="number" step="2" data-pf="bearRibT" value="' + (dp.bearRibT || 12) + '"/></div>');
+      h.push('<div class="pd-field"><label>制动连接板厚 (mm)</label><input type="number" step="2" data-pf="tiePlateT" value="' + (dp.tiePlateT || 12) + '"/></div>');
       h.push('</div>');
     } else if (g.kind === "J-M" && g.rep.isRocker) {
       h.push('<div class="pd-sec-hdr"><span>1. 摇摆中柱顶封头铰接参数</span></div>');
@@ -738,6 +872,14 @@
     } else {
       // 端板刚接（J-E / J-R / J-S / J-M 刚接）
       h.push('<div class="pd-sec-hdr"><span>1. 连接方式与端板尺寸</span><button type="button" class="ibtn" id="pd-m-autoopt" style="height:20px;font-size:10.5px;padding:0 6px">⚡自动优选</button></div>');
+      if (g.kind === "J-S") {
+        var curSpliceMode = dp._spliceNodeMode || "bolt_splice";
+        h.push('<div class="pd-field" style="margin-bottom:6px"><label>变截面节点构造（梁法兰拼接 / 垂直上翼缘加劲板二选一）</label><select data-pf="_spliceNodeMode">' +
+          '<option value="bolt_splice"' + (curSpliceMode === "bolt_splice" ? ' selected' : '') + '>梁法兰(端板)拼接节点（默认·上伸带栓）</option>' +
+          '<option value="welded_kink"' + (curSpliceMode === "welded_kink" ? ' selected' : '') + '>改为工厂焊接 + 垂直上翼缘加劲板 (S6)</option>' +
+          '<option value="none"' + (curSpliceMode === "none" ? ' selected' : '') + '>改为直接焊接不设加劲板</option>' +
+          '</select></div>');
+      }
       h.push('<div class="pd-grid2">');
       if (g.kind === "J-E" || g.kind === "J-M") {
         var isFlushM = (dp.eaveCapMode === "flush_top" || dp.eaveCapMode === "flush_roof");
@@ -746,8 +888,8 @@
           '<option value="horizontal"' + (dp.connType === "horizontal" ? ' selected' : '') + '>平接（柱顶水平端板）</option></select></div>');
         if (dp.connType !== "horizontal") {
           h.push('<div class="pd-field"><label>檐口顶部构造</label><select data-pf="eaveCapMode">' +
-            '<option value="standard_top_ext"' + (!isFlushM ? ' selected' : '') + '>标准上外伸+水平封口板</option>' +
-            '<option value="flush_top"' + (isFlushM ? ' selected' : '') + '>屋面齐平无外伸(斜封口板)</option></select></div>');
+            '<option value="standard_top_ext"' + (!isFlushM ? ' selected' : '') + '>双端板外伸+顺坡斜封板</option>' +
+            '<option value="flush_top"' + (isFlushM ? ' selected' : '') + '>屋面齐平无上外伸(斜封板)</option></select></div>');
         }
         h.push('<div class="pd-field"><label>柱翼缘连接区</label><select data-pf="colFlangeMatch">' +
           '<option value="match_ep"' + (dp.colFlangeMatch !== "keep_col" ? ' selected' : '') + '>局部换等厚板(同端板)</option>' +
@@ -777,22 +919,38 @@
       h.push('<div class="pd-sec-hdr"><span>3. 设计级加劲板与焊缝（实时联动）</span></div>');
       if (g.kind === "J-E" || g.kind === "J-M") {
         if (dp.connType !== "horizontal") {
-          h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS1ColHoriz"' + (dp.useS1ColHoriz !== false ? ' checked' : '') + '/>S1 柱腹板对位横肋</label><input type="number" step="2" data-pf="s1T" value="' + (dp.s1T || 12) + '" title="板厚 mm"/></div>');
-          h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS2CapOrBoot"' + (dp.useS2CapOrBoot !== false ? ' checked' : '') + '/>S2 柱顶封口冠板</label><input type="number" step="2" data-pf="s2T" value="' + (dp.s2T || 12) + '"/></div>');
+          h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS1ColHoriz"' + (dp.useS1ColHoriz !== false ? ' checked' : '') + '/>S1 柱腹板下水平加劲肋</label><input type="number" step="2" data-pf="s1T" value="' + (dp.s1T || 12) + '" title="板厚 mm"/></div>');
+          h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS2CapOrBoot"' + (dp.useS2CapOrBoot !== false ? ' checked' : '') + '/>S2 柱顶顺坡斜封板</label><input type="number" step="2" data-pf="s2T" value="' + (dp.s2T || 12) + '"/></div>');
         } else {
           h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS2CapOrBoot"' + (dp.useS2CapOrBoot !== false ? ' checked' : '') + '/>S2 平接竖靴板+承压竖肋</label><input type="number" step="2" data-pf="s2T" value="' + (dp.s2T || 12) + '"/></div>');
         }
         h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS3DiagRib"' + (liveCalc.params && liveCalc.params.useS3Actual ? ' checked' : '') + '/>S3 节点域对角斜加劲肋</label><input type="number" step="2" data-pf="s3T" value="' + (dp.s3T || 10) + '"/></div>');
         if (dp.connType !== "horizontal") {
-          h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useErectionLug"' + (dp.useErectionLug !== false ? ' checked' : '') + '/>S_lug 柱侧安装定位牛腿(顶面不焊)</label><input type="number" step="10" min="100" data-pf="hazClearMm" value="' + (dp.hazClearMm || 100) + '" title="焊缝热影响区净空 L_haz (mm)"/></div>');
+          h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useErectionLug"' + (dp.useErectionLug === true ? ' checked' : '') + '/>S_lug 柱侧施工定位托块(可选)</label><input type="number" step="10" min="40" data-pf="hazClearMm" value="' + (dp.hazClearMm || 60) + '" title="柱侧端板下伸对接余量 (mm)"/></div>');
         }
       }
-      h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS4ExtRib"' + (liveCalc.params && liveCalc.params.useS4Actual ? ' checked' : '') + '/>S4 端板外伸梯形背肋</label><input type="number" step="2" data-pf="s4T" value="' + (dp.s4T || 10) + '"/></div>');
-      h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS5InnerRib"' + (dp.useS5InnerRib ? ' checked' : '') + '/>S5 端板内排栓间横向小肋</label><input type="number" step="2" data-pf="s5T" value="' + (dp.s5T || 10) + '"/></div>');
+      h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS4ExtRib"' + (liveCalc.params && liveCalc.params.useS4Actual ? ' checked' : '') + '/>S4 端板外伸对称小三角肋</label><input type="number" step="2" data-pf="s4T" value="' + (dp.s4T || 10) + '"/></div>');
+      h.push('<div class="pd-chk-row"><label><input type="checkbox" data-pf="useS5InnerRib"' + (liveCalc.params && liveCalc.params.useS5Actual ? ' checked' : '') + '/>S5 端板内排栓间双侧横肋</label><input type="number" step="2" data-pf="s5T" value="' + (dp.s5T || 10) + '"/></div>');
       h.push('<div class="pd-grid2"><div class="pd-field"><label>腹板角焊缝 hf (mm)</label><input type="number" min="4" max="14" step="1" data-pf="hfWeb" value="' + (dp.hfWeb || 8) + '"/></div>' +
         '<div class="pd-field"><label>肋板角焊缝 hf (mm)</label><input type="number" min="4" max="12" step="1" data-pf="hfRib" value="' + (dp.hfRib || 6) + '"/></div></div>');
     }
     return h.join("");
+  }
+
+  function initModalSvgInteraction() {
+    var box = $("pd-m-svg-box");
+    if (!box) { return; }
+    var getModalSvg = function () { return box.querySelector("svg"); };
+    var getModalLbl = function () { return $("pd-m-zoom-lbl"); };
+    applySvgViewBox(getModalSvg(), getModalCam(), getModalLbl());
+    bindSvgPanZoom(box, getModalSvg, getModalCam(), getModalLbl, null);
+    var fitBtn = $("pd-m-svg-fit");
+    if (fitBtn) {
+      fitBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        resetCameraObj(getModalCam(), getModalSvg(), getModalLbl());
+      });
+    }
   }
 
   function refreshModalLiveOnly(g) {
@@ -800,7 +958,10 @@
     var liveCalc = global.FramePortalJoint.recalcSingleGroup(g, state.modalDraftParams, cfg) || g.calc;
     var liveGroup = Object.assign({}, g, { calc: liveCalc, ok: liveCalc.ok, maxRatio: liveCalc.maxRatio });
     var lv = $("pd-m-left-view");
-    if (lv) { lv.innerHTML = buildModalLeftContent(liveGroup, cfg); }
+    if (lv) {
+      lv.innerHTML = buildModalLeftContent(liveGroup, cfg);
+      initModalSvgInteraction();
+    }
     var st = $("pd-m-status");
     if (st) {
       st.style.color = liveCalc.ok ? "#22c55e" : "#ef4444";
@@ -809,6 +970,7 @@
   }
 
   function bindModalEvents(el, g, groups, idx) {
+    initModalSvgInteraction();
     if ($("pd-m-close")) { $("pd-m-close").addEventListener("click", closeJointModal); }
     if ($("pd-m-cancel")) { $("pd-m-cancel").addEventListener("click", closeJointModal); }
     if ($("pd-m-prev")) { $("pd-m-prev").addEventListener("click", function () { if (idx > 0) { openJointModal(groups[idx - 1].code); } }); }
@@ -878,12 +1040,27 @@
 
     if ($("pd-m-apply")) {
       $("pd-m-apply").addEventListener("click", function () {
+        if (g.kind === "J-S" && state.modalDraftParams && state.modalDraftParams._spliceNodeMode && state.modalDraftParams._spliceNodeMode !== "bolt_splice") {
+          var targetMode = state.modalDraftParams._spliceNodeMode;
+          if (state.modalSplitOne && state.modalSplitNodeId != null) {
+            state.spliceNodeModes[state.modalSplitNodeId] = targetMode;
+          } else {
+            (g.instances || []).forEach(function (inst) { state.spliceNodeModes[inst.nodeId] = targetMode; });
+          }
+          runCompute();
+          closeJointModal();
+          renderSidebar();
+          renderStage();
+          return;
+        }
+        var cleanParams = JSON.parse(JSON.stringify(state.modalDraftParams || {}));
+        delete cleanParams._spliceNodeMode;
         if (state.modalSplitOne && state.modalSplitNodeId != null) {
           state.splitNodeIds[state.modalSplitNodeId] = true;
           var splitKey = g.kind + "__SPLIT_" + state.modalSplitNodeId;
-          state.jointOverrides[splitKey] = JSON.parse(JSON.stringify(state.modalDraftParams));
+          state.jointOverrides[splitKey] = cleanParams;
         } else {
-          state.jointOverrides[g.code] = JSON.parse(JSON.stringify(state.modalDraftParams));
+          state.jointOverrides[g.code] = cleanParams;
         }
         runCompute();
         closeJointModal();

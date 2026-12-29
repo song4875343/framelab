@@ -102,7 +102,10 @@ const st24 = buildPortalState({
 const res24 = FL.runPipeline(st24, { runSpectrum: false, autoWind: false, runDesign: true });
 check("单跨 24m 求解成功", res24.ok && res24.combos.length >= 3, `combos=${res24.combos.length}`);
 const pd24 = res24.designPortalJoints({ eaveConnType: "vertical", boltGrade: "10.9S" });
-check("单跨 24m (半跨≤12m) 默认识别 3 类主节点 (J-E/J-R/ZJ) + S6 折角肋（J-S 与 S6 互斥）", pd24.groups.length === 3 && !pd24.groups.some((g) => g.kind === "J-S") && pd24.bodyStiffeners.s6.length >= 2, `groups=${pd24.groups.map((g) => g.code + ":" + g.kind).join(",")}, s6=${pd24.bodyStiffeners.s6.length}`);
+const jsGroups24 = pd24.groups.filter((g) => g.kind === "J-S");
+check("单跨 24m 变截面处默认设为梁法兰拼接节点 J-S 且端板上伸带螺栓 (nTopExt >= 1)",
+  jsGroups24.length >= 1 && jsGroups24.every((g) => g.calc && g.calc.params && g.calc.params.nTopExt >= 1 && g.calc.params.useS4Actual),
+  `groups=${pd24.groups.map((g) => g.code + ":" + g.kind).join(",")}, J-S_nTopExt=${jsGroups24.map((g) => g.calc.params.nTopExt).join(",")}`);
 check("单跨 24m 全部主节点自动优选通过", pd24.ok, `pass=${pd24.summary.passCount}/${pd24.summary.totalGroups}, maxEta=${pd24.summary.maxRatio}`);
 const eave24 = pd24.groups.find((g) => g.kind === "J-E");
 check("单跨 24m 边柱节点归并 ×2", eave24 && eave24.count === 2, `code=${eave24 && eave24.code}`);
@@ -265,14 +268,15 @@ check("同坡屋面梁上翼缘严格共线 (点到坡线距离 < 0.01mm)",
   (geom24 && geom24.roofSlopes && geom24.roofSlopes.length >= 2) && maxRoofCollinearErrMm < 0.01,
   `slopes=${geom24 ? geom24.roofSlopes.length : 0}, maxRoofCollinearErr=${maxRoofCollinearErrMm.toFixed(5)}mm`);
 
-// 11.2 J-S 与 S6 严格互斥：一键切换为现场螺栓拼接后出现 J-S 且该节点 S6 消失
+// 11.2 J-S 与 S6 严格互斥：默认全为 J-S 梁法兰拼接，一键切换为垂直上翼缘加劲肋 (welded_kink) 后移除 J-S 并生成 S6
 const splitNids = (pd24.topo && pd24.topo.rafterSplitNodes || []).map((x) => x.nodeId);
-const forceSpliceMap = {};
-splitNids.forEach((id) => { forceSpliceMap[id] = "bolt_splice"; });
-const pd24Splice = res24.designPortalJoints({ spliceNodeModes: forceSpliceMap });
-check("变截面分界点切换为现场螺栓拼接 (J-S) 后生成 J-S 且移除对应 S6",
-  splitNids.length >= 2 && pd24Splice.groups.some((g) => g.kind === "J-S") && pd24Splice.bodyStiffeners.s6.length === 0,
-  `groups=${pd24Splice.groups.map((g) => g.code + ":" + g.kind).join(",")}, s6=${pd24Splice.bodyStiffeners.s6.length}`);
+const forceKinkMap = {};
+splitNids.forEach((id) => { forceKinkMap[id] = "welded_kink"; });
+const pd24Kink = res24.designPortalJoints({ spliceNodeModes: forceKinkMap });
+const pd24Splice = pd24;
+check("变截面分界点切换为垂直上翼缘加劲肋 (S6) 后移除 J-S 并生成对应 S6（与 J-S 严格互斥）",
+  splitNids.length >= 2 && !pd24Kink.groups.some((g) => g.kind === "J-S") && pd24Kink.bodyStiffeners.s6.length >= 2,
+  `kinkGroups=${pd24Kink.groups.map((g) => g.code + ":" + g.kind).join(",")}, s6=${pd24Kink.bodyStiffeners.s6.length}`);
 
 // 11.3 5mm 模数化排布 + 水平边距 eLeft === eRight + flush_roof 下 nTopExt === 0 + S4 默认开启
 const epGroups24 = pd24Splice.groups.filter((g) => g.calc && g.calc.params && g.calc.params.Bep);
@@ -342,12 +346,14 @@ const allDrill5mm = rightBoltChains.length > 0 && rightBoltChains.every((dc) => 
 check("A-A 右侧纯钻孔尺寸链每段均为 5mm 整倍数且 0mm 闭合 (绝不混入翼缘厚/碎段)", allDrill5mm,
   `chains=${rightBoltChains.length}, sample=${rightBoltChains[0] ? rightBoltChains[0].segments.join("|") + "=" + rightBoltChains[0].total : ""}`);
 
-// 12.2 下部五段式构造 + 安装定位牛腿 S_lug + 柱内翼缘换厚板 CF_ext 计入加劲板与 BOM
+// 12.2 PKPM 双端板构造（柱顶顺坡斜封板 S2 + 对称双侧小三角肋 S4 + 柱侧端板下伸直连柱内翼缘 L_col_ext + 可选 S_lug）
 const lzEave = eaveStd && eaveStd.calc && eaveStd.calc.lowerZone;
-const hasSlug = !!(eaveStd && eaveStd.calc.stiffeners.some((s) => s.code === "S_lug"));
-check("边柱 J-E 下部五段式构造参数与 L_col_ext (10mm模数) 及 S_lug 定位牛腿完整生成",
-  !!lzEave && lzEave.useErectionLug === true && lzEave.lugGap === 2 && lzEave.lugH === 45 && lzEave.lugW === 100 && lzEave.hazClearMm >= 100 && (lzEave.L_col_ext % 10 === 0) && hasSlug,
-  lzEave ? `dEpBot=${lzEave.dEpBot}, L_col_ext=${lzEave.L_col_ext}, haz=${lzEave.hazClearMm}, S_lug=${hasSlug}` : "missing");
+const s4Item = eaveStd && eaveStd.calc && eaveStd.calc.stiffeners.find((s) => s.code === "S4");
+const eaveWithLug = PortalJoint.autoDesignEndplateJoint(synthEave, cfgDef, { useErectionLug: true });
+const hasSlugOpt = !!(eaveWithLug && eaveWithLug.lowerZone && eaveWithLug.lowerZone.useErectionLug && eaveWithLug.stiffeners.some((s) => s.code === "S_lug"));
+check("边柱 J-E 对标 PKPM：柱侧端板下伸紧凑对接 L_col_ext(10mm模数)、对称双侧小三角肋 S4、可选 S_lug 正常切换",
+  !!lzEave && lzEave.L_col_ext >= 50 && lzEave.L_col_ext <= 90 && (lzEave.L_col_ext % 10 === 0) && !!s4Item && s4Item.count >= 2 && hasSlugOpt,
+  lzEave ? `dEpBot=${lzEave.dEpBot}, L_col_ext=${lzEave.L_col_ext}, S4.count=${s4Item && s4Item.count}, S_lug_opt=${hasSlugOpt}` : "missing");
 
 // 12.3 几何引擎：边柱内翼缘铅垂段下延至 zBeamBot - dEpBot - L_col_ext，且 flush_top 精确 0mm 齐平
 const pd24Flush = res24.designPortalJoints({ config: { eaveCapMode: "flush_top" } });
@@ -369,16 +375,84 @@ check("panelShearMode='thick_web' 时节点域超剪自动局部加厚柱腹板�
   !!thickWebRes && thickWebRes.panelCheck && thickWebRes.panelCheck.mode === "thick_web" && thickWebRes.panelCheck.twPanel > 6 && !thickWebRes.panelCheck.useS3 && thickWebRes.panelCheck.ok,
   thickWebRes && thickWebRes.panelCheck ? `tw=${thickWebRes.panelCheck.twOrig}->${thickWebRes.panelCheck.twPanel}mm, useS3=${thickWebRes.panelCheck.useS3}, ok=${thickWebRes.panelCheck.ok}` : "missing");
 
-// 12.5 三视图图面验收：含 A-A 与 B-B 剖面、零 UI 状态串 (✔ η=)、且 activeSheet='detail' 与 'details' 均生效
+// 12.5 三视图图面验收：含 A-A 与 B-B 剖面、零焊缝箭头符号（统一说明）、零 UI 状态串 (✔ η=)、且 activeSheet='detail' 与 'details' 均生效
 const detTexts = scDet.entities.filter((e) => e.type === "text").map((e) => e.text || "");
 const hasAA = detTexts.some((t) => t.includes("A-A"));
 const hasBB = detTexts.some((t) => t.includes("B-B"));
 const hasUiLeak = detTexts.some((t) => t.includes("✔ η=") || t.includes("✘ 超限"));
+const weldSymCount = scDet.entities.filter((e) => e.layer === "WELD_SYM").length;
 const scDetAlias = PortalScene.buildDetailSheetScene(pd24, Object.assign({}, pd24.config, { sheetLayoutMode: "split", activeSheet: "details" }));
 const detAliasOk = scDetAlias.entities.some((e) => e.type === "text" && (e.text || "").includes("主节点设计详图"));
-check("J-E 三视图包含 A-A 钻孔剖视与 B-B 节点域水平剖面，且 CAD 图面零 UI 状态串",
-  hasAA && hasBB && !hasUiLeak && detAliasOk,
-  `A-A=${hasAA}, B-B=${hasBB}, uiLeak=${hasUiLeak}, aliasOk=${detAliasOk}`);
+check("J-E 三视图包含 A-A 钻孔剖视与 B-B 节点域水平剖面，图面零焊缝符号、零 UI 状态串",
+  hasAA && hasBB && weldSymCount === 0 && !hasUiLeak && detAliasOk,
+  `A-A=${hasAA}, B-B=${hasBB}, weldSym=${weldSymCount}, uiLeak=${hasUiLeak}, aliasOk=${detAliasOk}`);
+
+// 12.6 边柱与中柱端板平接（对标 PKPM 图 1 & 图 3）：均输出「端板平接」与「A-A 水平端板俯视」且尺寸链 0mm 闭合
+const pd3FHoriz = res3F.designPortalJoints({ config: { eaveConnType: "horizontal", fixedBaseStyle: "boot" } });
+const scDet3H = PortalScene.buildDetailSheetScene(pd3FHoriz, Object.assign({}, pd3FHoriz.config, { sheetLayoutMode: "split", activeSheet: "detail" }));
+const detHTexts = scDet3H.entities.filter((e) => e.type === "text").map((e) => e.text || "");
+const jeHorizOk = detHTexts.some((t) => t.includes("边柱梁柱刚接节点") && t.includes("端板平接"));
+const jmHorizOk = detHTexts.some((t) => t.includes("多跨中柱顶刚接节点") && t.includes("端板平接"));
+const planViewCount = detHTexts.filter((t) => t.includes("A-A 水平端板俯视")).length;
+const horizChainsClosed = scDet3H.audit.dimChains.length > 0 && scDet3H.audit.dimChains.every((dc) => dc.sum === dc.total);
+check("边柱 J-E 与中柱 J-M 端板平接均正确绘制水平端板大样与横向 A-A 俯视图且 0mm 闭合",
+  jeHorizOk && jmHorizOk && planViewsCountOk(planViewCount) && horizChainsClosed,
+  `JE_horiz=${jeHorizOk}, JM_horiz=${jmHorizOk}, planViews=${planViewCount}, chains=${scDet3H.audit.dimChains.length}`);
+
+// 12.7 柱脚定位尺寸链（X+Y 双向螺栓孔定位 0mm 闭合 + 中间加劲板 + 零地脚螺栓杆）与腹板加劲肋默认关闭
+const zjGrp24 = pd24.groups.find((g) => g.kind === "ZJ");
+const hasBaseHoleX = scDet.audit.dimChains.some((dc) => dc.tag === "base_plan_holes_x" && dc.sum === dc.total);
+const hasBaseHoleY = scDet.audit.dimChains.some((dc) => dc.tag === "base_plan_holes_y" && dc.sum === dc.total);
+const hasMidBaseRib = zjGrp24 && zjGrp24.calc && zjGrp24.calc.stiffeners.some((s) => s.name.includes("中间加劲"));
+const hasBaseNote = detTexts.some((t) => t.includes("螺栓孔") && t.includes("地脚螺栓见基础图"));
+check("柱脚底板含 X/Y 双向螺栓孔 0mm 闭合定位尺寸链、腹板中间加劲板且钢架图不绘地脚螺栓",
+  hasBaseHoleX && hasBaseHoleY && hasMidBaseRib && hasBaseNote,
+  `holeX=${hasBaseHoleX}, holeY=${hasBaseHoleY}, midRib=${hasMidBaseRib}, note=${hasBaseNote}`);
+
+const s7DefaultOff = (pd24.bodyStiffeners.s7 || []).length === 0;
+const pd24ManualS7 = res24.designPortalJoints({ config: { webStiffMode: "manual", webStiffSpacingMm: 1200, webStiffCutbackMm: 0 } });
+const s7ManualOn = (pd24ManualS7.bodyStiffeners.s7 || []).length > 0 && pd24ManualS7.bodyStiffeners.s7.every((x) => x.cutbackMm === 0);
+check("腹板中间加劲肋 S7 默认不设置，手动指定间距后均匀生成且默认 0mm 顶紧下翼缘",
+  s7DefaultOff && s7ManualOn,
+  `defaultS7=${(pd24.bodyStiffeners.s7 || []).length}, manualS7=${(pd24ManualS7.bodyStiffeners.s7 || []).length}`);
+
+// 12.8 阶形柱 + 吊车牛腿 (J-C)：按 20G520/05G514 吊车梁图集估算吊车梁高度 + 钢轨 + 端部封头板 + 制动连接板 + 零焊缝符号
+const stCrane = buildPortalState({
+  spans: [18, 18], eaveH: 7.5, slope: 0.05, roofType: "double",
+  colSecStr: "H600x250x10x14", upperColSecStr: "H350x200x8x12",
+  midColSecStr: "H600x250x10x14", upperMidColSecStr: "H350x200x8x12",
+  beamSecStr: "H(550~350)x220x8x12",
+  outerSupport: "fixed", innerSupport: "fixed", innerRocker: false,
+  hasCrane: true, craneColMode: "stepped", steppedColFlushOuter: true,
+  craneQ: 16, craneRailTopH: 6.0, craneBeamH: 0.788, craneRailH: 0.120, craneEcc: 0.75,
+  baySpacing: 6.0, spacing: 6.0, matKey: "Q355B", applyWind: true, applySnow: true
+});
+const resCrane = FL.runPipeline(stCrane, { runSpectrum: false, autoWind: false, runDesign: true });
+const pdCrane = resCrane.designPortalJoints({ eaveConnType: "vertical", boltGrade: "10.9S" });
+const jcEdge = pdCrane.groups.find((g) => g.kind === "J-C" && g.rep.side !== "M");
+const jcMid = pdCrane.groups.find((g) => g.kind === "J-C" && g.rep.side === "M");
+const scCraneElev = PortalScene.buildPortalDetailScene(pdCrane, { sheetMode: "elevation" });
+const scCraneEdgeDet = PortalScene.buildSingleJointPreviewScene(jcEdge, pdCrane.config);
+const scCraneMidDet = PortalScene.buildSingleJointPreviewScene(jcMid, pdCrane.config);
+const jcAtlasOk = jcEdge && jcEdge.calc && jcEdge.calc.params.craneBeamH === 788 && jcEdge.calc.params.isStepped === true &&
+  jcEdge.calc.params.eccMm === 450 && jcEdge.calc.params.eccUpperFaceMm === 700;
+const jcZeroWeldSym = scCraneElev.entities.filter((e) => e.layer === "WELD_SYM").length === 0 &&
+  scCraneEdgeDet.entities.filter((e) => e.layer === "WELD_SYM").length === 0 &&
+  scCraneMidDet.entities.filter((e) => e.layer === "WELD_SYM").length === 0;
+const jcHasRailPoly = scCraneEdgeDet.entities.some((e) => e.type === "polyline" && e.pts && e.pts.length === 14) &&
+  scCraneElev.entities.some((e) => e.type === "polyline" && e.pts && e.pts.length === 14);
+const craneRailChains = scCraneElev.audit.dimChains.filter((dc) => (dc.tag || "").startsWith("elev_crane_rails_"));
+const craneElevTexts = scCraneElev.entities.filter((e) => e.type === "text").map((e) => e.text || "");
+const hasCorbelAndRailElev = craneElevTexts.some((t) => t.includes("牛腿顶")) && craneElevTexts.some((t) => t.includes("轨顶"));
+const craneChainsClosed = craneRailChains.length === 2 && craneRailChains.every((dc) => dc.sum === dc.total && dc.segments.length === 3);
+check("阶形柱牛腿按 20G520 图集估算吊车梁高(H788)，立面与详图同步绘制上柱对位竖向传力加劲板、敞口无封板牛腿、吊车梁、钢轨与制动连接板且零焊缝符号",
+  jcAtlasOk && jcZeroWeldSym && jcHasRailPoly && !!jcMid && jcEdge.calc.stiffeners.some((s) => s.code === "S9d"),
+  `H=${jcEdge && jcEdge.calc.params.craneBeamH}, atlas=${jcEdge && jcEdge.calc.params.craneAtlasRef}, railPoly=${jcHasRailPoly}, weldSym0=${jcZeroWeldSym}`);
+check("立面图含吊车梁水平定位尺寸链(0mm闭合)、牛腿顶+轨顶标高、柱分段尺寸与梁顶分段截面标注",
+  craneChainsClosed && hasCorbelAndRailElev,
+  `craneChains=${craneRailChains.map((c) => c.segments.join("|")).join(";")}, corbel+railElev=${hasCorbelAndRailElev}`);
+
+function planViewsCountOk(n) { return n >= 2; }
 
 console.log(`\n=== 验收结果：PASS ${pass} / FAIL ${fail} ===`);
 if (fail > 0) process.exit(1);
