@@ -8698,8 +8698,6 @@
     for (var i = 0; i < btns.length; i++) { btns[i].className = (btns[i] === b) ? "active" : ""; }
     syncViewOpts();
     if (window.FrameYJKUI && FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
-    if (window.FrameRaftUI && FrameRaftUI.loadData) { FrameRaftUI.loadData(s.foundation || null); }
-    if (window.FramePortalDetailUI && FramePortalDetailUI.setData) { FramePortalDetailUI.setData(s.portalDetail || null); }
     if (typeof window.__updateRibbonOverflowUI === "function") { window.__updateRibbonOverflowUI(); }
     draw();
     drawForceCharts();
@@ -12298,6 +12296,8 @@
     applyDToUI();
     syncDimUI();
     if (window.FrameYJKUI && FrameYJKUI.syncChrome) { FrameYJKUI.syncChrome(); }
+    if (window.FrameRaftUI && FrameRaftUI.loadData) { FrameRaftUI.loadData(s.foundation || null); }
+    if (window.FramePortalDetailUI && FramePortalDetailUI.setData) { FramePortalDetailUI.setData(s.portalDetail || null); }
 
     if (hasRestoredResults) {
       caseAnas = restoredRes.caseAnas || {};
@@ -12966,6 +12966,7 @@
         addNode: addNode,
         addMemberById: addMemberById,
         addAreaByIds: addAreaByIds,
+        setPortalMeta: function (pm) { if (model) { model.portalMeta = pm || null; } },
         applyFreeSlabDefaultLoads: function (aid, qD, qL) {
           if (!loadCaseStore) { return; }
           if (loadCaseStore.D && isFinite(qD) && Math.abs(qD) > 1e-12) {

@@ -158,16 +158,17 @@
       webStiffSpacingMm: 1800,        // 均匀布置间距 mm（垂直上翼缘、顶紧下翼缘）
       webStiffThick: 8,               // 中间肋板厚 mm
       webStiffCutbackMm: 0,           // 下端距下翼缘断开距离（默认 0mm = 顶紧下翼缘）
-      // 第 ④ 步：图面排版选项
-      sheetSize: "A1",                // 'A1' | 'A2'
-      sheetLayoutMode: "split",       // "split"（PKPM分图：立面+详图）| "combined"（单张合图）
-      activeSheet: "elev",            // split 模式下当前页签："elev" | "details"
+      // 第 ④ 步：图面排版选项（双图标准：01 设计图[上立面+下全套节点详图] / 02 材料复核图[左立面+右两列材料表]）
+      sheetSize: "A1",                // 'A1' | 'A2' | 'A0'
+      sheetLayoutMode: "two_sheet",   // "two_sheet"（默认双图：设计图 + 材料复核图）| 兼容旧值 "split" / "combined"
+      activeSheet: "design",          // "design"（01 设计图）| "material"（02 材料复核图）
       elevScale: "auto",              // 'auto' | 50 | 60 | 80 | 100
       detailScale: 10,                // 10 | 15
       showElev: true,
       showDetails: true,
       showBom: true,
-      showNotes: true,
+      showNotes: false,               // 设计图默认不附设计总说明
+      showCraneEnvelope: true,        // 立面图显示吊车左右上下轮廓与安全净距校核标注
       theme: "dark"                   // 'dark'（深色 CAD）| 'light'（白底蓝图）
     }, overrides || {});
   }
@@ -271,22 +272,30 @@
       adj[fm.b].push({ fm: fm, atEnd: "b", otherId: fm.a });
     });
 
-    // 柱轴线 X 列表（按柱底节点聚类）
+    // 柱轴线 X 列表（按柱底节点聚类，阶形柱上下段优先取下柱柱脚 X）
     var colXList = [];
-    frameMembers.forEach(function (fm) {
-      if (!fm.isCol) { return; }
-      var xm = 0.5 * (num(fm.na.x, 0) + num(fm.nb.x, 0));
-      var exists = colXList.some(function (cx) { return Math.abs(cx - xm) < 0.25; });
+    var colMembersSorted = frameMembers.filter(function (fm) { return fm.isCol; }).sort(function (u, v) {
+      return Math.min(num(u.na.z, 0), num(u.nb.z, 0)) - Math.min(num(v.na.z, 0), num(v.nb.z, 0));
+    });
+    colMembersSorted.forEach(function (fm) {
+      var aLow = num(fm.na.z, 0) <= num(fm.nb.z, 0);
+      var xm = aLow ? num(fm.na.x, 0) : num(fm.nb.x, 0);
+      var exists = colXList.some(function (cx) { return Math.abs(cx - xm) < 0.45; });
       if (!exists) { colXList.push(xm); }
     });
     colXList.sort(function (a, b) { return a - b; });
+
+    // 建筑定位轴线（优先读取模板记录的 archColXs，保证模型按外柱皮向里偏移建模时仍精确标注建筑跨度）
+    var archColXList = (portalMeta && Array.isArray(portalMeta.archColXs) && portalMeta.archColXs.length === colXList.length)
+      ? portalMeta.archColXs.slice()
+      : colXList.slice();
 
     // 为每根柱细化角色：colOuter / colInner / colRocker
     frameMembers.forEach(function (fm) {
       if (!fm.isCol) { return; }
       var xm = 0.5 * (num(fm.na.x, 0) + num(fm.nb.x, 0));
-      var isLeftEdge = colXList.length > 0 && Math.abs(xm - colXList[0]) < 0.25;
-      var isRightEdge = colXList.length > 1 && Math.abs(xm - colXList[colXList.length - 1]) < 0.25;
+      var isLeftEdge = colXList.length > 0 && Math.abs(xm - colXList[0]) < 0.45;
+      var isRightEdge = colXList.length > 1 && Math.abs(xm - colXList[colXList.length - 1]) < 0.45;
       if (fm.role === "col" || !fm.role) {
         if (isLeftEdge || isRightEdge) {
           fm.role = "colOuter";
@@ -298,10 +307,10 @@
       fm.edgeSide = isLeftEdge ? "L" : (isRightEdge ? "R" : "M");
     });
 
-    // 跨度列表
+    // 跨度列表（按建筑定位轴线统计）
     var spans = [];
-    for (var si = 1; si < colXList.length; si++) {
-      spans.push(Math.round((colXList[si] - colXList[si - 1]) * 1000) / 1000);
+    for (var si = 1; si < archColXList.length; si++) {
+      spans.push(Math.round((archColXList[si] - archColXList[si - 1]) * 1000) / 1000);
     }
     if (!spans.length && maxX > minX) { spans.push(Math.round((maxX - minX) * 1000) / 1000); }
 
@@ -583,6 +592,11 @@
 
     var eaveH = eaveHs.length ? (eaveHs.reduce(function (a, b) { return a + b; }, 0) / eaveHs.length) : (maxZ - minZ);
     var avgSlope = slopes.length ? (slopes.reduce(function (a, b) { return a + b; }, 0) / slopes.length) : 0.10;
+    // 若门刚模板记录了 baseElev（如 -0.35m），以世界坐标 Z=0 作为建筑 ±0.000 基准，保留 eaveH 为底板至檐口的真实柱高
+    var refZ = (portalMeta && isFinite(Number(portalMeta.baseElev))) ? 0 : minZ;
+    var baseElev = Math.round((minZ - refZ) * 1000) / 1000;
+    var eaveElev = Math.round(((minZ + eaveH) - refZ) * 1000) / 1000;
+    var ridgeElev = Math.round((maxZ - refZ) * 1000) / 1000;
 
     return {
       frameIdx: frameIdx,
@@ -593,12 +607,19 @@
       nodeById: nodeById,
       members: frameMembers,
       colXList: colXList,
+      archColXList: archColXList,
       spans: spans,
-      totalSpan: Math.round((maxX - minX) * 1000) / 1000,
-      minX: minX,
-      maxX: maxX,
+      totalSpan: archColXList.length >= 2
+        ? Math.round((archColXList[archColXList.length - 1] - archColXList[0]) * 1000) / 1000
+        : Math.round((maxX - minX) * 1000) / 1000,
+      minX: archColXList.length ? Math.min(minX, archColXList[0]) : minX,
+      maxX: archColXList.length ? Math.max(maxX, archColXList[archColXList.length - 1]) : maxX,
       minZ: minZ,
       maxZ: maxZ,
+      refZ: refZ,
+      baseElev: baseElev,
+      eaveElev: eaveElev,
+      ridgeElev: ridgeElev,
       eaveH: Math.round(eaveH * 1000) / 1000,
       ridgeH: Math.round((maxZ - minZ) * 1000) / 1000,
       slope: Math.round(avgSlope * 1000) / 1000,
@@ -1880,19 +1901,30 @@
     var Tmax = num(params && params.Tmax, num(cbMeta.Tmax, tFromCrane > 0 ? tFromCrane : Dmax * 0.10));
 
     // 轨道中心距下柱内翼缘外皮净偏心 eccMm：
-    //   - portalMeta.crane.ecc 表示轨中至下柱轴线距离 λ（如 0.75m），故净偏心 = λ - hLow/2（距上柱内翼缘 = 净偏心 + stepMm，与 PKPM 690 = 540 + 150 严格一致）
+    //   - portalMeta.crane.ecc 表示轨中至建筑定位轴线距离 λ（如 0.75m，吊车跨度 Lk = L - 2λ 固定）
+    //   - 边柱内翼缘外皮距定位轴线 colInnerFromAxis 随绘图边柱轴线定位方式变化：
+    //       * outer_flush（默认外柱皮）：colInnerFromAxis = hLow
+    //       * outer_offset（距外柱皮 d）：colInnerFromAxis = hLow - d
+    //       * bot_center（柱脚中心）：colInnerFromAxis = hLow / 2
+    //     中柱居中：colInnerFromAxis = hLow / 2
     //   - 若显式提供 cbMeta.ecc / crane.eCorbel，则直接视作距下柱内翼缘净偏心
+    var alignMode = (cfg && cfg.colAlignMode) || "outer_flush";
+    var outerOffMm = (alignMode === "outer_offset") ? Math.max(0, num(cfg && cfg.colOuterOffsetMm, 0)) : 0;
+    var isEdgeCol = (joint.side === "L" || joint.side === "R");
+    var colInnerFromAxis = isEdgeCol
+      ? (alignMode === "bot_center" ? hLow * 0.5 : (alignMode === "outer_offset" ? (hLow - outerOffMm) : hLow))
+      : (hLow * 0.5);
     var eccFaceDef;
     var eccAxisMm;
     if (cbMeta.ecc != null || crane.eCorbel != null) {
-      eccFaceDef = Math.max(200, Math.round(num(cbMeta.ecc, num(crane.eCorbel, 0.50)) * 1000));
-      eccAxisMm = Math.round(eccFaceDef + hLow * 0.5);
+      eccFaceDef = Math.max(80, Math.round(num(cbMeta.ecc, num(crane.eCorbel, 0.50)) * 1000));
+      eccAxisMm = Math.round(eccFaceDef + colInnerFromAxis);
     } else {
       eccAxisMm = Math.round(num(crane.ecc, 0.75) * 1000);
-      eccFaceDef = Math.max(200, Math.round((eccAxisMm - hLow * 0.5) / 10) * 10);
+      eccFaceDef = Math.max(80, Math.round((eccAxisMm - colInnerFromAxis) / 10) * 10);
     }
     var eccMm = num(params && params.eccMm, eccFaceDef);
-    var tipExtDef = Math.max(200, roundUp10(atlasBeam.bb * 0.5 + 60));
+    var tipExtDef = Math.max(180, roundUp10(atlasBeam.bb * 0.5 + 60));
     var cantL = Math.max(eccMm + 160, num(params && params.cantL, roundUp10(eccMm + tipExtDef)));
 
     var p = Object.assign({
@@ -2293,83 +2325,930 @@
     return { s6: s6List, s7: s7List };
   }
 
-  // 单榀主构件与主节点板件材料汇总简表
+    // 1. 绘图期吊车三向安全净距重新校核（左 / 右 / 上轮廓，下边顶齐轨顶，严格基于绘图实际实体几何 geom）
+  function evaluatePortalCraneClearance(topo, geom, groups, cfg) {
+    var pm = (topo && topo.portalMeta) || null;
+    var crane = (pm && pm.crane) ? pm.crane : null;
+    var jcItems = [];
+    (groups || []).forEach(function (g) {
+      if (g.kind !== "J-C" || !g.calc) { return; }
+      var pJC = g.calc.params || {};
+      (g.instances || []).forEach(function (inst) {
+        jcItems.push({ group: g, inst: inst, params: pJC });
+      });
+    });
+    if ((!crane || !crane.enabled) && !jcItems.length) {
+      return { enabled: false, ok: true, spans: [], mismatch: false, warnings: [] };
+    }
+    if (crane && crane.isSuspended) {
+      return { enabled: true, isSuspended: true, ok: true, spans: [], mismatch: false, warnings: [] };
+    }
+
+    var drawMode = (cfg && cfg.colAlignMode) || "outer_flush";
+    var drawOffMm = drawMode === "outer_offset" ? Math.round(num(cfg && cfg.colOuterOffsetMm, 0)) : 0;
+    var modelMode = (pm && pm.modelColAlignMode) || null;
+    var modelOffMm = modelMode === "outer_offset" ? Math.round(num(pm && pm.modelColOuterOffsetMm, 0)) : 0;
+    var mismatch = !!(modelMode && (modelMode !== drawMode || (drawMode === "outer_offset" && Math.abs(modelOffMm - drawOffMm) > 1)));
+
+    var archColXsMm = (geom && geom.archColXListMm && geom.archColXListMm.length >= 2)
+      ? geom.archColXListMm
+      : ((topo && topo.archColXList) || (topo && topo.colXList) || []).map(function (x) { return x * 1000; });
+    if (archColXsMm.length < 2) {
+      return { enabled: false, ok: true, spans: [], mismatch: mismatch, warnings: [] };
+    }
+
+    var Q = num(crane && crane.Q, (jcItems[0] && jcItems[0].params && jcItems[0].params.craneQ) || 10);
+    var lambdaDefMm = Math.round(num(crane && crane.ecc, 0.75) * 1000);
+    var HcMm = Math.round(num(crane && crane.Hcrane, Q <= 5 ? 1.25 : (Q <= 16 ? 1.65 : (Q <= 32 ? 1.95 : 2.30))) * 1000);
+    var B1Mm = Math.round(num(crane && crane.endOverhang, Q <= 5 ? 0.18 : (Q <= 10 ? 0.22 : (Q <= 20 ? 0.28 : 0.33))) * 1000);
+    var reqSideMm = Math.round(num(crane && crane.sideClearMin, Q <= 10 ? 0.10 : (Q <= 20 ? 0.13 : (Q <= 50 ? 0.17 : 0.23))) * 1000);
+    var reqTopMm = Math.round(num(crane && crane.topClearMin, Q <= 10 ? 0.15 : (Q <= 20 ? 0.20 : (Q <= 50 ? 0.25 : 0.30))) * 1000);
+
+    // 按柱轴线索引映射物理柱实体与牛腿轨道中心 X
+    var railByAxis = {};
+    jcItems.forEach(function (rec) {
+      var inst = rec.inst, pC = rec.params;
+      var axIdx = -1, bestD = Infinity;
+      for (var i = 0; i < archColXsMm.length; i++) {
+        var dd = Math.abs(inst.x * 1000 - archColXsMm[i]);
+        if (dd < bestD) { bestD = dd; axIdx = i; }
+      }
+      if (axIdx < 0 || bestD > 1200) { return; }
+      var cSolL = (inst.colLow && geom && geom.colSolids) ? geom.colSolids[inst.colLow.id] : null;
+      var zCorbMm = Math.round(num(inst.z, 0) * 1000);
+      var zRailTopMm = Math.round(zCorbMm + num(pC.padT, 20) + num(pC.craneBeamH, 624) + num(pC.railH, 120));
+      var ent = railByAxis[axIdx] || {};
+      if (inst.side === "L") {
+        var xInL = cSolL ? cSolL.xInTop : (archColXsMm[axIdx] + (pC.hLow || 600));
+        ent.rightRailX = xInL + num(pC.eccMm, 450);
+        ent.rightCorbZ = zCorbMm;
+        ent.rightRailTopZ = zRailTopMm;
+        ent.rightParams = pC;
+      } else if (inst.side === "R") {
+        var xInR = cSolL ? cSolL.xInTop : (archColXsMm[axIdx] - (pC.hLow || 600));
+        ent.leftRailX = xInR - num(pC.eccMm, 450);
+        ent.leftCorbZ = zCorbMm;
+        ent.leftRailTopZ = zRailTopMm;
+        ent.leftParams = pC;
+      } else {
+        var cbM = inst.corbelMeta || {};
+        var xLM = cSolL ? cSolL.xLTop : (archColXsMm[axIdx] - (pC.hLow || 600) * 0.5);
+        var xRM = cSolL ? cSolL.xRTop : (archColXsMm[axIdx] + (pC.hLow || 600) * 0.5);
+        if (cbM.hasLeft !== false) {
+          ent.leftRailX = xLM - num(pC.eccMm, 450);
+          ent.leftCorbZ = zCorbMm;
+          ent.leftRailTopZ = zRailTopMm;
+          ent.leftParams = pC;
+        }
+        if (cbM.hasRight !== false) {
+          ent.rightRailX = xRM + num(pC.eccMm, 450);
+          ent.rightCorbZ = zCorbMm;
+          ent.rightRailTopZ = zRailTopMm;
+          ent.rightParams = pC;
+        }
+      }
+      railByAxis[axIdx] = ent;
+    });
+
+    // 在给定高度区间 [z0, z1] 内求第 axIdx 柱面向跨内侧的最突出内皮 X（mm）
+    function colInnerFaceAtZRange(axIdx, faceSide, z0, z1) {
+      var ch = (geom && geom.colChains && geom.colChains[axIdx]) ? geom.colChains[axIdx] : null;
+      if (!ch || !ch.members || !ch.members.length) { return archColXsMm[axIdx]; }
+      var bestX = null;
+      ch.members.forEach(function (fm) {
+        var sol = geom.colSolids && geom.colSolids[fm.id];
+        if (!sol) { return; }
+        var cZ0 = sol.zBot, cZ1 = Math.max(sol.zTopOut, sol.zTopIn);
+        if (cZ1 < z0 - 20 || cZ0 > z1 + 20) { return; }
+        var za = Math.max(cZ0, z0), zb = Math.min(cZ1, z1);
+        [za, zb].forEach(function (zv) {
+          var t = (cZ1 > cZ0 + 1) ? clamp((zv - cZ0) / (cZ1 - cZ0), 0, 1) : 1;
+          var xFace;
+          if (sol.side === "L") {
+            if (sol.zKink != null && zv >= sol.zKink) { xFace = sol.xInTop; }
+            else { xFace = sol.xInBot + t * (sol.xInTop - sol.xInBot); }
+            if (bestX == null || xFace > bestX) { bestX = xFace; }
+          } else if (sol.side === "R") {
+            if (sol.zKink != null && zv >= sol.zKink) { xFace = sol.xInTop; }
+            else { xFace = sol.xInBot + t * (sol.xInTop - sol.xInBot); }
+            if (bestX == null || xFace < bestX) { bestX = xFace; }
+          } else {
+            // 中柱：faceSide === "right" 指中柱右侧面（面向右侧跨），"left" 指中柱左侧面（面向左侧跨）
+            if (faceSide === "right") {
+              xFace = sol.xRBot + t * (sol.xRTop - sol.xRBot);
+              if (bestX == null || xFace > bestX) { bestX = xFace; }
+            } else {
+              xFace = sol.xLBot + t * (sol.xLTop - sol.xLBot);
+              if (bestX == null || xFace < bestX) { bestX = xFace; }
+            }
+          }
+        });
+      });
+      return bestX != null ? bestX : archColXsMm[axIdx];
+    }
+
+    // 在给定水平位置 xMm 处求屋面斜梁下翼缘最低外皮标高 zBot(xMm)
+    var rafterSolList = (geom && geom.rafterSolids) ? Object.values(geom.rafterSolids) : [];
+    function rafterUndersideAtX(xMm) {
+      var minZ = null;
+      rafterSolList.forEach(function (rs) {
+        if (!rs || !rs.outerPoly || rs.outerPoly.length < 4) { return; }
+        var bL = rs.outerPoly[3], bR = rs.outerPoly[2];
+        var x0 = Math.min(bL.x, bR.x), x1 = Math.max(bL.x, bR.x);
+        if (xMm >= x0 - 20 && xMm <= x1 + 20 && Math.abs(bR.x - bL.x) > 1) {
+          var t = clamp((xMm - bL.x) / (bR.x - bL.x), 0, 1);
+          var z = bL.z + t * (bR.z - bL.z);
+          if (minZ == null || z < minZ) { minZ = z; }
+        }
+      });
+      return minZ;
+    }
+
+    var spanResults = [];
+    var warnings = [];
+    var targetSpanIdxs = (crane && Array.isArray(crane.spanIndices) && crane.spanIndices.length)
+      ? crane.spanIndices
+      : null;
+
+    for (var sIdx = 0; sIdx < archColXsMm.length - 1; sIdx++) {
+      if (targetSpanIdxs && targetSpanIdxs.indexOf(sIdx) < 0) { continue; }
+      var rL = railByAxis[sIdx], rR = railByAxis[sIdx + 1];
+      var xAxL = archColXsMm[sIdx], xAxR = archColXsMm[sIdx + 1];
+      if (!rL && !rR && !targetSpanIdxs) { continue; }
+      // 优先以建筑轴线 + 样本标准轨距 λ 锚定真实吊车轨位，若牛腿有显式偏心则同步采用
+      var xRailL = (rL && rL.rightRailX != null) ? rL.rightRailX : (xAxL + lambdaDefMm);
+      var xRailR = (rR && rR.leftRailX != null) ? rR.leftRailX : (xAxR - lambdaDefMm);
+      if (xRailR <= xRailL + 800) { continue; }
+
+      var zCorbMm = (rL && rL.rightCorbZ != null) ? rL.rightCorbZ : ((rR && rR.leftCorbZ != null) ? rR.leftCorbZ : Math.round(num(crane && crane.corbelH, 4.5) * 1000));
+      var zRailTopMm = (rL && rL.rightRailTopZ != null) ? rL.rightRailTopZ : ((rR && rR.leftRailTopZ != null) ? rR.leftRailTopZ : Math.round(num(crane && crane.railTopH, 5.2) * 1000));
+      var xCraneL = xRailL - B1Mm;
+      var xCraneR = xRailR + B1Mm;
+      var zCraneTop = zRailTopMm + HcMm;
+      var zCraneBot = zRailTopMm; // 下轮廓线直接顶齐轨顶（样本无下净距要求）
+
+      // 左/右安全净距（吊车轮廓外缘至上柱内翼缘）
+      var xColLInner = colInnerFaceAtZRange(sIdx, "right", zRailTopMm, zCraneTop);
+      var xColRInner = colInnerFaceAtZRange(sIdx + 1, "left", zRailTopMm, zCraneTop);
+      var leftActual = Math.round(xCraneL - xColLInner);
+      var rightActual = Math.round(xColRInner - xCraneR);
+      var leftOk = leftActual >= reqSideMm;
+      var rightOk = rightActual >= reqSideMm;
+
+      // 上安全净距（吊车顶部轮廓至屋面斜梁下翼缘最不利净空）
+      var sampleXs = [xCraneL, xRailL, xCraneL + 400, xRailR - 400, xRailR, xCraneR];
+      rafterSolList.forEach(function (rs) {
+        if (!rs || !rs.outerPoly) { return; }
+        [rs.outerPoly[2].x, rs.outerPoly[3].x].forEach(function (vx) {
+          if (vx >= xCraneL && vx <= xCraneR) { sampleXs.push(vx); }
+        });
+      });
+      var topActual = null, xCritTop = xCraneL, zRoofAtCrit = zCraneTop + reqTopMm;
+      sampleXs.forEach(function (sx) {
+        var zb = rafterUndersideAtX(sx);
+        if (zb == null) { return; }
+        var clr = zb - zCraneTop;
+        if (topActual == null || clr < topActual) {
+          topActual = clr;
+          xCritTop = sx;
+          zRoofAtCrit = zb;
+        }
+      });
+      if (topActual == null) {
+        var eaveZFallback = (num(topo.minZ, 0) + num(topo.eaveH, 7.0)) * 1000;
+        topActual = eaveZFallback - zCraneTop;
+        zRoofAtCrit = eaveZFallback;
+      }
+      topActual = Math.round(topActual);
+      var topOk = topActual >= reqTopMm;
+
+      var spanOk = leftOk && rightOk && topOk;
+      var rec = {
+        spanIdx: sIdx,
+        spanLabel: "第" + (sIdx + 1) + "跨",
+        xAxL: xAxL, xAxR: xAxR,
+        xRailL: Math.round(xRailL), xRailR: Math.round(xRailR),
+        craneSpanMm: Math.round(xRailR - xRailL),
+        zCorbMm: zCorbMm, zRailTopMm: zRailTopMm,
+        xCraneL: Math.round(xCraneL), xCraneR: Math.round(xCraneR),
+        zCraneTop: Math.round(zCraneTop), zCraneBot: Math.round(zCraneBot),
+        xColLInner: Math.round(xColLInner), xColRInner: Math.round(xColRInner),
+        xCritTop: Math.round(xCritTop), zRoofAtCrit: Math.round(zRoofAtCrit),
+        HcMm: HcMm, B1Mm: B1Mm,
+        left:  { actual: leftActual,  req: reqSideMm, ok: leftOk },
+        right: { actual: rightActual, req: reqSideMm, ok: rightOk },
+        top:   { actual: topActual,   req: reqTopMm,  ok: topOk },
+        ok: spanOk
+      };
+      spanResults.push(rec);
+      if (!leftOk) { warnings.push(rec.spanLabel + "左安全净距不足: 实际" + leftActual + "mm < 样本要求" + reqSideMm + "mm"); }
+      if (!rightOk) { warnings.push(rec.spanLabel + "右安全净距不足: 实际" + rightActual + "mm < 样本要求" + reqSideMm + "mm"); }
+      if (!topOk) { warnings.push(rec.spanLabel + "上安全净距不足: 实际" + topActual + "mm < 样本要求" + reqTopMm + "mm"); }
+    }
+
+    return {
+      enabled: spanResults.length > 0,
+      isSuspended: false,
+      ok: spanResults.every(function (s) { return s.ok; }),
+      modelMode: modelMode || drawMode,
+      modelOffMm: modelOffMm,
+      drawMode: drawMode,
+      drawOffMm: drawOffMm,
+      mismatch: mismatch,
+      craneModel: (crane && crane.craneModel) || (Q + "t 吊车"),
+      Q: Q,
+      spans: spanResults,
+      warnings: warnings
+    };
+  }
+
+  // 单榀主构件与主节点板件详细材料复核汇总表（逐构件编号 + 逐节点板件/加劲板/螺栓全覆盖，含每项板件级拆分图与手算校核明细）
   function buildMaterialSummary(topo, groups, bodyStiffeners, cfg) {
     var rho = 7.85e-6; // kg / mm³
     var rows = [];
-    var totalSteelKg = 0;
-
-    // 1. 主刚架钢构件段统计
-    var memGroups = {};
-    topo.members.forEach(function (fm) {
-      var k = (fm.isCol ? "主刚架柱 " : "主刚架斜梁 ") + formatSecLabel(fm.secA);
-      var hAvg = 0.5 * (fm.secA.h + fm.secB.h);
-      var A = 2 * fm.secA.b * fm.secA.tf + Math.max(20, hAvg - 2 * fm.secA.tf) * fm.secA.tw;
-      var wt = A * (fm.L * 1000) * rho;
-      if (!memGroups[k]) { memGroups[k] = { cat: "主构件", spec: k, mat: cfg.steelGrade, qty: 0, unit: "段", weightKg: 0 }; }
-      memGroups[k].qty += 1;
-      memGroups[k].weightKg += wt;
-    });
-    Object.keys(memGroups).forEach(function (k) {
-      var r = memGroups[k];
-      r.weightKg = Math.round(r.weightKg * 10) / 10;
-      totalSteelKg += r.weightKg;
-      rows.push(r);
-    });
-
-    // 2. 主节点端板/底板与高强螺栓/锚栓统计
-    var boltStats = {};
-    var anchorStats = {};
+    var memberItems = [];
+    var jointItems = [];
+    var bodyStiffItems = [];
+    var reviewRows = []; // 专供「02 材料复核图」右侧窄表与点击拆分校核弹窗
+    var reviewMap = {};
+    var memberTotalKg = 0;
     var plateKg = 0;
     var stiffKg = 0;
+    var boltStats = {};
+    var anchorStats = {};
+    var totalBoltCount = 0;
+    var totalAnchorCount = 0;
 
-    groups.forEach(function (g) {
-      var mult = g.instances.length;
-      var c = g.calc;
-      if (!c) { return; }
-      if (g.kind === "ZJ") {
-        var bp = c.params;
-        var wBase = (bp.Lbase * bp.Bbase * bp.tBase) * rho * mult;
-        plateKg += wBase;
-        var ak = "M" + (bp.anchorD || 24) + " (" + (bp.anchorMat || "Q235") + ")";
-        anchorStats[ak] = (anchorStats[ak] || 0) + (c.nAnchors || 4) * mult;
-      } else if (g.kind === "J-C") {
-        var cp = c.params;
-        var hAvgC = 0.5 * (cp.hRoot + cp.hTip);
-        var wC = (2 * cp.bCorbel * cp.tfCorbel + hAvgC * cp.twCorbel) * cp.cantL * rho * mult;
-        plateKg += wC;
-      } else if (c.layout) {
-        var epMult = (g.kind === "J-R" || g.kind === "J-S") ? 2 : 1;
-        var wEp = (c.params.Bep * c.layout.Lep * c.params.tep) * rho * epMult * mult;
-        plateKg += wEp;
-        var bk = "M" + c.boltSpec.d + " (" + c.boltSpec.grade + ")";
-        boltStats[bk] = (boltStats[bk] || 0) + (c.nBoltsTotal || 0) * mult;
-      } else if (c.isRocker) {
-        var rp = c.params;
-        plateKg += (rp.capL * rp.capB * rp.capT) * rho * mult;
-        var rk = "M" + rp.boltD + " (8.8S)";
-        boltStats[rk] = (boltStats[rk] || 0) + (c.nBoltsTotal || 4) * mult;
+    function pushReviewRow(row) {
+      reviewRows.push(row);
+      if (row && row.key) { reviewMap[row.key] = row; }
+    }
+
+    var memberTags = (topo && topo.geom && topo.geom.memberTags) || {};
+
+    // 1. 主刚架钢构件按构件编号（GZ-1 / ZZ-1 / GL-1 ...）逐一统计 + 翼缘/腹板板件级拆分
+    var memTagGroups = {};
+    var memTagOrder = [];
+    (topo.members || []).forEach(function (fm) {
+      var tag = memberTags[fm.id] || (fm.isCol ? (fm.edgeSide === "M" ? "ZZ-1" : "GZ-1") : "GL-1");
+      var h1 = Math.round(num(fm.secA.h, 400));
+      var h2 = Math.round(num(fm.secB.h, h1));
+      var bMm = Math.round(num(fm.secA.b, 200));
+      var twMm = Math.round(num(fm.secA.tw, 8) * 10) / 10;
+      var tfMm = Math.round(num(fm.secA.tf, 12) * 10) / 10;
+      var Lmm = Math.round(num(fm.L, 1) * 1000);
+      var hAvg = 0.5 * (h1 + h2);
+      var A = 2 * bMm * tfMm + Math.max(20, hAvg - 2 * tfMm) * twMm;
+      var wt = A * Lmm * rho;
+      var secLbl = formatSecLabel(fm.secA);
+      if (!memTagGroups[tag]) {
+        memTagGroups[tag] = {
+          tag: tag,
+          isCol: fm.isCol,
+          kindName: fm.isCol ? (fm.edgeSide === "M" ? "中柱" : "边柱") : "斜梁",
+          spec: secLbl,
+          mat: fm.matLabel || cfg.steelGrade,
+          qty: 0,
+          lenM: Math.round(fm.L * 100) / 100,
+          Lmm: Lmm,
+          h1: h1, h2: h2, b: bMm, tw: twMm, tf: tfMm,
+          isTapered: Math.abs(h1 - h2) >= 2,
+          instances: [],
+          unitWeightKg: 0,
+          weightKg: 0
+        };
+        memTagOrder.push(tag);
       }
-      (c.stiffeners || []).forEach(function (st) {
-        var vol = num(st.t, 10) * num(st.b, 100) * num(st.h || st.L, 200) * num(st.count, 1) * mult;
-        stiffKg += vol * rho;
+      memTagGroups[tag].qty += 1;
+      memTagGroups[tag].weightKg += wt;
+      memTagGroups[tag].instances.push({ id: fm.id, Lmm: Lmm, h1: h1, h2: h2, b: bMm, tw: twMm, tf: tfMm, wt: Math.round(wt * 10) / 10 });
+    });
+    memTagOrder.sort(function (a, b) {
+      var rank = function (t) { return t.indexOf("GZ") === 0 ? 1 : (t.indexOf("ZZ") === 0 ? 2 : 3); };
+      if (rank(a) !== rank(b)) { return rank(a) - rank(b); }
+      return a.localeCompare(b, "en", { numeric: true });
+    });
+    memTagOrder.forEach(function (tag) {
+      var r = memTagGroups[tag];
+      r.weightKg = Math.round(r.weightKg * 10) / 10;
+      r.unitWeightKg = Math.round((r.weightKg / Math.max(1, r.qty)) * 10) / 10;
+      memberTotalKg += r.weightKg;
+
+      // 计算单件翼缘 + 腹板拆分（以组内平均长度/截面构造板件清单，总重严格对齐 r.weightKg）
+      var avgLmm = Math.round(r.instances.reduce(function (acc, it) { return acc + it.Lmm; }, 0) / Math.max(1, r.instances.length));
+      var hw1 = Math.max(20, Math.round(r.h1 - 2 * r.tf));
+      var hw2 = Math.max(20, Math.round(r.h2 - 2 * r.tf));
+      var hwAvg = 0.5 * (hw1 + hw2);
+      var oneFlangeKg = r.b * r.tf * avgLmm * rho;
+      var oneWebKg = hwAvg * r.tw * avgLmm * rho;
+      var flgLabel1 = r.isCol ? "外翼缘板" : "上翼缘板";
+      var flgLabel2 = r.isCol ? "内翼缘板" : "下翼缘板";
+      var memParts = [
+        {
+          code: "F1",
+          name: flgLabel1,
+          shape: "rect",
+          w: r.b, h: avgLmm, t: r.tf,
+          spec: "-" + r.tf + "×" + r.b + "×" + avgLmm,
+          qtyPer: 1, qtyTotal: r.qty,
+          unitKg: Math.round(oneFlangeKg * 100) / 100,
+          totalKg: Math.round(oneFlangeKg * r.qty * 10) / 10,
+          formula: r.tf + "×" + r.b + "×" + avgLmm + "×7.85e-6" + (r.qty > 1 ? (" ×" + r.qty) : "")
+        },
+        {
+          code: "F2",
+          name: flgLabel2,
+          shape: "rect",
+          w: r.b, h: avgLmm, t: r.tf,
+          spec: "-" + r.tf + "×" + r.b + "×" + avgLmm,
+          qtyPer: 1, qtyTotal: r.qty,
+          unitKg: Math.round(oneFlangeKg * 100) / 100,
+          totalKg: Math.round(oneFlangeKg * r.qty * 10) / 10,
+          formula: r.tf + "×" + r.b + "×" + avgLmm + "×7.85e-6" + (r.qty > 1 ? (" ×" + r.qty) : "")
+        },
+        {
+          code: "W",
+          name: r.isTapered ? "变截面腹板(梯形)" : "等截面腹板",
+          shape: r.isTapered ? "trap" : "rect",
+          w: hw1, h2: hw2, h: avgLmm, t: r.tw,
+          spec: "-" + r.tw + "×" + (r.isTapered ? ("(" + hw1 + "~" + hw2 + ")") : String(hw1)) + "×" + avgLmm,
+          qtyPer: 1, qtyTotal: r.qty,
+          unitKg: Math.round(oneWebKg * 100) / 100,
+          totalKg: Math.round(oneWebKg * r.qty * 10) / 10,
+          formula: r.tw + "×" + (r.isTapered ? ("(" + hw1 + "+" + hw2 + ")/2") : String(hw1)) + "×" + avgLmm + "×7.85e-6" + (r.qty > 1 ? (" ×" + r.qty) : "")
+        }
+      ];
+      r.Lmm = avgLmm;
+      r.parts = memParts;
+      memberItems.push(r);
+      rows.push({
+        cat: "主构件",
+        spec: r.tag + " " + r.kindName + " " + r.spec,
+        mat: r.mat,
+        qty: r.qty,
+        unit: "件",
+        weightKg: r.weightKg
+      });
+      pushReviewRow({
+        key: "M:" + r.tag,
+        kind: "member",
+        title: r.tag + " " + r.kindName + " (" + r.spec + ")",
+        idxCol: r.tag,
+        qtyCol: "×" + r.qty,
+        unitCol: fx(r.unitWeightKg, 1),
+        shortTotalCol: fx(r.weightKg, 1),
+        totalCol: fx(r.weightKg, 1) + "  " + r.spec,
+        codeCol: r.tag + " " + r.kindName + (r.qty > 1 ? (" (×" + r.qty + ")") : "") + " " + r.spec,
+        weightCol: fx(r.weightKg, 1) + " kg" + (r.qty > 1 ? (" (单" + fx(r.unitWeightKg, 1) + ")") : ""),
+        weightKg: r.weightKg,
+        breakdown: {
+          kind: "member",
+          tag: r.tag,
+          kindName: r.kindName,
+          isCol: r.isCol,
+          spec: r.spec,
+          mat: r.mat,
+          qty: r.qty,
+          Lmm: avgLmm,
+          h1: r.h1, h2: r.h2, b: r.b, tw: r.tw, tf: r.tf,
+          isTapered: r.isTapered,
+          unitWeightKg: r.unitWeightKg,
+          totalWeightKg: r.weightKg,
+          parts: memParts
+        }
       });
     });
 
-    (bodyStiffeners.s6 || []).forEach(function (s6) {
-      stiffKg += s6.t * s6.b * s6.h * s6.count * rho;
-    });
-    (bodyStiffeners.s7 || []).forEach(function (s7) {
-      stiffKg += s7.t * s7.b * s7.h * s7.count * rho;
+    // 2. 主节点按节点编号（J-1 / J-2 / ... / ZJ-1）逐一精确统计：节点板 + 加劲板 + 螺栓/锚栓（每块板独立记录便于拆分校核）
+    (groups || []).forEach(function (g) {
+      var mult = (g.instances && g.instances.length) || g.count || 1;
+      var c = g.calc;
+      if (!c) { return; }
+      var onePlateKg = 0;
+      var oneStiffKg = 0;
+      var oneBolts = 0;
+      var boltSpecStr = "";
+      var oneAnchors = 0;
+      var anchorSpecStr = "";
+      var plateDetailDesc = "";
+      var jointParts = [];
+      var addedEpC = false;
+
+      if (g.kind === "ZJ") {
+        var bp = c.params;
+        // 柱脚底板 + 锚栓大垫板 (-80×80×20 × nAnchors)
+        var wBase = (bp.Lbase * bp.Bbase * bp.tBase) * rho;
+        var padW = num(c.padW, 80), padT = num(c.padT, 20), nAnc = c.nAnchors || 4;
+        var wPads = (padW * padW * padT * nAnc) * rho;
+        var onePadKg = (padW * padW * padT) * rho;
+        onePlateKg = wBase + wPads;
+        oneAnchors = nAnc;
+        anchorSpecStr = "M" + (bp.anchorD || 24) + " (" + (bp.anchorMat || "Q235") + ")";
+        anchorStats[anchorSpecStr] = (anchorStats[anchorSpecStr] || 0) + oneAnchors * mult;
+        totalAnchorCount += oneAnchors * mult;
+        plateDetailDesc = "底板+垫板";
+        jointParts.push({
+          code: "BP",
+          name: "柱脚底板",
+          shape: "baseplate",
+          w: bp.Lbase, h: bp.Bbase, t: bp.tBase,
+          holeXs: c.holeXs || null, holeYs: c.holeYs || null, holeD: num(c.holeD, (bp.anchorD || 24) + 12),
+          spec: "-" + bp.tBase + "×" + bp.Bbase + "×" + bp.Lbase,
+          qtyPer: 1, qtyTotal: mult,
+          unitKg: Math.round(wBase * 100) / 100,
+          totalKg: Math.round(wBase * mult * 10) / 10,
+          formula: bp.tBase + "×" + bp.Bbase + "×" + bp.Lbase + "×7.85e-6" + (mult > 1 ? (" ×" + mult) : "")
+        });
+        jointParts.push({
+          code: "PAD",
+          name: "锚栓大垫板",
+          shape: "rect",
+          w: padW, h: padW, t: padT,
+          spec: "-" + padT + "×" + padW + "×" + padW,
+          qtyPer: nAnc, qtyTotal: nAnc * mult,
+          unitKg: Math.round(onePadKg * 100) / 100,
+          totalKg: Math.round(wPads * mult * 10) / 10,
+          formula: padT + "×" + padW + "×" + padW + "×7.85e-6 ×" + (nAnc * mult)
+        });
+      } else if (g.kind === "J-C") {
+        var cp = c.params;
+        var isMidC = (g.rep && (g.rep.side === "M" || g.rep.corbelDir === 0));
+        var cbMetaC = (g.rep && g.rep.corbelMeta) || {};
+        var sideMult = isMidC ? ((cbMetaC.hasLeft !== false ? 1 : 0) + (cbMetaC.hasRight !== false ? 1 : 0)) : 1;
+        sideMult = Math.max(1, sideMult);
+        var hAvgC = 0.5 * (cp.hRoot + cp.hTip);
+        var hwRootC = Math.max(40, cp.hRoot - 2 * cp.tfCorbel);
+        var hwTipC = Math.max(40, cp.hTip - 2 * cp.tfCorbel);
+        var wCorbFlgOne = (cp.bCorbel * cp.tfCorbel * cp.cantL) * rho;
+        var wCorbWebOne = (Math.max(40, hAvgC - 2 * cp.tfCorbel) * cp.twCorbel * cp.cantL) * rho;
+        var wCorb = (2 * wCorbFlgOne + wCorbWebOne) * sideMult;
+        var padW_C = Math.max(num(cp.craneBeamBb, 220) + 30, 250);
+        var padT_C = num(cp.padT, 20);
+        var wPadCOne = (padW_C * cp.bCorbel * padT_C) * rho;
+        var wPadC = wPadCOne * sideMult;
+        onePlateKg = wCorb + wPadC;
+        plateDetailDesc = "牛腿+垫板";
+        jointParts.push({
+          code: "CF",
+          name: "牛腿上下翼缘板",
+          shape: "rect",
+          w: cp.bCorbel, h: cp.cantL, t: cp.tfCorbel,
+          spec: "-" + cp.tfCorbel + "×" + cp.bCorbel + "×" + cp.cantL,
+          qtyPer: 2 * sideMult, qtyTotal: 2 * sideMult * mult,
+          unitKg: Math.round(wCorbFlgOne * 100) / 100,
+          totalKg: Math.round(wCorbFlgOne * 2 * sideMult * mult * 10) / 10,
+          formula: cp.tfCorbel + "×" + cp.bCorbel + "×" + cp.cantL + "×7.85e-6 ×" + (2 * sideMult * mult)
+        });
+        jointParts.push({
+          code: "CW",
+          name: "牛腿变截面腹板",
+          shape: "trap",
+          w: hwRootC, h2: hwTipC, h: cp.cantL, t: cp.twCorbel,
+          spec: "-" + cp.twCorbel + "×(" + hwRootC + "~" + hwTipC + ")×" + cp.cantL,
+          qtyPer: sideMult, qtyTotal: sideMult * mult,
+          unitKg: Math.round(wCorbWebOne * 100) / 100,
+          totalKg: Math.round(wCorbWebOne * sideMult * mult * 10) / 10,
+          formula: cp.twCorbel + "×(" + hwRootC + "+" + hwTipC + ")/2×" + cp.cantL + "×7.85e-6 ×" + (sideMult * mult)
+        });
+        jointParts.push({
+          code: "CPAD",
+          name: "吊车梁支承垫板",
+          shape: "rect",
+          w: padW_C, h: cp.bCorbel, t: padT_C,
+          spec: "-" + padT_C + "×" + cp.bCorbel + "×" + padW_C,
+          qtyPer: sideMult, qtyTotal: sideMult * mult,
+          unitKg: Math.round(wPadCOne * 100) / 100,
+          totalKg: Math.round(wPadC * mult * 10) / 10,
+          formula: padT_C + "×" + cp.bCorbel + "×" + padW_C + "×7.85e-6 ×" + (sideMult * mult)
+        });
+      } else if (c.layout) {
+        var epMult = 2; // 屋脊 J-R / 拼接 J-S / 中柱 J-M / 平接均含双端板
+        var wOneEp = (c.params.Bep * c.layout.Lep * c.params.tep) * rho;
+        var epBoltMeta = {
+          Bep: c.params.Bep, Lep: c.layout.Lep, sb: c.params.sb,
+          boltD: c.boltSpec ? c.boltSpec.d : 20,
+          rows: (c.layout.rows || []).map(function (rw) { return rw.y; })
+        };
+        if (g.kind === "J-E" && !c.isHorizontal) {
+          var colTf = (g.rep && g.rep.colSec) ? num(g.rep.colSec.tf, 12) : 12;
+          var extraColT = (c.params.colFlangeMatch === "match_ep") ? Math.max(0, c.params.tep - colTf) : 0;
+          var colExtL = c.layout.Lep + num(c.lowerZone && c.lowerZone.L_col_ext, 60);
+          var wColEpAdd = (c.params.Bep * colExtL * extraColT) * rho;
+          onePlateKg = wOneEp + wColEpAdd;
+          plateDetailDesc = extraColT > 0 ? "端板+换厚板" : "端板";
+          jointParts.push({
+            code: "EP",
+            name: "梁侧高强螺栓端板",
+            shape: "endplate",
+            w: c.params.Bep, h: c.layout.Lep, t: c.params.tep,
+            epMeta: epBoltMeta,
+            spec: "-" + c.params.tep + "×" + c.params.Bep + "×" + c.layout.Lep,
+            qtyPer: 1, qtyTotal: mult,
+            unitKg: Math.round(wOneEp * 100) / 100,
+            totalKg: Math.round(wOneEp * mult * 10) / 10,
+            formula: c.params.tep + "×" + c.params.Bep + "×" + c.layout.Lep + "×7.85e-6" + (mult > 1 ? (" ×" + mult) : "")
+          });
+          if (extraColT > 0) {
+            addedEpC = true;
+            jointParts.push({
+              code: "EP-C",
+              name: "柱侧端板换厚增量(Δt=" + extraColT + ")",
+              shape: "rect",
+              w: c.params.Bep, h: colExtL, t: extraColT,
+              spec: "-Δ" + extraColT + "×" + c.params.Bep + "×" + colExtL,
+              qtyPer: 1, qtyTotal: mult,
+              unitKg: Math.round(wColEpAdd * 100) / 100,
+              totalKg: Math.round(wColEpAdd * mult * 10) / 10,
+              formula: extraColT + "×" + c.params.Bep + "×" + colExtL + "×7.85e-6" + (mult > 1 ? (" ×" + mult) : "")
+            });
+          }
+        } else if (g.kind === "J-M" && !c.isHorizontal) {
+          var colTfM = (g.rep && g.rep.colSec) ? num(g.rep.colSec.tf, 12) : 12;
+          var extraColTM = (c.params.colFlangeMatch === "match_ep") ? Math.max(0, c.params.tep - colTfM) : 0;
+          var colExtLM = c.layout.Lep + 60;
+          var wColEpAddM = (c.params.Bep * colExtLM * extraColTM) * rho;
+          onePlateKg = wOneEp * 2 + wColEpAddM * 2;
+          plateDetailDesc = "双侧端板";
+          jointParts.push({
+            code: "EP",
+            name: "双侧梁端板",
+            shape: "endplate",
+            w: c.params.Bep, h: c.layout.Lep, t: c.params.tep,
+            epMeta: epBoltMeta,
+            spec: "-" + c.params.tep + "×" + c.params.Bep + "×" + c.layout.Lep,
+            qtyPer: 2, qtyTotal: 2 * mult,
+            unitKg: Math.round(wOneEp * 100) / 100,
+            totalKg: Math.round(wOneEp * 2 * mult * 10) / 10,
+            formula: c.params.tep + "×" + c.params.Bep + "×" + c.layout.Lep + "×7.85e-6 ×" + (2 * mult)
+          });
+          if (extraColTM > 0) {
+            addedEpC = true;
+            jointParts.push({
+              code: "EP-C",
+              name: "柱侧双面换厚增量(Δt=" + extraColTM + ")",
+              shape: "rect",
+              w: c.params.Bep, h: colExtLM, t: extraColTM,
+              spec: "-Δ" + extraColTM + "×" + c.params.Bep + "×" + colExtLM,
+              qtyPer: 2, qtyTotal: 2 * mult,
+              unitKg: Math.round(wColEpAddM * 100) / 100,
+              totalKg: Math.round(wColEpAddM * 2 * mult * 10) / 10,
+              formula: extraColTM + "×" + c.params.Bep + "×" + colExtLM + "×7.85e-6 ×" + (2 * mult)
+            });
+          }
+        } else {
+          onePlateKg = wOneEp * epMult;
+          plateDetailDesc = "双端板";
+          jointParts.push({
+            code: "EP",
+            name: c.isHorizontal ? "水平双端板(柱顶+梁底)" : "对接双端板",
+            shape: "endplate",
+            w: c.params.Bep, h: c.layout.Lep, t: c.params.tep,
+            epMeta: epBoltMeta,
+            spec: "-" + c.params.tep + "×" + c.params.Bep + "×" + c.layout.Lep,
+            qtyPer: epMult, qtyTotal: epMult * mult,
+            unitKg: Math.round(wOneEp * 100) / 100,
+            totalKg: Math.round(wOneEp * epMult * mult * 10) / 10,
+            formula: c.params.tep + "×" + c.params.Bep + "×" + c.layout.Lep + "×7.85e-6 ×" + (epMult * mult)
+          });
+        }
+        oneBolts = c.nBoltsTotal || 0;
+        if (g.kind === "J-M" && !c.isHorizontal) { oneBolts = oneBolts * 2; } // 中柱双侧竖接左右各一组高强螺栓
+        boltSpecStr = "M" + c.boltSpec.d + "(" + c.boltSpec.grade + ")";
+        var bk = "M" + c.boltSpec.d + " (" + c.boltSpec.grade + ")";
+        boltStats[bk] = (boltStats[bk] || 0) + oneBolts * mult;
+        totalBoltCount += oneBolts * mult;
+      } else if (c.isRocker) {
+        var rp = c.params;
+        onePlateKg = (rp.capL * rp.capB * rp.capT) * rho;
+        oneBolts = c.nBoltsTotal || 4;
+        boltSpecStr = "M" + rp.boltD + "(8.8S)";
+        var rk = "M" + rp.boltD + " (8.8S)";
+        boltStats[rk] = (boltStats[rk] || 0) + oneBolts * mult;
+        totalBoltCount += oneBolts * mult;
+        plateDetailDesc = "柱顶封板";
+        jointParts.push({
+          code: "CAP",
+          name: "摇摆柱顶封头板",
+          shape: "rect",
+          w: rp.capB, h: rp.capL, t: rp.capT,
+          spec: "-" + rp.capT + "×" + rp.capB + "×" + rp.capL,
+          qtyPer: 1, qtyTotal: mult,
+          unitKg: Math.round(onePlateKg * 100) / 100,
+          totalKg: Math.round(onePlateKg * mult * 10) / 10,
+          formula: rp.capT + "×" + rp.capB + "×" + rp.capL + "×7.85e-6" + (mult > 1 ? (" ×" + mult) : "")
+        });
+      }
+
+      var stiffCodes = [];
+      (c.stiffeners || []).forEach(function (st) {
+        // EP-C 已按换厚增量 Δt×Bep×(Lep+L_col_ext) 计入板件重量，跳过同尺寸的 CF_ext 防止重复计算
+        if (addedEpC && st.code === "CF_ext") { return; }
+        var stT = num(st.t, 10), stB = num(st.b, num(st.L, 100)), stH = num(st.h || st.L, 200), stCnt = num(st.count, 1);
+        var oneStKg = stT * stB * stH * rho;
+        oneStiffKg += oneStKg * stCnt;
+        if (st.code && stiffCodes.indexOf(st.code) < 0) { stiffCodes.push(st.code); }
+        jointParts.push({
+          code: st.code || "S",
+          name: st.name || "加劲肋",
+          shape: st.code === "S4" ? "tri" : "rect",
+          w: Math.round(stB), h: Math.round(stH), t: stT,
+          spec: "-" + stT + "×" + Math.round(stB) + "×" + Math.round(stH),
+          qtyPer: stCnt, qtyTotal: stCnt * mult,
+          unitKg: Math.round(oneStKg * 100) / 100,
+          totalKg: Math.round(oneStKg * stCnt * mult * 10) / 10,
+          formula: stT + "×" + Math.round(stB) + "×" + Math.round(stH) + "×7.85e-6 ×" + (stCnt * mult)
+        });
+      });
+
+      var codeTotals = {};
+      jointParts.forEach(function (jp) { var c0 = jp.code || "P"; codeTotals[c0] = (codeTotals[c0] || 0) + 1; });
+      var codeSeen = {};
+      jointParts.forEach(function (jp, idxP) {
+        var c0 = jp.code || "P";
+        codeSeen[c0] = (codeSeen[c0] || 0) + 1;
+        jp.idx = idxP + 1;
+        jp.displayCode = codeTotals[c0] > 1 ? (c0 + "-" + codeSeen[c0]) : c0;
+      });
+
+      var totPlateKg = Math.round(onePlateKg * mult * 10) / 10;
+      var totStiffKg = Math.round(oneStiffKg * mult * 10) / 10;
+      var totJointKg = Math.round((totPlateKg + totStiffKg) * 10) / 10;
+      var unitJointKg = Math.round((totJointKg / Math.max(1, mult)) * 10) / 10;
+      plateKg += totPlateKg;
+      stiffKg += totStiffKg;
+
+      var jRec = {
+        code: g.code,
+        kind: g.kind,
+        title: g.title,
+        qty: mult,
+        plateKg: totPlateKg,
+        stiffKg: totStiffKg,
+        totalKg: totJointKg,
+        unitKg: unitJointKg,
+        stiffCodes: stiffCodes,
+        boltsPerJoint: oneBolts,
+        boltsTotal: oneBolts * mult,
+        boltSpec: boltSpecStr,
+        anchorsPerJoint: oneAnchors,
+        anchorsTotal: oneAnchors * mult,
+        anchorSpec: anchorSpecStr,
+        parts: jointParts
+      };
+      jointItems.push(jRec);
+
+      var stiffTagTxt = stiffCodes.length ? ("+" + stiffCodes.join("/")) : "";
+      pushReviewRow({
+        key: "J:" + g.code,
+        kind: "joint",
+        groupCode: g.code,
+        title: g.code + " " + g.title + " (" + plateDetailDesc + stiffTagTxt + ")",
+        idxCol: g.code,
+        qtyCol: "×" + mult,
+        unitCol: fx(unitJointKg, 1),
+        shortTotalCol: fx(totJointKg, 1),
+        totalCol: fx(totJointKg, 1) + " (板" + fx(totPlateKg, 1) + "+肋" + fx(totStiffKg, 1) + ")",
+        codeCol: g.code + " " + g.title + (mult > 1 ? (" (×" + mult + ")") : "") + " [" + plateDetailDesc + stiffTagTxt + "]",
+        weightCol: fx(totJointKg, 1) + " kg (板" + fx(totPlateKg, 1) + "+肋" + fx(totStiffKg, 1) + ")",
+        weightKg: totJointKg,
+        breakdown: {
+          kind: "joint",
+          groupCode: g.code,
+          jointKind: g.kind,
+          title: g.title,
+          mat: cfg.steelGrade,
+          qty: mult,
+          plateKg: totPlateKg,
+          stiffKg: totStiffKg,
+          unitWeightKg: unitJointKg,
+          totalWeightKg: totJointKg,
+          boltsPerJoint: oneBolts,
+          boltsTotal: oneBolts * mult,
+          boltSpec: boltSpecStr,
+          anchorsPerJoint: oneAnchors,
+          anchorsTotal: oneAnchors * mult,
+          anchorSpec: anchorSpecStr,
+          parts: jointParts
+        }
+      });
+      if (jRec.boltsTotal > 0) {
+        var bDia = c.boltSpec ? c.boltSpec.d : (c.params ? num(c.params.boltD, 20) : 20);
+        pushReviewRow({
+          key: "B:" + g.code,
+          kind: "bolt",
+          groupCode: g.code,
+          title: g.code + " 高强螺栓 " + boltSpecStr,
+          idxCol: g.code + "栓",
+          qtyCol: jRec.boltsTotal + "套",
+          unitCol: "—",
+          shortTotalCol: "M" + bDia + "×" + jRec.boltsTotal,
+          totalCol: boltSpecStr + (mult > 1 ? (" 单" + oneBolts + "套") : ""),
+          codeCol: "  └ " + g.code + " 高强螺栓 " + boltSpecStr,
+          weightCol: jRec.boltsTotal + " 套" + (mult > 1 ? (" (单" + oneBolts + "套)") : ""),
+          weightKg: 0,
+          breakdown: {
+            kind: "bolt",
+            isAnchor: false,
+            groupCode: g.code,
+            title: g.code + " " + g.title + " 高强螺栓",
+            spec: boltSpecStr,
+            d: bDia,
+            holeD: bDia + 2,
+            perJoint: oneBolts,
+            jointQty: mult,
+            totalCount: jRec.boltsTotal,
+            unitLabel: "套",
+            formula: "单节点 " + oneBolts + " 套 × " + mult + " 处 = " + jRec.boltsTotal + " 套"
+          }
+        });
+      }
+      if (jRec.anchorsTotal > 0) {
+        var aDia = (c.params && c.params.anchorD) || 24;
+        pushReviewRow({
+          key: "A:" + g.code,
+          kind: "anchor",
+          groupCode: g.code,
+          title: g.code + " 地脚锚栓 " + anchorSpecStr,
+          idxCol: g.code + "锚",
+          qtyCol: jRec.anchorsTotal + "根",
+          unitCol: "—",
+          shortTotalCol: "M" + aDia + "×" + jRec.anchorsTotal,
+          totalCol: anchorSpecStr + (mult > 1 ? (" 单" + oneAnchors + "根") : ""),
+          codeCol: "  └ " + g.code + " 地脚锚栓 " + anchorSpecStr,
+          weightCol: jRec.anchorsTotal + " 根" + (mult > 1 ? (" (单" + oneAnchors + "根)") : ""),
+          weightKg: 0,
+          breakdown: {
+            kind: "anchor",
+            isAnchor: true,
+            groupCode: g.code,
+            title: g.code + " " + g.title + " 地脚锚栓",
+            spec: anchorSpecStr,
+            d: aDia,
+            holeD: num(c.holeD, aDia + 12),
+            perJoint: oneAnchors,
+            jointQty: mult,
+            totalCount: jRec.anchorsTotal,
+            unitLabel: "根",
+            formula: "单柱脚 " + oneAnchors + " 根 × " + mult + " 处 = " + jRec.anchorsTotal + " 根"
+          }
+        });
+      }
     });
 
+    // 3. 构件本体加劲肋（S6 变截面折角横肋 / S7 腹板中间横向肋）
+    var s6Kg = 0, s6Cnt = 0, s6Parts = [];
+    (bodyStiffeners.s6 || []).forEach(function (s6, idx6) {
+      var w1 = s6.t * s6.b * s6.h * rho;
+      s6Kg += w1 * s6.count;
+      s6Cnt += s6.count;
+      s6Parts.push({
+        code: s6.id || ("S6-" + (idx6 + 1)),
+        name: "变截面折角肋 #" + (idx6 + 1),
+        shape: "rect",
+        w: Math.round(s6.b), h: Math.round(s6.h), t: s6.t, cope: num(s6.cope, 20),
+        spec: "-" + s6.t + "×" + Math.round(s6.b) + "×" + Math.round(s6.h),
+        qtyPer: s6.count, qtyTotal: s6.count,
+        unitKg: Math.round(w1 * 100) / 100,
+        totalKg: Math.round(w1 * s6.count * 10) / 10,
+        formula: s6.t + "×" + Math.round(s6.b) + "×" + Math.round(s6.h) + "×7.85e-6 ×" + s6.count
+      });
+    });
+    if (s6Cnt > 0) {
+      s6Kg = Math.round(s6Kg * 10) / 10;
+      stiffKg += s6Kg;
+      bodyStiffItems.push({ code: "S6", name: "变截面折角加劲肋", qty: s6Cnt, weightKg: s6Kg, parts: s6Parts });
+      pushReviewRow({
+        key: "S:S6",
+        kind: "stiff",
+        title: "S6 变截面折角加劲肋",
+        idxCol: "S6",
+        qtyCol: "×" + s6Cnt,
+        unitCol: fx(s6Kg / Math.max(1, s6Cnt), 1),
+        shortTotalCol: fx(s6Kg, 1),
+        totalCol: fx(s6Kg, 1) + " 变截面折角肋",
+        codeCol: "S6 变截面折角加劲肋 (×" + s6Cnt + "块)",
+        weightCol: fx(s6Kg, 1) + " kg",
+        weightKg: s6Kg,
+        breakdown: {
+          kind: "stiff",
+          code: "S6",
+          title: "S6 变截面折角横向加劲肋",
+          mat: cfg.steelGrade,
+          qty: s6Cnt,
+          unitWeightKg: Math.round((s6Kg / Math.max(1, s6Cnt)) * 10) / 10,
+          totalWeightKg: s6Kg,
+          parts: s6Parts
+        }
+      });
+    }
+    var s7Kg = 0, s7Cnt = 0, s7Parts = [];
+    (bodyStiffeners.s7 || []).forEach(function (s7, idx7) {
+      var w1 = s7.t * s7.b * s7.h * rho;
+      s7Kg += w1 * s7.count;
+      s7Cnt += s7.count;
+      s7Parts.push({
+        code: "S7-" + (idx7 + 1),
+        name: "腹板中间肋(构件#" + s7.memberId + ", @" + s7.spacingMm + ")",
+        shape: "rect",
+        w: Math.round(s7.b), h: Math.round(s7.h), t: s7.t, cope: 20,
+        spec: "-" + s7.t + "×" + Math.round(s7.b) + "×" + Math.round(s7.h),
+        qtyPer: s7.count, qtyTotal: s7.count,
+        unitKg: Math.round(w1 * 100) / 100,
+        totalKg: Math.round(w1 * s7.count * 10) / 10,
+        formula: s7.t + "×" + Math.round(s7.b) + "×" + Math.round(s7.h) + "×7.85e-6 ×" + s7.count
+      });
+    });
+    if (s7Cnt > 0) {
+      s7Kg = Math.round(s7Kg * 10) / 10;
+      stiffKg += s7Kg;
+      bodyStiffItems.push({ code: "S7", name: "腹板中间加劲肋", qty: s7Cnt, weightKg: s7Kg, parts: s7Parts });
+      pushReviewRow({
+        key: "S:S7",
+        kind: "stiff",
+        title: "S7 腹板中间加劲肋",
+        idxCol: "S7",
+        qtyCol: "×" + s7Cnt,
+        unitCol: fx(s7Kg / Math.max(1, s7Cnt), 1),
+        shortTotalCol: fx(s7Kg, 1),
+        totalCol: fx(s7Kg, 1) + " 腹板中间肋",
+        codeCol: "S7 腹板中间加劲肋 (×" + s7Cnt + "块)",
+        weightCol: fx(s7Kg, 1) + " kg",
+        weightKg: s7Kg,
+        breakdown: {
+          kind: "stiff",
+          code: "S7",
+          title: "S7 腹板中间横向加劲肋",
+          mat: cfg.steelGrade,
+          qty: s7Cnt,
+          unitWeightKg: Math.round((s7Kg / Math.max(1, s7Cnt)) * 10) / 10,
+          totalWeightKg: s7Kg,
+          parts: s7Parts
+        }
+      });
+    }
+
+    memberTotalKg = Math.round(memberTotalKg * 10) / 10;
     plateKg = Math.round(plateKg * 10) / 10;
     stiffKg = Math.round(stiffKg * 10) / 10;
-    totalSteelKg = Math.round((totalSteelKg + plateKg + stiffKg) * 10) / 10;
+    var connTotalKg = Math.round((plateKg + stiffKg) * 10) / 10;
+    var totalSteelKg = Math.round((memberTotalKg + connTotalKg) * 10) / 10;
+    var connRatioPct = totalSteelKg > 0 ? Math.round((connTotalKg / totalSteelKg) * 1000) / 10 : 0;
 
+    // 汇总行（专供材料复核表底部人工核对，点击同样弹出全局构成拆分图）
+    var memSumList = memberItems.map(function (m) { return { key: "M:" + m.tag, label: m.tag + " " + m.kindName, spec: m.spec, qty: "×" + m.qty, weightKg: m.weightKg }; });
+    var connSumList = jointItems.map(function (j) { return { key: "J:" + j.code, label: j.code + " " + j.title, spec: "板" + fx(j.plateKg, 1) + "+肋" + fx(j.stiffKg, 1), qty: "×" + j.qty, weightKg: j.totalKg }; })
+      .concat(bodyStiffItems.map(function (bs) { return { key: "S:" + bs.code, label: bs.code + " " + bs.name, spec: "本体加劲肋", qty: "×" + bs.qty, weightKg: bs.weightKg }; }));
+
+    pushReviewRow({
+      key: "SUM:member", kind: "subtotal", title: "主刚架钢构件小计",
+      idxCol: "主构件", qtyCol: "小计", unitCol: "—", shortTotalCol: fx(memberTotalKg, 1),
+      totalCol: fx(memberTotalKg, 1) + " kg", codeCol: "小计 · 主刚架钢构件", weightCol: fx(memberTotalKg, 1) + " kg", weightKg: memberTotalKg,
+      breakdown: { kind: "summary", title: "主刚架钢构件重量构成", totalWeightKg: memberTotalKg, memberTotalKg: memberTotalKg, plateKg: 0, stiffKg: 0, items: memSumList }
+    });
+    pushReviewRow({
+      key: "SUM:conn", kind: "subtotal", title: "节点板与加劲肋小计",
+      idxCol: "节点+肋", qtyCol: fx(connRatioPct, 1) + "%", unitCol: "—", shortTotalCol: fx(connTotalKg, 1),
+      totalCol: fx(connTotalKg, 1) + " (板" + fx(plateKg, 1) + "+肋" + fx(stiffKg, 1) + ")", codeCol: "小计 · 节点板+加劲板 (占" + fx(connRatioPct, 1) + "%)", weightCol: fx(connTotalKg, 1) + " kg (板" + fx(plateKg, 1) + "+肋" + fx(stiffKg, 1) + ")", weightKg: connTotalKg,
+      breakdown: { kind: "summary", title: "节点板 + 加劲肋重量构成", totalWeightKg: connTotalKg, memberTotalKg: 0, plateKg: plateKg, stiffKg: stiffKg, items: connSumList }
+    });
+    var boltSumParts = Object.keys(boltStats).map(function (k) { return k.replace(/\s*\(.+\)/, "") + "×" + boltStats[k]; });
+    var ancSumParts = Object.keys(anchorStats).map(function (k) { return k.replace(/\s*\(.+\)/, "") + "×" + anchorStats[k]; });
+    if (totalBoltCount > 0) {
+      pushReviewRow({
+        key: "SUM:bolt", kind: "subtotal", title: "高强螺栓汇总",
+        idxCol: "螺栓", qtyCol: totalBoltCount + "套", unitCol: "—", shortTotalCol: boltSumParts[0] || (totalBoltCount + "套"),
+        totalCol: boltSumParts.join(" "), codeCol: "汇总 · 高强螺栓 (" + boltSumParts.join(" / ") + ")", weightCol: totalBoltCount + " 套", weightKg: 0,
+        breakdown: {
+          kind: "summary", title: "全榀高强螺栓汇总", totalWeightKg: 0, isFastenerSum: true,
+          items: jointItems.filter(function (j) { return j.boltsTotal > 0; }).map(function (j) { return { key: "B:" + j.code, label: j.code + " " + j.title, spec: j.boltSpec, qty: j.boltsTotal + "套 (单" + j.boltsPerJoint + ")", weightKg: 0 }; })
+        }
+      });
+    }
+    if (totalAnchorCount > 0) {
+      pushReviewRow({
+        key: "SUM:anchor", kind: "subtotal", title: "地脚锚栓汇总",
+        idxCol: "锚栓", qtyCol: totalAnchorCount + "根", unitCol: "—", shortTotalCol: ancSumParts[0] || (totalAnchorCount + "根"),
+        totalCol: ancSumParts.join(" "), codeCol: "汇总 · 地脚锚栓 (" + ancSumParts.join(" / ") + ")", weightCol: totalAnchorCount + " 根", weightKg: 0,
+        breakdown: {
+          kind: "summary", title: "全榀地脚锚栓汇总", totalWeightKg: 0, isFastenerSum: true,
+          items: jointItems.filter(function (j) { return j.anchorsTotal > 0; }).map(function (j) { return { key: "A:" + j.code, label: j.code + " " + j.title, spec: j.anchorSpec, qty: j.anchorsTotal + "根 (单" + j.anchorsPerJoint + ")", weightKg: 0 }; })
+        }
+      });
+    }
+    pushReviewRow({
+      key: "SUM:total", kind: "total", title: "本榀理论钢总重汇总",
+      idxCol: "合计", qtyCol: "总重", unitCol: "—", shortTotalCol: fx(totalSteelKg, 1),
+      totalCol: fx(totalSteelKg, 1) + " kg", codeCol: "合计 · 本榀理论钢总重", weightCol: fx(totalSteelKg, 1) + " kg", weightKg: totalSteelKg,
+      breakdown: {
+        kind: "summary", title: "本榀门式刚架理论钢重总构成", totalWeightKg: totalSteelKg,
+        memberTotalKg: memberTotalKg, plateKg: plateKg, stiffKg: stiffKg, connRatioPct: connRatioPct,
+        items: memSumList.concat(connSumList)
+      }
+    });
+
+    // 保留旧版 rows 兼容计算书与历史测试
     rows.push({ cat: "节点板件", spec: "端板 / 柱脚底板 / 牛腿板件", mat: cfg.steelGrade, qty: groups.length, unit: "组", weightKg: plateKg });
     rows.push({ cat: "加劲肋", spec: "设计级加劲板 (S1~S9)", mat: cfg.steelGrade, qty: (bodyStiffeners.s6.length + bodyStiffeners.s7.length + groups.length), unit: "项", weightKg: stiffKg });
-
     Object.keys(boltStats).forEach(function (bk) {
       rows.push({ cat: "高强螺栓", spec: bk, mat: "高强螺栓副", qty: boltStats[bk], unit: "套", weightKg: 0 });
     });
@@ -2379,11 +3258,21 @@
 
     return {
       rows: rows,
+      reviewRows: reviewRows,
+      reviewMap: reviewMap,
+      memberItems: memberItems,
+      jointItems: jointItems,
+      bodyStiffItems: bodyStiffItems,
+      memberTotalKg: memberTotalKg,
+      connTotalKg: connTotalKg,
+      connRatioPct: connRatioPct,
       totalSteelKg: totalSteelKg,
       plateKg: plateKg,
       stiffKg: stiffKg,
       boltStats: boltStats,
-      anchorStats: anchorStats
+      anchorStats: anchorStats,
+      totalBoltCount: totalBoltCount,
+      totalAnchorCount: totalAnchorCount
     };
   }
 
@@ -2506,6 +3395,7 @@
     }
 
     var bodyStiffeners = calcMemberBodyStiffeners(topo, cfg);
+    var craneClearance = evaluatePortalCraneClearance(topo, topo.geom, groups, cfg);
     var bom = buildMaterialSummary(topo, groups, bodyStiffeners, cfg);
 
     var nOk = groups.filter(function (g) { return g.ok; }).length;
@@ -2519,11 +3409,13 @@
       topo: topo,
       groups: groups,
       bodyStiffeners: bodyStiffeners,
+      craneClearance: craneClearance,
       bom: bom,
       summary: {
         totalGroups: groups.length,
         passCount: nOk,
         failCount: nFail,
+        craneClearanceOk: craneClearance.ok,
         maxRatio: Math.round(maxRatioAll * 1000) / 1000
       }
     };
@@ -2613,6 +3505,7 @@
     estimateCraneGirderFromAtlas: estimateCraneGirderFromAtlas,
     calcSteelCorbelJoint: calcSteelCorbelJoint,
     calcPortalBaseJoint: calcPortalBaseJoint,
+    evaluatePortalCraneClearance: evaluatePortalCraneClearance,
     designPortalFrame: designPortalFrame,
     recalcSingleGroup: recalcSingleGroup,
     renderJointCalcHTML: renderJointCalcHTML,

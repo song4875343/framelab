@@ -66,19 +66,23 @@
       return null;
     }
 
-    var colXListMm = (topo.colXList || []).map(function (x) { return x * 1000; });
-    var minXMm = num(topo.minX, 0) * 1000;
-    var maxXMm = num(topo.maxX, 24) * 1000;
+    var rawColXListMm = (topo.colXList || []).map(function (x) { return x * 1000; });
+    var archColXListMm = (topo.archColXList && topo.archColXList.length === rawColXListMm.length)
+      ? topo.archColXList.map(function (x) { return x * 1000; })
+      : rawColXListMm.slice();
+    var minXMm = archColXListMm.length ? archColXListMm[0] : (num(topo.minX, 0) * 1000);
+    var maxXMm = archColXListMm.length ? archColXListMm[archColXListMm.length - 1] : (num(topo.maxX, 24) * 1000);
     var minZMm = num(topo.minZ, 0) * 1000;
 
-    // 1. 整理所有柱构件（按柱轴线聚合），确定每根柱轴线的定位外皮 X
+    // 1. 整理所有柱构件（按建筑定位轴线聚合），确定每根柱轴线的定位外皮 X
     var colChainsByAxis = [];
-    colXListMm.forEach(function (ax, idx) {
-      var side = (idx === 0) ? "L" : ((idx === colXListMm.length - 1 && colXListMm.length > 1) ? "R" : "M");
+    archColXListMm.forEach(function (ax, idx) {
+      var side = (idx === 0) ? "L" : ((idx === archColXListMm.length - 1 && archColXListMm.length > 1) ? "R" : "M");
       colChainsByAxis.push({
         axisIdx: idx,
         axisLabel: String(idx + 1),
         axisX: ax,
+        modelAxisX: rawColXListMm[idx] != null ? rawColXListMm[idx] : ax,
         side: side,
         members: [],
         outerX: ax,
@@ -94,10 +98,10 @@
     function findColAxis(xMm) {
       var best = null, bestD = Infinity;
       colChainsByAxis.forEach(function (c) {
-        var d = Math.abs(c.axisX - xMm);
+        var d = Math.min(Math.abs(c.axisX - xMm), Math.abs(c.modelAxisX - xMm));
         if (d < bestD) { bestD = d; best = c; }
       });
-      return bestD < 800 ? best : null;
+      return bestD < 1100 ? best : null;
     }
 
     (topo.members || []).forEach(function (fm) {
@@ -584,10 +588,12 @@
     });
 
     // 6. 提取屋脊与关键标高点（用于立面图精准标高标注，屋脊标高归位屋脊轴线正上方！）
+    var elevRefZ = isFinite(Number(topo.refZ)) ? Number(topo.refZ) : num(topo.minZ, 0);
     var ridgePts = [];
     (topo.joints || []).forEach(function (j) {
       if (j.kind === "J-R") {
-        ridgePts.push({ x: j.x * 1000, z: j.z * 1000, label: "+" + (j.z - num(topo.minZ, 0)).toFixed(3) });
+        var rElev = j.z - elevRefZ;
+        ridgePts.push({ x: j.x * 1000, z: j.z * 1000, label: (Math.abs(rElev) < 0.0005 ? "±0.000" : ((rElev > 0 ? "+" : "") + rElev.toFixed(3))) });
       }
     });
 
@@ -605,6 +611,7 @@
       colOuterOffset: colOuterOffset,
       eaveCapMode: eaveCapMode,
       eaveConnType: eaveConnType,
+      archColXListMm: archColXListMm,
       colChains: colChainsByAxis,
       roofSlopes: roofSlopes,
       colSolids: colSolids,

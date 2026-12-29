@@ -1,0 +1,8890 @@
+{
+ "app": "FrameLab",
+ "ver": 3,
+ "D": {
+  "bays": 1,
+  "stories": 2,
+  "W": 6,
+  "h": 4,
+  "NSUB": 1,
+  "AMESH": 2,
+  "HMAX": 1,
+  "mag": 1,
+  "dscale": 1,
+  "loadScale": 1,
+  "displayScale": 1,
+  "symScales": {},
+  "colorMode": "default",
+  "view": "design",
+  "menu": "design",
+  "nodeTolMm": 2,
+  "splitTolMm": 10,
+  "dim": "2d",
+  "modelMode": "free",
+  "baysX": 1,
+  "baysY": 1,
+  "WX": 6,
+  "WY": 6,
+  "winAssign": [
+   "plan",
+   "secX",
+   "secY",
+   "persp"
+  ],
+  "planeZ": 0,
+  "secY0": 0,
+  "secX0": 0,
+  "isolateStory3d": false,
+  "showAxial": false,
+  "showMoment": true,
+  "showShear": false,
+  "showForceVals": false,
+  "showExtreme": false,
+  "showAreaCloud": true,
+  "showShellBeam": false,
+  "showShellCol": false,
+  "showShellBeamF": false,
+  "showShellColF": false,
+  "showExtrude": false,
+  "cutSnap": true,
+  "cutVar": "sx",
+  "showCutPanel": true,
+  "showCuts": true,
+  "showLoadVals": true,
+  "showMat": false,
+  "showSec": false,
+  "secFilter": {
+   "col": true,
+   "beam": true,
+   "wall": true,
+   "slab": true,
+   "brace": true
+  },
+  "loadFilter": {
+   "nodeBeam": true,
+   "slab": true,
+   "trib": true,
+   "slabTransfer": false
+  },
+  "showAreaMesh": true,
+  "cloudVar": "vm",
+  "showAreaShrink": false,
+  "dispVar": "mag",
+  "showNodes": true,
+  "showAxes": true,
+  "showIds": false,
+  "idFilter": {
+   "node": true,
+   "beam": true,
+   "col": true,
+   "wall": true
+  },
+  "showLoads": false,
+  "light": true,
+  "lenUnit": "m",
+  "forceUnit": "kN",
+  "cloudLo": null,
+  "cloudHi": null,
+  "dispLo": null,
+  "dispHi": null,
+  "station": 0.5,
+  "cam3": {
+   "0": {
+    "z": 1,
+    "px": 0,
+    "py": 0
+   }
+  },
+  "prot3": {
+   "yaw": -0.7853981633974483,
+   "pitch": 0.5235987755982988
+  },
+  "hideLeft": false,
+  "hideSide": false,
+  "designSteel": "GB51022-2015",
+  "designConc": "GB50010-2010",
+  "designMode": "crack",
+  "loadCode": "GB55001",
+  "autoSelfWeight": true,
+  "autoSlabSelfWeight": true,
+  "livePatterning": false,
+  "enableSeismicAdj": true,
+  "beamNegFactor": 1,
+  "beamStiffAmp": 1,
+  "beamTorsionFactor": 1,
+  "couplingBeamFactor": 1,
+  "rigidEndZone": false,
+  "pDelta": true,
+  "constructionSim": false,
+  "soilM": 0,
+  "viewCase": "ALL_SUM",
+  "designEnv": "1",
+  "designSeismic": "none",
+  "calcDetailMode": "detail",
+  "autoComputeMode": "smart",
+  "overallReportMode": "detail",
+  "overallCfg": {
+   "presetMode": "portal",
+   "presetModeName": "门刚",
+   "structSys": "portal_frame",
+   "structMat": "steel",
+   "safetyGrade": "2",
+   "designLife": "50",
+   "horizAngle": 0,
+   "floorLoadMethod": "once",
+   "baseStories": 0,
+   "embedFloor": 1,
+   "podiumStories": 0,
+   "transferFloor": 0,
+   "rigidFloor": false,
+   "calcPDelta": true,
+   "calcMemSecondOrder": true,
+   "rigidZone": false,
+   "wallOutPlane": false,
+   "wallMeshHmax": 1,
+   "slabMeshHmax": 1,
+   "stiffRatioMethod": "shear",
+   "eigenCount": 9,
+   "effMassLim": 90,
+   "periodRatioLim": 0.9,
+   "windW0": 0.45,
+   "windW0_100": 0.5,
+   "windRoughness": "B",
+   "windShapeCoef": 1.3,
+   "windDamping": 0.02,
+   "windGust": false,
+   "windCross": false,
+   "windComfortLim": 0.25,
+   "seismicIntensity": "7",
+   "seismicCat": "C",
+   "siteClass": "II",
+   "seismicGroup": "2",
+   "tg": 0.4,
+   "dampingRatio": 0.04,
+   "periodFactor": 1,
+   "eccentricity": false,
+   "biSeismic": false,
+   "vertSeismic": false,
+   "spectrumMethod": "CQC",
+   "dispRatioMethod": "cqc",
+   "seismicLevel": "frequent",
+   "spectrumAutoInject": true,
+   "liveCombPsiC": 0.7,
+   "liveCombPsiQ": 0.5,
+   "gravityDeadCoef": 1,
+   "livePattern": false,
+   "liveColReduce": false,
+   "liveBeamReduce": false,
+   "beamStiffAmp": 1,
+   "beamTorReduce": 1,
+   "cbStiffReduce": 1,
+   "beamEndMReduce": 1,
+   "weakStoryAmp": 1.15,
+   "strongColCoef": 1,
+   "shearWeightAdj": false,
+   "v02qAdj": false,
+   "codeConc": "GB50010-2010",
+   "codeSteel": "GB51022-2015",
+   "frameSeismicGrade": "none",
+   "wallSeismicGrade": "none",
+   "envId": "1",
+   "colAxialLimAdj": 1,
+   "shearCapRatioLim": 0.8,
+   "steelSwayMode": "sway",
+   "inPlaneMethod": "gb51022_a",
+   "outPlaneMethod": "brace_spacing",
+   "steelNetGross": 0.85,
+   "beamCover": 25,
+   "colCover": 25,
+   "wallCover": 20,
+   "beamRhoMin": 0.2,
+   "colRhoMin": 0.6,
+   "beamMaxRho": 2.5,
+   "crackLim": 0.3,
+   "deflLimDen": 180,
+   "minBarDia": 12,
+   "maxBarDia": 32,
+   "slsControlRebar": true,
+   "pingfaTopContCount": 2,
+   "pingfaBotContMode": "both",
+   "pingfaAllowMixedDia": true,
+   "pingfaMaxDiaStep": 2,
+   "pingfaMergeSupport": true,
+   "pingfaErectDia": 12,
+   "pingfaWaistAuto": true,
+   "pingfaColDiaLimit": true,
+   "pingfaBotCutoff": false,
+   "pingfaMergeEnable": true,
+   "pingfaMergeFactor": 0.15,
+   "pingfaMergeSpanTol": 0.2,
+   "pingfaMergeCompactDup": true,
+   "soilM": 0,
+   "soilStiffRatio": 3,
+   "baseEmbedRatioLim": 2,
+   "outdoorElev": -0.45,
+   "soilGamma": 18,
+   "soilK0": 0.5,
+   "loadCode": "GB55001",
+   "driftLimDen": 60,
+   "dispRatioLim": 1.5,
+   "stiffRatioLim": 0.7,
+   "massRatioLim": 1.5,
+   "shearWeightLim": 1.6,
+   "stiffWeightLim": 10,
+   "overturnLim": 1.5
+  },
+  "autoLoads": {
+   "wind": false,
+   "spectrum": true
+  },
+  "autoWindMeta": null,
+  "acknowledgedNotices": {},
+  "showDispVals": false,
+  "dispCurveSegs": 0
+ },
+ "model": {
+  "nodes": [
+   {
+    "id": 0,
+    "x": 0.3,
+    "z": -0.35,
+    "y": 0,
+    "bc": {
+     "ux": true,
+     "uy": false,
+     "uz": true,
+     "rx": false,
+     "ry": true,
+     "rz": false
+    }
+   },
+   {
+    "id": 1,
+    "x": 0.175,
+    "z": 7,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 2,
+    "x": 0.3,
+    "z": 4.161999999999999,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 3,
+    "x": 18,
+    "z": -0.35,
+    "y": 0,
+    "bc": {
+     "ux": true,
+     "uy": false,
+     "uz": true,
+     "rx": false,
+     "ry": true,
+     "rz": false
+    }
+   },
+   {
+    "id": 4,
+    "x": 18,
+    "z": 7,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 5,
+    "x": 18,
+    "z": 4.161999999999999,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 6,
+    "x": 35.7,
+    "z": -0.35,
+    "y": 0,
+    "bc": {
+     "ux": true,
+     "uy": false,
+     "uz": true,
+     "rx": false,
+     "ry": true,
+     "rz": false
+    }
+   },
+   {
+    "id": 7,
+    "x": 35.825,
+    "z": 7,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 8,
+    "x": 35.7,
+    "z": 4.161999999999999,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 9,
+    "x": 9,
+    "z": 7.45,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 10,
+    "x": 3.171107389511658,
+    "z": 7.152776014196062,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 11,
+    "x": 6.503243842073617,
+    "z": 7.322686654836615,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 12,
+    "x": 11.496880847194612,
+    "z": 7.32515595764027,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 13,
+    "x": 15.003742983366466,
+    "z": 7.149812850831677,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 14,
+    "x": 27,
+    "z": 7.45,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 15,
+    "x": 20.996257016633535,
+    "z": 7.149812850831677,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 16,
+    "x": 24.50311915280539,
+    "z": 7.32515595764027,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 17,
+    "x": 29.49675615792638,
+    "z": 7.322686654836615,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   },
+   {
+    "id": 18,
+    "x": 32.828892610488346,
+    "z": 7.152776014196062,
+    "y": 0,
+    "bc": {
+     "ux": false,
+     "uy": false,
+     "uz": false,
+     "rx": false,
+     "ry": false,
+     "rz": false
+    }
+   }
+  ],
+  "members": [
+   {
+    "id": 0,
+    "a": 0,
+    "b": 2,
+    "type": "col",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 4.511999999999999,
+    "ux": 0,
+    "uz": 1,
+    "uy": 1,
+    "x1": 0.3,
+    "z1": -0.35,
+    "y1": -0.35
+   },
+   {
+    "id": 1,
+    "a": 2,
+    "b": 1,
+    "type": "col",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.838000000000001,
+    "ux": 0,
+    "uz": 1,
+    "uy": 1,
+    "x1": 0.175,
+    "z1": 4.161999999999999,
+    "y1": 4.161999999999999
+   },
+   {
+    "id": 2,
+    "a": 3,
+    "b": 5,
+    "type": "col",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 4.511999999999999,
+    "ux": 0,
+    "uz": 1,
+    "uy": 1,
+    "x1": 18,
+    "z1": -0.35,
+    "y1": -0.35
+   },
+   {
+    "id": 3,
+    "a": 5,
+    "b": 4,
+    "type": "col",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.838000000000001,
+    "ux": 0,
+    "uz": 1,
+    "uy": 1,
+    "x1": 18,
+    "z1": 4.161999999999999,
+    "y1": 4.161999999999999
+   },
+   {
+    "id": 4,
+    "a": 6,
+    "b": 8,
+    "type": "col",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 4.511999999999999,
+    "ux": 0,
+    "uz": 1,
+    "uy": 1,
+    "x1": 35.7,
+    "z1": -0.35,
+    "y1": -0.35
+   },
+   {
+    "id": 5,
+    "a": 8,
+    "b": 7,
+    "type": "col",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.838000000000001,
+    "ux": 0,
+    "uz": 1,
+    "uy": 1,
+    "x1": 35.825,
+    "z1": 4.161999999999999,
+    "y1": 4.161999999999999
+   },
+   {
+    "id": 6,
+    "a": 1,
+    "b": 10,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 3,
+    "ux": 0.9987024631705528,
+    "uz": 0.05092533806535412,
+    "uy": 0.05092533806535412,
+    "x1": 0.175,
+    "z1": 7,
+    "y1": 7
+   },
+   {
+    "id": 7,
+    "a": 10,
+    "b": 11,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 3.336465639609538,
+    "ux": 0.9987024631705528,
+    "uz": 0.05092533806535387,
+    "uy": 0.05092533806535387,
+    "x1": 3.171107389511658,
+    "z1": 7.152776014196062,
+    "y1": 7.152776014196062
+   },
+   {
+    "id": 8,
+    "a": 11,
+    "b": 9,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.500000000000001,
+    "ux": 0.9987024631705527,
+    "uz": 0.05092533806535398,
+    "uy": 0.05092533806535398,
+    "x1": 6.503243842073617,
+    "z1": 7.322686654836615,
+    "y1": 7.322686654836615
+   },
+   {
+    "id": 9,
+    "a": 9,
+    "b": 12,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.5000000000000004,
+    "ux": 0.9987523388778448,
+    "uz": -0.04993761694389213,
+    "uy": -0.04993761694389213,
+    "x1": 9,
+    "z1": 7.45,
+    "y1": 7.45
+   },
+   {
+    "id": 10,
+    "a": 12,
+    "b": 13,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 3.5112429775253537,
+    "ux": 0.9987523388778445,
+    "uz": -0.04993761694389228,
+    "uy": -0.04993761694389228,
+    "x1": 11.496880847194612,
+    "z1": 7.32515595764027,
+    "y1": 7.32515595764027
+   },
+   {
+    "id": 11,
+    "a": 13,
+    "b": 4,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.9999999999999996,
+    "ux": 0.9987523388778446,
+    "uz": -0.04993761694389232,
+    "uy": -0.04993761694389232,
+    "x1": 15.003742983366466,
+    "z1": 7.149812850831677,
+    "y1": 7.149812850831677
+   },
+   {
+    "id": 12,
+    "a": 4,
+    "b": 15,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 3.0000000000000013,
+    "ux": 0.9987523388778446,
+    "uz": 0.049937616943892295,
+    "uy": 0.049937616943892295,
+    "x1": 18,
+    "z1": 7,
+    "y1": 7
+   },
+   {
+    "id": 13,
+    "a": 15,
+    "b": 16,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 3.5112429775253537,
+    "ux": 0.9987523388778445,
+    "uz": 0.04993761694389228,
+    "uy": 0.04993761694389228,
+    "x1": 20.996257016633535,
+    "z1": 7.149812850831677,
+    "y1": 7.149812850831677
+   },
+   {
+    "id": 14,
+    "a": 16,
+    "b": 14,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.4999999999999987,
+    "ux": 0.9987523388778448,
+    "uz": 0.04993761694389216,
+    "uy": 0.04993761694389216,
+    "x1": 24.50311915280539,
+    "z1": 7.32515595764027,
+    "y1": 7.32515595764027
+   },
+   {
+    "id": 15,
+    "a": 14,
+    "b": 17,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.499999999999999,
+    "ux": 0.9987024631705527,
+    "uz": -0.050925338065354014,
+    "uy": -0.050925338065354014,
+    "x1": 27,
+    "z1": 7.45,
+    "y1": 7.45
+   },
+   {
+    "id": 16,
+    "a": 17,
+    "b": 18,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 3.3364656396095436,
+    "ux": 0.9987024631705528,
+    "uz": -0.05092533806535378,
+    "uy": -0.05092533806535378,
+    "x1": 29.49675615792638,
+    "z1": 7.322686654836615,
+    "y1": 7.322686654836615
+   },
+   {
+    "id": 17,
+    "a": 18,
+    "b": 7,
+    "type": "beam",
+    "l1Top": 1.5,
+    "l1Bot": 3,
+    "L": 2.9999999999999987,
+    "ux": 0.9987024631705528,
+    "uz": -0.05092533806535414,
+    "uy": -0.05092533806535414,
+    "x1": 32.828892610488346,
+    "z1": 7.152776014196062,
+    "y1": 7.152776014196062
+   }
+  ],
+  "areas": [],
+  "cuts": [],
+  "nextNode": 19,
+  "nextMember": 18,
+  "nextArea": 0,
+  "nextCut": 0,
+  "portalMeta": {
+   "spans": [
+    18,
+    18
+   ],
+   "totalL": 36,
+   "roofType": "double",
+   "eaveH": 7,
+   "baseElev": -0.35,
+   "colH": 7.35,
+   "slope": 0.05,
+   "ridgeH": 7.45,
+   "alphaDeg": 2.8624052261117474,
+   "muZ": 1,
+   "muSlope": 1,
+   "isMultiSpan": true,
+   "hasValley": true,
+   "archColXs": [
+    0,
+    18,
+    36
+   ],
+   "colBaseXs": [
+    0.3,
+    18,
+    35.7
+   ],
+   "modelColAlignMode": "outer_flush",
+   "modelColOuterOffsetMm": 0,
+   "edgeInwardShift": 0.3,
+   "baySpacing": 6,
+   "crane": {
+    "enabled": true,
+    "spanIndices": [
+     0,
+     1
+    ],
+    "isSuspended": false,
+    "colMode": "stepped",
+    "railTopH": 4.8,
+    "craneBeamH": 0.504,
+    "railH": 0.134,
+    "corbelH": 4.161999999999999,
+    "rawCorbelH": 4.161999999999999,
+    "Hcrane": 1.25,
+    "clearance": 0.9500000000000002,
+    "clearanceMin": 0.15,
+    "clearanceOk": true,
+    "recommendedEaveH": 6.2,
+    "nCranes": 1,
+    "Q": 5,
+    "gTrolley": 0.72,
+    "Pmax": 34.5,
+    "Pmin": 9.8,
+    "K": 2.45,
+    "dMin": 1,
+    "wheelCount": 4,
+    "alphaH": 0.1,
+    "phiDyn": 1.05,
+    "phiUse": 1,
+    "multiFactor": 1,
+    "ecc": 0.75,
+    "beamG": 1.4,
+    "brakeOn": true,
+    "bayLen": 6,
+    "ySumInt": 1.5916666666666666,
+    "ySumEnd": 1.5916666666666666,
+    "Tk": 1.40283,
+    "DmaxInt": 54.912499999999994,
+    "DminInt": 15.598333333333333,
+    "TmaxInt": 2.23283775,
+    "GcbInt": 8.399999999999999,
+    "DmaxEnd": 54.912499999999994,
+    "DminEnd": 15.598333333333333,
+    "TmaxEnd": 2.23283775,
+    "GcbEnd": 4.199999999999999,
+    "endOverhang": 0.18,
+    "hUpperAtRail": 0.35,
+    "hLoAtCorbel": 0.6,
+    "hUpAtCorbel": 0.35,
+    "flushOuter": true,
+    "outerShift": 0.125,
+    "axisShift": {
+     "mode": "outer_flush",
+     "offsetMm": 0,
+     "hBot": 0.6,
+     "inwardShift": 0.3,
+     "outerFromAxis": 0
+    },
+    "edgeInnerAtRail": 0.35,
+    "eccEdge": 0.45,
+    "craneLibId": "BQ_LD_5_16p5",
+    "craneModel": "LD 5t-16.5 A3",
+    "craneSeries": "LD",
+    "craneVendor": "北起",
+    "craneSpanLk": 16.5,
+    "sideClear": 0.22000000000000003,
+    "sideClearMin": 0.1,
+    "sideClearOk": true,
+    "recommendedEcc": 0.65,
+    "allClearanceOk": true,
+    "zArm": 0.638
+   },
+   "corbels": [
+    {
+     "nodeIdx": 2,
+     "frameIdx": 0,
+     "colIdx": 0,
+     "x": 0.3,
+     "xArch": 0,
+     "y": 0,
+     "z": 4.161999999999999,
+     "isOuter": true,
+     "side": "L",
+     "hasLeft": false,
+     "hasRight": true,
+     "leftSpanIdx": -1,
+     "rightSpanIdx": 0,
+     "isEndFrame": false,
+     "nodeId": 2
+    },
+    {
+     "nodeIdx": 5,
+     "frameIdx": 0,
+     "colIdx": 1,
+     "x": 18,
+     "xArch": 18,
+     "y": 0,
+     "z": 4.161999999999999,
+     "isOuter": false,
+     "side": "M",
+     "hasLeft": true,
+     "hasRight": true,
+     "leftSpanIdx": 0,
+     "rightSpanIdx": 1,
+     "isEndFrame": false,
+     "nodeId": 5
+    },
+    {
+     "nodeIdx": 8,
+     "frameIdx": 0,
+     "colIdx": 2,
+     "x": 35.7,
+     "xArch": 36,
+     "y": 0,
+     "z": 4.161999999999999,
+     "isOuter": true,
+     "side": "R",
+     "hasLeft": true,
+     "hasRight": false,
+     "leftSpanIdx": 1,
+     "rightSpanIdx": -1,
+     "isEndFrame": false,
+     "nodeId": 8
+    }
+   ],
+   "suspensions": []
+  }
+ },
+ "memStiff": {},
+ "memReleases": {},
+ "memEcc": {
+  "1": {
+   "dxA": -0.125,
+   "dyA": 0,
+   "dzA": 0,
+   "dxB": 0,
+   "dyB": 0,
+   "dzB": 0
+  },
+  "5": {
+   "dxA": 0.125,
+   "dyA": 0,
+   "dzA": 0,
+   "dxB": 0,
+   "dyB": 0,
+   "dzB": 0
+  }
+ },
+ "memMat": {
+  "0": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "1": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "2": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "3": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "4": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "5": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "6": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "7": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "8": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "9": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "10": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "11": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "12": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "13": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "14": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "15": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "16": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  },
+  "17": {
+   "label": "Q355",
+   "E": 206000000,
+   "nu": 0.3,
+   "libId": "Q355",
+   "isConc": false
+  }
+ },
+ "memSec": {
+  "0": {
+   "type": "I",
+   "h": 0.6,
+   "b": 0.25,
+   "tw": 0.01,
+   "tf": 0.014
+  },
+  "1": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.2,
+   "tw": 0.008,
+   "tf": 0.012
+  },
+  "2": {
+   "type": "I",
+   "h": 0.6,
+   "b": 0.25,
+   "tw": 0.01,
+   "tf": 0.014
+  },
+  "3": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.2,
+   "tw": 0.008,
+   "tf": 0.012
+  },
+  "4": {
+   "type": "I",
+   "h": 0.6,
+   "b": 0.25,
+   "tw": 0.01,
+   "tf": 0.014
+  },
+  "5": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.2,
+   "tw": 0.008,
+   "tf": 0.012
+  },
+  "6": {
+   "type": "I",
+   "h": 0.6,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.35
+  },
+  "7": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012
+  },
+  "8": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.45
+  },
+  "9": {
+   "type": "I",
+   "h": 0.45,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.35
+  },
+  "10": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012
+  },
+  "11": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.6
+  },
+  "12": {
+   "type": "I",
+   "h": 0.6,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.35
+  },
+  "13": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012
+  },
+  "14": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.45
+  },
+  "15": {
+   "type": "I",
+   "h": 0.45,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.35
+  },
+  "16": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012
+  },
+  "17": {
+   "type": "I",
+   "h": 0.35,
+   "b": 0.22,
+   "tw": 0.008,
+   "tf": 0.012,
+   "hEnd": 0.6
+  }
+ },
+ "memLoads": {
+  "6": [
+   {
+    "type": "udl",
+    "q": -1.7953
+   }
+  ],
+  "7": [
+   {
+    "type": "udl",
+    "q": -1.7953
+   }
+  ],
+  "8": [
+   {
+    "type": "udl",
+    "q": -1.7953
+   }
+  ],
+  "9": [
+   {
+    "type": "udl",
+    "q": -1.7955
+   }
+  ],
+  "10": [
+   {
+    "type": "udl",
+    "q": -1.7955
+   }
+  ],
+  "11": [
+   {
+    "type": "udl",
+    "q": -1.7955
+   }
+  ],
+  "12": [
+   {
+    "type": "udl",
+    "q": -1.7955
+   }
+  ],
+  "13": [
+   {
+    "type": "udl",
+    "q": -1.7955
+   }
+  ],
+  "14": [
+   {
+    "type": "udl",
+    "q": -1.7955
+   }
+  ],
+  "15": [
+   {
+    "type": "udl",
+    "q": -1.7953
+   }
+  ],
+  "16": [
+   {
+    "type": "udl",
+    "q": -1.7953
+   }
+  ],
+  "17": [
+   {
+    "type": "udl",
+    "q": -1.7953
+   }
+  ]
+ },
+ "nodeLoads": {
+  "1": {
+   "fx": -0.1371,
+   "fy": 0,
+   "fz": -0.007,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "2": {
+   "fx": 0,
+   "fy": 0,
+   "fz": -8.4,
+   "mx": 0,
+   "my": 3.78,
+   "mz": 0
+  },
+  "4": {
+   "fx": 0,
+   "fy": 0,
+   "fz": -0.0134,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "5": {
+   "fx": 0,
+   "fy": 0,
+   "fz": -16.8,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "7": {
+   "fx": 0.1371,
+   "fy": 0,
+   "fz": -0.007,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "8": {
+   "fx": 0,
+   "fy": 0,
+   "fz": -8.4,
+   "mx": 0,
+   "my": -3.78,
+   "mz": 0
+  },
+  "9": {
+   "fx": -0.0022,
+   "fy": 0,
+   "fz": -0.0114,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "10": {
+   "fx": -0.2896,
+   "fy": 0,
+   "fz": -0.0148,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "11": {
+   "fx": -0.2668,
+   "fy": 0,
+   "fz": -0.0136,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "12": {
+   "fx": 0.2695,
+   "fy": 0,
+   "fz": -0.0135,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "13": {
+   "fx": 0.2919,
+   "fy": 0,
+   "fz": -0.0146,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "14": {
+   "fx": 0.0022,
+   "fy": 0,
+   "fz": -0.0114,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "15": {
+   "fx": -0.2919,
+   "fy": 0,
+   "fz": -0.0146,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "16": {
+   "fx": -0.2695,
+   "fy": 0,
+   "fz": -0.0135,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "17": {
+   "fx": 0.2668,
+   "fy": 0,
+   "fz": -0.0136,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  },
+  "18": {
+   "fx": 0.2896,
+   "fy": 0,
+   "fz": -0.0148,
+   "mx": 0,
+   "my": 0,
+   "mz": 0
+  }
+ },
+ "areaMat": {},
+ "areaSec": {},
+ "areaLoads": {},
+ "loadCaseStore": {
+  "D": {
+   "memLoads": {
+    "6": [
+     {
+      "type": "udl",
+      "q": -1.7953
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": -1.7953
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": -1.7953
+     }
+    ],
+    "9": [
+     {
+      "type": "udl",
+      "q": -1.7955
+     }
+    ],
+    "10": [
+     {
+      "type": "udl",
+      "q": -1.7955
+     }
+    ],
+    "11": [
+     {
+      "type": "udl",
+      "q": -1.7955
+     }
+    ],
+    "12": [
+     {
+      "type": "udl",
+      "q": -1.7955
+     }
+    ],
+    "13": [
+     {
+      "type": "udl",
+      "q": -1.7955
+     }
+    ],
+    "14": [
+     {
+      "type": "udl",
+      "q": -1.7955
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": -1.7953
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": -1.7953
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": -1.7953
+     }
+    ]
+   },
+   "nodeLoads": {
+    "1": {
+     "fx": -0.1371,
+     "fy": 0,
+     "fz": -0.007,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "2": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -8.4,
+     "mx": 0,
+     "my": 3.78,
+     "mz": 0
+    },
+    "4": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -0.0134,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "5": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -16.8,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "7": {
+     "fx": 0.1371,
+     "fy": 0,
+     "fz": -0.007,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "8": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -8.4,
+     "mx": 0,
+     "my": -3.78,
+     "mz": 0
+    },
+    "9": {
+     "fx": -0.0022,
+     "fy": 0,
+     "fz": -0.0114,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "10": {
+     "fx": -0.2896,
+     "fy": 0,
+     "fz": -0.0148,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "11": {
+     "fx": -0.2668,
+     "fy": 0,
+     "fz": -0.0136,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "12": {
+     "fx": 0.2695,
+     "fy": 0,
+     "fz": -0.0135,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "13": {
+     "fx": 0.2919,
+     "fy": 0,
+     "fz": -0.0146,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "14": {
+     "fx": 0.0022,
+     "fy": 0,
+     "fz": -0.0114,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "15": {
+     "fx": -0.2919,
+     "fy": 0,
+     "fz": -0.0146,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "16": {
+     "fx": -0.2695,
+     "fy": 0,
+     "fz": -0.0135,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "17": {
+     "fx": 0.2668,
+     "fy": 0,
+     "fz": -0.0136,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "18": {
+     "fx": 0.2896,
+     "fy": 0,
+     "fz": -0.0148,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "L": {
+   "memLoads": {
+    "6": [
+     {
+      "type": "udl",
+      "q": -2.9922
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": -2.9922
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": -2.9922
+     }
+    ],
+    "9": [
+     {
+      "type": "udl",
+      "q": -2.9925
+     }
+    ],
+    "10": [
+     {
+      "type": "udl",
+      "q": -2.9925
+     }
+    ],
+    "11": [
+     {
+      "type": "udl",
+      "q": -2.9925
+     }
+    ],
+    "12": [
+     {
+      "type": "udl",
+      "q": -2.9925
+     }
+    ],
+    "13": [
+     {
+      "type": "udl",
+      "q": -2.9925
+     }
+    ],
+    "14": [
+     {
+      "type": "udl",
+      "q": -2.9925
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": -2.9922
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": -2.9922
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": -2.9922
+     }
+    ]
+   },
+   "nodeLoads": {
+    "1": {
+     "fx": -0.2286,
+     "fy": 0,
+     "fz": -0.0117,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "4": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -0.0224,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "7": {
+     "fx": 0.2286,
+     "fy": 0,
+     "fz": -0.0117,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "9": {
+     "fx": -0.0037,
+     "fy": 0,
+     "fz": -0.019,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "10": {
+     "fx": -0.4828,
+     "fy": 0,
+     "fz": -0.0247,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "11": {
+     "fx": -0.4447,
+     "fy": 0,
+     "fz": -0.0227,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "12": {
+     "fx": 0.4492,
+     "fy": 0,
+     "fz": -0.0224,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "13": {
+     "fx": 0.4866,
+     "fy": 0,
+     "fz": -0.0243,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "14": {
+     "fx": 0.0037,
+     "fy": 0,
+     "fz": -0.019,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "15": {
+     "fx": -0.4866,
+     "fy": 0,
+     "fz": -0.0243,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "16": {
+     "fx": -0.4492,
+     "fy": 0,
+     "fz": -0.0224,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "17": {
+     "fx": 0.4447,
+     "fy": 0,
+     "fz": -0.0227,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "18": {
+     "fx": 0.4828,
+     "fy": 0,
+     "fz": -0.0247,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "Wx": {
+   "memLoads": {},
+   "nodeLoads": {},
+   "areaLoads": {}
+  },
+  "Wy": {
+   "memLoads": {},
+   "nodeLoads": {},
+   "areaLoads": {}
+  },
+  "Ex": {
+   "memLoads": {},
+   "nodeLoads": {},
+   "areaLoads": {}
+  },
+  "Ey": {
+   "memLoads": {},
+   "nodeLoads": {},
+   "areaLoads": {}
+  },
+  "WxL": {
+   "memLoads": {
+    "0": [
+     {
+      "type": "udl",
+      "q": 0.675
+     }
+    ],
+    "1": [
+     {
+      "type": "udl",
+      "q": 0.675
+     }
+    ],
+    "4": [
+     {
+      "type": "udl",
+      "q": 0.945
+     }
+    ],
+    "5": [
+     {
+      "type": "udl",
+      "q": 0.945
+     }
+    ],
+    "6": [
+     {
+      "type": "udl",
+      "q": 1.62
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": 1.62
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": 1.62
+     }
+    ],
+    "9": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "10": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "11": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "12": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "13": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "14": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ]
+   },
+   "nodeLoads": {},
+   "areaLoads": {}
+  },
+  "WxR": {
+   "memLoads": {
+    "0": [
+     {
+      "type": "udl",
+      "q": -0.945
+     }
+    ],
+    "1": [
+     {
+      "type": "udl",
+      "q": -0.945
+     }
+    ],
+    "4": [
+     {
+      "type": "udl",
+      "q": -0.675
+     }
+    ],
+    "5": [
+     {
+      "type": "udl",
+      "q": -0.675
+     }
+    ],
+    "6": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "9": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "10": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "11": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "12": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "13": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "14": [
+     {
+      "type": "udl",
+      "q": 1.08
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": 1.62
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": 1.62
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": 1.62
+     }
+    ]
+   },
+   "nodeLoads": {},
+   "areaLoads": {}
+  },
+  "S1": {
+   "memLoads": {
+    "6": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "9": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "10": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "11": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "12": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "13": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "14": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ]
+   },
+   "nodeLoads": {
+    "1": {
+     "fx": -0.1829,
+     "fy": 0,
+     "fz": -0.0093,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "4": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -0.018,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "7": {
+     "fx": 0.1829,
+     "fy": 0,
+     "fz": -0.0093,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "9": {
+     "fx": -0.003,
+     "fy": 0,
+     "fz": -0.0153,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "10": {
+     "fx": -0.3863,
+     "fy": 0,
+     "fz": -0.0197,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "11": {
+     "fx": -0.3558,
+     "fy": 0,
+     "fz": -0.0182,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "12": {
+     "fx": 0.3593,
+     "fy": 0,
+     "fz": -0.018,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "13": {
+     "fx": 0.3892,
+     "fy": 0,
+     "fz": -0.0195,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "14": {
+     "fx": 0.003,
+     "fy": 0,
+     "fz": -0.0153,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "15": {
+     "fx": -0.3892,
+     "fy": 0,
+     "fz": -0.0195,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "16": {
+     "fx": -0.3593,
+     "fy": 0,
+     "fz": -0.018,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "17": {
+     "fx": 0.3558,
+     "fy": 0,
+     "fz": -0.0182,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "18": {
+     "fx": 0.3863,
+     "fy": 0,
+     "fz": -0.0197,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "S2": {
+   "memLoads": {
+    "6": [
+     {
+      "type": "udl",
+      "q": -1.1969
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": -1.1969
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": -1.1969
+     }
+    ],
+    "9": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "10": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "11": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "12": [
+     {
+      "type": "udl",
+      "q": -1.197
+     }
+    ],
+    "13": [
+     {
+      "type": "udl",
+      "q": -1.197
+     }
+    ],
+    "14": [
+     {
+      "type": "udl",
+      "q": -1.197
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ]
+   },
+   "nodeLoads": {
+    "1": {
+     "fx": -0.0914,
+     "fy": 0,
+     "fz": -0.0047,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "4": {
+     "fx": 0.0896,
+     "fy": 0,
+     "fz": -0.0135,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "7": {
+     "fx": 0.1829,
+     "fy": 0,
+     "fz": -0.0093,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "9": {
+     "fx": 0.0732,
+     "fy": 0,
+     "fz": -0.0114,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "10": {
+     "fx": -0.1931,
+     "fy": 0,
+     "fz": -0.0099,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "11": {
+     "fx": -0.1779,
+     "fy": 0,
+     "fz": -0.0091,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "12": {
+     "fx": 0.3593,
+     "fy": 0,
+     "fz": -0.018,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "13": {
+     "fx": 0.3892,
+     "fy": 0,
+     "fz": -0.0195,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "14": {
+     "fx": 0.0777,
+     "fy": 0,
+     "fz": -0.0115,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "15": {
+     "fx": -0.1946,
+     "fy": 0,
+     "fz": -0.0097,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "16": {
+     "fx": -0.1796,
+     "fy": 0,
+     "fz": -0.0089,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "17": {
+     "fx": 0.3558,
+     "fy": 0,
+     "fz": -0.0182,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "18": {
+     "fx": 0.3863,
+     "fy": 0,
+     "fz": -0.0197,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "S3": {
+   "memLoads": {
+    "6": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "9": [
+     {
+      "type": "udl",
+      "q": -1.197
+     }
+    ],
+    "10": [
+     {
+      "type": "udl",
+      "q": -1.197
+     }
+    ],
+    "11": [
+     {
+      "type": "udl",
+      "q": -1.197
+     }
+    ],
+    "12": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "13": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "14": [
+     {
+      "type": "udl",
+      "q": -2.394
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": -1.1969
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": -1.1969
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": -1.1969
+     }
+    ]
+   },
+   "nodeLoads": {
+    "1": {
+     "fx": -0.1829,
+     "fy": 0,
+     "fz": -0.0093,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "4": {
+     "fx": -0.0896,
+     "fy": 0,
+     "fz": -0.0135,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "7": {
+     "fx": 0.0914,
+     "fy": 0,
+     "fz": -0.0047,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "9": {
+     "fx": -0.0777,
+     "fy": 0,
+     "fz": -0.0115,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "10": {
+     "fx": -0.3863,
+     "fy": 0,
+     "fz": -0.0197,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "11": {
+     "fx": -0.3558,
+     "fy": 0,
+     "fz": -0.0182,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "12": {
+     "fx": 0.1796,
+     "fy": 0,
+     "fz": -0.0089,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "13": {
+     "fx": 0.1946,
+     "fy": 0,
+     "fz": -0.0097,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "14": {
+     "fx": -0.0732,
+     "fy": 0,
+     "fz": -0.0114,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "15": {
+     "fx": -0.3892,
+     "fy": 0,
+     "fz": -0.0195,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "16": {
+     "fx": -0.3593,
+     "fy": 0,
+     "fz": -0.018,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "17": {
+     "fx": 0.1779,
+     "fy": 0,
+     "fz": -0.0091,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "18": {
+     "fx": 0.1931,
+     "fy": 0,
+     "fz": -0.0099,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "S4": {
+   "memLoads": {
+    "6": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "7": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "8": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "9": [
+     {
+      "type": "trap",
+      "c": 0,
+      "d": 2.5,
+      "q1": -1.197,
+      "q2": -1.7948
+     }
+    ],
+    "10": [
+     {
+      "type": "trap",
+      "c": 0,
+      "d": 3.5112,
+      "q1": -1.7948,
+      "q2": -2.6343
+     }
+    ],
+    "11": [
+     {
+      "type": "trap",
+      "c": 0,
+      "d": 3,
+      "q1": -2.6343,
+      "q2": -3.3516
+     }
+    ],
+    "12": [
+     {
+      "type": "trap",
+      "c": 0,
+      "d": 3,
+      "q1": -3.3516,
+      "q2": -2.6343
+     }
+    ],
+    "13": [
+     {
+      "type": "trap",
+      "c": 0,
+      "d": 3.5112,
+      "q1": -2.6343,
+      "q2": -1.7948
+     }
+    ],
+    "14": [
+     {
+      "type": "trap",
+      "c": 0,
+      "d": 2.5,
+      "q1": -1.7948,
+      "q2": -1.197
+     }
+    ],
+    "15": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "16": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ],
+    "17": [
+     {
+      "type": "udl",
+      "q": -2.3938
+     }
+    ]
+   },
+   "nodeLoads": {
+    "1": {
+     "fx": -0.1829,
+     "fy": 0,
+     "fz": -0.0093,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "4": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -0.0234,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "7": {
+     "fx": 0.1829,
+     "fy": 0,
+     "fz": -0.0093,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "9": {
+     "fx": -0.0652,
+     "fy": 0,
+     "fz": -0.0122,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "10": {
+     "fx": -0.3863,
+     "fy": 0,
+     "fz": -0.0197,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "11": {
+     "fx": -0.3558,
+     "fy": 0,
+     "fz": -0.0182,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "12": {
+     "fx": 0.2815,
+     "fy": 0,
+     "fz": -0.0141,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "13": {
+     "fx": 0.4216,
+     "fy": 0,
+     "fz": -0.0211,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "14": {
+     "fx": 0.0652,
+     "fy": 0,
+     "fz": -0.0122,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "15": {
+     "fx": -0.4216,
+     "fy": 0,
+     "fz": -0.0211,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "16": {
+     "fx": -0.2815,
+     "fy": 0,
+     "fz": -0.0141,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "17": {
+     "fx": 0.3558,
+     "fy": 0,
+     "fz": -0.0182,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    },
+    "18": {
+     "fx": 0.3863,
+     "fy": 0,
+     "fz": -0.0197,
+     "mx": 0,
+     "my": 0,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "CDL": {
+   "memLoads": {},
+   "nodeLoads": {
+    "2": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -54.9125,
+     "mx": 0,
+     "my": 24.7106,
+     "mz": 0
+    },
+    "5": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -70.5108,
+     "mx": 0,
+     "my": 29.4856,
+     "mz": 0
+    },
+    "8": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -15.5983,
+     "mx": 0,
+     "my": -7.0192,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "CDR": {
+   "memLoads": {},
+   "nodeLoads": {
+    "2": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -15.5983,
+     "mx": 0,
+     "my": 7.0193,
+     "mz": 0
+    },
+    "5": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -70.5108,
+     "mx": 0,
+     "my": -29.4856,
+     "mz": 0
+    },
+    "8": {
+     "fx": 0,
+     "fy": 0,
+     "fz": -54.9125,
+     "mx": 0,
+     "my": -24.7106,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "CTL": {
+   "memLoads": {},
+   "nodeLoads": {
+    "2": {
+     "fx": -2.2328,
+     "fy": 0,
+     "fz": 0,
+     "mx": 0,
+     "my": -1.4246,
+     "mz": 0
+    },
+    "5": {
+     "fx": -2.2328,
+     "fy": 0,
+     "fz": 0,
+     "mx": 0,
+     "my": -1.4246,
+     "mz": 0
+    },
+    "8": {
+     "fx": -2.2328,
+     "fy": 0,
+     "fz": 0,
+     "mx": 0,
+     "my": -1.4246,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  },
+  "CTR": {
+   "memLoads": {},
+   "nodeLoads": {
+    "2": {
+     "fx": 2.2328,
+     "fy": 0,
+     "fz": 0,
+     "mx": 0,
+     "my": 1.4246,
+     "mz": 0
+    },
+    "5": {
+     "fx": 2.2328,
+     "fy": 0,
+     "fz": 0,
+     "mx": 0,
+     "my": 1.4246,
+     "mz": 0
+    },
+    "8": {
+     "fx": 2.2328,
+     "fy": 0,
+     "fz": 0,
+     "mx": 0,
+     "my": 1.4246,
+     "mz": 0
+    }
+   },
+   "areaLoads": {}
+  }
+ },
+ "activeEditCase": "D",
+ "loadCombos": [
+  {
+   "id": "U1",
+   "name": "基本1: 1.3D +1.5L",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5
+   },
+   "formula": "1.3D +1.5L"
+  },
+  {
+   "id": "U2",
+   "name": "基本2: 1.3D",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒载单控（活载有利时）",
+   "factors": {
+    "D": 1.3
+   },
+   "formula": "1.3D"
+  },
+  {
+   "id": "U3",
+   "name": "基本3: 1.3D +1.5S1",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S1)",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.5
+   },
+   "formula": "1.3D +1.5S1"
+  },
+  {
+   "id": "U4",
+   "name": "基本4: 1.3D +1.5S2",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S2)",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.5
+   },
+   "formula": "1.3D +1.5S2"
+  },
+  {
+   "id": "U5",
+   "name": "基本5: 1.3D +1.5S3",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S3)",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.5
+   },
+   "formula": "1.3D +1.5S3"
+  },
+  {
+   "id": "U6",
+   "name": "基本6: 1.3D +1.5S4",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S4)",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.5
+   },
+   "formula": "1.3D +1.5S4"
+  },
+  {
+   "id": "U7",
+   "name": "基本7: 1.3D +1.5WxL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风(+X)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5
+   },
+   "formula": "1.3D +1.5WxL"
+  },
+  {
+   "id": "U8",
+   "name": "基本8: 1D +1.5WxL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+左风(+X)（防上拔/抗风）",
+   "factors": {
+    "D": 1,
+    "WxL": 1.5
+   },
+   "formula": "1D +1.5WxL"
+  },
+  {
+   "id": "U9",
+   "name": "基本9: 1.3D +1.5L +0.9WxL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+左风(+X)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxL": 0.9
+   },
+   "formula": "1.3D +1.5L +0.9WxL"
+  },
+  {
+   "id": "U10",
+   "name": "基本10: 1.3D +1.05L +1.5WxL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风(+X)主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5WxL"
+  },
+  {
+   "id": "U11",
+   "name": "基本11: 1.3D +0.9WxL +1.5S1",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S1)主导+左风(+X)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5S1"
+  },
+  {
+   "id": "U12",
+   "name": "基本12: 1.3D +1.5WxL +1.05S1",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风(+X)主导+雪(S1)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S1": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S1"
+  },
+  {
+   "id": "U13",
+   "name": "基本13: 1.3D +0.9WxL +1.5S2",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S2)主导+左风(+X)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5S2"
+  },
+  {
+   "id": "U14",
+   "name": "基本14: 1.3D +1.5WxL +1.05S2",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风(+X)主导+雪(S2)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S2": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S2"
+  },
+  {
+   "id": "U15",
+   "name": "基本15: 1.3D +0.9WxL +1.5S3",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S3)主导+左风(+X)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5S3"
+  },
+  {
+   "id": "U16",
+   "name": "基本16: 1.3D +1.5WxL +1.05S3",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风(+X)主导+雪(S3)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S3": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S3"
+  },
+  {
+   "id": "U17",
+   "name": "基本17: 1.3D +0.9WxL +1.5S4",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S4)主导+左风(+X)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5S4"
+  },
+  {
+   "id": "U18",
+   "name": "基本18: 1.3D +1.5WxL +1.05S4",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风(+X)主导+雪(S4)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S4": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S4"
+  },
+  {
+   "id": "U19",
+   "name": "基本19: 1.3D +1.5WxR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风(-X)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5
+   },
+   "formula": "1.3D +1.5WxR"
+  },
+  {
+   "id": "U20",
+   "name": "基本20: 1D +1.5WxR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+右风(-X)（防上拔/抗风）",
+   "factors": {
+    "D": 1,
+    "WxR": 1.5
+   },
+   "formula": "1D +1.5WxR"
+  },
+  {
+   "id": "U21",
+   "name": "基本21: 1.3D +1.5L +0.9WxR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+右风(-X)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxR": 0.9
+   },
+   "formula": "1.3D +1.5L +0.9WxR"
+  },
+  {
+   "id": "U22",
+   "name": "基本22: 1.3D +1.05L +1.5WxR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风(-X)主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5WxR"
+  },
+  {
+   "id": "U23",
+   "name": "基本23: 1.3D +0.9WxR +1.5S1",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S1)主导+右风(-X)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5S1"
+  },
+  {
+   "id": "U24",
+   "name": "基本24: 1.3D +1.5WxR +1.05S1",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风(-X)主导+雪(S1)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S1": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S1"
+  },
+  {
+   "id": "U25",
+   "name": "基本25: 1.3D +0.9WxR +1.5S2",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S2)主导+右风(-X)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5S2"
+  },
+  {
+   "id": "U26",
+   "name": "基本26: 1.3D +1.5WxR +1.05S2",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风(-X)主导+雪(S2)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S2": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S2"
+  },
+  {
+   "id": "U27",
+   "name": "基本27: 1.3D +0.9WxR +1.5S3",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S3)主导+右风(-X)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5S3"
+  },
+  {
+   "id": "U28",
+   "name": "基本28: 1.3D +1.5WxR +1.05S3",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风(-X)主导+雪(S3)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S3": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S3"
+  },
+  {
+   "id": "U29",
+   "name": "基本29: 1.3D +0.9WxR +1.5S4",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+雪(S4)主导+右风(-X)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5S4"
+  },
+  {
+   "id": "U30",
+   "name": "基本30: 1.3D +1.5WxR +1.05S4",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风(-X)主导+雪(S4)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S4": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S4"
+  },
+  {
+   "id": "U31",
+   "name": "基本31: 1.3D +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导",
+   "factors": {
+    "D": 1.3,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.5CDL"
+  },
+  {
+   "id": "U32",
+   "name": "基本32: 1D +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+吊车左满(无刹)主导",
+   "factors": {
+    "D": 1,
+    "CDL": 1.5
+   },
+   "formula": "1D +1.5CDL"
+  },
+  {
+   "id": "U33",
+   "name": "基本33: 1.3D +1.05L +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5CDL"
+  },
+  {
+   "id": "U34",
+   "name": "基本34: 1.3D +1.5L +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5L +1.05CDL"
+  },
+  {
+   "id": "U35",
+   "name": "基本35: 1.3D +1.05S1 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S1",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.05S1 +1.5CDL"
+  },
+  {
+   "id": "U36",
+   "name": "基本36: 1.3D +1.5S1 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5S1 +1.05CDL"
+  },
+  {
+   "id": "U37",
+   "name": "基本37: 1.3D +1.05S2 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S2",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.05S2 +1.5CDL"
+  },
+  {
+   "id": "U38",
+   "name": "基本38: 1.3D +1.5S2 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5S2 +1.05CDL"
+  },
+  {
+   "id": "U39",
+   "name": "基本39: 1.3D +1.05S3 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S3",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.05S3 +1.5CDL"
+  },
+  {
+   "id": "U40",
+   "name": "基本40: 1.3D +1.5S3 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5S3 +1.05CDL"
+  },
+  {
+   "id": "U41",
+   "name": "基本41: 1.3D +1.05S4 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S4",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.05S4 +1.5CDL"
+  },
+  {
+   "id": "U42",
+   "name": "基本42: 1.3D +1.5S4 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5S4 +1.05CDL"
+  },
+  {
+   "id": "U43",
+   "name": "基本43: 1.3D +0.9WxL +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5CDL"
+  },
+  {
+   "id": "U44",
+   "name": "基本44: 1.3D +1.5WxL +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05CDL"
+  },
+  {
+   "id": "U45",
+   "name": "基本45: 1D +1.5WxL +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+左风主导+吊车左满(无刹)（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxL": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1D +1.5WxL +1.05CDL"
+  },
+  {
+   "id": "U46",
+   "name": "基本46: 1.3D +1.05L +0.9WxL +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+活+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 0.9,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxL +1.5CDL"
+  },
+  {
+   "id": "U47",
+   "name": "基本47: 1.3D +1.5L +0.9WxL +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxL": 0.9,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxL +1.05CDL"
+  },
+  {
+   "id": "U48",
+   "name": "基本48: 1.3D +1.05L +1.5WxL +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+活+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxL +1.05CDL"
+  },
+  {
+   "id": "U49",
+   "name": "基本49: 1.3D +0.9WxL +1.05S1 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S1+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S1 +1.5CDL"
+  },
+  {
+   "id": "U50",
+   "name": "基本50: 1.3D +0.9WxL +1.5S1 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S1 +1.05CDL"
+  },
+  {
+   "id": "U51",
+   "name": "基本51: 1.3D +1.5WxL +1.05S1 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S1+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S1": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S1 +1.05CDL"
+  },
+  {
+   "id": "U52",
+   "name": "基本52: 1.3D +0.9WxL +1.05S2 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S2+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S2 +1.5CDL"
+  },
+  {
+   "id": "U53",
+   "name": "基本53: 1.3D +0.9WxL +1.5S2 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S2 +1.05CDL"
+  },
+  {
+   "id": "U54",
+   "name": "基本54: 1.3D +1.5WxL +1.05S2 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S2+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S2": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S2 +1.05CDL"
+  },
+  {
+   "id": "U55",
+   "name": "基本55: 1.3D +0.9WxL +1.05S3 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S3+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S3 +1.5CDL"
+  },
+  {
+   "id": "U56",
+   "name": "基本56: 1.3D +0.9WxL +1.5S3 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S3 +1.05CDL"
+  },
+  {
+   "id": "U57",
+   "name": "基本57: 1.3D +1.5WxL +1.05S3 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S3+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S3": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S3 +1.05CDL"
+  },
+  {
+   "id": "U58",
+   "name": "基本58: 1.3D +0.9WxL +1.05S4 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S4+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S4 +1.5CDL"
+  },
+  {
+   "id": "U59",
+   "name": "基本59: 1.3D +0.9WxL +1.5S4 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S4 +1.05CDL"
+  },
+  {
+   "id": "U60",
+   "name": "基本60: 1.3D +1.5WxL +1.05S4 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S4+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S4": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S4 +1.05CDL"
+  },
+  {
+   "id": "U61",
+   "name": "基本61: 1.3D +0.9WxR +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5CDL"
+  },
+  {
+   "id": "U62",
+   "name": "基本62: 1.3D +1.5WxR +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05CDL"
+  },
+  {
+   "id": "U63",
+   "name": "基本63: 1D +1.5WxR +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+右风主导+吊车左满(无刹)（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxR": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1D +1.5WxR +1.05CDL"
+  },
+  {
+   "id": "U64",
+   "name": "基本64: 1.3D +1.05L +0.9WxR +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+活+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 0.9,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxR +1.5CDL"
+  },
+  {
+   "id": "U65",
+   "name": "基本65: 1.3D +1.5L +0.9WxR +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxR": 0.9,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxR +1.05CDL"
+  },
+  {
+   "id": "U66",
+   "name": "基本66: 1.3D +1.05L +1.5WxR +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+活+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxR +1.05CDL"
+  },
+  {
+   "id": "U67",
+   "name": "基本67: 1.3D +0.9WxR +1.05S1 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S1+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S1 +1.5CDL"
+  },
+  {
+   "id": "U68",
+   "name": "基本68: 1.3D +0.9WxR +1.5S1 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S1 +1.05CDL"
+  },
+  {
+   "id": "U69",
+   "name": "基本69: 1.3D +1.5WxR +1.05S1 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S1+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S1": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S1 +1.05CDL"
+  },
+  {
+   "id": "U70",
+   "name": "基本70: 1.3D +0.9WxR +1.05S2 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S2+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S2 +1.5CDL"
+  },
+  {
+   "id": "U71",
+   "name": "基本71: 1.3D +0.9WxR +1.5S2 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S2 +1.05CDL"
+  },
+  {
+   "id": "U72",
+   "name": "基本72: 1.3D +1.5WxR +1.05S2 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S2+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S2": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S2 +1.05CDL"
+  },
+  {
+   "id": "U73",
+   "name": "基本73: 1.3D +0.9WxR +1.05S3 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S3+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S3 +1.5CDL"
+  },
+  {
+   "id": "U74",
+   "name": "基本74: 1.3D +0.9WxR +1.5S3 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S3 +1.05CDL"
+  },
+  {
+   "id": "U75",
+   "name": "基本75: 1.3D +1.5WxR +1.05S3 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S3+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S3": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S3 +1.05CDL"
+  },
+  {
+   "id": "U76",
+   "name": "基本76: 1.3D +0.9WxR +1.05S4 +1.5CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满(无刹)主导+S4+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.05,
+    "CDL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S4 +1.5CDL"
+  },
+  {
+   "id": "U77",
+   "name": "基本77: 1.3D +0.9WxR +1.5S4 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.5,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S4 +1.05CDL"
+  },
+  {
+   "id": "U78",
+   "name": "基本78: 1.3D +1.5WxR +1.05S4 +1.05CDL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S4+吊车左满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S4": 1.05,
+    "CDL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S4 +1.05CDL"
+  },
+  {
+   "id": "U79",
+   "name": "基本79: 1.3D +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导",
+   "factors": {
+    "D": 1.3,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U80",
+   "name": "基本80: 1D +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+吊车左满+左刹主导",
+   "factors": {
+    "D": 1,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1D +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U81",
+   "name": "基本81: 1.3D +1.05L +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U82",
+   "name": "基本82: 1.3D +1.5L +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5L +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U83",
+   "name": "基本83: 1.3D +1.05S1 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S1",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S1 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U84",
+   "name": "基本84: 1.3D +1.5S1 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S1 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U85",
+   "name": "基本85: 1.3D +1.05S2 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S2",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S2 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U86",
+   "name": "基本86: 1.3D +1.5S2 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S2 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U87",
+   "name": "基本87: 1.3D +1.05S3 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S3",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S3 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U88",
+   "name": "基本88: 1.3D +1.5S3 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S3 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U89",
+   "name": "基本89: 1.3D +1.05S4 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S4",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S4 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U90",
+   "name": "基本90: 1.3D +1.5S4 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S4 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U91",
+   "name": "基本91: 1.3D +0.9WxL +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U92",
+   "name": "基本92: 1.3D +1.5WxL +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U93",
+   "name": "基本93: 1D +1.5WxL +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+左风主导+吊车左满+左刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxL": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1D +1.5WxL +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U94",
+   "name": "基本94: 1.3D +1.05L +0.9WxL +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+活+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 0.9,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxL +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U95",
+   "name": "基本95: 1.3D +1.5L +0.9WxL +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxL": 0.9,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxL +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U96",
+   "name": "基本96: 1.3D +1.05L +1.5WxL +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+活+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxL +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U97",
+   "name": "基本97: 1.3D +0.9WxL +1.05S1 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S1+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S1 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U98",
+   "name": "基本98: 1.3D +0.9WxL +1.5S1 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S1 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U99",
+   "name": "基本99: 1.3D +1.5WxL +1.05S1 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S1+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S1": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S1 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U100",
+   "name": "基本100: 1.3D +0.9WxL +1.05S2 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S2+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S2 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U101",
+   "name": "基本101: 1.3D +0.9WxL +1.5S2 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S2 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U102",
+   "name": "基本102: 1.3D +1.5WxL +1.05S2 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S2+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S2": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S2 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U103",
+   "name": "基本103: 1.3D +0.9WxL +1.05S3 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S3+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S3 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U104",
+   "name": "基本104: 1.3D +0.9WxL +1.5S3 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S3 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U105",
+   "name": "基本105: 1.3D +1.5WxL +1.05S3 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S3+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S3": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S3 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U106",
+   "name": "基本106: 1.3D +0.9WxL +1.05S4 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S4+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S4 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U107",
+   "name": "基本107: 1.3D +0.9WxL +1.5S4 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S4 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U108",
+   "name": "基本108: 1.3D +1.5WxL +1.05S4 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S4+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S4": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S4 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U109",
+   "name": "基本109: 1.3D +0.9WxR +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U110",
+   "name": "基本110: 1.3D +1.5WxR +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U111",
+   "name": "基本111: 1D +1.5WxR +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+右风主导+吊车左满+左刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxR": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1D +1.5WxR +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U112",
+   "name": "基本112: 1.3D +1.05L +0.9WxR +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+活+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 0.9,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxR +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U113",
+   "name": "基本113: 1.3D +1.5L +0.9WxR +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxR": 0.9,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxR +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U114",
+   "name": "基本114: 1.3D +1.05L +1.5WxR +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+活+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxR +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U115",
+   "name": "基本115: 1.3D +0.9WxR +1.05S1 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S1+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S1 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U116",
+   "name": "基本116: 1.3D +0.9WxR +1.5S1 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S1 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U117",
+   "name": "基本117: 1.3D +1.5WxR +1.05S1 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S1+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S1": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S1 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U118",
+   "name": "基本118: 1.3D +0.9WxR +1.05S2 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S2+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S2 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U119",
+   "name": "基本119: 1.3D +0.9WxR +1.5S2 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S2 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U120",
+   "name": "基本120: 1.3D +1.5WxR +1.05S2 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S2+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S2": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S2 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U121",
+   "name": "基本121: 1.3D +0.9WxR +1.05S3 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S3+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S3 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U122",
+   "name": "基本122: 1.3D +0.9WxR +1.5S3 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S3 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U123",
+   "name": "基本123: 1.3D +1.5WxR +1.05S3 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S3+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S3": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S3 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U124",
+   "name": "基本124: 1.3D +0.9WxR +1.05S4 +1.5CDL +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+左刹主导+S4+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.05,
+    "CDL": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S4 +1.5CDL +1.5CTL"
+  },
+  {
+   "id": "U125",
+   "name": "基本125: 1.3D +0.9WxR +1.5S4 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.5,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S4 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U126",
+   "name": "基本126: 1.3D +1.5WxR +1.05S4 +1.05CDL +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S4+吊车左满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S4": 1.05,
+    "CDL": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S4 +1.05CDL +1.05CTL"
+  },
+  {
+   "id": "U127",
+   "name": "基本127: 1.3D +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导",
+   "factors": {
+    "D": 1.3,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U128",
+   "name": "基本128: 1D +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+吊车左满+右刹主导",
+   "factors": {
+    "D": 1,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1D +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U129",
+   "name": "基本129: 1.3D +1.05L +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U130",
+   "name": "基本130: 1.3D +1.5L +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5L +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U131",
+   "name": "基本131: 1.3D +1.05S1 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S1",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S1 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U132",
+   "name": "基本132: 1.3D +1.5S1 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S1 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U133",
+   "name": "基本133: 1.3D +1.05S2 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S2",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S2 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U134",
+   "name": "基本134: 1.3D +1.5S2 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S2 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U135",
+   "name": "基本135: 1.3D +1.05S3 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S3",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S3 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U136",
+   "name": "基本136: 1.3D +1.5S3 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S3 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U137",
+   "name": "基本137: 1.3D +1.05S4 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S4",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S4 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U138",
+   "name": "基本138: 1.3D +1.5S4 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S4 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U139",
+   "name": "基本139: 1.3D +0.9WxL +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U140",
+   "name": "基本140: 1.3D +1.5WxL +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U141",
+   "name": "基本141: 1D +1.5WxL +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+左风主导+吊车左满+右刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxL": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1D +1.5WxL +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U142",
+   "name": "基本142: 1.3D +1.05L +0.9WxL +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+活+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 0.9,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxL +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U143",
+   "name": "基本143: 1.3D +1.5L +0.9WxL +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxL": 0.9,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxL +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U144",
+   "name": "基本144: 1.3D +1.05L +1.5WxL +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+活+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxL +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U145",
+   "name": "基本145: 1.3D +0.9WxL +1.05S1 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S1+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S1 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U146",
+   "name": "基本146: 1.3D +0.9WxL +1.5S1 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S1 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U147",
+   "name": "基本147: 1.3D +1.5WxL +1.05S1 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S1+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S1": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S1 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U148",
+   "name": "基本148: 1.3D +0.9WxL +1.05S2 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S2+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S2 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U149",
+   "name": "基本149: 1.3D +0.9WxL +1.5S2 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S2 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U150",
+   "name": "基本150: 1.3D +1.5WxL +1.05S2 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S2+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S2": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S2 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U151",
+   "name": "基本151: 1.3D +0.9WxL +1.05S3 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S3+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S3 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U152",
+   "name": "基本152: 1.3D +0.9WxL +1.5S3 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S3 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U153",
+   "name": "基本153: 1.3D +1.5WxL +1.05S3 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S3+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S3": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S3 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U154",
+   "name": "基本154: 1.3D +0.9WxL +1.05S4 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S4+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S4 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U155",
+   "name": "基本155: 1.3D +0.9WxL +1.5S4 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S4 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U156",
+   "name": "基本156: 1.3D +1.5WxL +1.05S4 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S4+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S4": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S4 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U157",
+   "name": "基本157: 1.3D +0.9WxR +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U158",
+   "name": "基本158: 1.3D +1.5WxR +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U159",
+   "name": "基本159: 1D +1.5WxR +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+右风主导+吊车左满+右刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxR": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1D +1.5WxR +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U160",
+   "name": "基本160: 1.3D +1.05L +0.9WxR +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+活+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 0.9,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxR +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U161",
+   "name": "基本161: 1.3D +1.5L +0.9WxR +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车左满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxR": 0.9,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxR +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U162",
+   "name": "基本162: 1.3D +1.05L +1.5WxR +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+活+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxR +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U163",
+   "name": "基本163: 1.3D +0.9WxR +1.05S1 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S1+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S1 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U164",
+   "name": "基本164: 1.3D +0.9WxR +1.5S1 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车左满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S1 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U165",
+   "name": "基本165: 1.3D +1.5WxR +1.05S1 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S1+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S1": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S1 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U166",
+   "name": "基本166: 1.3D +0.9WxR +1.05S2 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S2+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S2 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U167",
+   "name": "基本167: 1.3D +0.9WxR +1.5S2 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车左满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S2 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U168",
+   "name": "基本168: 1.3D +1.5WxR +1.05S2 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S2+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S2": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S2 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U169",
+   "name": "基本169: 1.3D +0.9WxR +1.05S3 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S3+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S3 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U170",
+   "name": "基本170: 1.3D +0.9WxR +1.5S3 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车左满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S3 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U171",
+   "name": "基本171: 1.3D +1.5WxR +1.05S3 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S3+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S3": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S3 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U172",
+   "name": "基本172: 1.3D +0.9WxR +1.05S4 +1.5CDL +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车左满+右刹主导+S4+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.05,
+    "CDL": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S4 +1.5CDL +1.5CTR"
+  },
+  {
+   "id": "U173",
+   "name": "基本173: 1.3D +0.9WxR +1.5S4 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车左满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.5,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S4 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U174",
+   "name": "基本174: 1.3D +1.5WxR +1.05S4 +1.05CDL +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S4+吊车左满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S4": 1.05,
+    "CDL": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S4 +1.05CDL +1.05CTR"
+  },
+  {
+   "id": "U175",
+   "name": "基本175: 1.3D +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导",
+   "factors": {
+    "D": 1.3,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.5CDR"
+  },
+  {
+   "id": "U176",
+   "name": "基本176: 1D +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+吊车右满(无刹)主导",
+   "factors": {
+    "D": 1,
+    "CDR": 1.5
+   },
+   "formula": "1D +1.5CDR"
+  },
+  {
+   "id": "U177",
+   "name": "基本177: 1.3D +1.05L +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5CDR"
+  },
+  {
+   "id": "U178",
+   "name": "基本178: 1.3D +1.5L +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5L +1.05CDR"
+  },
+  {
+   "id": "U179",
+   "name": "基本179: 1.3D +1.05S1 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S1",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.05S1 +1.5CDR"
+  },
+  {
+   "id": "U180",
+   "name": "基本180: 1.3D +1.5S1 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5S1 +1.05CDR"
+  },
+  {
+   "id": "U181",
+   "name": "基本181: 1.3D +1.05S2 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S2",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.05S2 +1.5CDR"
+  },
+  {
+   "id": "U182",
+   "name": "基本182: 1.3D +1.5S2 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5S2 +1.05CDR"
+  },
+  {
+   "id": "U183",
+   "name": "基本183: 1.3D +1.05S3 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S3",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.05S3 +1.5CDR"
+  },
+  {
+   "id": "U184",
+   "name": "基本184: 1.3D +1.5S3 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5S3 +1.05CDR"
+  },
+  {
+   "id": "U185",
+   "name": "基本185: 1.3D +1.05S4 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S4",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.05S4 +1.5CDR"
+  },
+  {
+   "id": "U186",
+   "name": "基本186: 1.3D +1.5S4 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5S4 +1.05CDR"
+  },
+  {
+   "id": "U187",
+   "name": "基本187: 1.3D +0.9WxL +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5CDR"
+  },
+  {
+   "id": "U188",
+   "name": "基本188: 1.3D +1.5WxL +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05CDR"
+  },
+  {
+   "id": "U189",
+   "name": "基本189: 1D +1.5WxL +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+左风主导+吊车右满(无刹)（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxL": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1D +1.5WxL +1.05CDR"
+  },
+  {
+   "id": "U190",
+   "name": "基本190: 1.3D +1.05L +0.9WxL +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+活+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 0.9,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxL +1.5CDR"
+  },
+  {
+   "id": "U191",
+   "name": "基本191: 1.3D +1.5L +0.9WxL +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxL": 0.9,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxL +1.05CDR"
+  },
+  {
+   "id": "U192",
+   "name": "基本192: 1.3D +1.05L +1.5WxL +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+活+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxL +1.05CDR"
+  },
+  {
+   "id": "U193",
+   "name": "基本193: 1.3D +0.9WxL +1.05S1 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S1+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S1 +1.5CDR"
+  },
+  {
+   "id": "U194",
+   "name": "基本194: 1.3D +0.9WxL +1.5S1 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S1 +1.05CDR"
+  },
+  {
+   "id": "U195",
+   "name": "基本195: 1.3D +1.5WxL +1.05S1 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S1+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S1": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S1 +1.05CDR"
+  },
+  {
+   "id": "U196",
+   "name": "基本196: 1.3D +0.9WxL +1.05S2 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S2+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S2 +1.5CDR"
+  },
+  {
+   "id": "U197",
+   "name": "基本197: 1.3D +0.9WxL +1.5S2 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S2 +1.05CDR"
+  },
+  {
+   "id": "U198",
+   "name": "基本198: 1.3D +1.5WxL +1.05S2 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S2+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S2": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S2 +1.05CDR"
+  },
+  {
+   "id": "U199",
+   "name": "基本199: 1.3D +0.9WxL +1.05S3 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S3+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S3 +1.5CDR"
+  },
+  {
+   "id": "U200",
+   "name": "基本200: 1.3D +0.9WxL +1.5S3 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S3 +1.05CDR"
+  },
+  {
+   "id": "U201",
+   "name": "基本201: 1.3D +1.5WxL +1.05S3 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S3+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S3": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S3 +1.05CDR"
+  },
+  {
+   "id": "U202",
+   "name": "基本202: 1.3D +0.9WxL +1.05S4 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S4+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S4 +1.5CDR"
+  },
+  {
+   "id": "U203",
+   "name": "基本203: 1.3D +0.9WxL +1.5S4 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满(无刹)+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S4 +1.05CDR"
+  },
+  {
+   "id": "U204",
+   "name": "基本204: 1.3D +1.5WxL +1.05S4 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S4+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S4": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S4 +1.05CDR"
+  },
+  {
+   "id": "U205",
+   "name": "基本205: 1.3D +0.9WxR +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5CDR"
+  },
+  {
+   "id": "U206",
+   "name": "基本206: 1.3D +1.5WxR +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05CDR"
+  },
+  {
+   "id": "U207",
+   "name": "基本207: 1D +1.5WxR +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+右风主导+吊车右满(无刹)（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxR": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1D +1.5WxR +1.05CDR"
+  },
+  {
+   "id": "U208",
+   "name": "基本208: 1.3D +1.05L +0.9WxR +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+活+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 0.9,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxR +1.5CDR"
+  },
+  {
+   "id": "U209",
+   "name": "基本209: 1.3D +1.5L +0.9WxR +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxR": 0.9,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxR +1.05CDR"
+  },
+  {
+   "id": "U210",
+   "name": "基本210: 1.3D +1.05L +1.5WxR +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+活+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxR +1.05CDR"
+  },
+  {
+   "id": "U211",
+   "name": "基本211: 1.3D +0.9WxR +1.05S1 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S1+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S1 +1.5CDR"
+  },
+  {
+   "id": "U212",
+   "name": "基本212: 1.3D +0.9WxR +1.5S1 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S1 +1.05CDR"
+  },
+  {
+   "id": "U213",
+   "name": "基本213: 1.3D +1.5WxR +1.05S1 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S1+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S1": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S1 +1.05CDR"
+  },
+  {
+   "id": "U214",
+   "name": "基本214: 1.3D +0.9WxR +1.05S2 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S2+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S2 +1.5CDR"
+  },
+  {
+   "id": "U215",
+   "name": "基本215: 1.3D +0.9WxR +1.5S2 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S2 +1.05CDR"
+  },
+  {
+   "id": "U216",
+   "name": "基本216: 1.3D +1.5WxR +1.05S2 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S2+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S2": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S2 +1.05CDR"
+  },
+  {
+   "id": "U217",
+   "name": "基本217: 1.3D +0.9WxR +1.05S3 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S3+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S3 +1.5CDR"
+  },
+  {
+   "id": "U218",
+   "name": "基本218: 1.3D +0.9WxR +1.5S3 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S3 +1.05CDR"
+  },
+  {
+   "id": "U219",
+   "name": "基本219: 1.3D +1.5WxR +1.05S3 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S3+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S3": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S3 +1.05CDR"
+  },
+  {
+   "id": "U220",
+   "name": "基本220: 1.3D +0.9WxR +1.05S4 +1.5CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满(无刹)主导+S4+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.05,
+    "CDR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S4 +1.5CDR"
+  },
+  {
+   "id": "U221",
+   "name": "基本221: 1.3D +0.9WxR +1.5S4 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满(无刹)+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.5,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S4 +1.05CDR"
+  },
+  {
+   "id": "U222",
+   "name": "基本222: 1.3D +1.5WxR +1.05S4 +1.05CDR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S4+吊车右满(无刹)",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S4": 1.05,
+    "CDR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S4 +1.05CDR"
+  },
+  {
+   "id": "U223",
+   "name": "基本223: 1.3D +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导",
+   "factors": {
+    "D": 1.3,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U224",
+   "name": "基本224: 1D +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+吊车右满+左刹主导",
+   "factors": {
+    "D": 1,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1D +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U225",
+   "name": "基本225: 1.3D +1.05L +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U226",
+   "name": "基本226: 1.3D +1.5L +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5L +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U227",
+   "name": "基本227: 1.3D +1.05S1 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S1",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S1 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U228",
+   "name": "基本228: 1.3D +1.5S1 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S1 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U229",
+   "name": "基本229: 1.3D +1.05S2 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S2",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S2 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U230",
+   "name": "基本230: 1.3D +1.5S2 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S2 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U231",
+   "name": "基本231: 1.3D +1.05S3 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S3",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S3 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U232",
+   "name": "基本232: 1.3D +1.5S3 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S3 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U233",
+   "name": "基本233: 1.3D +1.05S4 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S4",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05S4 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U234",
+   "name": "基本234: 1.3D +1.5S4 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5S4 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U235",
+   "name": "基本235: 1.3D +0.9WxL +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U236",
+   "name": "基本236: 1.3D +1.5WxL +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U237",
+   "name": "基本237: 1D +1.5WxL +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+左风主导+吊车右满+左刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxL": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1D +1.5WxL +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U238",
+   "name": "基本238: 1.3D +1.05L +0.9WxL +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+活+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 0.9,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxL +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U239",
+   "name": "基本239: 1.3D +1.5L +0.9WxL +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxL": 0.9,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxL +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U240",
+   "name": "基本240: 1.3D +1.05L +1.5WxL +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+活+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxL +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U241",
+   "name": "基本241: 1.3D +0.9WxL +1.05S1 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S1+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S1 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U242",
+   "name": "基本242: 1.3D +0.9WxL +1.5S1 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S1 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U243",
+   "name": "基本243: 1.3D +1.5WxL +1.05S1 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S1+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S1": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S1 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U244",
+   "name": "基本244: 1.3D +0.9WxL +1.05S2 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S2+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S2 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U245",
+   "name": "基本245: 1.3D +0.9WxL +1.5S2 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S2 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U246",
+   "name": "基本246: 1.3D +1.5WxL +1.05S2 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S2+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S2": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S2 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U247",
+   "name": "基本247: 1.3D +0.9WxL +1.05S3 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S3+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S3 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U248",
+   "name": "基本248: 1.3D +0.9WxL +1.5S3 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S3 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U249",
+   "name": "基本249: 1.3D +1.5WxL +1.05S3 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S3+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S3": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S3 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U250",
+   "name": "基本250: 1.3D +0.9WxL +1.05S4 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S4+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S4 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U251",
+   "name": "基本251: 1.3D +0.9WxL +1.5S4 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满+左刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S4 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U252",
+   "name": "基本252: 1.3D +1.5WxL +1.05S4 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S4+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S4": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S4 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U253",
+   "name": "基本253: 1.3D +0.9WxR +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U254",
+   "name": "基本254: 1.3D +1.5WxR +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U255",
+   "name": "基本255: 1D +1.5WxR +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+右风主导+吊车右满+左刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxR": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1D +1.5WxR +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U256",
+   "name": "基本256: 1.3D +1.05L +0.9WxR +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+活+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 0.9,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxR +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U257",
+   "name": "基本257: 1.3D +1.5L +0.9WxR +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxR": 0.9,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxR +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U258",
+   "name": "基本258: 1.3D +1.05L +1.5WxR +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+活+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxR +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U259",
+   "name": "基本259: 1.3D +0.9WxR +1.05S1 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S1+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S1 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U260",
+   "name": "基本260: 1.3D +0.9WxR +1.5S1 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S1 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U261",
+   "name": "基本261: 1.3D +1.5WxR +1.05S1 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S1+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S1": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S1 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U262",
+   "name": "基本262: 1.3D +0.9WxR +1.05S2 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S2+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S2 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U263",
+   "name": "基本263: 1.3D +0.9WxR +1.5S2 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S2 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U264",
+   "name": "基本264: 1.3D +1.5WxR +1.05S2 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S2+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S2": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S2 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U265",
+   "name": "基本265: 1.3D +0.9WxR +1.05S3 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S3+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S3 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U266",
+   "name": "基本266: 1.3D +0.9WxR +1.5S3 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S3 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U267",
+   "name": "基本267: 1.3D +1.5WxR +1.05S3 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S3+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S3": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S3 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U268",
+   "name": "基本268: 1.3D +0.9WxR +1.05S4 +1.5CDR +1.5CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+左刹主导+S4+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.05,
+    "CDR": 1.5,
+    "CTL": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S4 +1.5CDR +1.5CTL"
+  },
+  {
+   "id": "U269",
+   "name": "基本269: 1.3D +0.9WxR +1.5S4 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满+左刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.5,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S4 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U270",
+   "name": "基本270: 1.3D +1.5WxR +1.05S4 +1.05CDR +1.05CTL",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S4+吊车右满+左刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S4": 1.05,
+    "CDR": 1.05,
+    "CTL": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S4 +1.05CDR +1.05CTL"
+  },
+  {
+   "id": "U271",
+   "name": "基本271: 1.3D +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导",
+   "factors": {
+    "D": 1.3,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U272",
+   "name": "基本272: 1D +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+吊车右满+右刹主导",
+   "factors": {
+    "D": 1,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1D +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U273",
+   "name": "基本273: 1.3D +1.05L +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+活",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05L +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U274",
+   "name": "基本274: 1.3D +1.5L +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5L +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U275",
+   "name": "基本275: 1.3D +1.05S1 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S1",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S1 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U276",
+   "name": "基本276: 1.3D +1.5S1 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S1": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S1 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U277",
+   "name": "基本277: 1.3D +1.05S2 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S2",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S2 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U278",
+   "name": "基本278: 1.3D +1.5S2 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S2": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S2 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U279",
+   "name": "基本279: 1.3D +1.05S3 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S3",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S3 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U280",
+   "name": "基本280: 1.3D +1.5S3 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S3": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S3 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U281",
+   "name": "基本281: 1.3D +1.05S4 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S4",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05S4 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U282",
+   "name": "基本282: 1.3D +1.5S4 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "S4": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5S4 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U283",
+   "name": "基本283: 1.3D +0.9WxL +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U284",
+   "name": "基本284: 1.3D +1.5WxL +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U285",
+   "name": "基本285: 1D +1.5WxL +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+左风主导+吊车右满+右刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxL": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1D +1.5WxL +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U286",
+   "name": "基本286: 1.3D +1.05L +0.9WxL +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+活+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 0.9,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxL +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U287",
+   "name": "基本287: 1.3D +1.5L +0.9WxL +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxL": 0.9,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxL +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U288",
+   "name": "基本288: 1.3D +1.05L +1.5WxL +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+活+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxL": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxL +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U289",
+   "name": "基本289: 1.3D +0.9WxL +1.05S1 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S1+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S1 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U290",
+   "name": "基本290: 1.3D +0.9WxL +1.5S1 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S1": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S1 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U291",
+   "name": "基本291: 1.3D +1.5WxL +1.05S1 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S1+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S1": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S1 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U292",
+   "name": "基本292: 1.3D +0.9WxL +1.05S2 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S2+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S2 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U293",
+   "name": "基本293: 1.3D +0.9WxL +1.5S2 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S2": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S2 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U294",
+   "name": "基本294: 1.3D +1.5WxL +1.05S2 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S2+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S2": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S2 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U295",
+   "name": "基本295: 1.3D +0.9WxL +1.05S3 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S3+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S3 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U296",
+   "name": "基本296: 1.3D +0.9WxL +1.5S3 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S3": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S3 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U297",
+   "name": "基本297: 1.3D +1.5WxL +1.05S3 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S3+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S3": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S3 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U298",
+   "name": "基本298: 1.3D +0.9WxL +1.05S4 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S4+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxL +1.05S4 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U299",
+   "name": "基本299: 1.3D +0.9WxL +1.5S4 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满+右刹+左风",
+   "factors": {
+    "D": 1.3,
+    "WxL": 0.9,
+    "S4": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxL +1.5S4 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U300",
+   "name": "基本300: 1.3D +1.5WxL +1.05S4 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+左风主导+S4+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxL": 1.5,
+    "S4": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxL +1.05S4 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U301",
+   "name": "基本301: 1.3D +0.9WxR +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U302",
+   "name": "基本302: 1.3D +1.5WxR +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U303",
+   "name": "基本303: 1D +1.5WxR +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒(有利)+右风主导+吊车右满+右刹（抗拔/抗倾覆）",
+   "factors": {
+    "D": 1,
+    "WxR": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1D +1.5WxR +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U304",
+   "name": "基本304: 1.3D +1.05L +0.9WxR +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+活+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 0.9,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +1.05L +0.9WxR +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U305",
+   "name": "基本305: 1.3D +1.5L +0.9WxR +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+活主导+吊车右满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "L": 1.5,
+    "WxR": 0.9,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5L +0.9WxR +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U306",
+   "name": "基本306: 1.3D +1.05L +1.5WxR +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+活+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "L": 1.05,
+    "WxR": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.05L +1.5WxR +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U307",
+   "name": "基本307: 1.3D +0.9WxR +1.05S1 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S1+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S1 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U308",
+   "name": "基本308: 1.3D +0.9WxR +1.5S1 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S1主导+吊车右满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S1": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S1 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U309",
+   "name": "基本309: 1.3D +1.5WxR +1.05S1 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S1+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S1": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S1 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U310",
+   "name": "基本310: 1.3D +0.9WxR +1.05S2 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S2+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S2 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U311",
+   "name": "基本311: 1.3D +0.9WxR +1.5S2 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S2主导+吊车右满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S2": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S2 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U312",
+   "name": "基本312: 1.3D +1.5WxR +1.05S2 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S2+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S2": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S2 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U313",
+   "name": "基本313: 1.3D +0.9WxR +1.05S3 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S3+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S3 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U314",
+   "name": "基本314: 1.3D +0.9WxR +1.5S3 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S3主导+吊车右满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S3": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S3 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U315",
+   "name": "基本315: 1.3D +1.5WxR +1.05S3 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S3+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S3": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S3 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U316",
+   "name": "基本316: 1.3D +0.9WxR +1.05S4 +1.5CDR +1.5CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+吊车右满+右刹主导+S4+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.05,
+    "CDR": 1.5,
+    "CTR": 1.5
+   },
+   "formula": "1.3D +0.9WxR +1.05S4 +1.5CDR +1.5CTR"
+  },
+  {
+   "id": "U317",
+   "name": "基本317: 1.3D +0.9WxR +1.5S4 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+S4主导+吊车右满+右刹+右风",
+   "factors": {
+    "D": 1.3,
+    "WxR": 0.9,
+    "S4": 1.5,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +0.9WxR +1.5S4 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U318",
+   "name": "基本318: 1.3D +1.5WxR +1.05S4 +1.05CDR +1.05CTR",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": false,
+   "note": "恒+右风主导+S4+吊车右满+右刹",
+   "factors": {
+    "D": 1.3,
+    "WxR": 1.5,
+    "S4": 1.05,
+    "CDR": 1.05,
+    "CTR": 1.05
+   },
+   "formula": "1.3D +1.5WxR +1.05S4 +1.05CDR +1.05CTR"
+  },
+  {
+   "id": "U319",
+   "name": "基本319: 1.3D +0.65L +1.4Ex",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": true,
+   "note": "重力代表值+地震(+)",
+   "factors": {
+    "D": 1.3,
+    "L": 0.65,
+    "Ex": 1.4
+   },
+   "formula": "1.3D +0.65L +1.4Ex"
+  },
+  {
+   "id": "U320",
+   "name": "基本320: 1D +1.4Ex",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": true,
+   "note": "恒(有利)+地震(+)",
+   "factors": {
+    "D": 1,
+    "Ex": 1.4
+   },
+   "formula": "1D +1.4Ex"
+  },
+  {
+   "id": "U321",
+   "name": "基本321: 1.3D +0.65L -1.4Ex",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": true,
+   "note": "重力代表值+地震(-)",
+   "factors": {
+    "D": 1.3,
+    "L": 0.65,
+    "Ex": -1.4
+   },
+   "formula": "1.3D +0.65L -1.4Ex"
+  },
+  {
+   "id": "U322",
+   "name": "基本322: 1D -1.4Ex",
+   "category": "ULS",
+   "enabled": true,
+   "seismic": true,
+   "note": "恒(有利)+地震(-)",
+   "factors": {
+    "D": 1,
+    "Ex": -1.4
+   },
+   "formula": "1D -1.4Ex"
+  },
+  {
+   "id": "K1",
+   "name": "标准1: 1D +1L",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活）",
+   "factors": {
+    "D": 1,
+    "L": 1
+   },
+   "formula": "1D +1L"
+  },
+  {
+   "id": "K2",
+   "name": "标准2: 1D",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒）",
+   "factors": {
+    "D": 1
+   },
+   "formula": "1D"
+  },
+  {
+   "id": "K3",
+   "name": "标准3: 1D +1S1",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S1）",
+   "factors": {
+    "D": 1,
+    "S1": 1
+   },
+   "formula": "1D +1S1"
+  },
+  {
+   "id": "K4",
+   "name": "标准4: 1D +1S2",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S2）",
+   "factors": {
+    "D": 1,
+    "S2": 1
+   },
+   "formula": "1D +1S2"
+  },
+  {
+   "id": "K5",
+   "name": "标准5: 1D +1S3",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S3）",
+   "factors": {
+    "D": 1,
+    "S3": 1
+   },
+   "formula": "1D +1S3"
+  },
+  {
+   "id": "K6",
+   "name": "标准6: 1D +1S4",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S4）",
+   "factors": {
+    "D": 1,
+    "S4": 1
+   },
+   "formula": "1D +1S4"
+  },
+  {
+   "id": "K7",
+   "name": "标准7: 1D +1WxL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+左风）",
+   "factors": {
+    "D": 1,
+    "WxL": 1
+   },
+   "formula": "1D +1WxL"
+  },
+  {
+   "id": "K8",
+   "name": "标准8: 1D +1L +0.6WxL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+左风）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "WxL": 0.6
+   },
+   "formula": "1D +1L +0.6WxL"
+  },
+  {
+   "id": "K9",
+   "name": "标准9: 1D +0.6WxL +1S1",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S1+左风）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "S1": 1
+   },
+   "formula": "1D +0.6WxL +1S1"
+  },
+  {
+   "id": "K10",
+   "name": "标准10: 1D +0.6WxL +1S2",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S2+左风）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "S2": 1
+   },
+   "formula": "1D +0.6WxL +1S2"
+  },
+  {
+   "id": "K11",
+   "name": "标准11: 1D +0.6WxL +1S3",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S3+左风）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "S3": 1
+   },
+   "formula": "1D +0.6WxL +1S3"
+  },
+  {
+   "id": "K12",
+   "name": "标准12: 1D +0.6WxL +1S4",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S4+左风）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "S4": 1
+   },
+   "formula": "1D +0.6WxL +1S4"
+  },
+  {
+   "id": "K13",
+   "name": "标准13: 1D +1WxR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+右风）",
+   "factors": {
+    "D": 1,
+    "WxR": 1
+   },
+   "formula": "1D +1WxR"
+  },
+  {
+   "id": "K14",
+   "name": "标准14: 1D +1L +0.6WxR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+右风）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "WxR": 0.6
+   },
+   "formula": "1D +1L +0.6WxR"
+  },
+  {
+   "id": "K15",
+   "name": "标准15: 1D +0.6WxR +1S1",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S1+右风）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "S1": 1
+   },
+   "formula": "1D +0.6WxR +1S1"
+  },
+  {
+   "id": "K16",
+   "name": "标准16: 1D +0.6WxR +1S2",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S2+右风）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "S2": 1
+   },
+   "formula": "1D +0.6WxR +1S2"
+  },
+  {
+   "id": "K17",
+   "name": "标准17: 1D +0.6WxR +1S3",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S3+右风）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "S3": 1
+   },
+   "formula": "1D +0.6WxR +1S3"
+  },
+  {
+   "id": "K18",
+   "name": "标准18: 1D +0.6WxR +1S4",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+雪S4+右风）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "S4": 1
+   },
+   "formula": "1D +0.6WxR +1S4"
+  },
+  {
+   "id": "K19",
+   "name": "标准19: 1D +1CDL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL(无刹)）",
+   "factors": {
+    "D": 1,
+    "CDL": 1
+   },
+   "formula": "1D +1CDL"
+  },
+  {
+   "id": "K20",
+   "name": "标准20: 1D +0.7L +1CDL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL(无刹)+活）",
+   "factors": {
+    "D": 1,
+    "L": 0.7,
+    "CDL": 1
+   },
+   "formula": "1D +0.7L +1CDL"
+  },
+  {
+   "id": "K21",
+   "name": "标准21: 1D +1L +0.7CDL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+CDL(无刹)）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "CDL": 0.7
+   },
+   "formula": "1D +1L +0.7CDL"
+  },
+  {
+   "id": "K22",
+   "name": "标准22: 1D +0.6WxL +1CDL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL(无刹)主导+WxL）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "CDL": 1
+   },
+   "formula": "1D +0.6WxL +1CDL"
+  },
+  {
+   "id": "K23",
+   "name": "标准23: 1D +1WxL +0.7CDL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxL主导+CDL(无刹)）",
+   "factors": {
+    "D": 1,
+    "WxL": 1,
+    "CDL": 0.7
+   },
+   "formula": "1D +1WxL +0.7CDL"
+  },
+  {
+   "id": "K24",
+   "name": "标准24: 1D +0.6WxR +1CDL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL(无刹)主导+WxR）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "CDL": 1
+   },
+   "formula": "1D +0.6WxR +1CDL"
+  },
+  {
+   "id": "K25",
+   "name": "标准25: 1D +1WxR +0.7CDL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxR主导+CDL(无刹)）",
+   "factors": {
+    "D": 1,
+    "WxR": 1,
+    "CDL": 0.7
+   },
+   "formula": "1D +1WxR +0.7CDL"
+  },
+  {
+   "id": "K26",
+   "name": "标准26: 1D +1CDL +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTL）",
+   "factors": {
+    "D": 1,
+    "CDL": 1,
+    "CTL": 1
+   },
+   "formula": "1D +1CDL +1CTL"
+  },
+  {
+   "id": "K27",
+   "name": "标准27: 1D +0.7L +1CDL +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTL+活）",
+   "factors": {
+    "D": 1,
+    "L": 0.7,
+    "CDL": 1,
+    "CTL": 1
+   },
+   "formula": "1D +0.7L +1CDL +1CTL"
+  },
+  {
+   "id": "K28",
+   "name": "标准28: 1D +1L +0.7CDL +0.7CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+CDL+CTL）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "CDL": 0.7,
+    "CTL": 0.7
+   },
+   "formula": "1D +1L +0.7CDL +0.7CTL"
+  },
+  {
+   "id": "K29",
+   "name": "标准29: 1D +0.6WxL +1CDL +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTL主导+WxL）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "CDL": 1,
+    "CTL": 1
+   },
+   "formula": "1D +0.6WxL +1CDL +1CTL"
+  },
+  {
+   "id": "K30",
+   "name": "标准30: 1D +1WxL +0.7CDL +0.7CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxL主导+CDL+CTL）",
+   "factors": {
+    "D": 1,
+    "WxL": 1,
+    "CDL": 0.7,
+    "CTL": 0.7
+   },
+   "formula": "1D +1WxL +0.7CDL +0.7CTL"
+  },
+  {
+   "id": "K31",
+   "name": "标准31: 1D +0.6WxR +1CDL +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTL主导+WxR）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "CDL": 1,
+    "CTL": 1
+   },
+   "formula": "1D +0.6WxR +1CDL +1CTL"
+  },
+  {
+   "id": "K32",
+   "name": "标准32: 1D +1WxR +0.7CDL +0.7CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxR主导+CDL+CTL）",
+   "factors": {
+    "D": 1,
+    "WxR": 1,
+    "CDL": 0.7,
+    "CTL": 0.7
+   },
+   "formula": "1D +1WxR +0.7CDL +0.7CTL"
+  },
+  {
+   "id": "K33",
+   "name": "标准33: 1D +1CDL +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTR）",
+   "factors": {
+    "D": 1,
+    "CDL": 1,
+    "CTR": 1
+   },
+   "formula": "1D +1CDL +1CTR"
+  },
+  {
+   "id": "K34",
+   "name": "标准34: 1D +0.7L +1CDL +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTR+活）",
+   "factors": {
+    "D": 1,
+    "L": 0.7,
+    "CDL": 1,
+    "CTR": 1
+   },
+   "formula": "1D +0.7L +1CDL +1CTR"
+  },
+  {
+   "id": "K35",
+   "name": "标准35: 1D +1L +0.7CDL +0.7CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+CDL+CTR）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "CDL": 0.7,
+    "CTR": 0.7
+   },
+   "formula": "1D +1L +0.7CDL +0.7CTR"
+  },
+  {
+   "id": "K36",
+   "name": "标准36: 1D +0.6WxL +1CDL +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTR主导+WxL）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "CDL": 1,
+    "CTR": 1
+   },
+   "formula": "1D +0.6WxL +1CDL +1CTR"
+  },
+  {
+   "id": "K37",
+   "name": "标准37: 1D +1WxL +0.7CDL +0.7CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxL主导+CDL+CTR）",
+   "factors": {
+    "D": 1,
+    "WxL": 1,
+    "CDL": 0.7,
+    "CTR": 0.7
+   },
+   "formula": "1D +1WxL +0.7CDL +0.7CTR"
+  },
+  {
+   "id": "K38",
+   "name": "标准38: 1D +0.6WxR +1CDL +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDL+CTR主导+WxR）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "CDL": 1,
+    "CTR": 1
+   },
+   "formula": "1D +0.6WxR +1CDL +1CTR"
+  },
+  {
+   "id": "K39",
+   "name": "标准39: 1D +1WxR +0.7CDL +0.7CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxR主导+CDL+CTR）",
+   "factors": {
+    "D": 1,
+    "WxR": 1,
+    "CDL": 0.7,
+    "CTR": 0.7
+   },
+   "formula": "1D +1WxR +0.7CDL +0.7CTR"
+  },
+  {
+   "id": "K40",
+   "name": "标准40: 1D +1CDR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR(无刹)）",
+   "factors": {
+    "D": 1,
+    "CDR": 1
+   },
+   "formula": "1D +1CDR"
+  },
+  {
+   "id": "K41",
+   "name": "标准41: 1D +0.7L +1CDR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR(无刹)+活）",
+   "factors": {
+    "D": 1,
+    "L": 0.7,
+    "CDR": 1
+   },
+   "formula": "1D +0.7L +1CDR"
+  },
+  {
+   "id": "K42",
+   "name": "标准42: 1D +1L +0.7CDR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+CDR(无刹)）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "CDR": 0.7
+   },
+   "formula": "1D +1L +0.7CDR"
+  },
+  {
+   "id": "K43",
+   "name": "标准43: 1D +0.6WxL +1CDR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR(无刹)主导+WxL）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "CDR": 1
+   },
+   "formula": "1D +0.6WxL +1CDR"
+  },
+  {
+   "id": "K44",
+   "name": "标准44: 1D +1WxL +0.7CDR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxL主导+CDR(无刹)）",
+   "factors": {
+    "D": 1,
+    "WxL": 1,
+    "CDR": 0.7
+   },
+   "formula": "1D +1WxL +0.7CDR"
+  },
+  {
+   "id": "K45",
+   "name": "标准45: 1D +0.6WxR +1CDR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR(无刹)主导+WxR）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "CDR": 1
+   },
+   "formula": "1D +0.6WxR +1CDR"
+  },
+  {
+   "id": "K46",
+   "name": "标准46: 1D +1WxR +0.7CDR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxR主导+CDR(无刹)）",
+   "factors": {
+    "D": 1,
+    "WxR": 1,
+    "CDR": 0.7
+   },
+   "formula": "1D +1WxR +0.7CDR"
+  },
+  {
+   "id": "K47",
+   "name": "标准47: 1D +1CDR +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTL）",
+   "factors": {
+    "D": 1,
+    "CDR": 1,
+    "CTL": 1
+   },
+   "formula": "1D +1CDR +1CTL"
+  },
+  {
+   "id": "K48",
+   "name": "标准48: 1D +0.7L +1CDR +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTL+活）",
+   "factors": {
+    "D": 1,
+    "L": 0.7,
+    "CDR": 1,
+    "CTL": 1
+   },
+   "formula": "1D +0.7L +1CDR +1CTL"
+  },
+  {
+   "id": "K49",
+   "name": "标准49: 1D +1L +0.7CDR +0.7CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+CDR+CTL）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "CDR": 0.7,
+    "CTL": 0.7
+   },
+   "formula": "1D +1L +0.7CDR +0.7CTL"
+  },
+  {
+   "id": "K50",
+   "name": "标准50: 1D +0.6WxL +1CDR +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTL主导+WxL）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "CDR": 1,
+    "CTL": 1
+   },
+   "formula": "1D +0.6WxL +1CDR +1CTL"
+  },
+  {
+   "id": "K51",
+   "name": "标准51: 1D +1WxL +0.7CDR +0.7CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxL主导+CDR+CTL）",
+   "factors": {
+    "D": 1,
+    "WxL": 1,
+    "CDR": 0.7,
+    "CTL": 0.7
+   },
+   "formula": "1D +1WxL +0.7CDR +0.7CTL"
+  },
+  {
+   "id": "K52",
+   "name": "标准52: 1D +0.6WxR +1CDR +1CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTL主导+WxR）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "CDR": 1,
+    "CTL": 1
+   },
+   "formula": "1D +0.6WxR +1CDR +1CTL"
+  },
+  {
+   "id": "K53",
+   "name": "标准53: 1D +1WxR +0.7CDR +0.7CTL",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxR主导+CDR+CTL）",
+   "factors": {
+    "D": 1,
+    "WxR": 1,
+    "CDR": 0.7,
+    "CTL": 0.7
+   },
+   "formula": "1D +1WxR +0.7CDR +0.7CTL"
+  },
+  {
+   "id": "K54",
+   "name": "标准54: 1D +1CDR +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTR）",
+   "factors": {
+    "D": 1,
+    "CDR": 1,
+    "CTR": 1
+   },
+   "formula": "1D +1CDR +1CTR"
+  },
+  {
+   "id": "K55",
+   "name": "标准55: 1D +0.7L +1CDR +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTR+活）",
+   "factors": {
+    "D": 1,
+    "L": 0.7,
+    "CDR": 1,
+    "CTR": 1
+   },
+   "formula": "1D +0.7L +1CDR +1CTR"
+  },
+  {
+   "id": "K56",
+   "name": "标准56: 1D +1L +0.7CDR +0.7CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+活+CDR+CTR）",
+   "factors": {
+    "D": 1,
+    "L": 1,
+    "CDR": 0.7,
+    "CTR": 0.7
+   },
+   "formula": "1D +1L +0.7CDR +0.7CTR"
+  },
+  {
+   "id": "K57",
+   "name": "标准57: 1D +0.6WxL +1CDR +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTR主导+WxL）",
+   "factors": {
+    "D": 1,
+    "WxL": 0.6,
+    "CDR": 1,
+    "CTR": 1
+   },
+   "formula": "1D +0.6WxL +1CDR +1CTR"
+  },
+  {
+   "id": "K58",
+   "name": "标准58: 1D +1WxL +0.7CDR +0.7CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxL主导+CDR+CTR）",
+   "factors": {
+    "D": 1,
+    "WxL": 1,
+    "CDR": 0.7,
+    "CTR": 0.7
+   },
+   "formula": "1D +1WxL +0.7CDR +0.7CTR"
+  },
+  {
+   "id": "K59",
+   "name": "标准59: 1D +0.6WxR +1CDR +1CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+CDR+CTR主导+WxR）",
+   "factors": {
+    "D": 1,
+    "WxR": 0.6,
+    "CDR": 1,
+    "CTR": 1
+   },
+   "formula": "1D +0.6WxR +1CDR +1CTR"
+  },
+  {
+   "id": "K60",
+   "name": "标准60: 1D +1WxR +0.7CDR +0.7CTR",
+   "category": "SLS-k",
+   "enabled": true,
+   "seismic": false,
+   "note": "标准组合（恒+WxR主导+CDR+CTR）",
+   "factors": {
+    "D": 1,
+    "WxR": 1,
+    "CDR": 0.7,
+    "CTR": 0.7
+   },
+   "formula": "1D +1WxR +0.7CDR +0.7CTR"
+  },
+  {
+   "id": "Q1",
+   "name": "准永久1: 1D +0.5L",
+   "category": "SLS-q",
+   "enabled": true,
+   "seismic": false,
+   "note": "准永久组合（1.0D+0.5L）",
+   "factors": {
+    "D": 1,
+    "L": 0.5
+   },
+   "formula": "1D +0.5L"
+  },
+  {
+   "id": "Q2",
+   "name": "准永久2: 1D +0.2S1",
+   "category": "SLS-q",
+   "enabled": true,
+   "seismic": false,
+   "note": "准永久组合（1.0D+0.2S1）",
+   "factors": {
+    "D": 1,
+    "S1": 0.2
+   },
+   "formula": "1D +0.2S1"
+  },
+  {
+   "id": "Q3",
+   "name": "准永久3: 1D +0.2S2",
+   "category": "SLS-q",
+   "enabled": true,
+   "seismic": false,
+   "note": "准永久组合（1.0D+0.2S2）",
+   "factors": {
+    "D": 1,
+    "S2": 0.2
+   },
+   "formula": "1D +0.2S2"
+  },
+  {
+   "id": "Q4",
+   "name": "准永久4: 1D +0.2S3",
+   "category": "SLS-q",
+   "enabled": true,
+   "seismic": false,
+   "note": "准永久组合（1.0D+0.2S3）",
+   "factors": {
+    "D": 1,
+    "S3": 0.2
+   },
+   "formula": "1D +0.2S3"
+  },
+  {
+   "id": "Q5",
+   "name": "准永久5: 1D +0.2S4",
+   "category": "SLS-q",
+   "enabled": true,
+   "seismic": false,
+   "note": "准永久组合（1.0D+0.2S4）",
+   "factors": {
+    "D": 1,
+    "S4": 0.2
+   },
+   "formula": "1D +0.2S4"
+  }
+ ],
+ "combosCustom": false,
+ "memDesignKind": {},
+ "memDesignOverrides": {},
+ "memDiv": {},
+ "areaDiv": {},
+ "memRebar": {},
+ "areaRebar": {},
+ "yjkProject": null,
+ "foundation": {
+  "version": 1,
+  "params": {
+   "conc": "C35",
+   "rebar": "HRB400",
+   "coverBottom": 50,
+   "coverTop": 25,
+   "embedDepth": 2,
+   "groundElev": 0,
+   "zBottom": -2,
+   "soilType": "clay",
+   "fak": 180,
+   "etaB": 0.3,
+   "etaD": 1.6,
+   "gamma": 18.5,
+   "gammaM": 18,
+   "bRef": 6,
+   "fa": 239.85,
+   "k": 20000,
+   "waterLevel": -1.5,
+   "kwMin": 1.05,
+   "overburden": 15,
+   "includeSelfWeight": true,
+   "includeBuoyancy": false,
+   "considerSuperStiff": false,
+   "superStiffRatio": 0.3,
+   "noTensionSoil": false,
+   "colRigidZone": false,
+   "varSubgradeK": false,
+   "psiS": 0.4,
+   "combos": {
+    "sls": true,
+    "uls": true,
+    "quasi": true,
+    "antiFloat": true
+   },
+   "psiQ": 0.5,
+   "gammaG": 1.3,
+   "gammaQ": 1.5,
+   "gammaW": 1.5,
+   "gammaE": 1.4,
+   "crackLimit": 0.3,
+   "Es": 10,
+   "znDepth": 15,
+   "solverEngine": "local"
+  },
+  "rafts": [],
+  "piers": [],
+  "thickenZones": [],
+  "sumps": [],
+  "postPourStrips": [],
+  "kZones": [],
+  "beams": [],
+  "piles": [],
+  "strips": [],
+  "loads": {
+   "fromSuper": true,
+   "superSumN": 0,
+   "superPoints": [],
+   "extra": []
+  },
+  "mesh": {
+   "size": 1,
+   "mode": "auto",
+   "forceColNodes": true,
+   "elemOverrides": {},
+   "data": null
+  },
+  "cuts": [],
+  "rebarPlan": {
+   "strategy": "p70",
+   "peakReduction": false,
+   "crackAutoIterate": true,
+   "baseXBot": {
+    "dia": 16,
+    "spacing": 150
+   },
+   "baseYBot": {
+    "dia": 16,
+    "spacing": 150
+   },
+   "baseXTop": {
+    "dia": 14,
+    "spacing": 150
+   },
+   "baseYTop": {
+    "dia": 14,
+    "spacing": 150
+   },
+   "customBase": {
+    "xBot": {
+     "dia": 16,
+     "spacing": 150
+    },
+    "yBot": {
+     "dia": 16,
+     "spacing": 150
+    },
+    "xTop": {
+     "dia": 14,
+     "spacing": 150
+    },
+    "yTop": {
+     "dia": 14,
+     "spacing": 150
+    }
+   },
+   "userZoneEdits": {},
+   "manualZones": [],
+   "grouped": null
+  },
+  "stepState": {
+   "activeStep": 1,
+   "completed": {},
+   "dirtyFrom": null
+  }
+ },
+ "portalDetail": {
+  "step": 0,
+  "userTouchedAlign": false,
+  "config": {
+   "frameIdx": 0,
+   "steelGrade": "Q355B",
+   "eaveConnType": "vertical",
+   "colAlignMode": "outer_flush",
+   "colOuterOffsetMm": 0,
+   "eaveCapMode": "standard_top_ext",
+   "useErectionLug": false,
+   "hazClearMm": 60,
+   "epBotMarginMm": 30,
+   "panelShearMode": "diag_rib",
+   "maxTransportLenM": 12,
+   "boltGrade": "10.9S",
+   "boltWorkType": "friction",
+   "muFriction": 0.45,
+   "boltDiaMode": "auto",
+   "fixedBaseStyle": "plate",
+   "weldGrade": "grade2",
+   "enableKinkStiffener": true,
+   "kinkStiffThick": 0,
+   "webStiffMode": "off",
+   "webStiffSpacingMm": 1800,
+   "webStiffThick": 8,
+   "webStiffCutbackMm": 0,
+   "sheetSize": "A1",
+   "sheetLayoutMode": "two_sheet",
+   "activeSheet": "material",
+   "elevScale": "auto",
+   "detailScale": 10,
+   "showElev": true,
+   "showDetails": true,
+   "showBom": true,
+   "showNotes": false,
+   "showCraneEnvelope": true,
+   "theme": "dark"
+  },
+  "jointOverrides": {},
+  "splitNodeIds": {},
+  "spliceNodeModes": {}
+ },
+ "savedAt": "2026-12-29T08:58:18.472Z",
+ "projectMeta": {
+  "name": "门刚例子",
+  "resultsDir": "门刚例子",
+  "hashes": {
+   "model": "f088e5648fa6bb2a",
+   "load": "940878c0db20b146",
+   "spectrumCfg": "06814f4ce14433fe",
+   "designCfg": "21a718cc069f79fd"
+  },
+  "hasResults": true,
+  "savedModules": [
+   "static",
+   "spectrum",
+   "design",
+   "overall"
+  ]
+ }
+}

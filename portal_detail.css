@@ -129,7 +129,7 @@ body.light .pd-banner.fail { color: #b91c1c; }
   flex: 1 1 auto;
   position: relative;
   overflow: hidden;
-  cursor: grab;
+  cursor: default;
   user-select: none;
 }
 .pd-stage-viewport.dragging { cursor: grabbing; }
@@ -155,8 +155,9 @@ body.light .pd-banner.fail { color: #b91c1c; }
 .pd-interactive-svg .pd-sw-em { vector-effect: non-scaling-stroke; stroke-width: 1.00px; }
 .pd-interactive-svg .pd-sw-es { vector-effect: non-scaling-stroke; stroke-width: 0.80px; }
 
-/* 节点详细设置双栏模态弹窗 #portalJointModal */
-#portalJointModal {
+/* 节点详细设置双栏模态弹窗 #portalJointModal & 材料拆分校核弹窗 #portalBomModal */
+#portalJointModal,
+#portalBomModal {
   position: fixed;
   inset: 0;
   z-index: 9800;
@@ -166,7 +167,156 @@ body.light .pd-banner.fail { color: #b91c1c; }
   justify-content: center;
   padding: 16px;
 }
-#portalJointModal.hidden { display: none !important; }
+#portalJointModal.hidden,
+#portalBomModal.hidden { display: none !important; }
+
+.pd-bom-hitbox:hover {
+  fill: rgba(56, 189, 248, 0.16) !important;
+  stroke: #38bdf8 !important;
+  stroke-width: 0.6px;
+}
+.pd-bom-hitbox.pd-bom-selected {
+  fill: rgba(250, 204, 21, 0.22) !important;
+  stroke: #facc15 !important;
+  stroke-width: 1.2px;
+}
+#portalDetailStage.light .pd-bom-hitbox.pd-bom-selected {
+  fill: rgba(234, 88, 12, 0.18) !important;
+  stroke: #ea580c !important;
+}
+.pd-bom-hl-overlay {
+  pointer-events: none;
+}
+.pd-bom-jump-row:hover,
+.pd-bom-part-row:hover {
+  background: rgba(56, 189, 248, 0.12);
+}
+.pd-bom-part-row.active {
+  background: rgba(250, 204, 21, 0.16);
+  box-shadow: inset 3px 0 0 #facc15;
+}
+body.light .pd-bom-part-row.active {
+  background: rgba(234, 88, 12, 0.12);
+  box-shadow: inset 3px 0 0 #ea580c;
+}
+.pd-bom-modal-box {
+  width: min(1180px, 96vw);
+  height: 86vh;
+}
+.pd-bom-scroll-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+.pd-bom-card {
+  border: 1px solid var(--bd-soft);
+  border-radius: 6px;
+  background: var(--bg-card);
+  overflow: hidden;
+  transition: border-color 0.14s, box-shadow 0.14s;
+  flex: 0 0 auto;
+}
+.pd-bom-card.active {
+  border-color: #facc15;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.55);
+}
+body.light .pd-bom-card.active {
+  border-color: #ea580c;
+  box-shadow: 0 0 0 1px rgba(234, 88, 12, 0.45);
+}
+.pd-bom-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--bd-soft);
+  background: rgba(148, 163, 184, 0.08);
+}
+.pd-bom-card-sub {
+  font-size: 10.5px;
+  color: var(--tx-2);
+  white-space: nowrap;
+}
+.pd-bom-card-svg {
+  position: relative;
+  overflow: hidden;
+  background: #0b1120;
+  padding: 4px;
+  cursor: default;
+  user-select: none;
+}
+.pd-bom-card-svg.dragging {
+  cursor: grabbing;
+}
+.pd-bom-card-tools {
+  opacity: 0.42;
+  transition: opacity 0.14s;
+}
+.pd-bom-card-svg:hover .pd-bom-card-tools,
+.pd-bom-card-svg.dragging .pd-bom-card-tools {
+  opacity: 1;
+}
+body.light .pd-bom-card-svg {
+  background: #ffffff;
+}
+.pd-bom-card-svg svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.pd-bom-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 5px 10px;
+  font-size: 10.5px;
+  color: var(--tx-2);
+  border-top: 1px solid var(--bd-soft);
+}
+.pd-bom-card-foot code,
+.pd-bom-formula {
+  font-family: Consolas, monospace;
+  color: var(--tx-1);
+}
+.pd-bom-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--bd-soft);
+}
+.pd-bom-chip {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--bd-ctrl);
+  background: var(--bg-input);
+  color: var(--tx-1);
+  cursor: pointer;
+}
+.pd-bom-chip:hover {
+  border-color: var(--accent);
+}
+.pd-bom-chip.active {
+  background: #facc15;
+  color: #0f172a;
+  border-color: #eab308;
+}
+body.light .pd-bom-chip.active {
+  background: #ea580c;
+  color: #ffffff;
+  border-color: #c2410c;
+}
 
 .pd-modal-box {
   width: min(1060px, 96vw);
@@ -249,7 +399,7 @@ body.light .pd-banner.fail { color: #b91c1c; }
   background: #0b1120;
   height: 360px;
   min-height: 280px;
-  cursor: grab;
+  cursor: default;
   user-select: none;
 }
 .pd-modal-svg-box.dragging { cursor: grabbing; }

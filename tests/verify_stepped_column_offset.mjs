@@ -219,7 +219,7 @@ console.log("## 3. 门刚阶形柱边柱外皮平齐（节点外移 + 梁端衔�
     return { p, geo, model, dim, memSec, memMat, memReleases, memEcc, buckets, solveCase };
   }
 
-  // 3.1 单跨双坡 18m 阶形柱外皮平齐
+  // 3.1 单跨双坡 18m 阶形柱外皮平齐（默认外柱皮定位：下柱中心向里偏 300mm，上柱外移 125mm 至 0.175m，外皮严格压 0 / 18m 轴线！）
   const r1 = buildAndSolvePortal({ spans: "18", baysY: 1, eaveH: 7.2, craneRailTopH: 5.0 });
   const cs1 = r1.geo.portalMeta.crane;
   check("单跨双坡自动计算外移量 outerShift = (600-350)/2 = 125mm",
@@ -243,8 +243,8 @@ console.log("## 3. 门刚阶形柱边柱外皮平齐（节点外移 + 梁端衔�
   const rightTop = r1.model.nodes.find((n) => n.id === outerUpperMems[1].b);
   const raftersAtLeftTop = r1.model.members.filter((m) => m.role === "rafter" && (m.a === leftTop.id || m.b === leftTop.id));
   const raftersAtRightTop = r1.model.members.filter((m) => m.role === "rafter" && (m.a === rightTop.id || m.b === rightTop.id));
-  check("左右边柱柱顶节点外移至 -0.125m / 18.125m 且斜梁端节点直接衔接",
-    Math.abs(leftTop.x - (-0.125)) < 1e-6 && Math.abs(rightTop.x - 18.125) < 1e-6 &&
+  check("默认外柱皮模式下左右上柱顶节点位于 0.175m / 17.825m（外皮严格压 0 / 18m 轴线）且斜梁端节点直接衔接",
+    Math.abs(leftTop.x - 0.175) < 1e-6 && Math.abs(rightTop.x - 17.825) < 1e-6 &&
     Math.abs(leftTop.z - 7.2) < 1e-6 && raftersAtLeftTop.length === 1 && raftersAtRightTop.length === 1,
     `L=(${leftTop.x},${leftTop.z}), R=(${rightTop.x},${rightTop.z})`);
 
@@ -256,14 +256,23 @@ console.log("## 3. 门刚阶形柱边柱外皮平齐（节点外移 + 梁端衔�
   });
   check("单跨外皮平齐门刚全工况 (D/L/WxL/WxR/CDL/CDR/CTL/CTR) 求解成功", allOk);
 
-  // 恒载 D 静力平衡：屋面水平投影宽 = 18.25m, 0.30*6*18.25 = 32.85 kN + 2*吊车梁自重
+  // 恒载 D 静力平衡：屋面水平投影宽 = 17.825 - 0.175 = 17.65m, 0.30*6*17.65 = 31.77 kN + 2*吊车梁自重
   const aD = r1.solveCase("D");
   const sumRzD = aD.reactions.rz || 0;
   const sumRxD = aD.reactions.rx || 0;
-  const expD = 0.30 * 6 * 18.25 + 2 * cs1.GcbInt;
+  const expD = 0.30 * 6 * (rightTop.x - leftTop.x) + 2 * cs1.GcbInt;
   check("恒载 D 竖向与水平反力严格静力平衡",
     Math.abs(sumRzD - expD) < 0.05 && Math.abs(sumRxD) < 0.05,
     `ΣRz=${sumRzD.toFixed(3)} vs exp=${expD.toFixed(3)}, ΣFx=${sumRxD.toFixed(4)}`);
+
+  // 柱脚中心模式 (bot_center) 兼容验证：上柱顶外移至 -0.125m / 18.125m
+  const r1Center = buildAndSolvePortal({ spans: "18", baysY: 1, eaveH: 7.2, craneRailTopH: 5.0, colAlignMode: "bot_center" });
+  const upCenter = r1Center.model.members.filter((m) => m.role === "colOuter" && m.colSeg === "upper");
+  const ltC = r1Center.model.nodes.find((n) => n.id === upCenter[0].b);
+  const rtC = r1Center.model.nodes.find((n) => n.id === upCenter[1].b);
+  check("柱脚中心模式 (bot_center) 下柱顶节点外移至 -0.125m / 18.125m",
+    Math.abs(ltC.x - (-0.125)) < 1e-6 && Math.abs(rtC.x - 18.125) < 1e-6,
+    `L=${ltC.x}, R=${rtC.x}`);
 
   // GB 51022 附录 A.0.5 阶形柱合并与模型体检
   const topo = EffLen.buildTopologyContext(r1.model, null, r1.memMat, r1.memSec, r1.memReleases, r1.memEcc);

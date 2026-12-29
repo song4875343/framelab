@@ -435,7 +435,7 @@ const scCraneElev = PortalScene.buildPortalDetailScene(pdCrane, { sheetMode: "el
 const scCraneEdgeDet = PortalScene.buildSingleJointPreviewScene(jcEdge, pdCrane.config);
 const scCraneMidDet = PortalScene.buildSingleJointPreviewScene(jcMid, pdCrane.config);
 const jcAtlasOk = jcEdge && jcEdge.calc && jcEdge.calc.params.craneBeamH === 788 && jcEdge.calc.params.isStepped === true &&
-  jcEdge.calc.params.eccMm === 450 && jcEdge.calc.params.eccUpperFaceMm === 700;
+  jcEdge.calc.params.eccMm === 150 && jcEdge.calc.params.eccUpperFaceMm === 400;
 const jcZeroWeldSym = scCraneElev.entities.filter((e) => e.layer === "WELD_SYM").length === 0 &&
   scCraneEdgeDet.entities.filter((e) => e.layer === "WELD_SYM").length === 0 &&
   scCraneMidDet.entities.filter((e) => e.layer === "WELD_SYM").length === 0;
@@ -445,12 +445,172 @@ const craneRailChains = scCraneElev.audit.dimChains.filter((dc) => (dc.tag || ""
 const craneElevTexts = scCraneElev.entities.filter((e) => e.type === "text").map((e) => e.text || "");
 const hasCorbelAndRailElev = craneElevTexts.some((t) => t.includes("牛腿顶")) && craneElevTexts.some((t) => t.includes("轨顶"));
 const craneChainsClosed = craneRailChains.length === 2 && craneRailChains.every((dc) => dc.sum === dc.total && dc.segments.length === 3);
-check("阶形柱牛腿按 20G520 图集估算吊车梁高(H788)，立面与详图同步绘制上柱对位竖向传力加劲板、敞口无封板牛腿、吊车梁、钢轨与制动连接板且零焊缝符号",
+check("阶形柱牛腿按 20G520 图集估算吊车梁高(H788)，默认外柱皮下牛腿净偏心 150mm/上柱400mm，立面与详图同步绘制对位竖肋、敞口牛腿、吊车梁、钢轨与制动板且零焊缝符号",
   jcAtlasOk && jcZeroWeldSym && jcHasRailPoly && !!jcMid && jcEdge.calc.stiffeners.some((s) => s.code === "S9d"),
-  `H=${jcEdge && jcEdge.calc.params.craneBeamH}, atlas=${jcEdge && jcEdge.calc.params.craneAtlasRef}, railPoly=${jcHasRailPoly}, weldSym0=${jcZeroWeldSym}`);
+  `H=${jcEdge && jcEdge.calc.params.craneBeamH}, ecc=${jcEdge && jcEdge.calc.params.eccMm}/${jcEdge && jcEdge.calc.params.eccUpperFaceMm}, atlas=${jcEdge && jcEdge.calc.params.craneAtlasRef}, railPoly=${jcHasRailPoly}, weldSym0=${jcZeroWeldSym}`);
 check("立面图含吊车梁水平定位尺寸链(0mm闭合)、牛腿顶+轨顶标高、柱分段尺寸与梁顶分段截面标注",
   craneChainsClosed && hasCorbelAndRailElev,
   `craneChains=${craneRailChains.map((c) => c.segments.join("|")).join(";")}, corbel+railElev=${hasCorbelAndRailElev}`);
+
+console.log("\n=== 13. 本次四项改造专项验收（中键平移/三模式轴线/吊车四向净距复核与轮廓/双图+紧凑材料表+完整节点大样） ===");
+
+// 13.1 中键滚轮平移与缩放源码校验
+const pdUiSrc = readFileSync(path.join(ROOT, "portal_detail_ui.js"), "utf8");
+check("门刚详图交互采用滚轮缩放 + 中键拖拽平移(ev.button !== 1) + auxclick 拦截",
+  pdUiSrc.includes("if (ev.button !== 1) { return; }") && pdUiSrc.includes('addEventListener("auxclick"') && pdUiSrc.includes("中键拖拽平移"));
+
+// 13.2 建模与绘图均支持三模式边柱轴线定位（默认外柱皮，建模柱轴向里偏 hBot/2）
+check("建模与绘图默认边柱定位均为 outer_flush（外柱皮）且一致",
+  ModelUI.TPL_PARAMS.portal.colAlignMode === "outer_flush" && PortalJoint.defaultConfig().colAlignMode === "outer_flush");
+const geoOuter = ModelUI.buildTemplateGeometry("portal", Object.assign({}, ModelUI.TPL_PARAMS.portal, {
+  spans: "18", colSecStr: "H600×250×10×14", colAlignMode: "outer_flush", hasCrane: false
+}));
+const geoCenter = ModelUI.buildTemplateGeometry("portal", Object.assign({}, ModelUI.TPL_PARAMS.portal, {
+  spans: "18", colSecStr: "H600×250×10×14", colAlignMode: "bot_center", hasCrane: false
+}));
+const geoOff200 = ModelUI.buildTemplateGeometry("portal", Object.assign({}, ModelUI.TPL_PARAMS.portal, {
+  spans: "18", colSecStr: "H600×250×10×14", colAlignMode: "outer_offset", colOuterOffsetMm: 200, hasCrane: false
+}));
+check("三模式建模边柱底中心偏移精确：外柱皮(+0.30m) / 柱心(0m) / 距外皮200mm(+0.10m)，建筑轴跨恒为 18m",
+  Math.abs(geoOuter.portalMeta.colBaseXs[0] - 0.30) < 1e-6 &&
+  Math.abs(geoOuter.portalMeta.colBaseXs[1] - 17.70) < 1e-6 &&
+  Math.abs(geoCenter.portalMeta.colBaseXs[0] - 0.0) < 1e-6 &&
+  Math.abs(geoOff200.portalMeta.colBaseXs[0] - 0.10) < 1e-6 &&
+  Math.abs(geoOuter.portalMeta.archColXs[1] - 18.0) < 1e-6,
+  `outer=${geoOuter.portalMeta.colBaseXs.join(",")}, center=${geoCenter.portalMeta.colBaseXs.join(",")}, off200=${geoOff200.portalMeta.colBaseXs.join(",")}`);
+
+// 13.3 标准跨度建模(bot_center) + 外柱皮绘图(outer_flush) 触发吊车四向净距重校核 & 立面轮廓标注
+const stCraneCenterModel = buildPortalState({
+  spans: [18], eaveH: 7.5, slope: 0.05, roofType: "double",
+  colAlignMode: "bot_center",
+  colSecStr: "H600x250x10x14", upperColSecStr: "H350x200x8x12",
+  beamSecStr: "H(550~350)x220x8x12",
+  outerSupport: "fixed", hasCrane: true, craneColMode: "stepped", steppedColFlushOuter: true,
+  craneQ: 16, craneRailTopH: 5.5, craneBeamH: 0.788, craneRailH: 0.120, craneEcc: 0.75,
+  craneHcrane: 1.70, craneEndOverhang: 0.28, craneSideClearMin: 0.13, craneTopClearMin: 0.20,
+  baySpacing: 6.0, spacing: 6.0, matKey: "Q355B", applyWind: true, applySnow: true
+});
+const resCraneCM = FL.runPipeline(stCraneCenterModel, { runSpectrum: false, autoWind: false, runDesign: true });
+const pdDrawCenter = resCraneCM.designPortalJoints({ config: { colAlignMode: "bot_center" } });
+const pdDrawOuter = resCraneCM.designPortalJoints({ config: { colAlignMode: "outer_flush" } });
+const ccCenter = pdDrawCenter.craneClearance;
+const ccOuter = pdDrawOuter.craneClearance;
+check("下柱中心建模 + 外柱皮绘图准确检出定位不一致(mismatch=true)与吊车左/右安全净距缩减 300mm 并报警(120<130)",
+  ccCenter && ccOuter && !ccCenter.mismatch && ccOuter.mismatch &&
+  ccCenter.spans[0].left.ok && !ccOuter.spans[0].left.ok &&
+  Math.abs((ccCenter.spans[0].left.actual - ccOuter.spans[0].left.actual) - 300) <= 5 &&
+  ccOuter.spans[0].left.actual === 120 && ccOuter.spans[0].left.req === 130,
+  `centerL=${ccCenter.spans[0].left.actual}/${ccCenter.spans[0].left.req}, outerL=${ccOuter.spans[0].left.actual}/${ccOuter.spans[0].left.req}, mismatch=${ccOuter.mismatch}`);
+
+const scDesignCrane = PortalScene.buildDetailSheetScene(pdDrawOuter, Object.assign({}, pdDrawOuter.config, { activeSheet: "design" }));
+const designCraneTexts = scDesignCrane.entities.filter((e) => e.type === "text").map((e) => e.text || "");
+const craneSpan0 = ccOuter.spans[0];
+const noBottomClearLabel = !designCraneTexts.some((t) => /^下:/.test(t) || t.includes("下:"));
+const craneBotAtRailTop = craneSpan0 && craneSpan0.zCraneBot === craneSpan0.zRailTopMm && !craneSpan0.bottom;
+// 吊车轮廓仅画 1 个虚线长方框（不画桥架/小车/车轮）
+const craneEnvPolys = scDesignCrane.entities.filter((e) => e.type === "polyline" && e.closed && (e.layer === "HIDDEN" || e.layer === "ALERT") && e.dash === "3.5,1.8");
+const craneInnerPolys = scDesignCrane.entities.filter((e) => e.type === "polyline" && e.closed && (e.layer === "HIDDEN" || e.layer === "ALERT") && e.dash === "2.2,1.4");
+check("立面图吊车仅绘制单一简洁虚线长方框（下边顶齐轨顶、无多余吊车外形、无下净距标注），仅标注左/右/上三向净距",
+  craneBotAtRailTop && noBottomClearLabel && craneEnvPolys.length === 1 && craneInnerPolys.length === 0 &&
+  designCraneTexts.some((t) => t.includes("左:120(≥130)")) &&
+  designCraneTexts.some((t) => t.includes("右:120(≥130)")) &&
+  designCraneTexts.some((t) => t.includes("上:") && t.includes("(≥200)")),
+  `envRects=${craneEnvPolys.length}, inner=${craneInnerPolys.length}, zBot=${craneSpan0 && craneSpan0.zCraneBot}==zRail=${craneSpan0 && craneSpan0.zRailTopMm}, labels=${designCraneTexts.filter((t) => /^(左|右|上|下):/.test(t)).join(" | ")}`);
+
+// 13.4 两张图验证：01 设计图（立面≥50%高度+模数比例+节点严格模数比例）& 02 材料复核图（立面≥3/4宽度居中最大化+右侧≤1/4宽+点击拆分校核弹窗）
+const scDesign24 = PortalScene.buildDetailSheetScene(pd24, Object.assign({}, pd24.config, { activeSheet: "design" }));
+const des24Texts = scDesign24.entities.filter((e) => e.type === "text").map((e) => e.text || "");
+const noDesignNotes = !des24Texts.some((t) => t.includes("门式刚架设计总说明"));
+const hasElevAndFullDetails = des24Texts.some((t) => t.includes("刚架立面布置图")) &&
+  des24Texts.some((t) => t.includes("A-A 端板钻孔剖视")) &&
+  des24Texts.some((t) => t.includes("B-B 柱节点域水平剖面")) &&
+  des24Texts.some((t) => t.includes("S2斜封板")); // S2斜封板仅在完整节点立面放大图中绘制!
+const elevHalfHeightOk = scDesign24.audit.elevBoxH >= scDesign24.height * 0.50 - 0.5;
+const elevScaleModularOk = PortalScene.ELEV_MOD_SCALES.includes(scDesign24.audit.elevScale) &&
+  PortalScene.ELEV_MOD_SCALES.includes(scDesignCrane.audit.elevScale);
+const allDetailScalesModularOk = scDesign24.audit.detailScales.length === pd24.groups.length &&
+  scDesign24.audit.detailScales.every((ds) => PortalScene.DETAIL_MOD_SCALES.includes(ds.scale)) &&
+  scDesignCrane.audit.detailScales.every((ds) => PortalScene.DETAIL_MOD_SCALES.includes(ds.scale));
+check("01 设计图立面至少占图幅一半高度、立面与全部节点比例严格符合国标模数（零 1:12/1:13/1:17 等非模数比例），且不含设计说明",
+  noDesignNotes && hasElevAndFullDetails && elevHalfHeightOk && elevScaleModularOk && allDetailScalesModularOk,
+  `sheet=${scDesign24.sheetKey}, elevH=${scDesign24.audit.elevBoxH}/${scDesign24.height}, elevScale=1:${scDesign24.audit.elevScale}, detailScales=${scDesign24.audit.detailScales.map((x) => x.code + ":1:" + x.scale).join(",")}`);
+
+const scMat24 = PortalScene.buildDetailSheetScene(pd24, Object.assign({}, pd24.config, { activeSheet: "material" }));
+const mat24Texts = scMat24.entities.filter((e) => e.type === "text").map((e) => e.text || "");
+const mat24Svg = PortalScene.renderSheetSVG(scMat24, { theme: "dark", interactive: true });
+const matInnerW = scMat24.width - scMat24.bindLeft - scMat24.margin - 8;
+const matElevAtLeast3Quarter = scMat24.audit.elevBoxW >= matInnerW * 0.75;
+const matTableCompact = scMat24.audit.materialReviewTableW > 0 && scMat24.audit.materialReviewTableW <= scMat24.width * 0.25;
+const matNonModularMax = scMat24.audit.elevIsModular === false;
+const matHasAllItems = pd24.bom.memberItems.length >= 2 &&
+  pd24.bom.jointItems.length === pd24.groups.length &&
+  pd24.bom.totalBoltCount > 0 &&
+  mat24Texts.some((t) => t.includes("材料复核索引表")) &&
+  mat24Texts.some((t) => t === "GZ-1") &&
+  mat24Texts.some((t) => t === "J-1") &&
+  mat24Texts.some((t) => t === "J-1栓") &&
+  mat24Texts.some((t) => t === "合计");
+const matHasClickableBomHitboxes = pd24.bom.reviewRows.every((r) => mat24Svg.includes('data-bom-key="' + r.key + '"'));
+check("02 材料复核图左侧立面占 ≥3/4 宽度居中最大化填满（不受模数限制）、右侧材料表 ≤1/4 宽且每行均可点击",
+  matElevAtLeast3Quarter && matTableCompact && matNonModularMax && matHasAllItems && matHasClickableBomHitboxes &&
+  scMat24.audit.materialReviewRowCount === pd24.bom.reviewRows.length,
+  `elevW=${scMat24.audit.elevBoxW}/${matInnerW} (${(scMat24.audit.elevBoxW / matInnerW * 100).toFixed(1)}%), tblW=${scMat24.audit.materialReviewTableW}/${scMat24.width} (${(scMat24.audit.materialReviewTableW / scMat24.width * 100).toFixed(1)}%), scale≈1:${scMat24.audit.elevScale}`);
+
+// 13.5 材料复核拆分图与重量一致性验收（构件/节点/螺栓/汇总均可渲染无 NaN 拆分 SVG，板件累加重量 === 表列合重）
+const partRows24 = pd24.bom.reviewRows.filter((r) => r.breakdown && Array.isArray(r.breakdown.parts) && r.breakdown.parts.length > 0);
+const allPartsSumMatch = partRows24.length >= 4 && partRows24.every((r) => {
+  const sParts = r.breakdown.parts.reduce((acc, pt) => acc + Number(pt.totalKg || 0), 0);
+  return Math.abs(sParts - r.weightKg) <= 0.35;
+});
+const allBreakdownSvgsValid = pd24.bom.reviewRows.every((r) => {
+  const sv = PortalScene.renderBomBreakdownSVG(r, pd24, pd24.config, { theme: "dark" });
+  return sv.startsWith("<svg") && !sv.includes("NaN") && sv.includes("</svg>");
+});
+check("材料复核每项均支持弹出板件级拆分图（零 NaN）且板件重量累加严格匹配表列合重",
+  allPartsSumMatch && allBreakdownSvgsValid && pdUiSrc.includes("portalBomModal") && pdUiSrc.includes("renderBomBreakdownSVG"),
+  `partRows=${partRows24.length}, totalReviewRows=${pd24.bom.reviewRows.length}`);
+
+// 13.6 1:100 模型空间 DXF 导出与 300 字高规范验收（A1=84100×59400 / A0=118900×84100 / 常规文字≥300）
+const dxfSheet24 = FrameDXF.exportPortalDetailDXF(scDesign24);
+const dxfMat24 = FrameDXF.exportPortalDetailDXF(scMat24);
+function parseDxfTextHeights(dxfStr) {
+  const lines = dxfStr.split(/\r?\n/);
+  const hs = [];
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (lines[i] === "TEXT") {
+      for (let j = i + 1; j < Math.min(lines.length - 1, i + 20); j += 2) {
+        if (lines[j] === "0") break;
+        if (lines[j] === "40") { hs.push(Number(lines[j + 1])); break; }
+      }
+    }
+  }
+  return hs;
+}
+const hsDes = parseDxfTextHeights(dxfSheet24);
+const hsMat = parseDxfTextHeights(dxfMat24);
+const minHDes = Math.min(...hsDes);
+const minHMat = Math.min(...hsMat);
+const maxDesX = (() => {
+  const ls = dxfSheet24.split(/\r?\n/);
+  let mx = 0;
+  for (let i = 0; i < ls.length - 1; i += 2) {
+    if (ls[i] === "10") mx = Math.max(mx, Number(ls[i + 1]) || 0);
+  }
+  return mx;
+})();
+const maxMatX = (() => {
+  const ls = dxfMat24.split(/\r?\n/);
+  let mx = 0;
+  for (let i = 0; i < ls.length - 1; i += 2) {
+    if (ls[i] === "10") mx = Math.max(mx, Number(ls[i + 1]) || 0);
+  }
+  return mx;
+})();
+const expectedDesW = scDesign24.width * 100;
+const expectedMatW = scMat24.width * 100;
+check("DXF 默认按 1:100 模型空间导出（A0=118900×84100 / A1=84100×59400）且两张图全部文字高度 ≥ 300",
+  Math.abs(maxDesX - expectedDesW) < 1 && Math.abs(maxMatX - expectedMatW) < 1 && minHDes >= 300 && minHMat >= 300,
+  `desW=${maxDesX} (exp ${expectedDesW}), desMinH=${minHDes}, matW=${maxMatX} (exp ${expectedMatW}), matMinH=${minHMat}`);
 
 function planViewsCountOk(n) { return n >= 2; }
 

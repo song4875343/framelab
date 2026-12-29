@@ -38,10 +38,13 @@
       roofType: "double",     // "double" 多跨双坡带天沟 | "single" 单坡 | "multiDouble" 单一大双坡
       baySpacing: 6,          // 柱距 S (m)
       baysY: 1,               // 纵向开间数 (1=单榀2D, >=2=3D门刚)
-      eaveH: 6.5,             // 檐口高度 H (m)
+      eaveH: 6.5,             // 檐口标高 H (m，相对±0.000)
+      baseElev: -0.35,        // 柱脚底板标高 (m，相对±0.000，常规 -0.30~-0.50m)
       slope: 0.05,            // 屋面坡度 i (1:20 = 0.05)
       outerSupport: "pin",    // 边柱脚: "pin" 铰接 | "fixed" 刚接
       innerSupport: "pin",    // 中柱脚: "pin" 铰接 | "fixed" 刚接
+      colAlignMode: "outer_flush", // 边柱轴线定位: "outer_flush" 外柱皮(默认) | "bot_center" 柱脚截面中心 | "outer_offset" 距离外柱皮xx
+      colOuterOffsetMm: 200,  // "outer_offset" 模式时轴线距外柱皮距离 (mm，常见 100 / 200 / 250)
       innerRocker: false,     // 中柱作为摇摆柱（两端铰接）
       midCol: false,          // 单一大双坡时跨中增设摇摆柱
       hasBracing: true,       // 3D 模式下首尾开间增设柱间交叉支撑
@@ -2163,6 +2166,34 @@
     return best;
   }
 
+  function getPortalEdgeAxisShift(p, colSecObj) {
+    var mode = (p && p.colAlignMode) ? String(p.colAlignMode) : "outer_flush";
+    var sec = colSecObj || parsePortalSection(p && p.colSecStr, { type: "I", h: 0.50, b: 0.25, tw: 0.008, tf: 0.014 });
+    var hBot = Math.max(0.10, Number(sec.h || sec.d || 0.50));
+    var offsetMm = Math.max(0, numVal(p && p.colOuterOffsetMm, 200));
+    var offsetM = offsetMm / 1000;
+    var inwardShift = 0;
+    var outerFromAxis = 0;
+    if (mode === "bot_center") {
+      inwardShift = 0;
+      outerFromAxis = 0.5 * hBot;
+    } else if (mode === "outer_offset") {
+      inwardShift = 0.5 * hBot - offsetM;
+      outerFromAxis = offsetM;
+    } else {
+      mode = "outer_flush";
+      inwardShift = 0.5 * hBot;
+      outerFromAxis = 0;
+    }
+    return {
+      mode: mode,
+      offsetMm: mode === "outer_offset" ? offsetMm : 0,
+      hBot: hBot,
+      inwardShift: inwardShift,
+      outerFromAxis: outerFromAxis
+    };
+  }
+
   function getPortalCraneSummary(p, portalMeta) {
     var meta = portalMeta || getPortalMeta(p);
     var enabled = !!p.hasCrane;
@@ -2172,11 +2203,12 @@
     var colMode = (p.craneColMode === "stepped" && !isSuspended) ? "stepped" : "corbel";
     var bayLen = Math.max(2.0, numVal(p.baySpacing, 6.0));
     var eaveH = meta.eaveH;
+    var baseElev = isFinite(Number(meta.baseElev)) ? Number(meta.baseElev) : 0;
     var railTopH = Math.max(2.0, numVal(p.craneRailTopH, Math.min(4.8, eaveH - 1.5)));
     var craneBeamH = Math.max(0.25, numVal(p.craneBeamH, 0.60));
     var railH = Math.max(0.05, numVal(p.craneRailH, 0.134));
     var rawCorbelH = railTopH - craneBeamH - railH;
-    var corbelH = Math.max(1.2, Math.min(eaveH - 0.5, rawCorbelH));
+    var corbelH = Math.max(baseElev + 1.0, Math.min(eaveH - 0.5, rawCorbelH));
     var Hcrane = Math.max(0.2, numVal(p.craneHcrane, 1.25));
     var Q = Math.max(0.5, numVal(p.craneQ, 5));
     var clearance = eaveH - (railTopH + Hcrane);
@@ -2206,6 +2238,7 @@
     var sideClearMin = Math.max(0.05, numVal(p.craneSideClearMin, defaultSideClearMin));
     var colSecObjC = parsePortalSection(p.colSecStr, { type: "I", h: 0.50, b: 0.25, tw: 0.008, tf: 0.014 });
     var upColSecObjC = parsePortalSection(p.upperColSecStr, { type: "I", h: 0.35, b: 0.20, tw: 0.008, tf: 0.012 });
+    var axisShift = getPortalEdgeAxisShift(p, colSecObjC);
     var hLoAtCorbel = isTaperedSecUI(colSecObjC) ? colSecObjC.hEnd : (colSecObjC.h || colSecObjC.d || 0.50);
     var hUpAtCorbel = upColSecObjC.h || upColSecObjC.d || 0.35;
     var flushOuter = (colMode === "stepped" && !isSuspended && !!p.steppedColFlushOuter);
@@ -2216,16 +2249,29 @@
     } else {
       var h0c = colSecObjC.h || colSecObjC.d || 0.50;
       var h1c = isTaperedSecUI(colSecObjC) ? colSecObjC.hEnd : h0c;
-      var tRail = Math.max(0, Math.min(1, railTopH / Math.max(eaveH, 1e-6)));
+      var tRail = Math.max(0, Math.min(1, (railTopH - baseElev) / Math.max(eaveH - baseElev, 1e-6)));
       var hAtRail = h0c + (h1c - h0c) * tRail;
       hUpperAtRail = Math.max(hAtRail, h1c);
     }
     var effHalfUpper = Math.max(0, 0.5 * hUpperAtRail - outerShift);
-    var sideClear = isSuspended ? 0.25 : (ecc - effHalfUpper - endOverhang);
+    // 边柱内皮至定位轴线距离（随边柱轴线定位方式：外柱皮 / 柱脚中心 / 距外皮xx 实时联动）
+    var edgeInnerAtRail;
+    if (colMode === "stepped") {
+      edgeInnerAtRail = flushOuter
+        ? Math.max(0, hUpperAtRail - axisShift.outerFromAxis)
+        : Math.max(0, axisShift.inwardShift + 0.5 * hUpperAtRail);
+    } else {
+      edgeInnerAtRail = (axisShift.mode === "bot_center")
+        ? Math.max(0, 0.5 * hUpperAtRail)
+        : Math.max(0, hUpperAtRail - axisShift.outerFromAxis);
+    }
+    var sideClear = isSuspended ? 0.25 : (ecc - edgeInnerAtRail - endOverhang);
     var sideClearOk = isSuspended ? true : (sideClear >= sideClearMin - 1e-4);
-    var recommendedEcc = Math.ceil((effHalfUpper + endOverhang + sideClearMin) * 20) / 20;
+    var recommendedEcc = Math.ceil((edgeInnerAtRail + endOverhang + sideClearMin) * 20) / 20;
+    var eccEdge = Math.max(0.05, ecc - axisShift.inwardShift);
 
     var CL = getCraneLibUI();
+    var libRec = (CL && p.craneLibId && CL.getCraneById) ? CL.getCraneById(p.craneLibId) : null;
     var yFn = (CL && CL.calcCorbelInfluenceFactor) ? CL.calcCorbelInfluenceFactor : calcCorbelYSumFallback;
     var ySumInt = yFn(bayLen, nCranes, K, dMin, "interior", wheelCount);
     var ySumEnd = yFn(bayLen, nCranes, K, dMin, "end", wheelCount);
@@ -2256,6 +2302,12 @@
       endOverhang: endOverhang, hUpperAtRail: hUpperAtRail,
       hLoAtCorbel: hLoAtCorbel, hUpAtCorbel: hUpAtCorbel,
       flushOuter: flushOuter, outerShift: outerShift,
+      axisShift: axisShift, edgeInnerAtRail: edgeInnerAtRail, eccEdge: eccEdge,
+      craneLibId: p.craneLibId || "",
+      craneModel: libRec ? libRec.model : "",
+      craneSeries: libRec ? libRec.series : (p.craneSeries || ""),
+      craneVendor: libRec ? libRec.vendorName : "",
+      craneSpanLk: libRec ? libRec.S : null,
       sideClear: sideClear, sideClearMin: sideClearMin, sideClearOk: sideClearOk,
       recommendedEcc: recommendedEcc,
       allClearanceOk: clearanceOk && sideClearOk,
@@ -2325,6 +2377,8 @@
     var totalL = spans.reduce(function (s, v) { return s + v; }, 0);
     var roofType = p.roofType || "double";
     var eaveH = Math.max(2.5, numVal(p.eaveH, 6.5));
+    var baseElev = Math.max(-5.0, Math.min(2.0, numVal(p.baseElev, 0)));
+    var colH = Math.max(0.5, eaveH - baseElev);
     var slp = Math.max(0, Math.min(0.5, numVal(p.slope, 0.05)));
     var maxSpan = Math.max.apply(null, spans);
     var ridgeH = roofType === "single"
@@ -2334,7 +2388,7 @@
     var muZ = windHeightFactorPortal(0.5 * (eaveH + ridgeH), p.windRoughness || "B");
     var muSlope = snowSlopeFactorPortal(slp);
     return {
-      spans: spans, totalL: totalL, roofType: roofType, eaveH: eaveH, slope: slp,
+      spans: spans, totalL: totalL, roofType: roofType, eaveH: eaveH, baseElev: baseElev, colH: colH, slope: slp,
       ridgeH: ridgeH, alphaDeg: alphaDeg, muZ: muZ, muSlope: muSlope,
       isMultiSpan: spans.length >= 2,
       hasValley: roofType === "double" && spans.length >= 2
@@ -2543,6 +2597,19 @@
       var pMidBaseSec = parsePortalSection(p.midColSecStr, { type: "I", h: 0.35, b: 0.20, tw: 0.008, tf: 0.012 });
       var pUpperColSec = parsePortalSection(p.upperColSecStr, { type: "I", h: 0.35, b: 0.20, tw: 0.008, tf: 0.012 });
       var pUpperMidColSec = parsePortalSection(p.upperMidColSecStr || p.upperColSecStr, { type: "I", h: 0.35, b: 0.20, tw: 0.008, tf: 0.012 });
+      var edgeAxisShift = getPortalEdgeAxisShift(p, pColBaseSec);
+      var archXs = xs.slice(); // 建筑定位轴线坐标 (m)
+      var colBaseXs = archXs.map(function (ax, ci) {
+        if (ci === 0) { return ax + edgeAxisShift.inwardShift; }
+        if (ci === archXs.length - 1 && archXs.length > 1) { return ax - edgeAxisShift.inwardShift; }
+        return ax;
+      });
+      portalMeta.archColXs = archXs.slice();
+      portalMeta.colBaseXs = colBaseXs.slice();
+      portalMeta.modelColAlignMode = edgeAxisShift.mode;
+      portalMeta.modelColOuterOffsetMm = edgeAxisShift.offsetMm;
+      portalMeta.edgeInwardShift = edgeAxisShift.inwardShift;
+      portalMeta.baySpacing = S;
       portalMeta.crane = craneInfo;
       portalMeta.corbels = [];
       portalMeta.suspensions = [];
@@ -2556,26 +2623,28 @@
         var ridgeIds = [];
         var valleyIds = [];
         var isEndFrame = is3d && (fi === 0 || fi === fCount - 1);
-        // 边柱与跨间中柱
-        for (var ci = 0; ci < xs.length; ci++) {
-          var x = xs[ci];
-          var isOuter = (ci === 0 || ci === xs.length - 1);
-          var zTop = roofZAt(x);
+        // 边柱与跨间中柱（默认外柱皮定位时，边柱实际计算轴线向跨内偏移 hBot/2）
+        for (var ci = 0; ci < archXs.length; ci++) {
+          var xArch = archXs[ci];
+          var x = colBaseXs[ci];
+          var isOuter = (ci === 0 || ci === archXs.length - 1);
+          var zTop = roofZAt(xArch);
           var cRole = isOuter ? "colOuter" : (p.innerRocker ? "colRocker" : "colInner");
           var cc = colCraneMap[ci];
-          var canSplitCorbel = !!(cc && !p.innerRocker && craneInfo.corbelH > 0.5 && craneInfo.corbelH < zTop - 0.4);
+          var zBase = isFinite(Number(portalMeta.baseElev)) ? Number(portalMeta.baseElev) : 0;
+          var canSplitCorbel = !!(cc && !p.innerRocker && craneInfo.corbelH > zBase + 0.5 && craneInfo.corbelH < zTop - 0.4);
           var dxOut = 0;
           if (canSplitCorbel && isOuter && craneInfo.flushOuter && craneInfo.outerShift > 1e-6) {
             dxOut = (ci === 0) ? -craneInfo.outerShift : craneInfo.outerShift;
           }
           var xTop = x + dxOut;
-          var nBot = addN(x, y, 0, isOuter ? bcOuter : bcInner);
+          var nBot = addN(x, y, zBase, isOuter ? bcOuter : bcInner);
           var nTop = addN(xTop, y, zTop, null);
           if (canSplitCorbel) {
             var zCor = craneInfo.corbelH;
             var nCor = addN(x, y, zCor, null);
             var baseColSec = isOuter ? pColBaseSec : pMidBaseSec;
-            var tCor = zCor / Math.max(zTop, 1e-6);
+            var tCor = (zCor - zBase) / Math.max(zTop - zBase, 1e-6);
             var loSec, upSec;
             if (craneInfo.colMode === "stepped") {
               loSec = cloneSecUI(baseColSec);
@@ -2586,19 +2655,21 @@
             }
             addM(nBot, nCor, cRole, {
               frameIdx: fi, isOuter: isOuter,
-              wallSide: ci === 0 ? "L" : (ci === xs.length - 1 ? "R" : null),
+              wallSide: ci === 0 ? "L" : (ci === archXs.length - 1 ? "R" : null),
               rocker: false, colSeg: "lower", sec: loSec,
               isStepped: craneInfo.colMode === "stepped"
             });
             addM(nCor, nTop, cRole, {
               frameIdx: fi, isOuter: isOuter,
-              wallSide: ci === 0 ? "L" : (ci === xs.length - 1 ? "R" : null),
+              wallSide: ci === 0 ? "L" : (ci === archXs.length - 1 ? "R" : null),
               rocker: false, colSeg: "upper", sec: upSec,
               isStepped: craneInfo.colMode === "stepped",
               ecc: Math.abs(dxOut) > 1e-6 ? { dxA: dxOut, dyA: 0, dzA: 0, dxB: 0, dyB: 0, dzB: 0 } : null
             });
             portalMeta.corbels.push({
-              nodeIdx: nCor, frameIdx: fi, colIdx: ci, x: x, y: y, z: zCor,
+              nodeIdx: nCor, frameIdx: fi, colIdx: ci, x: x, xArch: xArch, y: y, z: zCor,
+              isOuter: isOuter,
+              side: ci === 0 ? "L" : (ci === archXs.length - 1 ? "R" : "M"),
               hasLeft: !!cc.hasLeft, hasRight: !!cc.hasRight,
               leftSpanIdx: cc.leftSpanIdx, rightSpanIdx: cc.rightSpanIdx,
               isEndFrame: isEndFrame
@@ -2607,7 +2678,7 @@
             addM(nBot, nTop, cRole, {
               frameIdx: fi,
               isOuter: isOuter,
-              wallSide: ci === 0 ? "L" : (ci === xs.length - 1 ? "R" : null),
+              wallSide: ci === 0 ? "L" : (ci === archXs.length - 1 ? "R" : null),
               rocker: !isOuter && !!p.innerRocker,
               releaseA: !isOuter && !!p.innerRocker,
               releaseB: !isOuter && !!p.innerRocker
@@ -2662,7 +2733,7 @@
             });
             // 单跨勾选「跨中摇摆柱」时在屋脊处增设摇摆柱
             if (spans.length === 1 && p.midCol) {
-              var nBM = addN(xm, y, 0, bcPin);
+              var nBM = addN(xm, y, isFinite(Number(portalMeta.baseElev)) ? Number(portalMeta.baseElev) : 0, bcPin);
               addM(nBM, nPeak, "colRocker", { frameIdx: fi, isOuter: false, rocker: true, releaseA: true, releaseB: true });
             }
           }
@@ -2709,7 +2780,7 @@
             });
           }
           if (p.midCol && !xs.some(function (vx) { return Math.abs(vx - xPeak) < 1e-4; })) {
-            var nBM2 = addN(xPeak, y, 0, bcPin);
+            var nBM2 = addN(xPeak, y, isFinite(Number(portalMeta.baseElev)) ? Number(portalMeta.baseElev) : 0, bcPin);
             addM(nBM2, nPeakM, "colRocker", { frameIdx: fi, isOuter: false, rocker: true, releaseA: true, releaseB: true });
           }
         }
@@ -3108,19 +3179,20 @@
           var dMin = isEnd ? craneSum.DminEnd : craneSum.DminInt;
           var tMax = isEnd ? craneSum.TmaxEnd : craneSum.TmaxInt;
           var gCb = isEnd ? craneSum.GcbEnd : craneSum.GcbInt;
+          var eccNode = cb.isOuter ? Math.max(0.05, ecc - (meta.edgeInwardShift || 0)) : ecc;
 
           if (cb.hasRight && !cb.hasLeft) {
-            if (gCb > 1e-9) { addNodeForceMoment("D", nKey, 0, 0, -gCb, 0, gCb * ecc, 0); }
-            addNodeForceMoment("CDL", nKey, 0, 0, -dMax, 0, dMax * ecc, 0);
-            addNodeForceMoment("CDR", nKey, 0, 0, -dMin, 0, dMin * ecc, 0);
+            if (gCb > 1e-9) { addNodeForceMoment("D", nKey, 0, 0, -gCb, 0, gCb * eccNode, 0); }
+            addNodeForceMoment("CDL", nKey, 0, 0, -dMax, 0, dMax * eccNode, 0);
+            addNodeForceMoment("CDR", nKey, 0, 0, -dMin, 0, dMin * eccNode, 0);
             if (craneSum.brakeOn && tMax > 1e-9) {
               addNodeForceMoment("CTL", nKey, -tMax, 0, 0, 0, -tMax * zArm, 0);
               addNodeForceMoment("CTR", nKey, tMax, 0, 0, 0, tMax * zArm, 0);
             }
           } else if (cb.hasLeft && !cb.hasRight) {
-            if (gCb > 1e-9) { addNodeForceMoment("D", nKey, 0, 0, -gCb, 0, -gCb * ecc, 0); }
-            addNodeForceMoment("CDL", nKey, 0, 0, -dMin, 0, -dMin * ecc, 0);
-            addNodeForceMoment("CDR", nKey, 0, 0, -dMax, 0, -dMax * ecc, 0);
+            if (gCb > 1e-9) { addNodeForceMoment("D", nKey, 0, 0, -gCb, 0, -gCb * eccNode, 0); }
+            addNodeForceMoment("CDL", nKey, 0, 0, -dMin, 0, -dMin * eccNode, 0);
+            addNodeForceMoment("CDR", nKey, 0, 0, -dMax, 0, -dMax * eccNode, 0);
             if (craneSum.brakeOn && tMax > 1e-9) {
               addNodeForceMoment("CTL", nKey, -tMax, 0, 0, 0, -tMax * zArm, 0);
               addNodeForceMoment("CTR", nKey, tMax, 0, 0, 0, tMax * zArm, 0);
@@ -3128,8 +3200,8 @@
           } else if (cb.hasLeft && cb.hasRight) {
             // 相邻两跨均有吊车：恒载两侧对称叠加；CDL 各跨左轨 Dmax(+e) + 右轨 Dmin(-e)；CDR 对称反向
             if (gCb > 1e-9) { addNodeForceMoment("D", nKey, 0, 0, -2 * gCb, 0, 0, 0); }
-            addNodeForceMoment("CDL", nKey, 0, 0, -(dMax + dMin), 0, (dMax - dMin) * ecc, 0);
-            addNodeForceMoment("CDR", nKey, 0, 0, -(dMax + dMin), 0, -(dMax - dMin) * ecc, 0);
+            addNodeForceMoment("CDL", nKey, 0, 0, -(dMax + dMin), 0, (dMax - dMin) * eccNode, 0);
+            addNodeForceMoment("CDR", nKey, 0, 0, -(dMax + dMin), 0, -(dMax - dMin) * eccNode, 0);
             if (craneSum.brakeOn && tMax > 1e-9) {
               addNodeForceMoment("CTL", nKey, -tMax, 0, 0, 0, -tMax * zArm, 0);
               addNodeForceMoment("CTR", nKey, tMax, 0, 0, 0, tMax * zArm, 0);
@@ -3390,6 +3462,26 @@
       ctx.stroke();
       ctx.restore();
     });
+
+    // 门式刚架 ±0.000 地坪基准线（当柱脚底板标高低于 ±0.000 时清晰显示）
+    if (ui.tplType === "portal" && geo.portalMeta && geo.portalMeta.baseElev < -0.001) {
+      var g0L = toScreen({ x: -0.6, y: 0, z: 0 });
+      var g0R = toScreen({ x: geo.portalMeta.totalL + 0.6, y: 0, z: 0 });
+      ctx.save();
+      ctx.strokeStyle = light ? "rgba(100,116,139,0.75)" : "rgba(148,163,184,0.65)";
+      ctx.lineWidth = 1.0;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(g0L.x, g0L.y);
+      ctx.lineTo(g0R.x, g0R.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = light ? "#475569" : "#94a3b8";
+      ctx.font = "10px Consolas, monospace";
+      ctx.textAlign = "left";
+      ctx.fillText("±0.000", g0R.x + 3, g0R.y + 3);
+      ctx.restore();
+    }
 
     // 门式刚架吊车几何示意（牛腿托座 + 吊车梁 + 轨道 + 桥架净空包络）
     if (ui.tplType === "portal" && geo.portalMeta && geo.portalMeta.crane && geo.portalMeta.crane.enabled) {
@@ -3713,10 +3805,10 @@
         sideNote.innerHTML = '✔ 悬挂式（LX）无牛腿，请按样本核对轨端至柱翼缘净距 ≥ ' + csK.sideClearMin.toFixed(2) + 'm。';
       } else {
         sideNote.className = "tpl-pkpm-note " + (csK.sideClearOk ? "ok" : "warn");
-        var shiftTxtK = (csK.flushOuter && csK.outerShift > 1e-6) ? (' + 外移(' + csK.outerShift.toFixed(3) + ')') : '';
+        var axLblK = csK.axisShift && csK.axisShift.mode === "bot_center" ? "柱心定位" : (csK.axisShift && csK.axisShift.mode === "outer_offset" ? ("距外皮" + Math.round(csK.axisShift.offsetMm) + "mm") : "外柱皮定位");
         sideNote.innerHTML = csK.sideClearOk
-          ? ('✔ 柱边净距：e=' + csK.ecc.toFixed(2) + ' − 上柱高/2(' + (0.5 * csK.hUpperAtRail).toFixed(2) + ')' + shiftTxtK + ' − B₁(' + csK.endOverhang.toFixed(2) + ') = <b>' + csK.sideClear.toFixed(2) + 'm</b> ≥ ' + csK.sideClearMin.toFixed(2) + 'm')
-          : ('⚠ 柱边净距不足（<b>' + csK.sideClear.toFixed(2) + 'm</b> < ' + csK.sideClearMin.toFixed(2) + 'm），建议增大 e ≥ <b>' + csK.recommendedEcc.toFixed(2) + 'm</b> 或减小上柱高度！');
+          ? ('✔ 柱边净距(' + axLblK + ')：λ=' + csK.ecc.toFixed(2) + ' − 柱内皮(' + csK.edgeInnerAtRail.toFixed(3) + ') − B₁(' + csK.endOverhang.toFixed(2) + ') = <b>' + csK.sideClear.toFixed(2) + 'm</b> ≥ ' + csK.sideClearMin.toFixed(2) + 'm')
+          : ('⚠ 柱边净距不足(' + axLblK + '：<b>' + csK.sideClear.toFixed(2) + 'm</b> < ' + csK.sideClearMin.toFixed(2) + 'm），建议增大 λ ≥ <b>' + csK.recommendedEcc.toFixed(2) + 'm</b> 或调整边柱定位/上柱高！');
       }
     }
     var flushNodes = body.querySelectorAll('[data-crane-note="flushOuter"]');
@@ -3778,22 +3870,34 @@
       '</div>');
 
       if (sub === "geo") {
+        var axShiftGeo = getPortalEdgeAxisShift(p);
+        var isOffsetMode = axShiftGeo.mode === "outer_offset";
+        var shiftDesc = axShiftGeo.mode === "bot_center"
+          ? "按标准跨度下柱中心建模（受力偏安全，绘图改外柱皮时需重校吊车净距）"
+          : (axShiftGeo.mode === "outer_offset"
+            ? ("边柱外皮外偏轴线 " + Math.round(axShiftGeo.offsetMm) + "mm，柱轴向里偏 " + Math.round(axShiftGeo.inwardShift * 1000) + "mm")
+            : ("边柱外皮压定位轴线，柱轴向里偏移 h/2 = " + Math.round(axShiftGeo.inwardShift * 1000) + "mm"));
         h.push('<div class="tpl-pkpm-group">' +
           '<div class="tpl-pkpm-head"><span>基本信息、跨度、柱脚与吊车模式</span><span class="tpl-pkpm-chip">' + pm.spans.length + '跨 · ' + pm.totalL.toFixed(1) + 'm</span></div>' +
           '<table class="tpl-pkpm-grid">' +
             '<tr><td class="lbl">各跨跨度</td><td class="val" colspan="5">' + tpTxt("spans", p.spans) + '</td>' +
                 tpCell("钢材牌号", tpSel("matKey", [["Q235", "Q235"], ["Q345", "Q345"], ["Q355", "Q355"]], p.matKey), "", true) + '</tr>' +
             '<tr>' + tpCell("屋面形式", tpSel("roofType", [["double", "多跨双坡"], ["multiDouble", "单一大双坡"], ["single", "单坡屋面"]], p.roofType), "", true) +
-                     tpCell("檐口高度", tpNum("eaveH", p.eaveH, 0.5, 2.5), "m") +
+                     tpCell("檐口标高", tpNum("eaveH", p.eaveH, 0.5, 2.5), "m") +
                      tpCell("屋面坡度", tpNum("slope", p.slope, 0.01, 0, 0.5), "") + '</tr>' +
+            '<tr>' + tpCell("底板标高", tpNum("baseElev", p.baseElev != null ? p.baseElev : 0, 0.05, -5.0, 2.0), "m") +
+                     '<td colspan="6" class="unit" data-base-elev-note="1" style="text-align:left;padding-left:6px">柱脚底板相对 ±0.000 标高（如 -0.35m）· 实际柱高 = <b>' + pm.colH.toFixed(2) + ' m</b>（檐口 ' + pm.eaveH.toFixed(2) + ' − 底板 ' + pm.baseElev.toFixed(2) + '）</td></tr>' +
             '<tr>' + tpCell("开间数", tpNum("baysY", p.baysY, 1, 1, 12), "跨") +
                      tpCell("柱距 S", tpNum("baySpacing", p.baySpacing, 0.5, 2), "m") +
                      tpCell("边柱脚", tpSel("outerSupport", [["pin", "铰接"], ["fixed", "刚接"]], p.outerSupport), "", true) + '</tr>' +
-            '<tr>' + tpCell("中柱脚", tpSel("innerSupport", [["pin", "铰接"], ["fixed", "刚接"]], p.innerSupport, p.innerRocker), "", true) +
-                     tpChkCell("中柱摇摆", "innerRocker", !!p.innerRocker) +
-                     tpChkCell("柱间支撑", "hasBracing", !!p.hasBracing) + '</tr>' +
-            '<tr>' + tpChkCell("是否有吊车", "hasCrane", !!p.hasCrane) +
-                     '<td colspan="6" class="unit" style="text-align:left;padding-left:6px">' + (p.hasCrane ? '已开启吊车（默认刚接柱脚 + 阶形柱：下柱600/上柱350 + 外皮平齐）' : '勾选后自动设为刚接柱脚与阶形柱（下柱600 / 上柱350）') + '</td></tr>' +
+            '<tr>' + tpCell("边柱轴线", tpSel("colAlignMode", [["outer_flush", "1.外柱皮(默认)"], ["bot_center", "2.柱脚截面中心"], ["outer_offset", "3.距离外柱皮xx"]], axShiftGeo.mode), "", true) +
+                     tpCell("距外柱皮", tpNum("colOuterOffsetMm", p.colOuterOffsetMm != null ? p.colOuterOffsetMm : 200, 50, 0, 500), "mm") +
+                     tpCell("中柱脚", tpSel("innerSupport", [["pin", "铰接"], ["fixed", "刚接"]], p.innerSupport, p.innerRocker), "", true) + '</tr>' +
+            '<tr><td colspan="9" class="unit" data-axis-note="1" style="text-align:left;padding-left:6px">ℹ ' + esc(shiftDesc) + (isOffsetMode ? '' : '（选模式3可调距外柱皮 100/200mm）') + '</td></tr>' +
+            '<tr>' + tpChkCell("中柱摇摆", "innerRocker", !!p.innerRocker) +
+                     tpChkCell("柱间支撑", "hasBracing", !!p.hasBracing) +
+                     tpChkCell("是否有吊车", "hasCrane", !!p.hasCrane) + '</tr>' +
+            '<tr><td colspan="9" class="unit" style="text-align:left;padding-left:6px">' + (p.hasCrane ? '已开启吊车（默认刚接柱脚 + 阶形柱：下柱600/上柱350 + 外皮平齐）' : '勾选「是否有吊车」后自动设为刚接柱脚与阶形柱（下柱600 / 上柱350）') + '</td></tr>' +
             ((pm.spans.length === 1 || p.roofType === "multiDouble")
               ? ('<tr>' + tpChkCell("屋脊摇摆", "midCol", !!p.midCol) +
                      '<td colspan="6" class="unit" style="text-align:center">单跨或单一大双坡可增设屋脊摇摆柱</td></tr>')
@@ -4017,8 +4121,8 @@
               (csUI.isSuspended
                 ? ('✔ 悬挂式（LX）无牛腿，请按样本核对轨端至柱翼缘净距 ≥ ' + csUI.sideClearMin.toFixed(2) + 'm。')
                 : (csUI.sideClearOk
-                  ? ('✔ 柱边净距：e=' + csUI.ecc.toFixed(2) + ' − 上柱高/2(' + (0.5 * csUI.hUpperAtRail).toFixed(2) + ')' + ((csUI.flushOuter && csUI.outerShift > 1e-6) ? (' + 外移(' + csUI.outerShift.toFixed(3) + ')') : '') + ' − B₁(' + csUI.endOverhang.toFixed(2) + ') = <b>' + csUI.sideClear.toFixed(2) + 'm</b> ≥ ' + csUI.sideClearMin.toFixed(2) + 'm')
-                  : ('⚠ 柱边净距不足（<b>' + csUI.sideClear.toFixed(2) + 'm</b> < ' + csUI.sideClearMin.toFixed(2) + 'm），建议增大 e ≥ <b>' + csUI.recommendedEcc.toFixed(2) + 'm</b> 或减小上柱高度！'))) +
+                  ? ('✔ 柱边净距(' + (csUI.axisShift && csUI.axisShift.mode === "bot_center" ? "柱心定位" : (csUI.axisShift && csUI.axisShift.mode === "outer_offset" ? ("距外皮" + Math.round(csUI.axisShift.offsetMm) + "mm") : "外柱皮定位")) + ')：λ=' + csUI.ecc.toFixed(2) + ' − 柱内皮(' + csUI.edgeInnerAtRail.toFixed(3) + ') − B₁(' + csUI.endOverhang.toFixed(2) + ') = <b>' + csUI.sideClear.toFixed(2) + 'm</b> ≥ ' + csUI.sideClearMin.toFixed(2) + 'm')
+                  : ('⚠ 柱边净距不足（<b>' + csUI.sideClear.toFixed(2) + 'm</b> < ' + csUI.sideClearMin.toFixed(2) + 'm），建议增大 λ ≥ <b>' + csUI.recommendedEcc.toFixed(2) + 'm</b> 或调整边柱定位/上柱高！'))) +
             '</div>' +
             ((p.craneColMode === "stepped" && !csUI.isSuspended && (p.inPlaneMethod || "gb51022_a08") === "gb51022_a08")
               ? '<div class="tpl-pkpm-note">ℹ 生成时将自动切换稳定方法为 <b>GB 51022 附录 A.0.5（阶形柱）</b>。</div>'
@@ -4152,6 +4256,22 @@
         else if (inp.type === "number") {
           p[k] = parseFloat(inp.value);
           if (ui.tplType === "portal") {
+            if (k === "baseElev" || k === "eaveH") {
+              var beNote = body.querySelector('[data-base-elev-note="1"]');
+              if (beNote) {
+                var pmTmp = getPortalMeta(p);
+                beNote.innerHTML = '柱脚底板相对 ±0.000 标高（如 -0.35m）· 实际柱高 = <b>' + pmTmp.colH.toFixed(2) + ' m</b>（檐口 ' + pmTmp.eaveH.toFixed(2) + ' − 底板 ' + pmTmp.baseElev.toFixed(2) + '）';
+              }
+            }
+            if (k === "colOuterOffsetMm") {
+              var axNote = body.querySelector('[data-axis-note="1"]');
+              if (axNote) {
+                var shTmp = getPortalEdgeAxisShift(p);
+                axNote.textContent = "ℹ " + (shTmp.mode === "outer_offset"
+                  ? ("边柱外皮外偏轴线 " + Math.round(shTmp.offsetMm) + "mm，柱轴向里偏 " + Math.round(shTmp.inwardShift * 1000) + "mm")
+                  : (shTmp.mode === "bot_center" ? "按标准跨度下柱中心建模（受力偏安全，绘图改外柱皮时需重校吊车净距）" : ("边柱外皮压定位轴线，柱轴向里偏移 h/2 = " + Math.round(shTmp.inwardShift * 1000) + "mm")));
+              }
+            }
             syncCraneLiveUI(body, p);
           }
         }
@@ -4172,7 +4292,7 @@
             var wp = PORTAL_WIND_PRESETS[inp.value];
             p.muWallW = wp.wallW; p.muRoofW = wp.roofW; p.muRoofL = wp.roofL; p.muWallL = wp.wallL;
             needRerender = true;
-          } else if (ui.tplType === "portal" && (k === "roofType" || k === "snowMode" || k === "beamSegMode" || k === "craneColMode" || k === "craneCount" || k === "craneDuty" || k === "craneVendor" || k === "craneSeries" || k === "craneDutyFilter" || k === "craneLibId")) {
+          } else if (ui.tplType === "portal" && (k === "roofType" || k === "colAlignMode" || k === "snowMode" || k === "beamSegMode" || k === "craneColMode" || k === "craneCount" || k === "craneDuty" || k === "craneVendor" || k === "craneSeries" || k === "craneDutyFilter" || k === "craneLibId")) {
             if (k === "beamSegMode") { p.haunchApprox = false; p.beamSegMode = parseInt(inp.value, 10) || 3; }
             if (k === "craneCount") { p.craneCount = parseInt(inp.value, 10) >= 2 ? 2 : 1; }
             if (k === "craneDuty") {
@@ -4406,6 +4526,18 @@
       return nm.id;
     });
 
+    if (ui.tplType === "portal" && geo.portalMeta && typeof B.setPortalMeta === "function") {
+      var pmSaved = JSON.parse(JSON.stringify(geo.portalMeta));
+      if (Array.isArray(pmSaved.corbels)) {
+        pmSaved.corbels.forEach(function (cb) {
+          if (cb.nodeIdx != null && idMap[cb.nodeIdx] != null) { cb.nodeId = idMap[cb.nodeIdx]; }
+        });
+      }
+      B.setPortalMeta(pmSaved);
+      if (global.FramePortalDetailUI && typeof global.FramePortalDetailUI.syncFromModelMeta === "function") {
+        global.FramePortalDetailUI.syncFromModelMeta(pmSaved);
+      }
+    }
     if (ui.tplType === "portal" && p.applyLoads && typeof B.setLoadCaseBucket === "function") {
       var pBuckets = buildPortalFrameLoads(p, geo, idMap, memIdMap);
       Object.keys(pBuckets).forEach(function (cid) {
@@ -4589,6 +4721,7 @@
     buildTemplateGeometry: buildTemplateGeometry,
     buildPortalFrameLoads: buildPortalFrameLoads,
     getPortalCraneSummary: getPortalCraneSummary,
+    getPortalEdgeAxisShift: getPortalEdgeAxisShift,
     applyPortalCraneDefaults: applyPortalCraneDefaults,
     parseCraneSpanIndices: parseCraneSpanIndices,
     PORTAL_WIND_PRESETS: PORTAL_WIND_PRESETS,

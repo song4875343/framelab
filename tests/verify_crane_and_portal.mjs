@@ -185,7 +185,7 @@ console.log("\n## 4. 2D 单跨门刚 + 北起 LD 5t 牛腿柱（变截面连续�
 {
   const c = CraneLib.getCraneById("BQ_LD_5_16p5");
   const p = Object.assign({}, ModelUI.TPL_PARAMS.portal, {
-    spans: "18", roofType: "double", baysY: 1, baySpacing: 6, eaveH: 7.0, slope: 0.05,
+    spans: "18", roofType: "double", colAlignMode: "bot_center", baysY: 1, baySpacing: 6, eaveH: 7.0, slope: 0.05,
     colSecStr: "H(350~600)×220×8×12",
     hasCrane: true, craneSpans: "all", craneColMode: "corbel",
     craneLibId: c.id, craneQ: c.Q, craneGtrolley: c.Gtrolley,
@@ -374,7 +374,7 @@ console.log("\n## 7. LX 悬挂吊车 + 净空不足预警 + 历史默认兼容")
     `clearance=${sumLow.clearance.toFixed(2)}m, rec>=${sumLow.recommendedEaveH}m`);
 
   const pSideBad = Object.assign({}, ModelUI.TPL_PARAMS.portal, {
-    spans: "18", eaveH: 7.0, hasCrane: true, craneColMode: "corbel",
+    spans: "18", eaveH: 7.0, colAlignMode: "bot_center", hasCrane: true, craneColMode: "corbel",
     colSecStr: "H(350~600)×220×8×12", craneEcc: 0.50, craneEndOverhang: 0.18, craneSideClearMin: 0.10, craneRailTopH: 5.0
   });
   const sumSideBad = ModelUI.getPortalCraneSummary(pSideBad);

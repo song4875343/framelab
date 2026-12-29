@@ -1,0 +1,71 @@
+{
+  "app": "FrameLabResults",
+  "ver": 1,
+  "projectName": "门刚例子",
+  "projectFile": "门刚例子.json",
+  "savedAt": "2026-12-29T08:58:18.472Z",
+  "hashes": {
+    "model": "f088e5648fa6bb2a",
+    "load": "940878c0db20b146",
+    "spectrumCfg": "06814f4ce14433fe",
+    "designCfg": "21a718cc069f79fd"
+  },
+  "dirtyFlags": {
+    "static": false,
+    "spectrum": false,
+    "design": false
+  },
+  "lastComputeMeta": {
+    "text": "设计 40ms",
+    "ms": 40
+  },
+  "anaSource": "builtin",
+  "viewCase": "ALL_SUM",
+  "modules": {
+    "static": {
+      "cases": [
+        "D",
+        "L",
+        "WxL",
+        "WxR",
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "CDL",
+        "CDR",
+        "CTL",
+        "CTR"
+      ],
+      "files": {
+        "D": "static/D.json",
+        "L": "static/L.json",
+        "WxL": "static/WxL.json",
+        "WxR": "static/WxR.json",
+        "S1": "static/S1.json",
+        "S2": "static/S2.json",
+        "S3": "static/S3.json",
+        "S4": "static/S4.json",
+        "CDL": "static/CDL.json",
+        "CDR": "static/CDR.json",
+        "CTL": "static/CTL.json",
+        "CTR": "static/CTR.json"
+      },
+      "hasXara": false
+    },
+    "spectrum": {
+      "file": "spectrum.json",
+      "ok": true,
+      "method": "CQC",
+      "nModes": 9
+    },
+    "design": {
+      "file": "design.json",
+      "ok": true
+    },
+    "overall": {
+      "file": "overall.json",
+      "ok": true
+    }
+  }
+}

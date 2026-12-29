@@ -1150,7 +1150,11 @@
     if (color != null) { out.push("62", String(color)); }
   }
 
-  // ── 门式刚架单榀设计详图 1:1 分图层 DXF 导出（对标 AutoCAD 施工图标准图层） ──
+  // ── 门式刚架单榀设计详图 1:100 模型空间分图层 DXF 导出（对标 PKPM/TSSD/探索者施工图习惯） ──
+  // 基准说明：sheetScene 内部为纸面 mm（如 A1 = 841×594），导出默认按 ×100 换算为 1:100 模型空间：
+  //   - A1 图框 = 84100×59400，A0 图框 = 118900×84100
+  //   - 1:40 立面几何自动放大 100/40 = 2.5 倍，1:30 节点几何自动放大 100/30 = 3.33 倍
+  //   - 3.0mm 常规标注文字导出为 300 高（1:100 打印恰为 3.0mm）
   function exportPortalDetailDXF(sheetScene, opts) {
     opts = opts || {};
     var sc = sheetScene || { width: 841, height: 594, entities: [] };
@@ -1171,7 +1175,7 @@
     layers.forEach(function (ly) { colorMap[ly.name] = ly.color; });
 
     var out = dxfHeader(layers);
-    var scale = Number(opts.scale || 1);
+    var scale = (opts.scale != null && Number(opts.scale) > 0) ? Number(opts.scale) : 100;
     (sc.entities || []).forEach(function (e) {
       if (!e || !e.type) { return; }
       var ly = colorMap[e.layer] != null ? e.layer : "TEXT";
@@ -1187,7 +1191,7 @@
         addCircleDxf(out, ly, Number(e.cx) * scale, Number(e.cy) * scale, Number(e.r) * scale, col);
       } else if (e.type === "text" && e.text) {
         if (!isFinite(e.x) || !isFinite(e.y)) { return; }
-        addText(out, ly, Number(e.x) * scale, Number(e.y) * scale, e.text, Math.max(0.8, Number(e.h || 2.5) * scale), Number(e.rot || 0), col);
+        addText(out, ly, Number(e.x) * scale, Number(e.y) * scale, e.text, Math.max(0.8 * scale, Number(e.h || 3.0) * scale), Number(e.rot || 0), col);
       }
     });
     return dxfFooter(out);

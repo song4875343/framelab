@@ -133,6 +133,7 @@ console.log("\n## 2. 2D 不等跨多跨双坡门式刚架（18, 24, 18）+ 加�
   const p = Object.assign({}, ModelUI.TPL_PARAMS.portal, {
     spans: "18, 24, 18",
     roofType: "double",
+    colAlignMode: "bot_center", // 本用例校验标准跨度 60m 解析平衡
     baysY: 1,
     baySpacing: 6,
     eaveH: 7.0,
@@ -193,6 +194,7 @@ console.log("\n## 3. 3D 多跨门式刚架（18, 18, baysY=3, 摇摆中柱+柱�
   const p3 = Object.assign({}, ModelUI.TPL_PARAMS.portal, {
     spans: "18, 18",
     roofType: "double",
+    colAlignMode: "bot_center", // 本用例校验标准跨度 36m 解析平衡
     baysY: 3,
     baySpacing: 6,
     eaveH: 6.5,
@@ -229,6 +231,7 @@ console.log("\n## 4. 单坡门刚不均匀阶梯雪载（S2/S3）静力平衡核
   const pS = Object.assign({}, ModelUI.TPL_PARAMS.portal, {
     spans: "18",
     roofType: "single",
+    colAlignMode: "bot_center", // 本用例校验标准跨度 18m 解析平衡
     baysY: 1,
     baySpacing: 6,
     eaveH: 6.0,

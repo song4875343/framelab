@@ -18,6 +18,7 @@
     active: false,
     step: 0,                  // 0:参数 1:节点 2:加劲肋 3:出图
     config: null,             // FramePortalJoint.defaultConfig()
+    userTouchedAlign: false,  // 用户是否在绘图端手动改过边柱定位（默认 false = 自动与建模定位保持一致）
     jointOverrides: {},       // { [code]: params }
     splitNodeIds: {},         // { [nodeId]: true }
     spliceNodeModes: {},      // { [nodeId]: "welded_kink" | "bolt_splice" }
@@ -37,7 +38,16 @@
     modalSplitNodeId: null,
     modalZoom: 1,
     modalVbX: 0,
-    modalVbY: 0
+    modalVbY: 0,
+    // 材料复核拆分校核弹窗状态 (#portalBomModal)
+    selectedBomKey: "",
+    selectedBomPartIdx: -1,
+    bomModalOpen: false,
+    bomModalKey: "",
+    bomModalTab: "parts",     // 'parts' | 'joint'
+    bomModalZoom: 1,
+    bomModalVbX: 0,
+    bomModalVbY: 0
   };
 
   var hostApi = null; // 由 index.html 注入 { getContext, setStatusHelp }
@@ -53,15 +63,28 @@
     if (!state.config) {
       state.config = (global.FramePortalJoint && global.FramePortalJoint.defaultConfig)
         ? global.FramePortalJoint.defaultConfig()
-        : { frameIdx: 0, steelGrade: "Q355B", eaveConnType: "vertical", boltGrade: "10.9S", boltWorkType: "friction", muFriction: 0.45, boltDiaMode: "auto", fixedBaseStyle: "boot", weldGrade: "grade2", enableKinkStiffener: true, kinkStiffThick: 0, webStiffMode: "off", webStiffSpacingMm: 1800, webStiffThick: 8, webStiffCutbackMm: 0, sheetSize: "A1", elevScale: "auto", detailScale: 10, showElev: true, showDetails: true, showBom: true, showNotes: true, theme: "dark" };
+        : { frameIdx: 0, steelGrade: "Q355B", eaveConnType: "vertical", colAlignMode: "outer_flush", colOuterOffsetMm: 0, boltGrade: "10.9S", boltWorkType: "friction", muFriction: 0.45, boltDiaMode: "auto", fixedBaseStyle: "plate", weldGrade: "grade2", enableKinkStiffener: true, kinkStiffThick: 0, webStiffMode: "off", webStiffSpacingMm: 1800, webStiffThick: 8, webStiffCutbackMm: 0, sheetSize: "A1", sheetLayoutMode: "two_sheet", activeSheet: "design", elevScale: "auto", detailScale: 10, showElev: true, showDetails: true, showBom: true, showNotes: false, showCraneEnvelope: true, theme: "dark" };
     }
     return state.config;
+  }
+
+  function syncFromModelMeta(pm) {
+    if (!pm || !pm.modelColAlignMode) { return; }
+    var cfg = ensureConfig();
+    if (!state.userTouchedAlign) {
+      cfg.colAlignMode = pm.modelColAlignMode;
+      cfg.colOuterOffsetMm = pm.modelColAlignMode === "outer_offset" ? (Number(pm.modelColOuterOffsetMm) || 200) : 0;
+    }
   }
 
   function runCompute() {
     if (!global.FramePortalJoint || !global.FramePortalDetailScene) { return null; }
     var ctx = hostApi && hostApi.getContext ? hostApi.getContext() : {};
     var cfg = ensureConfig();
+    if (!state.userTouchedAlign && ctx && ctx.portalMeta && ctx.portalMeta.modelColAlignMode) {
+      cfg.colAlignMode = ctx.portalMeta.modelColAlignMode;
+      cfg.colOuterOffsetMm = ctx.portalMeta.modelColAlignMode === "outer_offset" ? (Number(ctx.portalMeta.modelColOuterOffsetMm) || 200) : 0;
+    }
     state.result = global.FramePortalJoint.designPortalFrame(ctx, {
       config: cfg,
       jointOverrides: state.jointOverrides,
@@ -70,6 +93,35 @@
     });
     state.scene = global.FramePortalDetailScene.buildDetailSheetScene(state.result, cfg);
     return state.result;
+  }
+
+  function alignModeLabel(m, offMm) {
+    if (m === "bot_center") { return "柱脚截面中心"; }
+    if (m === "outer_offset") { return "距离外柱皮 " + Math.round(Number(offMm) || 0) + "mm"; }
+    return "外柱皮";
+  }
+
+  function renderCraneClearanceCardHTML(cc) {
+    if (!cc || !cc.enabled || cc.isSuspended) { return ""; }
+    var h = [];
+    h.push('<div style="margin:6px 0 8px;padding:7px 8px;border-radius:5px;border:1px solid ' + (cc.ok ? 'rgba(34,197,94,0.38)' : 'rgba(239,68,68,0.45)') + ';background:' + (cc.ok ? 'rgba(22,163,74,0.09)' : 'rgba(220,38,38,0.11)') + '">');
+    h.push('<div style="font-size:11px;font-weight:700;display:flex;justify-content:space-between;align-items:center;color:' + (cc.ok ? '#22c55e' : '#f87171') + '">' +
+      '<span>' + (cc.ok ? '✔ 吊车轮廓安全净距复核通过' : '⚠ 吊车安全净距超限（请调整！）') + '</span>' +
+      '<span style="font-size:10px;opacity:0.85">' + esc(cc.craneModel || (cc.Q + 't')) + '</span></div>');
+    if (cc.mismatch) {
+      h.push('<div style="font-size:10px;color:#fbbf24;margin-top:3px">⚡ 建模定位（' + esc(alignModeLabel(cc.modelMode, cc.modelOffMm)) + '）与绘图定位（' + esc(alignModeLabel(cc.drawMode, cc.drawOffMm)) + '）不一致，已按绘图实际柱皮重新校核！</div>');
+    }
+    (cc.spans || []).forEach(function (sp) {
+      var fmt = function (lbl, it) {
+        var c = it.ok ? "#22c55e" : "#f87171";
+        return '<span style="color:' + c + '">' + lbl + ' <b>' + it.actual + '</b>/≥' + it.req + (it.ok ? '✔' : '✘') + '</span>';
+      };
+      h.push('<div style="font-size:10.3px;margin-top:4px;line-height:1.45">' +
+        '<b>' + esc(sp.spanLabel) + '</b>(Lk=' + sp.craneSpanMm + '): ' +
+        fmt("左", sp.left) + ' · ' + fmt("右", sp.right) + ' · ' + fmt("上", sp.top) + ' (mm)</div>');
+    });
+    h.push('</div>');
+    return h.join("");
   }
 
   function stepStatusBadge(stepId) {
@@ -104,8 +156,11 @@
     if (state.step === 0) {
       // ── ① 参数 ──
       var topo = res && res.topo;
+      var elevDesc = (topo && Math.abs(Number(topo.baseElev) || 0) > 0.001)
+        ? ("底板 " + fx(topo.baseElev, 2) + "m / 檐口 " + (Number(topo.eaveElev) >= 0 ? "+" : "") + fx(topo.eaveElev, 2) + "m (柱高 " + fx(topo.eaveH, 2) + "m)")
+        : (topo ? ("檐高 " + fx(topo.eaveH, 2) + "m") : "");
       var frameDesc = topo
-        ? (res.frameTag + " (跨度 " + topo.spans.join("+") + "m / 檐高 " + fx(topo.eaveH, 2) + "m / 坡度 1:" + fx(1 / Math.max(0.01, topo.slope), 1) + ")")
+        ? (res.frameTag + " (跨度 " + topo.spans.join("+") + "m / " + elevDesc + " / 坡度 1:" + fx(1 / Math.max(0.01, topo.slope), 1) + ")")
         : "GJ-1（点击下方按钮自动提取本榀）";
 
       h.push('<div style="font-size:11.5px;font-weight:700;margin-bottom:6px">1 基本设计参数（单榀设计详图）</div>');
@@ -148,11 +203,11 @@
         '</select></div>');
       h.push('<div class="pd-field"><label>摩擦面系数 μ</label><input type="number" step="0.05" min="0.30" max="0.55" id="pd-cfg-mu" value="' + cfg.muFriction + '"/></div>');
       h.push('<div class="pd-field"><label>边柱轴线定位</label><select id="pd-cfg-colalign">' +
-        '<option value="outer_flush"' + (cfg.colAlignMode !== "outer_offset" && cfg.colAlignMode !== "bot_center" ? ' selected' : '') + '>外翼缘齐轴线(默认)</option>' +
-        '<option value="outer_offset"' + (cfg.colAlignMode === "outer_offset" ? ' selected' : '') + '>外翼缘偏出轴线</option>' +
-        '<option value="bot_center"' + (cfg.colAlignMode === "bot_center" ? ' selected' : '') + '>柱底截面居中</option>' +
+        '<option value="outer_flush"' + (cfg.colAlignMode !== "outer_offset" && cfg.colAlignMode !== "bot_center" ? ' selected' : '') + '>1.外柱皮(默认)</option>' +
+        '<option value="bot_center"' + (cfg.colAlignMode === "bot_center" ? ' selected' : '') + '>2.柱脚截面中心</option>' +
+        '<option value="outer_offset"' + (cfg.colAlignMode === "outer_offset" ? ' selected' : '') + '>3.距离外柱皮xx</option>' +
         '</select></div>');
-      h.push('<div class="pd-field"><label>柱外偏距 (mm)</label><input type="number" step="10" min="0" max="400" id="pd-cfg-coloff" value="' + (cfg.colOuterOffsetMm || 0) + '"/></div>');
+      h.push('<div class="pd-field"><label>距外柱皮 (mm，100/200..)</label><input type="number" step="50" min="0" max="500" id="pd-cfg-coloff" value="' + (cfg.colOuterOffsetMm || (cfg.colAlignMode === "outer_offset" ? 200 : 0)) + '"' + (cfg.colAlignMode !== "outer_offset" ? ' disabled' : '') + '/></div>');
       h.push('<div class="pd-field"><label>檐口构造方式</label><select id="pd-cfg-eavecap">' +
         '<option value="standard_top_ext"' + (cfg.eaveCapMode !== "flush_top" && cfg.eaveCapMode !== "flush_roof" ? ' selected' : '') + '>双端板外伸+顺坡斜封板(PKPM默认)</option>' +
         '<option value="flush_top"' + (cfg.eaveCapMode === "flush_top" || cfg.eaveCapMode === "flush_roof" ? ' selected' : '') + '>屋面齐平无上外伸(斜封板)</option>' +
@@ -160,8 +215,20 @@
       h.push('<div class="pd-field"><label>单段最大运输长 (m)</label><input type="number" step="0.5" min="6" max="18" id="pd-cfg-maxlen" value="' + (cfg.maxTransportLenM || 12.0) + '"/></div>');
       h.push('</div>');
 
+      if (res && res.topo && res.topo.portalMeta && res.topo.portalMeta.modelColAlignMode) {
+        var pmA = res.topo.portalMeta;
+        var sameAlign = (pmA.modelColAlignMode === cfg.colAlignMode) && (cfg.colAlignMode !== "outer_offset" || Math.abs((pmA.modelColOuterOffsetMm || 0) - (cfg.colOuterOffsetMm || 0)) < 1);
+        h.push('<div style="font-size:10.3px;margin:0 0 6px;padding:5px 7px;border-radius:4px;background:var(--bg-card);border:1px solid var(--bd-soft);display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+          '<span>建模定位：<b>' + esc(alignModeLabel(pmA.modelColAlignMode, pmA.modelColOuterOffsetMm)) + '</b>' + (sameAlign ? '（与绘图一致）' : '（绘图已独立调整）') + '</span>' +
+          (!sameAlign ? '<button type="button" class="ibtn" id="pd-btn-sync-align" style="height:20px;font-size:10px;padding:0 5px">同步建模</button>' : '') +
+          '</div>');
+      }
+      if (res && res.craneClearance && res.craneClearance.enabled) {
+        h.push(renderCraneClearanceCardHTML(res.craneClearance));
+      }
+
       h.push('<button type="button" class="pd-btn-primary" id="pd-btn-autogen">⚡ 一键自动生成本榀节点与详图</button>');
-      h.push('<div style="font-size:10.5px;color:var(--tx-2);margin-top:6px;line-height:1.45">说明：仅生成单榀设计详图（主刚架立面 + 主受力节点 1:10 大样 + 材料简表），不绘制隅撑板与檩托板。</div>');
+      h.push('<div style="font-size:10.5px;color:var(--tx-2);margin-top:6px;line-height:1.45">说明：输出 2 张图纸——「01 设计图」（上立面 + 下节点详图[立面放大+节点板]，无设计说明）与「02 材料复核图」（左宽幅立面 + 右紧凑材料复核索引表）。</div>');
 
     } else if (state.step === 1) {
       // ── ② 节点归并与概览 ──
@@ -172,6 +239,9 @@
           ? ("✔ " + res.summary.totalGroups + " 类主节点全部通过 (最大 η=" + fx(res.summary.maxRatio, 2) + ")")
           : ("✘ " + res.summary.failCount + "/" + res.summary.totalGroups + " 类节点超限 (最大 η=" + fx(res.summary.maxRatio, 2) + ")");
         h.push('<div class="pd-banner ' + okCls + '"><span>' + banTxt + '</span></div>');
+        if (res.craneClearance && res.craneClearance.enabled) {
+          h.push(renderCraneClearanceCardHTML(res.craneClearance));
+        }
 
         res.groups.forEach(function (g) {
           var c = g.calc || {};
@@ -255,47 +325,54 @@
       h.push('</div><div style="font-size:10px;color:var(--tx-2)">注：开启后每道加劲肋均垂直上翼缘、沿构件均匀排布并顶紧下翼缘。</div></div>');
 
     } else {
-      // ── ④ 出图与导出 ──
-      h.push('<div style="font-size:11.5px;font-weight:700;margin-bottom:8px">4 图面排版与施工图导出</div>');
+      // ── ④ 出图与导出（两张图：01 设计图 + 02 材料复核图） ──
+      var isMatSheet = (cfg.activeSheet === "material" || cfg.activeSheet === "bom");
+      h.push('<div style="font-size:11.5px;font-weight:700;margin-bottom:8px">4 双图排版与施工图导出</div>');
       h.push('<div class="pd-grid2">');
-      h.push('<div class="pd-field"><label>图面排版模式</label><select id="pd-out-layout">' +
-        '<option value="split"' + (cfg.sheetLayoutMode !== "combined" ? ' selected' : '') + '>分图(PKPM 推荐)</option>' +
-        '<option value="combined"' + (cfg.sheetLayoutMode === "combined" ? ' selected' : '') + '>单张合图</option>' +
-        '</select></div>');
-      h.push('<div class="pd-field"><label>当前显示图页</label><select id="pd-out-sheet">' +
-        '<option value="elev"' + (cfg.activeSheet !== "detail" ? ' selected' : '') + '>01 刚架立面图</option>' +
-        '<option value="detail"' + (cfg.activeSheet === "detail" ? ' selected' : '') + '>02 节点详图</option>' +
+      h.push('<div class="pd-field"><label>当前图纸页</label><select id="pd-out-sheet">' +
+        '<option value="design"' + (!isMatSheet ? ' selected' : '') + '>01 设计图(立面+节点)</option>' +
+        '<option value="material"' + (isMatSheet ? ' selected' : '') + '>02 材料复核图(立面+材料表)</option>' +
         '</select></div>');
       h.push('<div class="pd-field"><label>标准图幅(横版)</label><select id="pd-out-size">' +
-        '<option value="A1"' + (cfg.sheetSize !== "A2" ? ' selected' : '') + '>A1 (841×594)</option>' +
+        '<option value="A1"' + (cfg.sheetSize !== "A2" && cfg.sheetSize !== "A0" ? ' selected' : '') + '>A1 (841×594)</option>' +
+        '<option value="A0"' + (cfg.sheetSize === "A0" ? ' selected' : '') + '>A0 (1189×841)</option>' +
         '<option value="A2"' + (cfg.sheetSize === "A2" ? ' selected' : '') + '>A2 (594×420)</option>' +
         '</select></div>');
-      h.push('<div class="pd-field"><label>刚架立面比例</label><select id="pd-out-escale">' +
-        '<option value="auto"' + (cfg.elevScale === "auto" ? ' selected' : '') + '>自动适配</option>' +
-        [50, 60, 80, 100].map(function (sc) { return '<option value="' + sc + '"' + (Number(cfg.elevScale) === sc ? ' selected' : '') + '>1:' + sc + '</option>'; }).join("") +
+      h.push('<div class="pd-field"><label>刚架立面比例(模数)</label><select id="pd-out-escale">' +
+        '<option value="auto"' + (cfg.elevScale === "auto" ? ' selected' : '') + '>自动模数</option>' +
+        [25, 30, 40, 50, 60, 75, 80, 100, 120, 150].map(function (sc) { return '<option value="' + sc + '"' + (Number(cfg.elevScale) === sc ? ' selected' : '') + '>1:' + sc + '</option>'; }).join("") +
         '</select></div>');
-      h.push('<div class="pd-field"><label>节点大样比例</label><select id="pd-out-dscale">' +
-        '<option value="10"' + (Number(cfg.detailScale) !== 15 ? ' selected' : '') + '>1:10</option>' +
-        '<option value="15"' + (Number(cfg.detailScale) === 15 ? ' selected' : '') + '>1:15</option>' +
+      h.push('<div class="pd-field"><label>节点大样比例(模数)</label><select id="pd-out-dscale">' +
+        [10, 15, 20, 25, 30].map(function (sc) { return '<option value="' + sc + '"' + (Number(cfg.detailScale || 10) === sc ? ' selected' : '') + '>1:' + sc + '</option>'; }).join("") +
         '</select></div>');
       h.push('<div class="pd-field"><label>画布底色主题</label><select id="pd-out-theme">' +
         '<option value="dark"' + (cfg.theme !== "light" ? ' selected' : '') + '>深色 CAD 看图</option>' +
         '<option value="light"' + (cfg.theme === "light" ? ' selected' : '') + '>白底蓝图打印</option>' +
         '</select></div>');
+      h.push('<div class="pd-field"><label>边柱轴线定位</label><select id="pd-out-colalign">' +
+        '<option value="outer_flush"' + (cfg.colAlignMode !== "outer_offset" && cfg.colAlignMode !== "bot_center" ? ' selected' : '') + '>外柱皮</option>' +
+        '<option value="bot_center"' + (cfg.colAlignMode === "bot_center" ? ' selected' : '') + '>柱脚中心</option>' +
+        '<option value="outer_offset"' + (cfg.colAlignMode === "outer_offset" ? ' selected' : '') + '>距外皮' + (cfg.colOuterOffsetMm || 200) + '</option>' +
+        '</select></div>');
       h.push('</div>');
 
       h.push('<div style="padding:7px 8px;border:1px solid var(--bd-soft);border-radius:5px;margin-bottom:8px;background:var(--bg-card)">');
-      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-blk-elev"' + (cfg.showElev !== false ? ' checked' : '') + '/>单榀刚架设计立面图</label></div>');
-      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-blk-det"' + (cfg.showDetails !== false ? ' checked' : '') + '/>主节点 1:10 设计大样图</label></div>');
-      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-blk-bom"' + (cfg.showBom !== false ? ' checked' : '') + '/>节点板件材料简表与说明栏</label></div>');
+      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-blk-elev"' + (cfg.showElev !== false ? ' checked' : '') + '/>刚架立面图</label></div>');
+      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-blk-det"' + (cfg.showDetails !== false ? ' checked' : '') + '/>设计图主节点大样（立面放大 + 节点板）</label></div>');
+      h.push('<div class="pd-chk-row"><label><input type="checkbox" id="pd-blk-crane"' + (cfg.showCraneEnvelope !== false ? ' checked' : '') + '/>立面显示吊车虚线轮廓及左右上净距标注</label></div>');
       h.push('</div>');
 
+      if (res && res.craneClearance && res.craneClearance.enabled) {
+        h.push(renderCraneClearanceCardHTML(res.craneClearance));
+      }
+
       h.push('<div class="pd-grid2">');
-      h.push('<button type="button" class="pd-btn-primary" id="pd-exp-dxf" style="margin:0">📐 导出 CAD (.dxf)</button>');
-      h.push('<button type="button" class="ibtn" id="pd-exp-svg" style="height:32px">🖼 导出 SVG</button>');
-      h.push('<button type="button" class="ibtn" id="pd-exp-html" style="height:32px">🖨 打印版 HTML</button>');
+      h.push('<button type="button" class="pd-btn-primary" id="pd-exp-dxf" style="margin:0">📐 导出当前图 DXF</button>');
+      h.push('<button type="button" class="ibtn" id="pd-exp-svg" style="height:32px">🖼 导出当前图 SVG</button>');
+      h.push('<button type="button" class="ibtn" id="pd-exp-html" style="height:32px">🖨 打印版(双图)</button>');
       h.push('<button type="button" class="ibtn" id="pd-exp-calc" style="height:32px">📄 全榀节点计算书</button>');
       h.push('</div>');
+      h.push('<div style="font-size:10px;color:var(--tx-2);margin-top:6px;line-height:1.45">说明：导出 DXF 采用 <b>1:100 模型空间基准</b>（A1 图框 84100×59400，1:40 立面为真实尺寸 2.5 倍，1:30 节点为真实尺寸 3.33 倍），常规标注文字一律 <b>300</b> 高。</div>');
     }
 
     h.push('</div>');
@@ -342,8 +419,32 @@
     bindCfg("pd-cfg-bstyle", "fixedBaseStyle", null, false);
     bindCfg("pd-cfg-weld", "weldGrade", null, false);
     bindCfg("pd-cfg-mu", "muFriction", function (e) { return Number(e.value) || 0.45; }, false);
-    bindCfg("pd-cfg-colalign", "colAlignMode", null, true);
-    bindCfg("pd-cfg-coloff", "colOuterOffsetMm", function (e) { return Math.max(0, Number(e.value) || 0); }, true);
+    var elAlign = $("pd-cfg-colalign");
+    if (elAlign) {
+      elAlign.addEventListener("change", function () {
+        state.userTouchedAlign = true;
+        cfg.colAlignMode = elAlign.value;
+        if (cfg.colAlignMode === "outer_offset" && !(Number(cfg.colOuterOffsetMm) > 0)) {
+          cfg.colOuterOffsetMm = 200;
+        }
+        runCompute(); renderSidebar(); renderStage();
+      });
+    }
+    var elOff = $("pd-cfg-coloff");
+    if (elOff) {
+      elOff.addEventListener("change", function () {
+        state.userTouchedAlign = true;
+        cfg.colOuterOffsetMm = Math.max(0, Number(elOff.value) || 0);
+        runCompute(); renderSidebar(); renderStage();
+      });
+    }
+    var syncAlignBtn = $("pd-btn-sync-align");
+    if (syncAlignBtn) {
+      syncAlignBtn.addEventListener("click", function () {
+        state.userTouchedAlign = false;
+        runCompute(); renderSidebar(); renderStage();
+      });
+    }
     bindCfg("pd-cfg-eavecap", "eaveCapMode", null, true);
     bindCfg("pd-cfg-maxlen", "maxTransportLenM", function (e) { return Math.max(6, Number(e.value) || 12); }, true);
 
@@ -406,7 +507,6 @@
     bindCfg("pd-s7-cut", "webStiffCutbackMm", function (e) { return Math.max(0, Number(e.value) || 0); }, true);
 
     // ④ 出图绑定
-    bindCfg("pd-out-layout", "sheetLayoutMode", null, true);
     bindCfg("pd-out-sheet", "activeSheet", null, true);
     bindCfg("pd-out-size", "sheetSize", null, true);
     bindCfg("pd-out-escale", "elevScale", function (e) { return e.value === "auto" ? "auto" : Number(e.value); }, true);
@@ -414,7 +514,16 @@
     bindCfg("pd-out-theme", "theme", null, true);
     bindCfg("pd-blk-elev", "showElev", function (e) { return !!e.checked; }, true);
     bindCfg("pd-blk-det", "showDetails", function (e) { return !!e.checked; }, true);
-    bindCfg("pd-blk-bom", "showBom", function (e) { return !!e.checked; }, true);
+    bindCfg("pd-blk-crane", "showCraneEnvelope", function (e) { return !!e.checked; }, true);
+    var outAlign = $("pd-out-colalign");
+    if (outAlign) {
+      outAlign.addEventListener("change", function () {
+        state.userTouchedAlign = true;
+        cfg.colAlignMode = outAlign.value;
+        if (cfg.colAlignMode === "outer_offset" && !(Number(cfg.colOuterOffsetMm) > 0)) { cfg.colOuterOffsetMm = 200; }
+        runCompute(); renderSidebar(); renderStage();
+      });
+    }
 
     if ($("pd-exp-dxf")) { $("pd-exp-dxf").addEventListener("click", exportDXF); }
     if ($("pd-exp-svg")) { $("pd-exp-svg").addEventListener("click", exportSVG); }
@@ -474,6 +583,7 @@
     if (!containerEl || containerEl._pdPanZoomBound) { return; }
     containerEl._pdPanZoomBound = true;
     var dragging = false, moved = false, startClientX = 0, startClientY = 0, startSvgPt = null, startVbX = 0, startVbY = 0;
+    var lastMidDownTime = 0, lastMidDownX = 0, lastMidDownY = 0;
 
     containerEl.addEventListener("wheel", function (ev) {
       var svg = getSvgFn();
@@ -495,11 +605,24 @@
       applySvgViewBox(svg, cam, getLabelFn ? getLabelFn() : null);
     }, { passive: false });
 
+    // 仅中键（滚轮按下 button===1）拖拽平移，双击中键复位（与 CAD 及主画布操作习惯一致）
     containerEl.addEventListener("mousedown", function (ev) {
-      if (ev.button !== 0) { return; }
+      if (ev.button !== 1) { return; }
       if (ev.target && ev.target.closest && ev.target.closest(".pd-modal-svg-tools")) { return; }
       var svg = getSvgFn();
       if (!svg) { return; }
+      ev.preventDefault();
+      var now = Date.now();
+      if (now - lastMidDownTime < 350 && Math.hypot(ev.clientX - lastMidDownX, ev.clientY - lastMidDownY) < 6) {
+        lastMidDownTime = 0;
+        dragging = false;
+        containerEl.classList.remove("dragging");
+        resetCameraObj(cam, svg, getLabelFn ? getLabelFn() : null);
+        return;
+      }
+      lastMidDownTime = now;
+      lastMidDownX = ev.clientX;
+      lastMidDownY = ev.clientY;
       dragging = true;
       moved = false;
       startClientX = ev.clientX;
@@ -510,8 +633,13 @@
       containerEl.classList.add("dragging");
     });
 
+    containerEl.addEventListener("auxclick", function (ev) {
+      if (ev.button === 1) { ev.preventDefault(); }
+    });
+
     window.addEventListener("mousemove", function (ev) {
       if (!dragging) { return; }
+      if (!containerEl.isConnected) { dragging = false; return; }
       var svg = getSvgFn();
       if (!svg || !startSvgPt) { return; }
       if (Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) > 4) { moved = true; }
@@ -525,20 +653,24 @@
       applySvgViewBox(svg, cam, getLabelFn ? getLabelFn() : null);
     });
 
-    window.addEventListener("mouseup", function () {
+    window.addEventListener("mouseup", function (ev) {
       if (!dragging) { return; }
+      if (!containerEl.isConnected) { dragging = false; return; }
+      if (ev.button != null && ev.button !== 1) { return; }
       dragging = false;
       containerEl.classList.remove("dragging");
     });
 
     containerEl.addEventListener("dblclick", function (ev) {
       if (ev.target && ev.target.closest && ev.target.closest(".pd-modal-svg-tools")) { return; }
+      if (ev.target && ev.target.closest && ev.target.closest("[data-joint-code]")) { return; }
+      if (ev.target && ev.target.closest && ev.target.closest("[data-bom-key]")) { return; }
       resetCameraObj(cam, getSvgFn(), getLabelFn ? getLabelFn() : null);
     });
 
     if (onClickFn) {
       containerEl.addEventListener("click", function (ev) {
-        if (moved) { return; }
+        if (ev.button !== 0) { return; }
         onClickFn(ev);
       });
     }
@@ -561,6 +693,13 @@
       get vbY() { return state.modalVbY; }, set vbY(v) { state.modalVbY = v; }
     };
   }
+  function getBomModalCam() {
+    return {
+      get zoom() { return state.bomModalZoom; }, set zoom(v) { state.bomModalZoom = v; },
+      get vbX() { return state.bomModalVbX; }, set vbX(v) { state.bomModalVbX = v; },
+      get vbY() { return state.bomModalVbY; }, set vbY(v) { state.bomModalVbY = v; }
+    };
+  }
   function getStageSvg() {
     var cv = $("pd-stage-canvas");
     return cv ? cv.querySelector("svg") : null;
@@ -577,12 +716,11 @@
     if (!stg.querySelector(".pd-stage-bar")) {
       stg.innerHTML =
         '<div class="pd-stage-bar">' +
-          '<div class="pd-stage-bar-grp"><b id="pd-stage-title">门式刚架设计详图</b><span id="pd-stage-hint" style="color:var(--tx-2)">滚轮无级缩放(20%~10000%) · 拖拽平移 · 双击复位 · 单击节点弹窗设置</span></div>' +
+          '<div class="pd-stage-bar-grp"><b id="pd-stage-title">门式刚架设计详图</b><span id="pd-stage-hint" style="color:var(--tx-2)">滚轮缩放(20%~10000%) · 中键拖拽平移 · 双击中键复位 · 左键单击节点弹窗设置</span></div>' +
           '<div class="pd-stage-bar-grp">' +
             '<div id="pd-sheet-tabs" style="display:inline-flex;gap:3px;margin-right:6px">' +
-              '<button type="button" class="ibtn" id="pd-tab-elev" style="height:22px;padding:0 8px">立面图</button>' +
-              '<button type="button" class="ibtn" id="pd-tab-detail" style="height:22px;padding:0 8px">节点详图</button>' +
-              '<button type="button" class="ibtn" id="pd-btn-layout-mode" style="height:22px;padding:0 7px" title="切换分图/合图">分图</button>' +
+              '<button type="button" class="ibtn" id="pd-tab-design" style="height:22px;padding:0 8px">01 设计图</button>' +
+              '<button type="button" class="ibtn" id="pd-tab-material" style="height:22px;padding:0 8px">02 材料复核图</button>' +
             '</div>' +
             '<span id="pd-zoom-lbl" style="font-family:monospace;min-width:48px;text-align:right">100%</span>' +
             '<button type="button" class="ibtn" id="pd-btn-fit" style="height:22px;padding:0 7px">适应画布</button>' +
@@ -595,22 +733,27 @@
     }
     var ttl = $("pd-stage-title");
     if (ttl && state.result) {
-      ttl.textContent = state.result.frameTag + " 单榀设计详图 · " + state.result.summary.passCount + "/" + state.result.summary.totalGroups + " 节点通过";
+      var ccInfo = state.result.craneClearance;
+      var ccSuffix = (ccInfo && ccInfo.enabled && !ccInfo.isSuspended)
+        ? (ccInfo.ok ? " · 吊车净距✔" : " · ⚠吊车净距超限")
+        : "";
+      ttl.textContent = state.result.frameTag + " 单榀设计详图 · " + state.result.summary.passCount + "/" + state.result.summary.totalGroups + " 节点通过" + ccSuffix;
     }
-    var isSplitMode = cfg.sheetLayoutMode !== "combined";
-    var tabElev = $("pd-tab-elev"), tabDet = $("pd-tab-detail"), btnLay = $("pd-btn-layout-mode");
-    if (tabElev) {
-      tabElev.style.display = isSplitMode ? "" : "none";
-      tabElev.style.borderColor = (isSplitMode && cfg.activeSheet !== "detail") ? "var(--accent)" : "";
-      tabElev.style.fontWeight = (isSplitMode && cfg.activeSheet !== "detail") ? "700" : "";
+    var isMatActive = (cfg.activeSheet === "material" || cfg.activeSheet === "bom");
+    var hintEl = $("pd-stage-hint");
+    if (hintEl) {
+      hintEl.textContent = isMatActive
+        ? "滚轮缩放 · 中键拖拽平移 · 单击右侧材料表项高亮图面对应位置 · 双击弹出板件详图与重量校核"
+        : "滚轮缩放(20%~10000%) · 中键拖拽平移 · 双击中键复位 · 左键单击节点弹窗设置";
     }
-    if (tabDet) {
-      tabDet.style.display = isSplitMode ? "" : "none";
-      tabDet.style.borderColor = (isSplitMode && cfg.activeSheet === "detail") ? "var(--accent)" : "";
-      tabDet.style.fontWeight = (isSplitMode && cfg.activeSheet === "detail") ? "700" : "";
+    var tabDes = $("pd-tab-design"), tabMat = $("pd-tab-material");
+    if (tabDes) {
+      tabDes.style.borderColor = !isMatActive ? "var(--accent)" : "";
+      tabDes.style.fontWeight = !isMatActive ? "700" : "";
     }
-    if (btnLay) {
-      btnLay.textContent = isSplitMode ? "分图模式" : "合图模式";
+    if (tabMat) {
+      tabMat.style.borderColor = isMatActive ? "var(--accent)" : "";
+      tabMat.style.fontWeight = isMatActive ? "700" : "";
     }
     renderStageSVGOnly();
     applyTransform();
@@ -623,42 +766,123 @@
     cv.innerHTML = global.FramePortalDetailScene.renderSheetSVG(state.scene, {
       theme: cfg.theme,
       highlightCode: state.highlightCode,
+      highlightBomKey: state.selectedBomKey,
       screenCad: true
     });
     applyTransform();
+  }
+
+  // 原地更新材料复核选中行与图面高亮叠加层（不重建 SVG DOM，确保双击 dblclick 稳定触发且零闪烁）
+  function updateStageBomHighlight(bomKey) {
+    var svg = getStageSvg();
+    var sc = state.scene;
+    if (!svg || !sc) { return; }
+    var cfg = ensureConfig();
+    var isLight = cfg.theme === "light";
+    var hlStroke = isLight ? "#ea580c" : "#facc15";
+    var hlFill = isLight ? "rgba(234,88,12,0.22)" : "rgba(250,204,21,0.26)";
+    var selFill = isLight ? "rgba(234,88,12,0.16)" : "rgba(250,204,21,0.20)";
+    var H = Number(sc.height) || Number(svg.getAttribute("data-base-h")) || 0;
+    var ns = "http://www.w3.org/2000/svg";
+
+    // 1. 更新表格行选中样式（不替换 <rect> 节点本身）
+    svg.querySelectorAll("[data-bom-key]").forEach(function (rect) {
+      var match = !!bomKey && rect.getAttribute("data-bom-key") === bomKey;
+      rect.classList.toggle("pd-bom-selected", match);
+      rect.setAttribute("fill", match ? selFill : "transparent");
+      rect.setAttribute("stroke", match ? hlStroke : "transparent");
+      if (match) { rect.setAttribute("stroke-width", "1.2"); }
+      else { rect.removeAttribute("stroke-width"); }
+    });
+
+    // 2. 原地刷新图面对应位置高亮叠加层
+    var overlay = svg.querySelector("g.pd-bom-hl-overlay");
+    if (!overlay) {
+      overlay = document.createElementNS(ns, "g");
+      overlay.setAttribute("class", "pd-bom-hl-overlay");
+      overlay.setAttribute("pointer-events", "none");
+      var firstHit = svg.querySelector(".pd-hitbox");
+      if (firstHit) { svg.insertBefore(overlay, firstHit); }
+      else { svg.appendChild(overlay); }
+    }
+    while (overlay.firstChild) { overlay.removeChild(overlay.firstChild); }
+
+    var targets = (bomKey && sc.bomTargets && sc.bomTargets[bomKey]) || [];
+    targets.forEach(function (sh) {
+      var el = null;
+      if (sh.type === "poly" && sh.pts && sh.pts.length >= 2) {
+        el = document.createElementNS(ns, "polygon");
+        el.setAttribute("points", sh.pts.map(function (pt) {
+          return fx(pt[0], 2) + "," + fx(H - pt[1], 2);
+        }).join(" "));
+        el.setAttribute("stroke-linejoin", "round");
+      } else if (sh.type === "rect") {
+        el = document.createElementNS(ns, "rect");
+        el.setAttribute("x", fx(sh.x, 2));
+        el.setAttribute("y", fx(H - (sh.y + sh.h), 2));
+        el.setAttribute("width", fx(sh.w, 2));
+        el.setAttribute("height", fx(sh.h, 2));
+        el.setAttribute("rx", "1.6");
+      } else if (sh.type === "circle") {
+        el = document.createElementNS(ns, "circle");
+        el.setAttribute("cx", fx(sh.cx, 2));
+        el.setAttribute("cy", fx(H - sh.cy, 2));
+        el.setAttribute("r", fx(sh.r, 2));
+      }
+      if (el) {
+        el.setAttribute("fill", hlFill);
+        el.setAttribute("stroke", hlStroke);
+        el.setAttribute("stroke-width", "2.4");
+        el.setAttribute("vector-effect", "non-scaling-stroke");
+        overlay.appendChild(el);
+      }
+    });
   }
 
   function bindStageInteractions() {
     var vp = $("pd-stage-vp");
     if (!vp) { return; }
     bindSvgPanZoom(vp, getStageSvg, getStageCam(), function () { return $("pd-zoom-lbl"); }, function (ev) {
+      var bomEl = ev.target && ev.target.closest ? ev.target.closest("[data-bom-key]") : null;
+      if (bomEl) {
+        var bKey = bomEl.getAttribute("data-bom-key");
+        if (bKey) {
+          state.selectedBomKey = bKey;
+          updateStageBomHighlight(bKey);
+          return;
+        }
+      }
       var t = ev.target && ev.target.closest ? ev.target.closest("[data-joint-code]") : null;
       if (t) {
         var code = t.getAttribute("data-joint-code");
         if (code) { openJointModal(code); }
       }
     });
+    vp.addEventListener("dblclick", function (ev) {
+      var bomEl = ev.target && ev.target.closest ? ev.target.closest("[data-bom-key]") : null;
+      if (!bomEl) { return; }
+      var bKey = bomEl.getAttribute("data-bom-key");
+      if (bKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        state.selectedBomKey = bKey;
+        updateStageBomHighlight(bKey);
+        openBomModal(bKey);
+      }
+    });
 
-    if ($("pd-tab-elev")) {
-      $("pd-tab-elev").addEventListener("click", function () {
+    if ($("pd-tab-design")) {
+      $("pd-tab-design").addEventListener("click", function () {
         var cfg = ensureConfig();
-        cfg.activeSheet = "elev";
+        cfg.activeSheet = "design";
         runCompute(); resetView(); renderStage();
         if (state.step === 3) { renderSidebar(); }
       });
     }
-    if ($("pd-tab-detail")) {
-      $("pd-tab-detail").addEventListener("click", function () {
+    if ($("pd-tab-material")) {
+      $("pd-tab-material").addEventListener("click", function () {
         var cfg = ensureConfig();
-        cfg.activeSheet = "detail";
-        runCompute(); resetView(); renderStage();
-        if (state.step === 3) { renderSidebar(); }
-      });
-    }
-    if ($("pd-btn-layout-mode")) {
-      $("pd-btn-layout-mode").addEventListener("click", function () {
-        var cfg = ensureConfig();
-        cfg.sheetLayoutMode = cfg.sheetLayoutMode === "combined" ? "split" : "combined";
+        cfg.activeSheet = "material";
         runCompute(); resetView(); renderStage();
         if (state.step === 3) { renderSidebar(); }
       });
@@ -794,7 +1018,7 @@
     if (state.modalTab === "svg") {
       h.push('<div class="pd-modal-svg-box" id="pd-m-svg-box">' +
         '<div class="pd-modal-svg-tools">' +
-          '<span style="opacity:0.75">滚轮缩放·拖拽</span>' +
+          '<span style="opacity:0.75">滚轮缩放·中键拖拽</span>' +
           '<span id="pd-m-zoom-lbl" style="font-family:monospace;min-width:38px;text-align:right">' + Math.round(state.modalZoom * 100) + '%</span>' +
           '<button type="button" id="pd-m-svg-fit">适应</button>' +
         '</div>' +
@@ -1071,6 +1295,363 @@
   }
 
   // =========================================================================
+  // 材料复核拆分校核弹窗 (#portalBomModal：拆分图 + 逐板件重量公式核对，便于人工手动复核)
+  // =========================================================================
+  function ensureBomModalEl() {
+    var el = $("portalBomModal");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "portalBomModal";
+      el.className = "hidden";
+      document.body.appendChild(el);
+      el.addEventListener("click", function (ev) {
+        if (ev.target === el) { closeBomModal(); }
+      });
+      window.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && state.bomModalOpen) { closeBomModal(); }
+      });
+    }
+    return el;
+  }
+
+  function findBomRow(key) {
+    var rows = (state.result && state.result.bom && state.result.bom.reviewRows) || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].key === key) { return rows[i]; }
+    }
+    return rows[0] || null;
+  }
+
+  function openBomModal(key) {
+    var row = findBomRow(key);
+    if (!row) { return; }
+    state.selectedBomKey = row.key;
+    state.selectedBomPartIdx = -1;
+    state.bomModalOpen = true;
+    state.bomModalKey = row.key;
+    state.bomModalTab = "parts";
+    state.bomModalZoom = 1;
+    state.bomModalVbX = 0;
+    state.bomModalVbY = 0;
+    renderBomModal();
+  }
+
+  function closeBomModal() {
+    state.bomModalOpen = false;
+    var el = $("portalBomModal");
+    if (el) { el.classList.add("hidden"); }
+  }
+
+  var BOM_CIRCLED_NUMS = ["①","②","③","④","⑤","⑥","⑦","⑧","⑨","⑩","⑪","⑫","⑬","⑭","⑮","⑯","⑰","⑱","⑲","⑳"];
+  function fmtBomCircle(n) {
+    var k = Math.round(Number(n) || 1);
+    return (k >= 1 && k <= BOM_CIRCLED_NUMS.length) ? BOM_CIRCLED_NUMS[k - 1] : ("[" + k + "]");
+  }
+
+  function renderBomModal() {
+    var el = ensureBomModalEl();
+    var rows = (state.result && state.result.bom && state.result.bom.reviewRows) || [];
+    var row = findBomRow(state.bomModalKey);
+    if (!row) { closeBomModal(); return; }
+    var cfg = ensureConfig();
+    var bd = row.breakdown || {};
+    var parts = Array.isArray(bd.parts) ? bd.parts : [];
+    var idx = rows.findIndex(function (r) { return r.key === row.key; });
+    var jointGrp = row.groupCode ? findGroup(row.groupCode) : null;
+    var canShowJointTab = (row.kind === "joint" && !!jointGrp);
+    if (!canShowJointTab && state.bomModalTab === "joint") { state.bomModalTab = "parts"; }
+
+    var badgeTxt = row.weightKg > 0
+      ? ("合重 " + fx(row.weightKg, 1) + " kg")
+      : (row.qtyCol || "数量核对");
+
+    var h = [];
+    h.push('<div class="pd-modal-box pd-bom-modal-box">');
+    h.push('<div class="pd-modal-head">');
+    h.push('<div class="pd-modal-nav"><span>📐 材料重量拆分校核 ·</span>' +
+      '<button type="button" class="ibtn" id="pd-bm-prev"' + (idx <= 0 ? ' disabled' : '') + '>◀</button>' +
+      '<select id="pd-bm-sel">' + rows.map(function (r) {
+        var rLbl = r.idxCol + " · " + (r.qtyCol || "") + (r.weightKg > 0 ? (" · " + fx(r.weightKg, 1) + "kg") : (" · " + (r.shortTotalCol || "")));
+        return '<option value="' + esc(r.key) + '"' + (r.key === row.key ? ' selected' : '') + '>' + esc(rLbl) + '</option>';
+      }).join("") + '</select>' +
+      '<button type="button" class="ibtn" id="pd-bm-next"' + (idx >= rows.length - 1 ? ' disabled' : '') + '>▶</button></div>');
+    h.push('<div style="display:flex;align-items:center;gap:8px">' +
+      '<span style="font-size:12px;font-weight:700;color:#38bdf8">' + esc(badgeTxt) + '</span>' +
+      (canShowJointTab ? '<button type="button" class="ibtn" id="pd-bm-edit-joint" style="height:24px;padding:0 8px">⚙ 编辑节点参数</button>' : '') +
+      '<button type="button" class="ibtn" id="pd-bm-close">✕</button></div>');
+    h.push('</div>');
+
+    h.push('<div class="pd-modal-body" style="grid-template-columns:56% 44%">');
+
+    // 左栏：板件详图校核（第一项：对应节点及各板件编号；后面：每个板件的详图）
+    h.push('<div class="pd-modal-left">');
+    h.push('<div class="pd-tabs">' +
+      '<button type="button" class="pd-tab-btn' + (state.bomModalTab === "parts" ? ' active' : '') + '" data-pd-bmtab="parts">板件详图校核' + (parts.length ? (' (1+' + parts.length + ')') : '') + '</button>' +
+      (canShowJointTab ? ('<button type="button" class="pd-tab-btn' + (state.bomModalTab === "joint" ? ' active' : '') + '" data-pd-bmtab="joint">节点装配详图</button>') : '') +
+      '</div>');
+    if (state.bomModalTab === "joint" && jointGrp) {
+      var jSvgHtml = global.FramePortalDetailScene.renderJointDetailSVG(jointGrp, cfg, { theme: cfg.theme, screenCad: true });
+      h.push('<div class="pd-modal-svg-box" id="pd-bm-svg-box" style="flex:1 1 auto;min-height:360px">' +
+        '<div class="pd-modal-svg-tools">' +
+          '<span style="opacity:0.75">滚轮缩放·中键拖拽</span>' +
+          '<span id="pd-bm-zoom-lbl" style="font-family:monospace;min-width:38px;text-align:right">' + Math.round(state.bomModalZoom * 100) + '%</span>' +
+          '<button type="button" id="pd-bm-svg-fit">适应</button>' +
+        '</div>' +
+        jSvgHtml +
+      '</div>');
+    } else {
+      var overviewTitle = bd.kind === "joint"
+        ? "第 1 项 · 对应节点及各个板件编号"
+        : (bd.kind === "member" ? "第 1 项 · 构件整体轮廓与板件编号"
+          : (bd.kind === "stiff" ? "第 1 项 · 加劲肋布置与编号"
+            : (bd.kind === "summary" ? "第 1 项 · 重量构成比例总览" : "第 1 项 · 对应节点与紧固件信息")));
+      var overviewSvg = global.FramePortalDetailScene.renderBomNodeOverviewSVG
+        ? global.FramePortalDetailScene.renderBomNodeOverviewSVG(row, state.result, cfg, { theme: cfg.theme, screenCad: true })
+        : global.FramePortalDetailScene.renderBomBreakdownSVG(row, state.result, cfg, { theme: cfg.theme, screenCad: true });
+
+      h.push('<div class="pd-bom-scroll-list" id="pd-bm-scroll-list">');
+      var mkCardSvgTools = function (cardId) {
+        return '<div class="pd-modal-svg-tools pd-bom-card-tools">' +
+          '<span style="opacity:0.75">滚轮缩放·中键拖拽</span>' +
+          '<span class="pd-bom-card-zoom-lbl" data-card-zoom-for="' + cardId + '" style="font-family:monospace;min-width:34px;text-align:right">100%</span>' +
+          '<button type="button" class="pd-bom-card-fit" data-card-fit-for="' + cardId + '">适应</button>' +
+        '</div>';
+      };
+      // ── 卡片 #1：对应节点与板件编号 ──
+      h.push('<div class="pd-bom-card pd-bom-card-overview">');
+      h.push('<div class="pd-bom-card-head"><b>' + esc(overviewTitle) + '</b><span class="pd-bom-card-sub">' + esc(row.idxCol || "") + (parts.length ? (' · 共 ' + parts.length + ' 项板件') : '') + '</span></div>');
+      h.push('<div class="pd-bom-card-svg" data-bom-svg-card="overview">' + mkCardSvgTools("overview") + overviewSvg + '</div>');
+      if (parts.length) {
+        h.push('<div class="pd-bom-chips">');
+        parts.forEach(function (pt, pi) {
+          var pNum = pt.idx || (pi + 1);
+          var pCode = pt.displayCode || pt.code || ("P" + pNum);
+          var isAct = state.selectedBomPartIdx === pi;
+          h.push('<button type="button" class="pd-bom-chip' + (isAct ? ' active' : '') + '" data-bom-part-jump="' + pi + '">' + esc(fmtBomCircle(pNum) + " " + pCode) + '</button>');
+        });
+        h.push('</div>');
+      }
+      h.push('</div>');
+
+      // ── 卡片 #2..N：逐块板件详图 ──
+      if (parts.length && global.FramePortalDetailScene.renderBomPartDetailSVG) {
+        parts.forEach(function (pt, pi) {
+          var pNum = pt.idx || (pi + 1);
+          var pCode = pt.displayCode || pt.code || ("P" + pNum);
+          var isAct = state.selectedBomPartIdx === pi;
+          var cardId = "part-" + pi;
+          var pSvg = global.FramePortalDetailScene.renderBomPartDetailSVG(pt, cfg, { theme: cfg.theme, screenCad: true });
+          h.push('<div class="pd-bom-card' + (isAct ? ' active' : '') + '" data-bom-part-idx="' + pi + '">');
+          h.push('<div class="pd-bom-card-head">' +
+            '<b>' + esc(fmtBomCircle(pNum) + " [" + pCode + "] " + (pt.name || "钢板")) + '</b>' +
+            '<span class="pd-bom-card-sub">×' + esc(pt.qtyTotal || 1) + ' 件 · 合重 ' + fx(pt.totalKg, 1) + ' kg</span>' +
+          '</div>');
+          h.push('<div class="pd-bom-card-svg" data-bom-svg-card="' + cardId + '">' + mkCardSvgTools(cardId) + pSvg + '</div>');
+          h.push('<div class="pd-bom-card-foot">' +
+            '<span>规格 <code>' + esc(pt.spec || "—") + '</code></span>' +
+            '<span class="pd-bom-formula">' + esc(pt.formula || "—") + '</span>' +
+            '<span>单 <b>' + fx(pt.unitKg, 2) + '</b> / 合 <b>' + fx(pt.totalKg, 1) + '</b> kg</span>' +
+          '</div>');
+          h.push('</div>');
+        });
+      } else if (bd.kind === "bolt" || bd.kind === "anchor") {
+        h.push('<div class="pd-bom-card">');
+        h.push('<div class="pd-bom-card-head"><b>紧固件数量校核详图</b><span class="pd-bom-card-sub">总计 ' + esc(bd.totalCount) + ' ' + esc(bd.unitLabel || "件") + '</span></div>');
+        h.push('<div class="pd-bom-card-svg" data-bom-svg-card="fastener">' + mkCardSvgTools("fastener") + global.FramePortalDetailScene.renderBomBreakdownSVG(row, state.result, cfg, { theme: cfg.theme, screenCad: true }) + '</div>');
+        h.push('<div class="pd-bom-card-foot"><span>规格 <code>' + esc(bd.spec || "—") + '</code></span><span class="pd-bom-formula">' + esc(bd.formula || "—") + '</span><span>孔径 Ø' + esc(bd.holeD || (bd.d + 2)) + 'mm</span></div>');
+        h.push('</div>');
+      }
+      h.push('</div>');
+    }
+    h.push('</div>');
+
+    // 右栏：重量手算核对表
+    h.push('<div class="pd-modal-right">');
+    h.push('<div class="pd-sec-hdr"><span>' + esc(row.title || row.codeCol || row.idxCol) + '</span><span style="font-size:10.5px;color:var(--tx-2)">ρ = 7.85×10⁻⁶ kg/mm³</span></div>');
+
+    // KPI 摘要行
+    h.push('<div class="pd-kpi-row" style="margin-top:0;margin-bottom:8px">');
+    h.push('<div class="pd-kpi"><div class="pd-kpi-lbl">编号</div><div class="pd-kpi-val">' + esc(row.idxCol || "—") + '</div></div>');
+    h.push('<div class="pd-kpi"><div class="pd-kpi-lbl">数量</div><div class="pd-kpi-val">' + esc(row.qtyCol || "—") + '</div></div>');
+    h.push('<div class="pd-kpi"><div class="pd-kpi-lbl">单重(kg)</div><div class="pd-kpi-val">' + esc(row.unitCol || "—") + '</div></div>');
+    h.push('<div class="pd-kpi"><div class="pd-kpi-lbl">合计(kg)</div><div class="pd-kpi-val" style="color:#38bdf8">' + (row.weightKg > 0 ? fx(row.weightKg, 1) : esc(row.shortTotalCol || "—")) + '</div></div>');
+    h.push('</div>');
+
+    if (parts.length) {
+      var partsSum = 0;
+      h.push('<div style="font-size:10.3px;color:var(--tx-2);margin-bottom:4px">点击下方任意行可高亮并定位至左侧对应板件详图：</div>');
+      h.push('<table class="pd-calc-tbl"><thead><tr><th>序号/编号</th><th>零件名称</th><th>规格(mm)</th><th>总件数</th><th>单重(kg)</th><th>合重(kg)</th></tr></thead><tbody>');
+      parts.forEach(function (pt, pi) {
+        partsSum += Number(pt.totalKg) || 0;
+        var pNum = pt.idx || (pi + 1);
+        var pCode = pt.displayCode || pt.code || ("P" + pNum);
+        var isAct = state.selectedBomPartIdx === pi;
+        h.push('<tr class="pd-bom-part-row' + (isAct ? ' active' : '') + '" data-bom-part-idx="' + pi + '" style="cursor:pointer">' +
+          '<td style="white-space:nowrap"><b>' + esc(fmtBomCircle(pNum) + " " + pCode) + '</b></td>' +
+          '<td>' + esc(pt.name || "") + '<div style="font-size:9.8px;color:var(--tx-2);font-family:monospace">' + esc(pt.formula || "") + '</div></td>' +
+          '<td style="font-family:monospace;white-space:nowrap">' + esc(pt.spec || "") + '</td>' +
+          '<td style="text-align:center">×' + esc(pt.qtyTotal || 1) + '</td>' +
+          '<td style="text-align:right;font-family:monospace">' + fx(pt.unitKg, 2) + '</td>' +
+          '<td style="text-align:right;font-family:monospace;font-weight:700">' + fx(pt.totalKg, 1) + '</td>' +
+        '</tr>');
+      });
+      partsSum = Math.round(partsSum * 10) / 10;
+      var diff = Math.abs(partsSum - (row.weightKg || 0));
+      h.push('<tr style="background:var(--bg-card);font-weight:700"><td colspan="5">拆分板件累加核对（与表列 ' + fx(row.weightKg, 1) + ' kg 差值 ' + fx(diff, 1) + ' kg）</td><td style="text-align:right;color:#22c55e;font-family:monospace">' + fx(partsSum, 1) + '</td></tr>');
+      h.push('</tbody></table>');
+      if (bd.boltsTotal > 0) {
+        h.push('<div style="margin-top:8px;padding:6px 8px;border:1px solid var(--bd-soft);border-radius:4px;font-size:11px;background:var(--bg-card)">配套高强螺栓：<b>' + esc(bd.boltSpec) + '</b> · 单节点 ' + bd.boltsPerJoint + ' 套 × ' + bd.qty + ' 处 = <b>' + bd.boltsTotal + ' 套</b>（不计入钢板重）</div>');
+      }
+      if (bd.anchorsTotal > 0) {
+        h.push('<div style="margin-top:8px;padding:6px 8px;border:1px solid var(--bd-soft);border-radius:4px;font-size:11px;background:var(--bg-card)">配套地脚锚栓：<b>' + esc(bd.anchorSpec) + '</b> · 单柱脚 ' + bd.anchorsPerJoint + ' 根 × ' + bd.qty + ' 处 = <b>' + bd.anchorsTotal + ' 根</b>（归属基础图）</div>');
+      }
+    } else if (bd.kind === "bolt" || bd.kind === "anchor") {
+      h.push('<table class="pd-calc-tbl"><tbody>' +
+        '<tr><th>归属节点</th><td>' + esc(bd.groupCode || "—") + '</td></tr>' +
+        '<tr><th>规格材质</th><td><b>' + esc(bd.spec || "—") + '</b></td></tr>' +
+        '<tr><th>配套孔径</th><td>Ø' + esc(bd.holeD || (bd.d + 2)) + ' mm</td></tr>' +
+        '<tr><th>单处数量</th><td>' + esc(bd.perJoint) + ' ' + esc(bd.unitLabel) + ' × ' + esc(bd.jointQty) + ' 处</td></tr>' +
+        '<tr><th>校核公式</th><td style="font-family:monospace">' + esc(bd.formula || "") + '</td></tr>' +
+        '<tr><th>总计数量</th><td><b style="color:#38bdf8">' + esc(bd.totalCount) + ' ' + esc(bd.unitLabel) + '</b></td></tr>' +
+        '</tbody></table>');
+    } else if (bd.kind === "summary" && Array.isArray(bd.items)) {
+      h.push('<div style="font-size:10.5px;color:var(--tx-2);margin-bottom:5px">点击下方任意分项可直接跳转查看其板件级拆分图与手算公式：</div>');
+      h.push('<table class="pd-calc-tbl"><thead><tr><th>分项</th><th>规格/明细</th><th>数量</th><th>重量(kg)</th></tr></thead><tbody>');
+      bd.items.forEach(function (it) {
+        h.push('<tr class="pd-bom-jump-row" data-bom-jump="' + esc(it.key || "") + '" style="cursor:pointer">' +
+          '<td><b style="color:var(--accent)">' + esc(it.label || "") + '</b></td>' +
+          '<td>' + esc(it.spec || "") + '</td>' +
+          '<td style="text-align:center">' + esc(it.qty || "") + '</td>' +
+          '<td style="text-align:right;font-family:monospace;font-weight:600">' + (it.weightKg > 0 ? fx(it.weightKg, 1) : "—") + '</td>' +
+        '</tr>');
+      });
+      if (row.weightKg > 0) {
+        h.push('<tr style="background:var(--bg-card);font-weight:700"><td colspan="3">合计理论钢重</td><td style="text-align:right;color:#22c55e;font-family:monospace">' + fx(row.weightKg, 1) + '</td></tr>');
+      }
+      h.push('</tbody></table>');
+    }
+    h.push('</div>');
+    h.push('</div>');
+
+    h.push('<div class="pd-modal-foot">' +
+      '<span style="font-size:11px;color:var(--tx-2)">提示：每块钢板均按 理论重量 = 厚度t × 宽度b × 长度L × 7.85×10⁻⁶ (kg) 独立校核，可直接用计算器复算。</span>' +
+      '<button type="button" class="ibtn" id="pd-bm-done">关闭</button>' +
+      '</div>');
+    h.push('</div>');
+
+    el.innerHTML = h.join("");
+    el.classList.remove("hidden");
+    bindBomModalEvents(el, row, rows, idx);
+  }
+
+  function highlightBomPartInModal(el, pi, scrollCard) {
+    state.selectedBomPartIdx = pi;
+    el.querySelectorAll(".pd-bom-card[data-bom-part-idx]").forEach(function (card) {
+      var match = Number(card.getAttribute("data-bom-part-idx")) === pi;
+      card.classList.toggle("active", match);
+      if (match && scrollCard && card.scrollIntoView) {
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+    el.querySelectorAll(".pd-bom-chip[data-bom-part-jump]").forEach(function (chip) {
+      chip.classList.toggle("active", Number(chip.getAttribute("data-bom-part-jump")) === pi);
+    });
+    el.querySelectorAll(".pd-bom-part-row[data-bom-part-idx]").forEach(function (tr) {
+      var match = Number(tr.getAttribute("data-bom-part-idx")) === pi;
+      tr.classList.toggle("active", match);
+      if (match && !scrollCard && tr.scrollIntoView) {
+        tr.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  }
+
+  function bindBomModalEvents(el, row, rows, idx) {
+    var box = $("pd-bm-svg-box");
+    if (box) {
+      var getSvg = function () { return box.querySelector("svg"); };
+      var getLbl = function () { return $("pd-bm-zoom-lbl"); };
+      applySvgViewBox(getSvg(), getBomModalCam(), getLbl());
+      bindSvgPanZoom(box, getSvg, getBomModalCam(), getLbl, null);
+      var fitBtn = $("pd-bm-svg-fit");
+      if (fitBtn) {
+        fitBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          resetCameraObj(getBomModalCam(), getSvg(), getLbl());
+        });
+      }
+    }
+    // 为板件详图校核列表中的每张 SVG 卡片绑定独立缩放与中键拖拽平移
+    el.querySelectorAll(".pd-bom-card-svg[data-bom-svg-card]").forEach(function (cardBox) {
+      var cardId = cardBox.getAttribute("data-bom-svg-card");
+      var cardCam = { zoom: 1, vbX: 0, vbY: 0 };
+      var getCardSvg = function () { return cardBox.querySelector("svg"); };
+      var getCardLbl = function () { return cardBox.querySelector('[data-card-zoom-for="' + cardId + '"]'); };
+      applySvgViewBox(getCardSvg(), cardCam, getCardLbl());
+      bindSvgPanZoom(cardBox, getCardSvg, cardCam, getCardLbl, null);
+      var cFitBtn = cardBox.querySelector('[data-card-fit-for="' + cardId + '"]');
+      if (cFitBtn) {
+        cFitBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          resetCameraObj(cardCam, getCardSvg(), getCardLbl());
+        });
+      }
+    });
+    if ($("pd-bm-close")) { $("pd-bm-close").addEventListener("click", closeBomModal); }
+    if ($("pd-bm-done")) { $("pd-bm-done").addEventListener("click", closeBomModal); }
+    if ($("pd-bm-prev")) { $("pd-bm-prev").addEventListener("click", function () { if (idx > 0) { openBomModal(rows[idx - 1].key); } }); }
+    if ($("pd-bm-next")) { $("pd-bm-next").addEventListener("click", function () { if (idx < rows.length - 1) { openBomModal(rows[idx + 1].key); } }); }
+    if ($("pd-bm-sel")) { $("pd-bm-sel").addEventListener("change", function () { openBomModal($("pd-bm-sel").value); }); }
+    if ($("pd-bm-edit-joint") && row.groupCode) {
+      $("pd-bm-edit-joint").addEventListener("click", function () {
+        var gc = row.groupCode;
+        closeBomModal();
+        openJointModal(gc);
+      });
+    }
+    el.querySelectorAll("[data-pd-bmtab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.bomModalTab = btn.getAttribute("data-pd-bmtab");
+        state.bomModalZoom = 1;
+        state.bomModalVbX = 0;
+        state.bomModalVbY = 0;
+        renderBomModal();
+      });
+    });
+    el.querySelectorAll("[data-bom-jump]").forEach(function (tr) {
+      tr.addEventListener("click", function () {
+        var targetKey = tr.getAttribute("data-bom-jump");
+        if (targetKey) { openBomModal(targetKey); }
+      });
+    });
+    el.querySelectorAll(".pd-bom-chip[data-bom-part-jump]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        var pi = Number(chip.getAttribute("data-bom-part-jump"));
+        highlightBomPartInModal(el, pi, true);
+      });
+    });
+    el.querySelectorAll(".pd-bom-card[data-bom-part-idx]").forEach(function (card) {
+      card.addEventListener("click", function () {
+        var pi = Number(card.getAttribute("data-bom-part-idx"));
+        highlightBomPartInModal(el, pi, false);
+      });
+    });
+    el.querySelectorAll(".pd-bom-part-row[data-bom-part-idx]").forEach(function (tr) {
+      tr.addEventListener("click", function () {
+        var pi = Number(tr.getAttribute("data-bom-part-idx"));
+        if (state.bomModalTab !== "parts") {
+          state.bomModalTab = "parts";
+          state.selectedBomPartIdx = pi;
+          renderBomModal();
+          var targetCard = el.querySelector('.pd-bom-card[data-bom-part-idx="' + pi + '"]');
+          if (targetCard && targetCard.scrollIntoView) { targetCard.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+          return;
+        }
+        highlightBomPartInModal(el, pi, true);
+      });
+    });
+  }
+
+  // =========================================================================
   // 导出工具（DXF / SVG / 打印版 HTML / 全榀计算书）
   // =========================================================================
   function downloadText(filename, text, mime) {
@@ -1092,17 +1673,29 @@
     if (!state.scene) { runCompute(); }
     if (!global.FrameDXF || !global.FrameDXF.exportPortalDetailDXF) { return; }
     var dxf = global.FrameDXF.exportPortalDetailDXF(state.scene);
-    downloadText((state.result ? state.result.frameTag : "GJ-1") + "_门刚设计详图.dxf", dxf, "application/dxf");
+    var cfg = ensureConfig();
+    var suffix = (cfg.activeSheet === "material" || cfg.activeSheet === "bom") ? "_02材料复核图.dxf" : "_01设计图.dxf";
+    downloadText((state.result ? state.result.frameTag : "GJ-1") + suffix, dxf, "application/dxf");
   }
   function exportSVG() {
     if (!state.scene) { runCompute(); }
-    var svg = global.FramePortalDetailScene.renderSheetSVG(state.scene, { theme: ensureConfig().theme });
-    downloadText((state.result ? state.result.frameTag : "GJ-1") + "_门刚设计详图.svg", svg, "image/svg+xml;charset=utf-8");
+    var cfg = ensureConfig();
+    var svg = global.FramePortalDetailScene.renderSheetSVG(state.scene, { theme: cfg.theme });
+    var suffix = (cfg.activeSheet === "material" || cfg.activeSheet === "bom") ? "_02材料复核图.svg" : "_01设计图.svg";
+    downloadText((state.result ? state.result.frameTag : "GJ-1") + suffix, svg, "image/svg+xml;charset=utf-8");
   }
   function exportPrintableHTML() {
-    if (!state.scene) { runCompute(); }
-    var html = global.FramePortalDetailScene.renderPrintableHTML(state.scene, state.result);
-    downloadText((state.result ? state.result.frameTag : "GJ-1") + "_门刚设计详图_打印版.html", html, "text/html;charset=utf-8");
+    if (!state.result) { runCompute(); }
+    var cfg = ensureConfig();
+    var sc1 = global.FramePortalDetailScene.buildDetailSheetScene(state.result, Object.assign({}, cfg, { activeSheet: "design", theme: "light" }));
+    var sc2 = global.FramePortalDetailScene.buildDetailSheetScene(state.result, Object.assign({}, cfg, { activeSheet: "material", theme: "light" }));
+    var svg1 = global.FramePortalDetailScene.renderSheetSVG(sc1, { interactive: false, theme: "light" });
+    var svg2 = global.FramePortalDetailScene.renderSheetSVG(sc2, { interactive: false, theme: "light" });
+    var tag = state.result ? state.result.frameTag : "GJ-1";
+    var html = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>' + esc(tag) + ' 门式刚架设计详图（双图）</title>' +
+      '<style>@page{size:A1 landscape;margin:6mm}body{margin:0;padding:8px;background:#fff}.sheet{page-break-after:always;margin-bottom:16px}svg{width:100%;height:auto;max-height:96vh;display:block}</style></head><body>' +
+      '<div class="sheet">' + svg1 + '</div><div class="sheet">' + svg2 + '</div></body></html>';
+    downloadText(tag + "_门刚双图_打印版.html", html, "text/html;charset=utf-8");
   }
   function exportCalcBookHTML() {
     if (!state.result) { runCompute(); }
@@ -1124,6 +1717,7 @@
   function deactivate() {
     state.active = false;
     closeJointModal();
+    closeBomModal();
   }
 
   function getData() {
@@ -1132,6 +1726,7 @@
     }
     return {
       step: state.step,
+      userTouchedAlign: !!state.userTouchedAlign,
       config: state.config ? JSON.parse(JSON.stringify(state.config)) : null,
       jointOverrides: JSON.parse(JSON.stringify(state.jointOverrides || {})),
       splitNodeIds: JSON.parse(JSON.stringify(state.splitNodeIds || {})),
@@ -1141,8 +1736,12 @@
 
   function setData(saved) {
     closeJointModal();
+    closeBomModal();
     if (!saved || typeof saved !== "object") {
       state.step = 0;
+      state.selectedBomKey = "";
+      state.selectedBomPartIdx = -1;
+      state.userTouchedAlign = false;
       state.config = null;
       state.jointOverrides = {};
       state.splitNodeIds = {};
@@ -1152,6 +1751,7 @@
       return;
     }
     state.step = Number(saved.step) || 0;
+    state.userTouchedAlign = !!saved.userTouchedAlign;
     state.config = saved.config ? JSON.parse(JSON.stringify(saved.config)) : null;
     state.jointOverrides = saved.jointOverrides ? JSON.parse(JSON.stringify(saved.jointOverrides)) : {};
     state.splitNodeIds = saved.splitNodeIds ? JSON.parse(JSON.stringify(saved.splitNodeIds)) : {};
@@ -1168,9 +1768,12 @@
   var api = {
     activate: activate,
     deactivate: deactivate,
+    syncFromModelMeta: syncFromModelMeta,
     refresh: function () { if (state.active) { runCompute(); renderSidebar(); renderStage(); } },
     openJointModal: openJointModal,
     closeJointModal: closeJointModal,
+    openBomModal: openBomModal,
+    closeBomModal: closeBomModal,
     getData: getData,
     setData: setData,
     getState: function () { return state; }
