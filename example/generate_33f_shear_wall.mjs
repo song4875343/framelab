@@ -1,7 +1,7 @@
 /* 生成 FrameLab 33 层百米全剪力墙住宅标准算例 JSON
  * 模型规模：36m × 15m，33 层总高 100.2m（首层 4.2m + 标准层 3.0m），C40，1,122 片剪力墙 + 3,069 根梁，刚性楼板，8度(0.20g)
  * 用法：node example/generate_33f_shear_wall.mjs
- * 输出：example/33层百米全剪力墙住宅.json（可直接在 FrameLab 界面导入打开）
+ * 输出：example/33层百米全剪力墙住宅.json（默认进入建模视图，打开不自动求解，秒开不卡顿）
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -88,7 +88,7 @@ const snap = {
     NSUB: 1, AMESH: 1, HMAX: 1.0,
     dim: "3d", modelMode: "yjk",
     baysX: 9, baysY: 4, WX: 36, WY: 15,
-    view: "design", menu: "design", colorMode: "sec",
+    view: "model", menu: "model", colorMode: "sec",
     winAssign: ["persp", "plan", "secX", "secY"],
     planeZ: 100.2, secX0: 0, secY0: 0,
     lenUnit: "m", forceUnit: "kN", light: true,
@@ -101,11 +101,11 @@ const snap = {
   memEcc: comp.memEcc || {},
   memMat: comp.memMat || {},
   memSec: comp.memSec || {},
-  memLoads: (comp.loadCaseStore && comp.loadCaseStore.D && comp.loadCaseStore.D.memLoads) || {},
-  nodeLoads: (comp.loadCaseStore && comp.loadCaseStore.D && comp.loadCaseStore.D.nodeLoads) || {},
+  memLoads: {},
+  nodeLoads: {},
   areaMat: comp.areaMat || {},
   areaSec: comp.areaSec || {},
-  areaLoads: (comp.loadCaseStore && comp.loadCaseStore.D && comp.loadCaseStore.D.areaLoads) || {},
+  areaLoads: {},
   loadCaseStore: comp.loadCaseStore,
   activeEditCase: "D",
   loadCombos: FrameLoadCases.defaultCombos ? FrameLoadCases.defaultCombos() : [],
@@ -124,7 +124,8 @@ const snap = {
   }
 };
 
+const outStr = JSON.stringify(snap);
 const outPath = path.join(HERE, "33层百米全剪力墙住宅.json");
-writeFileSync(outPath, JSON.stringify(snap), "utf8");
-console.log(`已生成 ${outPath} (${(Buffer.byteLength(JSON.stringify(snap)) / 1024).toFixed(1)} KB)`);
+writeFileSync(outPath, outStr, "utf8");
+console.log(`已生成 ${outPath} (${(Buffer.byteLength(outStr) / 1024).toFixed(1)} KB)`);
 console.log(`节点数: ${comp.model.nodes.length}, 梁柱杆件数: ${comp.model.members.length}, 剪力墙面单元数: ${comp.model.areas.length}`);
