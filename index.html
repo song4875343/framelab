@@ -6325,7 +6325,7 @@
   /* ================= 命中 / 交互 ================= */
 
   function distSeg(px, py, x1, y1, x2, y2) { var dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy; var t = l2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / l2 : 0; t = clamp(t, 0, 1); return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy)); }
-  function pickNode(mx, my) { var best = null, bd = 13; hit.nodes.forEach(function (h) { var d = Math.hypot(mx - h.x, my - h.y); if (d < bd) { bd = d; best = h.id; } }); return best; }
+  function pickNode(mx, my) { var best = null, bd = 16; hit.nodes.forEach(function (h) { var d = Math.hypot(mx - h.x, my - h.y); if (d < bd) { bd = d; best = h.id; } }); return best; }
   function pickMember(mx, my) { var best = null, bd = 9; hit.members.forEach(function (h) { var d = distSeg(mx, my, h.x1, h.y1, h.x2, h.y2); if (d < bd) { bd = d; best = h.id; } }); return best; }
   function pickCut(px, py) {
     if (D.showCuts === false) { return null; }
@@ -6639,7 +6639,7 @@
     var xb0 = (v.cw - (v.X1 - v.X0) * v.bs0) / 2, yb0 = (v.ch - (v.Y1 - v.Y0) * v.bs0) / 2;
     function SX(u) { return v.cw / 2 + (xb0 + (u - v.X0) * v.bs0 - v.cw / 2) * z + (cam.px || 0); }
     function SY(w) { return v.ch / 2 + (yb0 + (v.Y1 - w) * v.bs0 - v.ch / 2) * z + (cam.py || 0); }
-    var best = null, bd = 10;
+    var best = null, bd = Infinity;
     var is3dPick = ((D.dim || "2d") === "3d");
     var isSliceV = is3dPick && (v.kind === "plan" || v.kind === "secX" || v.kind === "secY");
     var pvV = v.kind === "plan" ? (D.planeZ || 0) : v.kind === "secX" ? (D.secY0 || 0) : (D.secX0 || 0);
@@ -6691,7 +6691,7 @@
       var pr = proj3(v.kind, p3[0], p3[1], p3[2]);
       var nsx = SX(pr[0]), nsy = SY(pr[1]);
       var d = Math.hypot(px - nsx, py - nsy);
-      var tolN = isSupN ? 14 : 10;
+      var tolN = isSupN ? 18 : 16;
       if (isSupN && v.kind !== "plan") {
         // 门刚/立面/透视窗支持直接点击三角形/矩形支座符号下半部
         var dSym = Math.hypot(px - nsx, py - (nsy + 7));
@@ -6837,12 +6837,61 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
 
-    // 1) 四窗口联动悬停十字标记（独立轻量顶层，移动鼠标 0ms 不击穿 3D/2D 主画布）
+    // 1) 节点磁吸环 & 四窗口联动悬停十字标记（独立轻量顶层，移动鼠标 0ms 不击穿 3D/2D 主画布）
+    var hasSpaceOsnap = !!(window.FrameYJKUI && FrameYJKUI.isSpaceNodeSnapActive && FrameYJKUI.isSpaceNodeSnapActive());
+    function drawNodeSnapMark(sx, sy, isSnapped, onS, showTag, labelTxt) {
+      var snapCol = isSnapped ? (onS ? "#22c55e" : "rgba(34,197,94,0.5)") : (onS ? "#e5b567" : "rgba(255,207,51,0.45)");
+      var rSnap = cvId === "cv" ? (isSnapped ? 8 : 7) : (isSnapped ? 7 : 6);
+      var armSnap = isSnapped ? 12 : 11;
+      ctx.save();
+      ctx.strokeStyle = snapCol;
+      ctx.lineWidth = isSnapped ? 1.8 : 1.2;
+      if (!onS) { ctx.setLineDash([4, 3]); }
+      ctx.beginPath(); ctx.arc(sx, sy, rSnap, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(sx - armSnap, sy); ctx.lineTo(sx + armSnap, sy);
+      ctx.moveTo(sx, sy - armSnap); ctx.lineTo(sx, sy + armSnap);
+      ctx.stroke();
+      if (isSnapped && showTag && labelTxt) {
+        ctx.font = "600 10.5px Segoe UI, Microsoft YaHei, sans-serif";
+        var twS = ctx.measureText(labelTxt).width + 10;
+        var thS = 17;
+        var txS = sx + rSnap + 4, tyS = sy - thS - 3;
+        if (txS + twS > cw - 4) { txS = sx - rSnap - twS - 4; }
+        if (tyS < 4) { tyS = sy + rSnap + 4; }
+        ctx.fillStyle = "rgba(15,23,42,0.88)";
+        ctx.strokeStyle = "#22c55e";
+        ctx.lineWidth = 1;
+        ctx.fillRect(txS, tyS, twS, thS);
+        ctx.strokeRect(txS, tyS, twS, thS);
+        ctx.fillStyle = "#86efac";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(labelTxt, txS + 5, tyS + thS / 2);
+      }
+      ctx.restore();
+    }
     if ((D.dim || "2d") === "3d" && hover3 && hover3.m) {
       var v = (window.__view3d || {})[cvId];
       if (v) {
         try {
+          var isSnapped3 = (hover3.snapNode != null);
           var hx = hover3.m[0], hy = hover3.m[1], hz = hover3.m[2];
+          if (isSnapped3) {
+            var ndO = nodeById(hover3.snapNode);
+            if (ndO) {
+              hx = ndO.x; hy = nyo(ndO); hz = nv(ndO);
+              var defAmpO = (D.view === "model" || D.view === "design") ? 0 : effMag();
+              if (defAmpO && ana && ana.u && ana.idx && ana.all && ana.all.length && ana.idx[ndO.id] !== undefined) {
+                var stO = (ana.u.length >= ana.all.length * 6 - 1e-9) ? 6 : 3;
+                var aiO = ana.idx[ndO.id];
+                hx += (ana.u[stO * aiO] || 0) * defAmpO;
+                hy += (stO === 6 ? (ana.u[stO * aiO + 1] || 0) : 0) * defAmpO;
+                hz += (stO === 6 ? (ana.u[stO * aiO + 2] || 0) : (ana.u[stO * aiO + 1] || 0)) * defAmpO;
+              }
+            }
+          }
           var pr = proj3(v.kind, hx, hy, hz);
           var cam = cam3Of(v.win);
           var z = clamp(cam.z || 1, 0.15, 25);
@@ -6852,24 +6901,34 @@
           var onS = true;
           if (v.kind === "plan" || v.kind === "secX" || v.kind === "secY") {
             var pv = v.kind === "plan" ? (D.planeZ || 0) : v.kind === "secX" ? (D.secY0 || 0) : (D.secX0 || 0);
-            var cc = v.kind === "plan" ? hz : v.kind === "secX" ? hy : hx;
+            var cc = v.kind === "plan" ? hover3.m[2] : v.kind === "secX" ? hover3.m[1] : hover3.m[0];
             var ee = 1e-6;
             try { ee = Math.max(nodeTol(), 1e-6) + 1e-9; } catch (eNT) {}
             onS = Math.abs(cc - pv) <= ee;
           }
-          ctx.save();
-          ctx.strokeStyle = onS ? "#e5b567" : "rgba(255,207,51,0.45)";
-          ctx.lineWidth = 1.2;
-          if (!onS) { ctx.setLineDash([4, 3]); }
-          ctx.beginPath(); ctx.arc(sx, sy, cvId === "cv" ? 7 : 6, 0, Math.PI * 2); ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.beginPath();
-          ctx.moveTo(sx - 11, sy); ctx.lineTo(sx + 11, sy);
-          ctx.moveTo(sx, sy - 11); ctx.lineTo(sx, sy + 11);
-          ctx.stroke();
-          ctx.restore();
+          if (!(isSnapped3 && hasSpaceOsnap && cvId === hover3.src)) {
+            drawNodeSnapMark(sx, sy, isSnapped3, onS, cvId === hover3.src, isSnapped3 ? ("N" + hover3.snapNode) : "");
+          }
         } catch (eHvO) {}
       }
+    } else if ((D.dim || "2d") !== "3d" && cvId === "cv" && hover3 && hover3.snapNode != null &&
+               !(D.modelMode === "yjk" && window.FrameYJKUI && FrameYJKUI.isPlan2DActive && FrameYJKUI.isPlan2DActive())) {
+      try {
+        var sx2 = null, sy2 = null;
+        if (hit && hit.nodes) {
+          for (var hi2 = 0; hi2 < hit.nodes.length; hi2++) {
+            if (hit.nodes[hi2].id === hover3.snapNode) {
+              sx2 = hit.nodes[hi2].x; sy2 = hit.nodes[hi2].y;
+              break;
+            }
+          }
+        }
+        if (sx2 === null && hover3.sx != null && hover3.sy != null) { sx2 = hover3.sx; sy2 = hover3.sy; }
+        if (sx2 === null && hover3.m) { sx2 = toX(hover3.m[0]); sy2 = toZ(hover3.m[2]); }
+        if (sx2 !== null && sy2 !== null) {
+          drawNodeSnapMark(sx2, sy2, true, true, true, "N" + hover3.snapNode);
+        }
+      } catch (eHv2) {}
     }
 
     // 2) 框选矩形叠加层

@@ -518,16 +518,28 @@
     }
     function _findSnappedNode2D(px, py) {
       if (!_H.model || !_H.model.nodes) { return null; }
-      var best = null, bd = 12;
+      var best = null, bd = 16;
+      if (_H.hit && _H.hit.nodes && _H.hit.nodes.length) {
+        for (var j = 0; j < _H.hit.nodes.length; j++) {
+          var h = _H.hit.nodes[j];
+          var dh = Math.hypot(px - h.x, py - h.y);
+          if (dh <= bd) {
+            var ndH = _H.nodeById(h.id);
+            if (ndH) { bd = dh; best = { node: ndH, sx: h.x, sy: h.y }; }
+          }
+        }
+        return best;
+      }
       for (var i = 0; i < _H.model.nodes.length; i++) {
         var n = _H.model.nodes[i];
-        var d = Math.hypot(px - _H.toX(n.x), py - _H.toZ(_H.nv(n)));
-        if (d <= bd) { bd = d; best = n; }
+        var sx = _H.toX(n.x), sy = _H.toZ(_H.nv(n));
+        var d = Math.hypot(px - sx, py - sy);
+        if (d <= bd) { bd = d; best = { node: n, sx: sx, sy: sy }; }
       }
       return best;
     }
     function onCanvasMove3D(cvId, ev) {
-      if (!_H.ana) { return; }
+      if (!_H.ana && !(_H.model && _H.model.nodes && _H.model.nodes.length)) { return; }
       var q = _H.canvasPosIn(cvId, ev);
       var snapNd = null;
       try {
@@ -538,10 +550,12 @@
       try { mc = _H.screenToModel3In(cvId, q.x, q.y); } catch (e) { mc = null; }
       if (snapNd) {
         _H.updateStatusCoord(snapNd.x, _H.nyo(snapNd), _H.nv(snapNd), "N" + snapNd.id);
-        hover3 = { m: [snapNd.x, _H.nyo(snapNd), _H.nv(snapNd)], src: cvId };
+        hover3 = { m: [snapNd.x, _H.nyo(snapNd), _H.nv(snapNd)], snapNode: snapNd.id, src: cvId };
       } else if (mc) {
         _H.updateStatusCoord(mc[0], mc[1], mc[2]);
-        hover3 = { m: [mc[0], mc[1], mc[2]], src: cvId };
+        hover3 = { m: [mc[0], mc[1], mc[2]], snapNode: null, src: cvId };
+      } else {
+        hover3 = null;
       }
       updateSpaceHoverSnap3D(cvId, q.x, q.y);
       var box = $("hoverbox");
@@ -561,7 +575,7 @@
     }
 
     function onCanvasMove(ev) {
-      if (!_H.ana) { return; }
+      if (!_H.ana && !(_H.model && _H.model.nodes && _H.model.nodes.length)) { return; }
       var p = _H.canvasPos(ev);
       var mc0 = null;
       try { mc0 = _H.screenToModel3In("cv", p.x, p.y); } catch (e) { mc0 = null; }
@@ -573,21 +587,30 @@
         } catch (e) { snapNd3 = null; }
         if (snapNd3) {
           _H.updateStatusCoord(snapNd3.x, _H.nyo(snapNd3), _H.nv(snapNd3), "N" + snapNd3.id);
-          hover3 = { m: [snapNd3.x, _H.nyo(snapNd3), _H.nv(snapNd3)], src: "cv" };
+          hover3 = { m: [snapNd3.x, _H.nyo(snapNd3), _H.nv(snapNd3)], snapNode: snapNd3.id, src: "cv" };
         } else if (mc0) {
           _H.updateStatusCoord(mc0[0], mc0[1], mc0[2]);
-          hover3 = { m: [mc0[0], mc0[1], mc0[2]], src: "cv" };
+          hover3 = { m: [mc0[0], mc0[1], mc0[2]], snapNode: null, src: "cv" };
+        } else {
+          hover3 = null;
         }
         updateSpaceHoverSnap3D("cv", p.x, p.y);
         queueHover3Draw();
       } else {
         var snapNd2 = _findSnappedNode2D(p.x, p.y);
         if (snapNd2) {
-          _H.updateStatusCoord(snapNd2.x, _H.nv(snapNd2), null, "N" + snapNd2.id);
-        } else if (mc0) {
-          _H.updateStatusCoord(mc0[0], mc0[2]);
+          var n2 = snapNd2.node;
+          _H.updateStatusCoord(n2.x, _H.nv(n2), null, "N" + n2.id);
+          var prevId2 = hover3 && hover3.snapNode;
+          hover3 = { m: [n2.x, _H.nyo(n2), _H.nv(n2)], sx: snapNd2.sx, sy: snapNd2.sy, snapNode: n2.id, src: "cv" };
+          if (prevId2 !== n2.id) { queueHover3Draw(); }
         } else {
-          _H.updateStatusCoord(_H.fromX(p.x), _H.fromZ(p.y));
+          if (hover3) { hover3 = null; queueHover3Draw(); }
+          if (mc0) {
+            _H.updateStatusCoord(mc0[0], mc0[2]);
+          } else {
+            _H.updateStatusCoord(_H.fromX(p.x), _H.fromZ(p.y));
+          }
         }
       }
       var info = hoverContent(p);
@@ -605,7 +628,16 @@
       box.style.top = Math.max(4, ly) + "px";
     }
 
-    function onCanvasLeave() { $("hoverbox").style.display = "none"; _H.updateStatusCoord(null, null); hover3 = null; if (window.FrameYJKUI && FrameYJKUI.setSpaceHoverNode) { FrameYJKUI.setSpaceHoverNode(null); } if ((_H.D.dim || "2d") === "3d") { try { _H.draw(); } catch (e) {} } }
+    function onCanvasLeave() {
+      $("hoverbox").style.display = "none";
+      _H.updateStatusCoord(null, null);
+      hover3 = null;
+      if (window.FrameYJKUI && FrameYJKUI.setSpaceHoverNode) { FrameYJKUI.setSpaceHoverNode(null); }
+      try {
+        if (typeof _H.drawOverlay === "function") { _H.drawOverlay(); }
+        else if ((_H.D.dim || "2d") === "3d") { _H.draw(); }
+      } catch (e) {}
+    }
 
 
     /* ================= 弹窗 ================= */

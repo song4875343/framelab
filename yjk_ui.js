@@ -6513,16 +6513,18 @@
       }
       ctx.restore();
     }
-    if (!isStoryView && ui.hoverPt && ui.tool !== "select" && ui.tool !== "slab") {
+    if (!isStoryView && ui.hoverPt && ui.tool !== "slab" && (ui.tool !== "select" || ui.hoverPt.snapKind === "node")) {
       var hx = toX(ui.hoverPt.x), hy = toY(ui.hoverPt.y);
       var snR = clamp(7 * symK, 4.5, 16), snArm = Math.round(snR * 1.55);
       ctx.save();
       ctx.strokeStyle = ui.hoverPt.snapKind === "node" ? "#22c55e" : (ui.hoverPt.snapKind === "grid" ? "#f59e0b" : "#38bdf8");
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = ui.hoverPt.snapKind === "node" ? 1.8 : 1.5;
       ctx.beginPath(); ctx.arc(hx, hy, snR, 0, Math.PI * 2); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(hx - snArm, hy); ctx.lineTo(hx + snArm, hy); ctx.moveTo(hx, hy - snArm); ctx.lineTo(hx, hy + snArm); ctx.stroke();
       if (ui.hoverPt.snapKind && ui.hoverPt.snapKind !== "free") {
-        var sTxt = ui.hoverPt.snapKind === "node" ? "节点" : (ui.hoverPt.snapKind === "grid" ? "轴交点" : (ui.hoverPt.snapKind === "mid" ? "中点" : "轴线"));
+        var sTxt = ui.hoverPt.snapKind === "node"
+          ? (ui.hoverPt.stdNodeId ? (ui.hoverPt.stdNodeId + " 节点") : "节点")
+          : (ui.hoverPt.snapKind === "grid" ? "轴交点" : (ui.hoverPt.snapKind === "mid" ? "中点" : "轴线"));
         var snFont = +(clamp(10 * clamp(gScale, 0.75, 2.0), 7, 20)).toFixed(1);
         var snH = Math.round(snFont * 1.5);
         ctx.fillStyle = light ? "rgba(255,255,255,0.9)" : "rgba(15,23,42,0.85)";
@@ -6626,7 +6628,12 @@
       if (Math.abs(wx - orthoFrom.x) >= Math.abs(wy - orthoFrom.y)) { wy = orthoFrom.y; }
       else { wx = orthoFrom.x; }
     }
-    var best = null, bd = 0.60;
+    var pxScale = (ui.viewTf && typeof ui.viewTf.toX === "function") ? Math.abs(ui.viewTf.toX(1) - ui.viewTf.toX(0)) : 0;
+    var nodeTolW = pxScale > 1e-6 ? Math.min(1.5, Math.max(0.02, 16 / pxScale)) : 0.60;
+    var gridTolW = pxScale > 1e-6 ? Math.min(1.5, Math.max(0.02, 14 / pxScale)) : 0.60;
+    var midTolW = pxScale > 1e-6 ? Math.min(1.2, Math.max(0.02, 12 / pxScale)) : 0.45;
+    var axisTolW = pxScale > 1e-6 ? Math.min(1.0, Math.max(0.02, 10 / pxScale)) : 0.35;
+    var best = null, bd = nodeTolW;
     // 1. 已有标准层节点
     (sf.nodes || []).forEach(function (n) {
       var d = Math.hypot(n.x - wx, n.y - wy);
@@ -6634,6 +6641,7 @@
     });
     // 2. 主轴网与辅助轴线交点
     if (!best) {
+      bd = gridTolW;
       FrameYJK.gridIntersections(proj).forEach(function (p) {
         var d = Math.hypot(p.x - wx, p.y - wy);
         if (d < bd) { bd = d; best = { x: p.x, y: p.y, stdNodeId: null, snapKind: "grid", label: p.labelX + "/" + p.labelY }; }
@@ -6641,6 +6649,7 @@
     }
     // 3. 梁中点捕捉
     if (!best) {
+      bd = midTolW;
       var nMap = {};
       (sf.nodes || []).forEach(function (n) { nMap[n.id] = n; });
       (sf.beams || []).forEach(function (b) {
@@ -6648,12 +6657,12 @@
         if (!A || !B) { return; }
         var mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
         var d = Math.hypot(mx - wx, my - wy);
-        if (d < 0.45 && d < bd) { bd = d; best = { x: Math.round(mx * 1000) / 1000, y: Math.round(my * 1000) / 1000, stdNodeId: null, snapKind: "mid" }; }
+        if (d < bd) { bd = d; best = { x: Math.round(mx * 1000) / 1000, y: Math.round(my * 1000) / 1000, stdNodeId: null, snapKind: "mid" }; }
       });
     }
     // 4. 轴线/辅助轴线上垂足投影
     if (!best) {
-      var lBd = 0.35;
+      var lBd = axisTolW;
       FrameYJK.gridLinesOf(proj).forEach(function (ln) {
         var dx = ln.x2 - ln.x1, dy = ln.y2 - ln.y1, l2 = dx * dx + dy * dy;
         if (l2 < 1e-8) { return; }
@@ -7415,7 +7424,10 @@
     var orthoBase = (ui.tool === "slabDraw" && ui.pendingSlabPts && ui.pendingSlabPts.length)
       ? ui.pendingSlabPts[ui.pendingSlabPts.length - 1]
       : ui.pendingPt;
+    var prevHp = ui.hoverPt;
     ui.hoverPt = snapPlanPoint(proj, sf, wx, wy, ev.shiftKey ? orthoBase : null);
+    var nodeSnapChanged = (!!(prevHp && prevHp.snapKind === "node") !== !!(ui.hoverPt && ui.hoverPt.snapKind === "node")) ||
+      (prevHp && ui.hoverPt && ui.hoverPt.snapKind === "node" && prevHp.stdNodeId !== ui.hoverPt.stdNodeId);
     if (host && typeof host.updateStatusCoord === "function") {
       var snapTag = "";
       if (ui.hoverPt.snapKind === "node" && ui.hoverPt.stdNodeId) {
@@ -7432,7 +7444,7 @@
       var hPick = pickPlanItem(proj, sf, px, py);
       ui.hoverElem = (hPick && hPick.kind !== "node" && hPick.kind !== "axis") ? { kind: hPick.kind, id: hPick.id, px: px, py: py } : null;
       var hvChanged = (!!prevHv !== !!ui.hoverElem) || (prevHv && ui.hoverElem && (prevHv.kind !== ui.hoverElem.kind || prevHv.id !== ui.hoverElem.id));
-      if (hvChanged || ui.hoverElem || ui.pendingPt || (ui.pendingSlabPts && ui.pendingSlabPts.length)) { host.draw(); }
+      if (hvChanged || nodeSnapChanged || ui.hoverElem || ui.pendingPt || (ui.pendingSlabPts && ui.pendingSlabPts.length)) { host.draw(); }
     } else if (ui.tool === "slab") {
       ui.hoverElem = null;
       var bestFaceH = null;
