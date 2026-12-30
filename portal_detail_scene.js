@@ -4403,23 +4403,26 @@
 
     if (opts.interactive !== false && sc.hitBoxes && sc.hitBoxes.length) {
       var hlCode = opts.highlightCode || "";
-      var hlBomKey = opts.highlightBomKey || "";
-      out.push('<g class="pd-bom-hl-overlay" pointer-events="none">');
-      if (hlBomKey && sc.bomTargets && sc.bomTargets[hlBomKey] && sc.bomTargets[hlBomKey].length) {
-        var hlStroke = sc.theme === "light" ? "#ea580c" : "#facc15";
-        var hlFill = sc.theme === "light" ? "rgba(234,88,12,0.22)" : "rgba(250,204,21,0.26)";
-        sc.bomTargets[hlBomKey].forEach(function (sh) {
-          if (sh.type === "poly" && sh.pts && sh.pts.length >= 2) {
-            var pStr = sh.pts.map(function (pt) { return fx(pt[0], 2) + "," + fx(H - pt[1], 2); }).join(" ");
-            out.push('<polygon points="' + pStr + '" fill="' + hlFill + '" stroke="' + hlStroke + '" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>');
-          } else if (sh.type === "rect") {
-            out.push('<rect x="' + fx(sh.x, 2) + '" y="' + fx(H - (sh.y + sh.h), 2) + '" width="' + fx(sh.w, 2) + '" height="' + fx(sh.h, 2) + '" rx="1.6" fill="' + hlFill + '" stroke="' + hlStroke + '" stroke-width="2.4" vector-effect="non-scaling-stroke"/>');
-          } else if (sh.type === "circle") {
-            out.push('<circle cx="' + fx(sh.cx, 2) + '" cy="' + fx(H - sh.cy, 2) + '" r="' + fx(sh.r, 2) + '" fill="' + hlFill + '" stroke="' + hlStroke + '" stroke-width="2.4" vector-effect="non-scaling-stroke"/>');
-          }
-        });
+      var hasBomRows = sc.hitBoxes.some(function (hb) { return !!hb.bomKey; });
+      var hlBomKey = hasBomRows ? (opts.highlightBomKey || "") : "";
+      if (hasBomRows) {
+        out.push('<g class="pd-bom-hl-overlay" pointer-events="none">');
+        if (hlBomKey && sc.bomTargets && sc.bomTargets[hlBomKey] && sc.bomTargets[hlBomKey].length) {
+          var hlStroke = sc.theme === "light" ? "#ea580c" : "#facc15";
+          var hlFill = sc.theme === "light" ? "rgba(234,88,12,0.22)" : "rgba(250,204,21,0.26)";
+          sc.bomTargets[hlBomKey].forEach(function (sh) {
+            if (sh.type === "poly" && sh.pts && sh.pts.length >= 2) {
+              var pStr = sh.pts.map(function (pt) { return fx(pt[0], 2) + "," + fx(H - pt[1], 2); }).join(" ");
+              out.push('<polygon points="' + pStr + '" fill="' + hlFill + '" stroke="' + hlStroke + '" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>');
+            } else if (sh.type === "rect") {
+              out.push('<rect x="' + fx(sh.x, 2) + '" y="' + fx(H - (sh.y + sh.h), 2) + '" width="' + fx(sh.w, 2) + '" height="' + fx(sh.h, 2) + '" rx="1.6" fill="' + hlFill + '" stroke="' + hlStroke + '" stroke-width="2.4" vector-effect="non-scaling-stroke"/>');
+            } else if (sh.type === "circle") {
+              out.push('<circle cx="' + fx(sh.cx, 2) + '" cy="' + fx(H - sh.cy, 2) + '" r="' + fx(sh.r, 2) + '" fill="' + hlFill + '" stroke="' + hlStroke + '" stroke-width="2.4" vector-effect="non-scaling-stroke"/>');
+            }
+          });
+        }
+        out.push('</g>');
       }
-      out.push('</g>');
       sc.hitBoxes.forEach(function (hb) {
         var sy = H - (hb.y + hb.h);
         if (hb.bomKey) {

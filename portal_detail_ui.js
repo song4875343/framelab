@@ -507,7 +507,15 @@
     bindCfg("pd-s7-cut", "webStiffCutbackMm", function (e) { return Math.max(0, Number(e.value) || 0); }, true);
 
     // ④ 出图绑定
-    bindCfg("pd-out-sheet", "activeSheet", null, true);
+    var outSheetEl = $("pd-out-sheet");
+    if (outSheetEl) {
+      outSheetEl.addEventListener("change", function () {
+        var cfg = ensureConfig();
+        cfg.activeSheet = outSheetEl.value;
+        state.selectedBomKey = "";
+        runCompute(); resetView(); renderSidebar(); renderStage();
+      });
+    }
     bindCfg("pd-out-size", "sheetSize", null, true);
     bindCfg("pd-out-escale", "elevScale", function (e) { return e.value === "auto" ? "auto" : Number(e.value); }, true);
     bindCfg("pd-out-dscale", "detailScale", function (e) { return Number(e.value) || 10; }, true);
@@ -743,7 +751,7 @@
     var hintEl = $("pd-stage-hint");
     if (hintEl) {
       hintEl.textContent = isMatActive
-        ? "滚轮缩放 · 中键拖拽平移 · 单击右侧材料表项高亮图面对应位置 · 双击弹出板件详图与重量校核"
+        ? "滚轮缩放 · 中键拖拽平移 · 单击右侧材料表项高亮(Esc/点空白取消) · 双击弹出板件详图与重量校核"
         : "滚轮缩放(20%~10000%) · 中键拖拽平移 · 双击中键复位 · 左键单击节点弹窗设置";
     }
     var tabDes = $("pd-tab-design"), tabMat = $("pd-tab-material");
@@ -763,13 +771,20 @@
     var cv = $("pd-stage-canvas");
     if (!cv || !state.scene || !global.FramePortalDetailScene) { return; }
     var cfg = ensureConfig();
+    var isMatActive = (cfg.activeSheet === "material" || cfg.activeSheet === "bom");
     cv.innerHTML = global.FramePortalDetailScene.renderSheetSVG(state.scene, {
       theme: cfg.theme,
       highlightCode: state.highlightCode,
-      highlightBomKey: state.selectedBomKey,
+      highlightBomKey: isMatActive ? state.selectedBomKey : "",
       screenCad: true
     });
     applyTransform();
+  }
+
+  function clearStageBomHighlight() {
+    if (!state.selectedBomKey) { return; }
+    state.selectedBomKey = "";
+    updateStageBomHighlight("");
   }
 
   // 原地更新材料复核选中行与图面高亮叠加层（不重建 SVG DOM，确保双击 dblclick 稳定触发且零闪烁）
@@ -854,10 +869,22 @@
       }
       var t = ev.target && ev.target.closest ? ev.target.closest("[data-joint-code]") : null;
       if (t) {
+        clearStageBomHighlight();
         var code = t.getAttribute("data-joint-code");
         if (code) { openJointModal(code); }
+        return;
       }
+      // 点击图纸空白处解除材料复核高亮
+      clearStageBomHighlight();
     });
+    if (!global._pdBomEscBound) {
+      global._pdBomEscBound = true;
+      window.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && state.active && !state.modalOpen && !state.bomModalOpen && state.selectedBomKey) {
+          clearStageBomHighlight();
+        }
+      });
+    }
     vp.addEventListener("dblclick", function (ev) {
       var bomEl = ev.target && ev.target.closest ? ev.target.closest("[data-bom-key]") : null;
       if (!bomEl) { return; }
@@ -875,6 +902,7 @@
       $("pd-tab-design").addEventListener("click", function () {
         var cfg = ensureConfig();
         cfg.activeSheet = "design";
+        state.selectedBomKey = "";
         runCompute(); resetView(); renderStage();
         if (state.step === 3) { renderSidebar(); }
       });
@@ -883,6 +911,7 @@
       $("pd-tab-material").addEventListener("click", function () {
         var cfg = ensureConfig();
         cfg.activeSheet = "material";
+        state.selectedBomKey = "";
         runCompute(); resetView(); renderStage();
         if (state.step === 3) { renderSidebar(); }
       });
@@ -1751,6 +1780,8 @@
       return;
     }
     state.step = Number(saved.step) || 0;
+    state.selectedBomKey = "";
+    state.selectedBomPartIdx = -1;
     state.userTouchedAlign = !!saved.userTouchedAlign;
     state.config = saved.config ? JSON.parse(JSON.stringify(saved.config)) : null;
     state.jointOverrides = saved.jointOverrides ? JSON.parse(JSON.stringify(saved.jointOverrides)) : {};
