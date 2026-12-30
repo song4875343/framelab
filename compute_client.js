@@ -101,6 +101,9 @@
         var doneJob = _activeJob;
         _activeJob = null;
         if (msg.type === "done") {
+          if (msg.lastUsedEngine && global.FrameSolver && typeof global.FrameSolver.setLastUsedEngine === "function") {
+            global.FrameSolver.setLastUsedEngine(msg.lastUsedEngine);
+          }
           doneJob.resolve({ result: msg.result, elapsedMs: msg.elapsedMs || (Date.now() - doneJob.startedAt), backend: "worker" });
         } else {
           doneJob.reject(new Error(msg.error || "后台计算失败"));
@@ -236,7 +239,8 @@
     emitStatus();
     startElapsedTicker();
     try {
-      w.postMessage({ jobId: nextJob.jobId, kind: nextJob.kind, payload: nextJob.payload });
+      var _pEng = Object.assign({}, nextJob.payload, { solverEngine: (global.FrameSolver && global.FrameSolver.getSolverEngine) ? global.FrameSolver.getSolverEngine() : 'faer_wasm' });
+      w.postMessage({ jobId: nextJob.jobId, kind: nextJob.kind, payload: _pEng });
     } catch (err) {
       // 若 payload 含不可克隆字段或 Worker 异常，自动降级本地异步
       _activeJob = null;

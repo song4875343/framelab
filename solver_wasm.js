@@ -128,9 +128,13 @@
     if (!isReady()) { return null; }
     var nf = free.length;
     if (nf === 0) {
+      var emptyDof2f = new Int32Array(ndof);
+      emptyDof2f.fill(-1);
       return {
         ndof: ndof, nf: 0, nCore: 0, nElim: 0, bandwidth: 0,
         engine: "faer_wasm",
+        free: new Int32Array(0), dof2f: emptyDof2f,
+        _disposed: false,
         solve: function () { return new Float64Array(ndof); },
         solveFree: function () { return new Float64Array(0); },
         dispose: function () {}
@@ -234,14 +238,7 @@
       return uFull;
     }
 
-    function dispose() {
-      if (!disposed) {
-        disposed = true;
-        try { ex.faer_factor_free(handle); } catch (_) {}
-      }
-    }
-
-    return {
+    var facObj = {
       ndof: ndof,
       nf: nf,
       nCore: nf,
@@ -249,10 +246,20 @@
       bandwidth: 0,
       nnzIn: idx,
       engine: "faer_wasm",
+      free: freeCopy,
+      dof2f: dof2f,
+      _disposed: false,
       solve: solve,
       solveFree: solveFree,
-      dispose: dispose
+      dispose: function () {
+        if (!disposed) {
+          disposed = true;
+          facObj._disposed = true;
+          try { ex.faer_factor_free(handle); } catch (_) {}
+        }
+      }
     };
+    return facObj;
   }
 
   global.FrameSolverWasm = {

@@ -2565,8 +2565,10 @@
           if (!_H.D.viewCase || _H.D.viewCase === "ALL_SUM") { _H.D.viewCase = "SPEC:Ex"; }
         }
         _H.injectSpectrumIntoCaseAnas();
-        _H.designKeep = true;
-        if (!opts.skipViewRefresh) { _H.applyViewCaseFromCache(); }
+        if (!opts.skipViewRefresh) {
+          _H.designKeep = true;
+          _H.applyViewCaseFromCache();
+        }
         if (_H.designRes) {
           evaluateOverallFromUI();
           updateDesignSummary();
@@ -3228,7 +3230,6 @@
       if (!window.FrameDesign) { alert("缺少 design.js，请与本页面放在同一目录"); return Promise.resolve(null); }
       if (!window.FrameCompute || opts.sync) {
         if (!opts.skipStaticPrep && (_H.dirtyFlags.static || !_H.ana || !_H.ana.ok)) { _H.designKeep = true; _H.rebuild({ sync: true, skipAutoChain: true }); }
-        _H.designKeep = true;
         runDesignFromUI();
         return Promise.resolve(_H.designRes);
       }
@@ -4532,7 +4533,7 @@
       if (!window.FrameOverallReport) { alert("缺少 overall_report.js，请与本页面放在同一目录"); return; }
       if (_H.toolboxOpen) { _H.closeToolbox(); }
       if (!_H.designRes) {
-        _H.designKeep = true; _H.rebuild({ sync: true }); _H.designKeep = true; runDesignFromUI();
+        _H.designKeep = true; _H.rebuild({ sync: true, skipAutoChain: true }); runDesignFromUI();
         if (!_H.designRes) { return; }
       }
       var rep = evaluateOverallFromUI();
@@ -4911,6 +4912,15 @@
     }
     if ($("btn-rs-run")) {
       $("btn-rs-run").addEventListener("click", function () {
+        var selEng = $("sel-solver-engine");
+        if (selEng && selEng.value === "opensees") {
+          if (window.FrameXara && typeof FrameXara.runSpectrumFromUI === "function") {
+            FrameXara.runSpectrumFromUI({}).catch(function () {});
+          } else if ($("btn-rs-xara")) {
+            $("btn-rs-xara").click();
+          }
+          return;
+        }
         runResponseSpectrumAsync({ silent: false });
       });
     }
@@ -4936,6 +4946,15 @@
     }
     if ($("btn-buckle-run")) {
       $("btn-buckle-run").addEventListener("click", function () {
+        var selEng = $("sel-solver-engine");
+        if (selEng && selEng.value === "opensees") {
+          if (window.FrameXara && typeof FrameXara.runBucklingFromUI === "function") {
+            FrameXara.runBucklingFromUI({}).catch(function () {});
+          } else if ($("btn-buckle-xara")) {
+            $("btn-buckle-xara").click();
+          }
+          return;
+        }
         runBucklingAsync({ silent: false });
       });
     }

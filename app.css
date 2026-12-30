@@ -590,6 +590,7 @@
   }
   .btn-strip button:last-child { border-right: none; }
   .btn-strip button:hover { background: var(--bg-btn-hover); color: var(--tx-1); }
+  .btn-strip button.active { background: var(--bg-btn-active); color: var(--accent-tx); font-weight: 600; }
 
   /* 表单行与网格 */
   .inline-row {

@@ -103,7 +103,7 @@
     "rib.chkVizLoad": "导荷",
     "rib.chkIsolate": "聚焦",
 
-    "rib.rebuild": "▶ 静力计算（内置）",
+    "rib.rebuild": "▶ 静力计算",
     "rib.osRun": "OpenSees 求解",
     "rib.osBack": "回到内置",
     "rib.osImport": "读取 .py/.tcl",
@@ -495,7 +495,7 @@
     "rib.chkVizLoad": "Transfer",
     "rib.chkIsolate": "Isolate",
 
-    "rib.rebuild": "▶ Static Solve (Built-in)",
+    "rib.rebuild": "▶ Static Solve",
     "rib.osRun": "Run OpenSees",
     "rib.osBack": "Built-in",
     "rib.osImport": "Import .py/.tcl",

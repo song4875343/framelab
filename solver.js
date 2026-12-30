@@ -191,8 +191,88 @@
    *   2) 对剩余核心结构节点执行 RCM (Reverse Cuthill-McKee) 带宽优化重排；
    *   3) 对核心系统执行一维 Float64Array 对称 Skyline LDL^T 分解；
    * 返回对象支持 .solve(F_full) 与 .solveFree(rhs_free)，可被多静力工况与子空间迭代模态无限复用！ */
-  function factorizeSparseSym(Ksp, free, stride, ndof, onProgress, _asyncOpts) {
+  var _solverEngine = "faer_wasm"; // "faer_wasm" (默认) | "js_skyline"
+  var _lastUsedEngine = null;
+  var _factorCache = { key: null, fac: null };
+
+  function setSolverEngine(eng) {
+    if (eng === "faer_wasm" || eng === "js_skyline") {
+      _solverEngine = eng;
+    }
+    return _solverEngine;
+  }
+  function getSolverEngine() { return _solverEngine; }
+  function setLastUsedEngine(eng) {
+    if (eng === null || eng === "faer_wasm" || eng === "js_skyline" || eng === "js_skyline_fallback") {
+      _lastUsedEngine = eng;
+    }
+    return _lastUsedEngine;
+  }
+  function getLastUsedEngine() { return _lastUsedEngine; }
+  function clearFactorCache() {
+    if (_factorCache.fac && typeof _factorCache.fac.dispose === "function") {
+      try { _factorCache.fac.dispose(); } catch (_) {}
+    }
+    _factorCache.key = null;
+    _factorCache.fac = null;
+  }
+
+  function computeStiffnessFingerprint(Ksp, free, stride, ndof, engKey) {
     var nf = free.length;
+    var h1 = 2166136261 >>> 0;
+    var h2 = 0x9e3779b9 >>> 0;
+    var diagSum = 0, offSum = 0, nnzCount = 0;
+    var step = nf > 4096 ? Math.floor(nf / 2048) : 1;
+    for (var i = 0; i < nf; i++) {
+      var dOrig = free[i];
+      var dv = Ksp.diag[dOrig] || 0;
+      diagSum += dv * ((i % 7) + 1);
+      if (i % step === 0) {
+        h1 = Math.imul(h1 ^ dOrig, 16777619) >>> 0;
+        var rowM = Ksp.rows[dOrig];
+        if (rowM) {
+          nnzCount += rowM.size;
+          rowM.forEach(function (v, c) {
+            offSum += v * ((c % 11) + 1);
+            h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
+          });
+        }
+      }
+    }
+    return engKey + "|" + ndof + "|" + nf + "|" + stride + "|" + h1 + "|" + h2 + "|" + nnzCount + "|" + diagSum.toPrecision(12) + "|" + offSum.toPrecision(12);
+  }
+
+  function factorizeSparseSym(Ksp, free, stride, ndof, onProgress, _asyncOpts, _engineOverride, _noCache) {
+    var nf = free.length;
+    var reqEng = _engineOverride || _solverEngine;
+    var wasmMod = global.FrameSolverWasm;
+    var wantWasm = (reqEng === "faer_wasm") && wasmMod && typeof wasmMod.isReady === "function" && wasmMod.isReady() && nf > 60;
+    var cacheEng = wantWasm ? "faer_wasm" : "js_skyline";
+
+    // 步骤 2 优化：刚度指纹命中则直接复用已分解 factor（消除静力/反应谱重复分解与双份内存尖峰）
+    var fpKey = (!_noCache && nf > 0) ? computeStiffnessFingerprint(Ksp, free, stride, ndof, cacheEng) : null;
+    if (fpKey && _factorCache.key === fpKey && _factorCache.fac && !_factorCache.fac._disposed) {
+      _lastUsedEngine = _factorCache.fac.engine || cacheEng;
+      if (typeof onProgress === "function") { try { onProgress(1, nf, nf); } catch (_) {} }
+      return _asyncOpts ? Promise.resolve(_factorCache.fac) : _factorCache.fac;
+    }
+
+    // 优先走 Rust faer WASM（AMD + 超节点稀疏 Cholesky）
+    if (wantWasm) {
+      if (typeof onProgress === "function") { try { onProgress(0.1, 0, nf); } catch (_) {} }
+      var wFac = wasmMod.factorizeSparseSym(Ksp, free, stride, ndof);
+      if (wFac) {
+        if (typeof onProgress === "function") { try { onProgress(1, nf, nf); } catch (_) {} }
+        if (!_noCache) {
+          clearFactorCache();
+          _factorCache.key = fpKey;
+          _factorCache.fac = wFac;
+        }
+        _lastUsedEngine = "faer_wasm";
+        return _asyncOpts ? Promise.resolve(wFac) : wFac;
+      }
+      // 若矩阵非正定/奇异或 WASM 分配失败，无缝回退到纯 JS Skyline LDL^T
+    }
     if (nf === 0) {
       var emptyFac = {
         ndof: ndof, nf: 0, nCore: 0, nElim: 0, bandwidth: 0,
@@ -458,6 +538,13 @@
         if (cFill >= 0 && cFill < rFill) { sky[base + cFill] = val; }
       });
     }
+    // 步骤 1 优化：填充完 Skyline 后立刻释放中间 Map/Set，削减 V8 堆峰值内存
+    rowsA = null;
+    nodeAdj = null;
+    nodeDofsMap = null;
+    diagA = null;
+    eliminatedNodes = null;
+    eliminatedDofs = null;
 
     // 就地 Skyline LDL^T（对角存入 D，严格下三角存入 sky；v[k] = L[i,k]*D[k] 缓冲避免重复乘法）
     var D = new Float64Array(nc);
@@ -496,12 +583,26 @@
     }
 
     function buildFactorResult() {
-      return {
+      var engTag = (reqEng === "faer_wasm" && wantWasm) ? "js_skyline_fallback" : "js_skyline";
+      var resObj = {
         ndof: ndof, nf: nf, nCore: nc, nElim: nf - nc, bandwidth: maxBw,
+        engine: engTag,
         free: free, dof2f: dof2f,
         solve: solveFull,
-        solveFree: solveFree
+        solveFree: solveFree,
+        _disposed: false,
+        dispose: function () {
+          resObj._disposed = true;
+          sky = null; D = null; firstCol = null; rowPtr = null;
+        }
       };
+      if (fpKey && !_noCache) {
+        clearFactorCache();
+        _factorCache.key = fpKey;
+        _factorCache.fac = resObj;
+      }
+      _lastUsedEngine = engTag;
+      return resObj;
     }
 
     if (_asyncOpts) {
@@ -618,12 +719,7 @@
       return uOut;
     }
 
-    return {
-      ndof: ndof, nf: nf, nCore: nc, nElim: nf - nc, bandwidth: maxBw,
-      free: free, dof2f: dof2f,
-      solve: solveFull,
-      solveFree: solveFree
-    };
+    return buildFactorResult();
   }
 
   /* ---------------- 截面几何 ---------------- */
@@ -2882,7 +2978,9 @@
             var map = [3 * el.a, 3 * el.a + 1, 3 * el.a + 2, 3 * el.b, 3 * el.b + 1, 3 * el.b + 2];
             Ktot.addBlock(map, kgGlob);
           });
-          var uNext = factorizeSparseSym(Ktot, free, 3, ndof).solve(F);
+          var tmpFac2 = factorizeSparseSym(Ktot, free, 3, ndof, null, null, ctx && ctx.solverEngine, true);
+          var uNext = tmpFac2.solve(F);
+          if (tmpFac2 && typeof tmpFac2.dispose === "function") { tmpFac2.dispose(); }
           if (!uNext || !uNext.every(isFinite)) { pFail = true; break; }
           var diff = 0, norm = 1e-12;
           for (var dd2 = 0; dd2 < ndof; dd2++) { diff = Math.max(diff, Math.abs(uNext[dd2] - u[dd2])); norm = Math.max(norm, Math.abs(uNext[dd2])); }
@@ -3542,36 +3640,21 @@
       for (var dAll0 = 0; dAll0 < ndof; dAll0++) { mdNormal = Math.max(mdNormal, Math.abs(K.diag[dAll0])); }
     }
 
+    // 步骤 3 优化：刚性楼板精确主从自由度消元（替代 1e4 罚函数，压缩自由度并改善条件数）
     var activeDiaphragms = 0;
+    var diaphSlaveMap = null; // origDof -> [[masterDof, coeff], ...]
+    var diaphSlaveSet = null;
     if (model.storyMeta && Array.isArray(model.storyMeta.diaphragms) && model.storyMeta.diaphragms.length) {
-      var maxDiagU = 0, maxDiagR = 0;
-      for (var dDiag = 0; dDiag < all.length; dDiag++) {
-        if (rzNodeSet[dDiag]) { continue; }
-        maxDiagU = Math.max(maxDiagU, Math.abs(K.diag[6 * dDiag]), Math.abs(K.diag[6 * dDiag + 1]));
-        maxDiagR = Math.max(maxDiagR, Math.abs(K.diag[6 * dDiag + 5]));
-      }
-      if (maxDiagU <= 0) {
-        for (var dDiag2 = 0; dDiag2 < all.length; dDiag2++) {
-          maxDiagU = Math.max(maxDiagU, Math.abs(K.diag[6 * dDiag2]), Math.abs(K.diag[6 * dDiag2 + 1]));
-          maxDiagR = Math.max(maxDiagR, Math.abs(K.diag[6 * dDiag2 + 5]));
-        }
-      }
-      var penU = (maxDiagU > 0 ? maxDiagU : 1e7) * 1e4;
-      var penR = (maxDiagR > 0 ? maxDiagR : 1e6) * 1e4;
-      function addQuadConstraint(terms, alpha) {
-        for (var p = 0; p < terms.length; p++) {
-          var dp = terms[p][0], cp = terms[p][1];
-          for (var q = 0; q < terms.length; q++) {
-            K.add(dp, terms[q][0], alpha * cp * terms[q][1]);
-          }
-        }
-      }
+      diaphSlaveMap = {};
+      diaphSlaveSet = new Uint8Array(ndof);
       model.storyMeta.diaphragms.forEach(function (diaph) {
         if (!diaph || diaph.mode !== "rigid" || !Array.isArray(diaph.nodeIds) || diaph.nodeIds.length < 2) { return; }
         var gSet = {};
         diaph.nodeIds.forEach(function (nid) {
           var gi = idx[nid];
-          if (gi !== undefined && !supportFixed[6 * gi] && !supportFixed[6 * gi + 1]) { gSet[gi] = true; }
+          if (gi !== undefined && !supportFixed[6 * gi] && !supportFixed[6 * gi + 1] && !fixed[6 * gi] && !fixed[6 * gi + 1] && !fixed[6 * gi + 5]) {
+            gSet[gi] = true;
+          }
         });
         var gList = Object.keys(gSet).map(Number);
         if (gList.length < 2) { return; }
@@ -3585,33 +3668,178 @@
         });
         var xm = all[masterG][0], ym = all[masterG][1];
         var dMx = 6 * masterG, dMy = 6 * masterG + 1, dMrz = 6 * masterG + 5;
+        var slaveCount = 0;
         gList.forEach(function (gi) {
           if (gi === masterG) { return; }
+          var dSx = 6 * gi, dSy = 6 * gi + 1, dSrz = 6 * gi + 5;
+          if (diaphSlaveSet[dSx] || diaphSlaveSet[dSy] || diaphSlaveSet[dSrz]) { return; }
           var dx = all[gi][0] - xm, dy = all[gi][1] - ym;
-          addQuadConstraint([[6 * gi, 1], [dMx, -1], [dMrz, dy]], penU);
-          addQuadConstraint([[6 * gi + 1, 1], [dMy, -1], [dMrz, -dx]], penU);
-          addQuadConstraint([[6 * gi + 5, 1], [dMrz, -1]], penR);
+          diaphSlaveMap[dSx] = [[dMx, 1], [dMrz, -dy]];
+          diaphSlaveMap[dSy] = [[dMy, 1], [dMrz, dx]];
+          diaphSlaveMap[dSrz] = [[dMrz, 1]];
+          diaphSlaveSet[dSx] = 1;
+          diaphSlaveSet[dSy] = 1;
+          diaphSlaveSet[dSrz] = 1;
+          slaveCount++;
         });
-        activeDiaphragms++;
+        if (slaveCount > 0) { activeDiaphragms++; }
       });
+      if (activeDiaphragms === 0) { diaphSlaveMap = null; diaphSlaveSet = null; }
     }
 
     (function () {
       var eps = mdNormal * 1e-12;
-      for (var d = 0; d < ndof; d++) { if (!fixed[d] && Math.abs(K.diag[d]) <= eps) { fixed[d] = true; } }
+      for (var d = 0; d < ndof; d++) {
+        if (!fixed[d] && !(diaphSlaveSet && diaphSlaveSet[d]) && Math.abs(K.diag[d]) <= eps) {
+          fixed[d] = true;
+        }
+      }
     })();
     for (var dd = 0; dd < ndof; dd++) { if (!fixed[dd]) { free.push(dd); } }
 
+    // 若存在刚性楼板主从约束，将 K 经精确凝聚 K_red = T^T K T 缩减后送入求解器，并包装为兼容原 free 长度的 factor
+    var Ksolve = K;
+    var freeSolve = free;
+    var wrapDiaphFactor = null;
+    var condenseDiaphragmK = null;
+    if (diaphSlaveMap && activeDiaphragms > 0) {
+      var slaveKeys = Object.keys(diaphSlaveMap).map(Number);
+      condenseDiaphragmK = function (Kraw) {
+        var Kred = new SparseSym(ndof);
+        for (var rD = 0; rD < ndof; rD++) {
+          if (fixed[rD]) { continue; }
+          var rTerms = diaphSlaveMap[rD] || [[rD, 1]];
+          var dv0 = Kraw.diag[rD];
+          if (dv0 !== 0) {
+            for (var rt1 = 0; rt1 < rTerms.length; rt1++) {
+              for (var rt2 = 0; rt2 < rTerms.length; rt2++) {
+                Kred.add(rTerms[rt1][0], rTerms[rt2][0], dv0 * rTerms[rt1][1] * rTerms[rt2][1]);
+              }
+            }
+          }
+          var rowM = Kraw.rows[rD];
+          if (rowM) {
+            rowM.forEach(function (val, cD) {
+              if (cD <= rD || fixed[cD] || val === 0) { return; }
+              var cTerms = diaphSlaveMap[cD] || [[cD, 1]];
+              for (var a1 = 0; a1 < rTerms.length; a1++) {
+                var ra = rTerms[a1][0], ca = rTerms[a1][1];
+                for (var b1 = 0; b1 < cTerms.length; b1++) {
+                  var rb = cTerms[b1][0], cb = cTerms[b1][1];
+                  var contrib = val * ca * cb;
+                  Kred.add(ra, rb, contrib);
+                  Kred.add(rb, ra, contrib);
+                }
+              }
+            });
+          }
+        }
+        return Kred;
+      };
+      freeSolve = [];
+      for (var fd = 0; fd < free.length; fd++) {
+        if (!diaphSlaveSet[free[fd]]) { freeSolve.push(free[fd]); }
+      }
+      Ksolve = condenseDiaphragmK(K);
+
+      var origDof2Free = new Int32Array(ndof);
+      origDof2Free.fill(-1);
+      for (var fi0 = 0; fi0 < free.length; fi0++) { origDof2Free[free[fi0]] = fi0; }
+      var origDof2Red = new Int32Array(ndof);
+      origDof2Red.fill(-1);
+      for (var ri0 = 0; ri0 < freeSolve.length; ri0++) { origDof2Red[freeSolve[ri0]] = ri0; }
+
+      wrapDiaphFactor = function (innerFac) {
+        if (!innerFac) { return null; }
+        var nOrigFree = free.length;
+        var nRedFree = freeSolve.length;
+        return {
+          ndof: ndof,
+          nf: nOrigFree,
+          nCore: innerFac.nCore,
+          nElim: (innerFac.nElim || 0) + (nOrigFree - nRedFree),
+          nDiaphElim: nOrigFree - nRedFree,
+          bandwidth: innerFac.bandwidth,
+          engine: innerFac.engine,
+          free: free,
+          dof2f: origDof2Free,
+          solve: function (Ffull) {
+            var Fred = new Float64Array(ndof);
+            for (var d0 = 0; d0 < ndof; d0++) {
+              var fv = Ffull[d0] || 0;
+              if (fv === 0) { continue; }
+              var tm = diaphSlaveMap[d0];
+              if (tm) {
+                for (var t = 0; t < tm.length; t++) { Fred[tm[t][0]] += fv * tm[t][1]; }
+              } else {
+                Fred[d0] += fv;
+              }
+            }
+            var uOut = innerFac.solve(Fred);
+            for (var s = 0; s < slaveKeys.length; s++) {
+              var sd = slaveKeys[s];
+              var tm2 = diaphSlaveMap[sd];
+              var val = 0;
+              for (var t2 = 0; t2 < tm2.length; t2++) { val += tm2[t2][1] * (uOut[tm2[t2][0]] || 0); }
+              uOut[sd] = val;
+            }
+            return uOut;
+          },
+          solveFree: function (rhsFree) {
+            var rhsRed = new Float64Array(nRedFree);
+            for (var k = 0; k < nOrigFree; k++) {
+              var fv = rhsFree[k] || 0;
+              if (fv === 0) { continue; }
+              var origD = free[k];
+              var tm = diaphSlaveMap[origD];
+              if (tm) {
+                for (var t = 0; t < tm.length; t++) {
+                  var rIdx = origDof2Red[tm[t][0]];
+                  if (rIdx >= 0) { rhsRed[rIdx] += fv * tm[t][1]; }
+                }
+              } else {
+                var rIdx2 = origDof2Red[origD];
+                if (rIdx2 >= 0) { rhsRed[rIdx2] += fv; }
+              }
+            }
+            var uRed = innerFac.solveFree(rhsRed);
+            var uFree = new Float64Array(nOrigFree);
+            for (var k2 = 0; k2 < nRedFree; k2++) {
+              var oIdx = origDof2Free[freeSolve[k2]];
+              if (oIdx >= 0) { uFree[oIdx] = uRed[k2]; }
+            }
+            for (var s = 0; s < slaveKeys.length; s++) {
+              var sd = slaveKeys[s];
+              var oIdx2 = origDof2Free[sd];
+              if (oIdx2 < 0) { continue; }
+              var tm2 = diaphSlaveMap[sd];
+              var val = 0;
+              for (var t2 = 0; t2 < tm2.length; t2++) {
+                var rIdx3 = origDof2Red[tm2[t2][0]];
+                if (rIdx3 >= 0) { val += tm2[t2][1] * uRed[rIdx3]; }
+              }
+              uFree[oIdx2] = val;
+            }
+            return uFree;
+          },
+          dispose: function () {
+            if (typeof innerFac.dispose === "function") { innerFac.dispose(); }
+          }
+        };
+      };
+    }
+
     if (ctx && ctx._returnBeforeFactor) {
       return {
-        is3D: true, K: K, free: free, stride: 6, ndof: ndof,
+        is3D: true, K: Ksolve, free: freeSolve, stride: 6, ndof: ndof,
         finalize: function (fac) {
-          factor3 = fac;
+          factor3 = wrapDiaphFactor ? wrapDiaphFactor(fac) : fac;
           return { is3D: true, ndof: ndof, factor: factor3, solveCase: evalLoadCase3D };
         }
       };
     }
-    var factor3 = (ctx && ctx._preFactor) || factorizeSparseSym(K, free, 6, ndof, ctx && ctx._onProgress);
+    var rawFactor3 = (ctx && ctx._preFactor) || factorizeSparseSym(Ksolve, freeSolve, 6, ndof, ctx && ctx._onProgress, null, ctx && ctx.solverEngine);
+    var factor3 = (ctx && ctx._preFactor) ? rawFactor3 : (wrapDiaphFactor ? wrapDiaphFactor(rawFactor3) : rawFactor3);
 
     function evalLoadCase3D(loadCtx) {
       var mLoads = (loadCtx && loadCtx.memLoads) || {};
@@ -3741,7 +3969,11 @@
                        6 * el.b, 6 * el.b + 1, 6 * el.b + 2, 6 * el.b + 3, 6 * el.b + 4, 6 * el.b + 5];
             Ktot3.addBlock(map, kgGlob);
           });
-          var uNext3 = factorizeSparseSym(Ktot3, free, 6, ndof).solve(F);
+          var KtotSolve = condenseDiaphragmK ? condenseDiaphragmK(Ktot3) : Ktot3;
+          var rawTmpFac3 = factorizeSparseSym(KtotSolve, freeSolve, 6, ndof, null, null, ctx && ctx.solverEngine, true);
+          var tmpFac3 = wrapDiaphFactor ? wrapDiaphFactor(rawTmpFac3) : rawTmpFac3;
+          var uNext3 = tmpFac3.solve(F);
+          if (rawTmpFac3 && typeof rawTmpFac3.dispose === "function") { rawTmpFac3.dispose(); }
           if (!uNext3 || !uNext3.every(isFinite)) { pFail3 = true; break; }
           var diff3 = 0, norm3 = 1e-12;
           for (var dd3 = 0; dd3 < ndof; dd3++) { diff3 = Math.max(diff3, Math.abs(uNext3[dd3] - u[dd3])); norm3 = Math.max(norm3, Math.abs(uNext3[dd3])); }
@@ -4483,6 +4715,7 @@
 
   var api = {
     version: VERSION, solve: solve, prepare: prepare, prepareAsync: prepareAsync, solvePrepared: solvePrepared,
+    setSolverEngine: setSolverEngine, getSolverEngine: getSolverEngine, setLastUsedEngine: setLastUsedEngine, getLastUsedEngine: getLastUsedEngine, clearFactorCache: clearFactorCache,
     assemble: assemble, recover: recover, recoverFast: recoverFast,
     evalElemDisp: evalElemDisp, buildElemStations: buildElemStations,
     clampedParticularDisp: clampedParticularDisp,

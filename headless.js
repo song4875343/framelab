@@ -23,6 +23,8 @@ const CORE_MODULES = [
   "design.js",
   "overall_report.js",
   "calcbook.js",
+  "faer_wasm/framelab_faer_wasm.b64.js",
+  "solver_wasm.js",
   "solver.js",
   "response_spectrum.js",
   "buckling_analysis.js",

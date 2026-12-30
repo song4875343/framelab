@@ -14,6 +14,8 @@ var _loaded = false;
 function ensureScriptsLoaded() {
   if (_loaded) { return; }
   importScripts(
+    "faer_wasm/framelab_faer_wasm.b64.js",
+    "solver_wasm.js",
     "solver.js",
     "load_cases.js",
     "response_spectrum.js",
@@ -40,8 +42,16 @@ self.onmessage = function (ev) {
     } catch (e) {}
   }
 
+  (async function () {
   try {
     ensureScriptsLoaded();
+    if (self.FrameSolver && payload.solverEngine) {
+      self.FrameSolver.setSolverEngine(payload.solverEngine);
+    }
+    if (self.FrameSolver && self.FrameSolver.getSolverEngine() === "faer_wasm" &&
+        self.FrameSolverWasm && typeof self.FrameSolverWasm.init === "function" && !self.FrameSolverWasm.isReady()) {
+      try { await self.FrameSolverWasm.init(); } catch (_) {}
+    }
     var t0 = Date.now();
     var result = null;
 
@@ -98,7 +108,11 @@ self.onmessage = function (ev) {
     }
 
     var elapsedMs = Date.now() - t0;
-    self.postMessage({ type: "done", jobId: jobId, kind: kind, result: result, elapsedMs: elapsedMs });
+    var ranSolver = (kind === "solveAllCases" || kind === "responseSpectrum" || kind === "bucklingAnalysis");
+    var lastUsedEngine = (ranSolver && self.FrameSolver && self.FrameSolver.getLastUsedEngine)
+      ? self.FrameSolver.getLastUsedEngine()
+      : null;
+    self.postMessage({ type: "done", jobId: jobId, kind: kind, result: result, elapsedMs: elapsedMs, lastUsedEngine: lastUsedEngine });
   } catch (err) {
     self.postMessage({
       type: "error",
@@ -107,4 +121,5 @@ self.onmessage = function (ev) {
       error: (err && err.message) ? err.message : String(err)
     });
   }
+  })();
 };

@@ -216,20 +216,19 @@
 
         <!-- 3. 分析常用命令 -->
         <div class="rib-strip" data-rib="analyze">
-          <button type="button" class="rbtn primary" id="rib-rebuild" data-i18n="rib.rebuild">▶ 静力计算（内置）</button>
+          <button type="button" class="rbtn primary" id="rib-rebuild" data-i18n="rib.rebuild">▶ 静力计算</button>
           <span class="rib-sep"></span>
           <button type="button" class="rbtn primary" data-rclick="btn-rs-run" data-i18n="rib.rsRun" title="按总信息第4页地震参数运行振型分解反应谱分析">▶ 计算反应谱</button>
-          <button type="button" class="rbtn" data-rclick="btn-rs-report" data-i18n="rib.rsReport" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
-          <button type="button" class="rbtn" data-rclick="btn-rs-xara" title="用 OpenSees (xara) 跑模态与反应谱并与自研模块交叉印证">⚖ OpenSees 对标</button>
           <span class="rib-sep"></span>
           <button type="button" class="rbtn primary" data-rclick="btn-buckle-run" title="运行 2D/3D 多阶弹性特征值屈曲分析（与反应谱平齐）">▶ 屈曲分析</button>
-          <button type="button" class="rbtn" data-rclick="btn-buckle-report" title="打开屈曲模态报告与局部/整体模态筛选">📊 屈曲报告</button>
-          <button type="button" class="rbtn" data-rclick="btn-buckle-xara" title="用 OpenSees (xara) 跑线性特征值屈曲并与内置求解器交叉印证">⚖ 屈曲对标</button>
           <span class="rib-sep"></span>
-          <button type="button" class="rbtn" data-rclick="btn-xara-run" data-i18n="rib.osRun">OpenSees 求解</button>
-          <button type="button" class="rbtn" data-rclick="btn-xara-back" data-i18n="rib.osBack">回到内置</button>
           <button type="button" class="rbtn" data-rclick="btn-os-import" data-i18n="rib.osImport">读取 .py/.tcl</button>
           <span class="rib-spacer"></span>
+          <select id="sel-solver-engine" class="rbtn" style="padding:2px 6px;height:26px;font-size:12px;width:auto;" title="切换求解引擎：faer WASM（默认）/ JS Skyline / OpenSees (xara)">
+            <option value="faer_wasm" selected>faer WASM</option>
+            <option value="js_skyline">JS Skyline</option>
+            <option value="opensees">OpenSees</option>
+          </select>
           <span class="rib-badge" id="rib-solver-badge" data-i18n="rib.solverBuiltin">求解：内置</span>
         </div>
 
@@ -547,6 +546,10 @@
                 <span class="rs-st-badge none" id="rs-status-badge-ana">未计算</span>
               </div>
               <div class="ov-brief-box" id="rs-summary-box" style="margin-top:6px">尚未运行反应谱分析；点击上方工具栏「▶ 计算反应谱」按 GB 50011 求解模态与 CQC/SRSS 响应。</div>
+              <div class="btn-strip" style="margin-top:6px">
+                <button id="btn-rs-report" type="button" data-i18n="rib.rsReport" title="打开反应谱计算书与振型预览">📊 反应谱报告</button>
+                <button id="btn-rs-xara" type="button" title="用 OpenSees (xara) 跑模态与反应谱并与自研模块交叉印证">⚖ OpenSees 对标</button>
+              </div>
             </div>
           </div>
           <!-- 2D/3D 线性特征值屈曲分析卡片（与反应谱平齐） -->
@@ -563,6 +566,10 @@
                 <span class="rs-st-badge none" id="buckle-status-badge-ana">未计算</span>
               </div>
               <div class="ov-brief-box" id="buckle-summary-box" style="margin-top:6px">尚未运行屈曲分析；点击上方工具栏「▶ 屈曲分析」求解 2D/3D 多阶屈曲系数 λcr 与失稳模态（联动计算长度/二阶/直接分析法）。</div>
+              <div class="btn-strip" style="margin-top:6px">
+                <button id="btn-buckle-report" type="button" title="打开屈曲模态报告与局部/整体模态筛选">📊 屈曲报告</button>
+                <button id="btn-buckle-xara" type="button" title="用 OpenSees (xara) 跑线性特征值屈曲并与内置求解器交叉印证">⚖ 屈曲对标</button>
+              </div>
             </div>
           </div>
           <div id="host-analyze-xara"></div>
@@ -856,11 +863,7 @@
             <button id="btn-chk-rules" type="button"></button>
             <button id="btn-chk-report" type="button"></button>
             <button id="btn-rs-run" type="button"></button>
-            <button id="btn-rs-report" type="button"></button>
-            <button id="btn-rs-xara" type="button"></button>
             <button id="btn-buckle-run" type="button"></button>
-            <button id="btn-buckle-report" type="button"></button>
-            <button id="btn-buckle-xara" type="button"></button>
             <button id="btn-xara-run" type="button"></button>
             <button id="btn-xara-back" type="button"></button>
             <button id="btn-os-import" type="button"></button>
@@ -2059,6 +2062,8 @@
 <script src="overall_report.js"></script>
 <script src="calcbook.js"></script>
 <script src="toolbox.js"></script>
+<script src="faer_wasm/framelab_faer_wasm.b64.js"></script>
+<script src="solver_wasm.js"></script>
 <script src="solver.js"></script>
 <script src="response_spectrum.js"></script>
 <script src="buckling_analysis.js"></script>
@@ -5339,6 +5344,7 @@
     var nextAna = selectAnaForViewCase(D.viewCase || "ALL_SUM", null);
     if (!nextAna) { rebuild({ async: true }); return; }
     ana = nextAna;
+    designKeep = false;
     if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }
     draw(); updatePopup(); updateCutPanel(false);
   }
@@ -6167,7 +6173,11 @@
       modelRev++;
       cancelAutoChain();
       lastExecSource = ""; lastExecRev = -1;
-      if (window.FrameCompute && !opts.keepJobs) { FrameCompute.cancelSlot("static"); }
+      if (window.FrameCompute && !opts.keepJobs) {
+        FrameCompute.cancelSlot("static");
+        FrameCompute.cancelSlot("spectrum");
+        FrameCompute.cancelSlot("design");
+      }
       dirtyFlags.static = false; dirtyFlags.spectrum = false; dirtyFlags.design = false;
       caseAnas = {};
       designRes = null; overallRes = null;
@@ -6192,7 +6202,11 @@
     if (typeof updateAutoLoadsUI === "function") { updateAutoLoadsUI(); }
     modelRev++;
     cancelAutoChain();
-    if (window.FrameCompute && !opts.keepJobs) { FrameCompute.cancelSlot("static"); }
+    if (window.FrameCompute && !opts.keepJobs) {
+      FrameCompute.cancelSlot("static");
+      FrameCompute.cancelSlot("spectrum");
+      FrameCompute.cancelSlot("design");
+    }
     // 智能大模型防卡顿：在「建模 / 荷载」阶段编辑大模型（或设为手动模式）时，仅做 60fps 几何刷新并标记待计算
     if (opts.deferIfLarge !== false && !opts.sync && window.FrameCompute &&
         (D.menu === "model" || D.menu === "load") &&
@@ -10847,7 +10861,43 @@
       $("st-solver-info").textContent = solverTxt;
     }
     if ($("rib-solver-badge")) {
-      $("rib-solver-badge").textContent = (anaSource === "xara") ? _t("rib.solverOs") : _t("rib.solverBuiltin");
+      var _badgeEl = $("rib-solver-badge");
+      var _selEl = $("sel-solver-engine");
+      if (anaSource === "xara") {
+        if (_selEl && _selEl.value !== "opensees") { _selEl.value = "opensees"; }
+        _badgeEl.textContent = _t("rib.solverOs");
+        _badgeEl.title = "当前结果来自 OpenSees (xara)";
+      } else if (_selEl && _selEl.value === "opensees") {
+        _badgeEl.textContent = _t("rib.solverOs") + "（待计算）";
+        _badgeEl.title = "已选择 OpenSees (xara) 引擎；点击「静力计算」「计算反应谱」或「屈曲分析」将调用 OpenSees 求解";
+      } else {
+        var _cfgEng = (window.FrameSolver && FrameSolver.getSolverEngine) ? FrameSolver.getSolverEngine() : "faer_wasm";
+        var _lastEng = (window.FrameSolver && FrameSolver.getLastUsedEngine) ? FrameSolver.getLastUsedEngine() : null;
+        var _engTag = _lastEng || _cfgEng;
+        var _wasmReady = !!(window.FrameSolverWasm && typeof FrameSolverWasm.isReady === "function" && FrameSolverWasm.isReady());
+        var _engLabel = "faer WASM";
+        var _engTitle = "";
+        if (_engTag === "faer_wasm") {
+          _engLabel = "faer WASM";
+          _engTitle = _lastEng ? "最近一次求解使用 Rust faer WASM 稀疏求解器" : "默认使用 Rust faer WASM 稀疏求解器（失败自动回退至 JS Skyline）";
+        } else if (_engTag === "js_skyline_fallback") {
+          _engLabel = "JS 回退";
+          _engTitle = "faer WASM 分解失败，已自动回退至内置 JS Skyline 求解器";
+        } else if (_cfgEng === "faer_wasm") {
+          if (_wasmReady) {
+            _engLabel = "JS Skyline（小模型）";
+            _engTitle = "当前配置为 faer WASM；≤60 自由度小模型走 JS Skyline 直解更快，大模型自动使用 faer WASM";
+          } else {
+            _engLabel = "JS 回退（WASM 未就绪）";
+            _engTitle = "当前配置为 faer WASM，但 WASM 模块尚未就绪，已使用 JS Skyline 求解器";
+          }
+        } else {
+          _engLabel = "JS Skyline";
+          _engTitle = "当前已切换为内置 JS Skyline 求解器";
+        }
+        _badgeEl.textContent = _t("rib.solverBuiltin") + " · " + _engLabel;
+        _badgeEl.title = _engTitle;
+      }
     }
   }
 
@@ -11600,6 +11650,15 @@
     }
     if ($("rib-rebuild")) {
       $("rib-rebuild").addEventListener("click", function () {
+        var selEng = $("sel-solver-engine");
+        if (selEng && selEng.value === "opensees") {
+          if (window.FrameXara && typeof FrameXara.runFromUI === "function") {
+            FrameXara.runFromUI();
+          } else if ($("btn-xara-run")) {
+            $("btn-xara-run").click();
+          }
+          return;
+        }
         if (window.FrameCompute) { rebuildAsync(); }
         else { rebuild(); updateAnalyzeStats(); }
       });
@@ -12439,6 +12498,7 @@
     D.bays = 1; D.stories = 2; D.W = 6; D.h = 4; D.NSUB = 1; D.AMESH = 2; D.HMAX = 1.0; D.mag = 1; D.dscale = 1; D.loadScale = 1; D.displayScale = 1; D.colorMode = "default"; D.view = "model"; D.menu = "model";
     D.autoSelfWeight = true;
     D.autoSlabSelfWeight = true;
+    D.autoComputeMode = "smart";
     if (window.FrameOverallReport) { D.overallCfg = FrameOverallReport.defaultConfig(); }
     D.showAxial = false; D.showMoment = true; D.showShear = false; D.showLoadVals = true; D.showForceVals = false; D.showDispVals = false; D.showExtreme = false;
     D.loadFilter = defaultLoadFilter();
@@ -12822,13 +12882,21 @@
     setExternalAna: function (extAna, meta) {
       // 接入外部求解器（如 xara/OpenSees）结果：直接显示，不经过内置 analyze()
       ana = extAna; anaSource = "xara"; anaXaraMeta = meta || null;
+      if ($("sel-solver-engine")) { $("sel-solver-engine").value = "opensees"; }
       try { ana.shellCuts = buildShellCuts(model.areas || [], ana.areaGrid || {}, ana.areaElems || []); } catch (e) {}
       try { ana.cutResults = recomputeCutResults(); } catch (e) {}
       syncRibbonToggles();
       draw(); updatePopup(); updateCutPanel(false);
       return ana;
     },
-    clearExternalAna: function () { anaSource = "builtin"; anaXaraMeta = null; rebuild(); },
+    getAnaSource: function () { return anaSource; },
+    clearExternalAna: function () {
+      anaSource = "builtin"; anaXaraMeta = null;
+      if ($("sel-solver-engine") && $("sel-solver-engine").value === "opensees") {
+        $("sel-solver-engine").value = (window.FrameSolver && FrameSolver.getSolverEngine) ? FrameSolver.getSolverEngine() : "faer_wasm";
+      }
+      rebuild();
+    },
     openDoc: function (name, snap, opts) { openDocument(name, snap, opts); return true; },
     buildProjectBundle: function (name) { return buildCurrentProjectBundle(name); },
     applyProjectBundle: function (parsed, name, ioBinding) { applyLoadedProjectBundle(parsed, name, ioBinding); return true; },
@@ -13642,5 +13710,44 @@
 </script>
 <script src="xara.js"></script>
 <script src="opensees_import.js"></script>
+<script>
+(function () {
+  var sel = document.getElementById("sel-solver-engine");
+  if (!sel || !window.FrameSolver || !FrameSolver.setSolverEngine) { return; }
+  var saved = null;
+  try { saved = localStorage.getItem("framelab_solver_engine"); } catch (_) {}
+  var initEng = (saved === "js_skyline" || saved === "faer_wasm" || saved === "opensees") ? saved : "faer_wasm";
+  sel.value = initEng;
+  if (initEng !== "opensees") {
+    FrameSolver.setSolverEngine(initEng);
+  }
+  if (FrameSolver.setLastUsedEngine) { FrameSolver.setLastUsedEngine(null); }
+  if (window.FrameLab && typeof window.FrameLab.updateAnalyzeStats === "function") {
+    window.FrameLab.updateAnalyzeStats();
+  }
+  sel.addEventListener("change", function () {
+    var v = (sel.value === "js_skyline" || sel.value === "opensees") ? sel.value : "faer_wasm";
+    try { localStorage.setItem("framelab_solver_engine", v); } catch (_) {}
+    if (v === "opensees") {
+      if (window.FrameLab && typeof window.FrameLab.updateAnalyzeStats === "function") {
+        window.FrameLab.updateAnalyzeStats();
+      }
+      return;
+    }
+    FrameSolver.setSolverEngine(v);
+    if (FrameSolver.setLastUsedEngine) { FrameSolver.setLastUsedEngine(null); }
+    if (FrameSolver.clearFactorCache) { FrameSolver.clearFactorCache(); }
+    if (window.FrameLab && typeof window.FrameLab.clearExternalAna === "function" &&
+        window.FrameLab.getAnaSource && window.FrameLab.getAnaSource() === "xara") {
+      window.FrameLab.clearExternalAna();
+    } else if (window.FrameLab && typeof window.FrameLab.updateAnalyzeStats === "function") {
+      window.FrameLab.updateAnalyzeStats();
+    }
+    if (typeof window.FrameLab !== "undefined" && typeof window.FrameLab.analyze === "function") {
+      try { window.FrameLab.analyze(); } catch (_) {}
+    }
+  });
+})();
+</script>
 </body>
 </html>
