@@ -300,6 +300,16 @@
     d[o + 3] = c[0]; d[o + 4] = c[1]; d[o + 5] = c[2]; d[o + 6] = c[3];
     this.len = o + 7;
   };
+  FloatGrower.prototype.pushLineGrad = function (p0, p1, c0, c1) {
+    this.ensure(14);
+    var d = this.data, o = this.len;
+    d[o] = p0[0]; d[o + 1] = p0[1]; d[o + 2] = p0[2];
+    d[o + 3] = c0[0]; d[o + 4] = c0[1]; d[o + 5] = c0[2]; d[o + 6] = c0[3];
+    o += 7;
+    d[o] = p1[0]; d[o + 1] = p1[1]; d[o + 2] = p1[2];
+    d[o + 3] = c1[0]; d[o + 4] = c1[1]; d[o + 5] = c1[2]; d[o + 6] = c1[3];
+    this.len = o + 7;
+  };
 
   function distSqPt(a, b) {
     var dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
@@ -506,6 +516,14 @@
         accPt(rf.p0); accPt(rf.p1);
         var rC = [rigidCol[0], rigidCol[1], rigidCol[2], alpha];
         (rC[3] < 0.992 ? trLine : opLine).pushLine(rf.p0, rf.p1, rC);
+      } else if (rt === 7) {
+        // 线框/云图杆件线段（支持两端独立顶点色插值，替代逐段 createLinearGradient）
+        accPt(rf.p0); accPt(rf.p1);
+        var lc0 = parseColor01(rf.col0 || rf.colA || "#cbd5e1", alpha);
+        var lc1 = rf.col1 ? parseColor01(rf.col1, alpha) : lc0;
+        var lDst7 = (lc0[3] < 0.992 || lc1[3] < 0.992) ? trLine : opLine;
+        if (rf.col1) { lDst7.pushLineGrad(rf.p0, rf.p1, lc0, lc1); }
+        else { lDst7.pushLine(rf.p0, rf.p1, lc0); }
       }
     }
 
