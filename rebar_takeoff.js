@@ -195,9 +195,23 @@
         C20: 410, C25: 430, C30: 450, C35: 475,
         C40: 505, C45: 540, C50: 585, C55: 620, C60: 660
       },
+      steelLossPct: 3.0,
+      boltLossPct: 2.0,
       steel: {
         Q235: 7600,
         Q355: 8100
+      },
+      steelMulti: {
+        colTon: 6600,
+        beamTon: 6200,
+        braceTon: 6300,
+        connTon: 6800,
+        hsBoltSet: 8.5,
+        anchorBoltSet: 45.0,
+        studEach: 5.5,
+        deckM2: 145,
+        firePaintM2: 68,
+        antiRustM2: 32
       },
       formworkPerM2: 58.0
     };
@@ -216,6 +230,11 @@
         C20: 340, C25: 360, C30: 380, C35: 405,
         C40: 435, C45: 470, C50: 515, C55: 550, C60: 590
       };
+      base.steelMulti = {
+        colTon: 4650, beamTon: 4450, braceTon: 4500, connTon: 4750,
+        hsBoltSet: 5.2, anchorBoltSet: 28.0, studEach: 3.0,
+        deckM2: 88, firePaintM2: 38, antiRustM2: 16
+      };
       base.formworkPerM2 = 28.0;
     }
     if (!overrides) { return base; }
@@ -224,6 +243,7 @@
     if (overrides.joints) { out.joints = Object.assign({}, base.joints, overrides.joints); }
     if (overrides.concrete) { out.concrete = Object.assign({}, base.concrete, overrides.concrete); }
     if (overrides.steel) { out.steel = Object.assign({}, base.steel, overrides.steel); }
+    if (overrides.steelMulti) { out.steelMulti = Object.assign({}, base.steelMulti, overrides.steelMulti); }
     return out;
   }
 
@@ -3236,17 +3256,60 @@
       });
     });
 
-    // 4. 型钢工程（如有钢-砼混合构件）
+    // 4. 钢结构工程（多高层钢构分部分项清单 GB/T 50854-2024，含节点用钢量、螺栓、楼承板、防火防腐）
     var steelCostYuan = 0;
-    var steelTon = num(takeoffRes.totals && takeoffRes.totals.steelProfileKg, 0) / 1000;
-    if (steelTon > 1e-5) {
-      var upS = num(pCfg.steel.Q355, 8100);
-      steelCostYuan = steelTon * upS;
-      lineItems.push({
-        group: "型钢工程", key: "steel.Q355", label: "钢结构/型钢构件",
-        unit: "t", netQty: Number(steelTon.toFixed(3)), billedQty: Number(steelTon.toFixed(3)),
-        unitPrice: upS, amountYuan: Number(steelCostYuan.toFixed(2))
-      });
+    var stTk = takeoffRes && takeoffRes.steelTakeoff;
+    if (stTk && stTk.hasSteel) {
+      var sLoss = 1 + num(pCfg.steelLossPct, 3.0) / 100;
+      var bLoss = 1 + num(pCfg.boltLossPct, 2.0) / 100;
+      var smP = pCfg.steelMulti || {};
+      var pushSteelItem = function (grp, key, lbl, unit, netQ, lossMul, up, dec) {
+        if (!netQ || netQ <= 1e-6) { return; }
+        var billQ = unit === "套" || unit === "个" ? Math.ceil(netQ * lossMul) : (netQ * lossMul);
+        var amt = billQ * up;
+        steelCostYuan += amt;
+        lineItems.push({
+          group: grp, key: key, label: lbl, unit: unit,
+          netQty: Number(netQ.toFixed(dec != null ? dec : 3)),
+          billedQty: Number(billQ.toFixed(dec != null ? dec : 3)),
+          unitPrice: up, amountYuan: Number(amt.toFixed(2))
+        });
+      };
+      var bk = stTk.byKindKg || {};
+      pushSteelItem("钢结构主体", "steelMulti.colTon", "实腹/箱形钢柱制作安装 (GZ)", "t", (bk.col || 0) / 1000, sLoss, num(smP.colTon, 6600), 3);
+      pushSteelItem("钢结构主体", "steelMulti.beamTon", "框架钢主梁制作安装 (GL，柱外皮净跨)", "t", (bk.mainBeam || 0) / 1000, sLoss, num(smP.beamTon, 6200), 3);
+      pushSteelItem("钢结构主体", "steelMulti.beamTon", "钢次梁制作安装 (GCL，铰接净跨)", "t", (bk.subBeam || 0) / 1000, sLoss, num(smP.beamTon, 6200), 3);
+      pushSteelItem("钢结构主体", "steelMulti.braceTon", "中心钢支撑制作安装 (ZC)", "t", (bk.brace || 0) / 1000, sLoss, num(smP.braceTon, 6300), 3);
+      pushSteelItem("钢结构节点", "steelMulti.connTon", "钢节点板/内隔板/加劲肋/柱脚/补强板 (外接矩形实算)", "t", (stTk.connActualKg || 0) / 1000, sLoss, num(smP.connTon, 6800), 3);
+      if (stTk.bolts && stTk.bolts.hsTotal > 0) {
+        pushSteelItem("紧固件连接", "steelMulti.hsBoltSet", "10.9级高强摩擦型螺栓 (M16~M30汇总)", "套", stTk.bolts.hsTotal, bLoss, num(smP.hsBoltSet, 8.5), 0);
+      }
+      if (stTk.bolts && stTk.bolts.anchorTotal > 0) {
+        pushSteelItem("紧固件连接", "steelMulti.anchorBoltSet", "柱脚地脚锚栓 (含双螺母垫板)", "套", stTk.bolts.anchorTotal, 1.0, num(smP.anchorBoltSet, 45.0), 0);
+      }
+      if (stTk.studCount > 0) {
+        pushSteelItem("紧固件连接", "steelMulti.studEach", "Φ19圆柱头焊钉/栓钉", "个", stTk.studCount, 1.02, num(smP.studEach, 5.5), 0);
+      }
+      if (stTk.deckAreaM2 > 0) {
+        pushSteelItem("楼板与涂装", "steelMulti.deckM2", "压型钢板/钢筋桁架楼承板 (扣柱截面)", "m²", stTk.deckAreaM2, 1.02, num(smP.deckM2, 145), 1);
+      }
+      if (stTk.fireAreaM2 > 0) {
+        pushSteelItem("楼板与涂装", "steelMulti.firePaintM2", "钢结构防火涂料涂装 (扣梁顶面)", "m²", stTk.fireAreaM2, 1.0, num(smP.firePaintM2, 68), 1);
+      }
+      if (stTk.antiRustAreaM2 > 0) {
+        pushSteelItem("楼板与涂装", "steelMulti.antiRustM2", "抛丸除锈与防腐底漆/面漆涂装", "m²", stTk.antiRustAreaM2, 1.0, num(smP.antiRustM2, 32), 1);
+      }
+    } else {
+      var steelTon = num(takeoffRes.totals && takeoffRes.totals.steelProfileKg, 0) / 1000;
+      if (steelTon > 1e-5) {
+        var upS = num(pCfg.steel.Q355, 8100);
+        steelCostYuan = steelTon * upS;
+        lineItems.push({
+          group: "型钢工程", key: "steel.Q355", label: "钢结构/型钢构件",
+          unit: "t", netQty: Number(steelTon.toFixed(3)), billedQty: Number(steelTon.toFixed(3)),
+          unitPrice: upS, amountYuan: Number(steelCostYuan.toFixed(2))
+        });
+      }
     }
 
     // 5. 模板参考项
@@ -3266,6 +3329,7 @@
     var totalDirectWithFw = totalDirectNoFw + formworkCostYuan;
     var activeTotal = pCfg.includeFormwork ? totalDirectWithFw : totalDirectNoFw;
     var floorArea = num(takeoffRes.totals && takeoffRes.totals.floorAreaM2, 0);
+    if (floorArea <= 1 && stTk && stTk.floorAreaM2 > 1) { floorArea = stTk.floorAreaM2; }
 
     return {
       priceCfg: pCfg,
@@ -3281,6 +3345,7 @@
       costPerM2Yuan: floorArea > 0 ? Number((activeTotal / floorArea).toFixed(2)) : 0,
       rebarSharePct: activeTotal > 0 ? Number((rebarCostYuan / activeTotal * 100).toFixed(1)) : 0,
       concSharePct: activeTotal > 0 ? Number((concCostYuan / activeTotal * 100).toFixed(1)) : 0,
+      steelSharePct: activeTotal > 0 ? Number((steelCostYuan / activeTotal * 100).toFixed(1)) : 0,
       lineItems: lineItems
     };
   }
@@ -3597,6 +3662,36 @@
       warnings: warnings
     };
 
+    var smTk = (typeof window !== "undefined" ? window.FrameSteelMulti : (typeof globalThis !== "undefined" ? globalThis.FrameSteelMulti : null)) || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+    if (smTk && typeof smTk.calcSteelTakeoff === "function" && ctx && ctx.model) {
+      result.steelTakeoff = smTk.calcSteelTakeoff(ctx.model, ctx);
+      if (result.steelTakeoff && result.steelTakeoff.hasSteel) {
+        if (result.totals.floorAreaM2 <= 1 && result.steelTakeoff.floorAreaM2 > 1) {
+          result.totals.floorAreaM2 = Number(result.steelTakeoff.floorAreaM2.toFixed(2));
+        }
+        // 同步精准实算钢材总重(含节点板)，修复旧版按矩形毛截面面积估算造成的偏大
+        result.totals.steelProfileKg = Number((result.steelTakeoff.grossSteelTon * 1000).toFixed(2));
+        // 若采用 twoWay 导荷未生成楼板壳单元，按组合/桁架楼承板实算补齐 C30 现浇层混凝土与附加楼板钢筋（楼承板作永久底模，不计木模）
+        if (result.totals.concNetVolM3 < 0.5 && result.steelTakeoff.deckConcM3 > 0) {
+          var dcM3 = result.steelTakeoff.deckConcM3;
+          var dcRaw = Number((dcM3 * 1.015).toFixed(2));
+          var dsRebar = result.steelTakeoff.deckSlabRebarKg || 0;
+          result.totals.concNetVolM3 = dcM3;
+          result.totals.concRawVolM3 = dcRaw;
+          result.totals.concM3PerM2 = result.totals.floorAreaM2 > 0 ? Number((dcM3 / result.totals.floorAreaM2).toFixed(3)) : 0;
+          result.byCategory.slab.concM3 = dcM3;
+          result.concByGrade.C30 = dcM3;
+          if (result.totals.rebarTotalKg < 1 && dsRebar > 0) {
+            result.totals.rebarTotalKg = Number(dsRebar.toFixed(2));
+            result.totals.rebarTotalTon = Number((dsRebar / 1000).toFixed(3));
+            result.totals.rebarKgPerM2 = result.totals.floorAreaM2 > 0 ? Number((dsRebar / result.totals.floorAreaM2).toFixed(2)) : 0;
+            result.byCategory.slab.rebarKg = Number(dsRebar.toFixed(2));
+            result.byCategory.slab.pct = 100;
+            result.byGradeDia.push({ grade: "HRB400", dia: 10, band: "d_le_10", weightKg: Number(dsRebar.toFixed(2)), pct: 100, lengthM: Number((dsRebar / 0.617).toFixed(1)) });
+          }
+        }
+      }
+    }
     result.budget = computeBudgetCost(result, priceCfg);
     // 分摊各层参考直接造价 (万元)
     var avgRebarPrice = result.totals.rebarTotalTon > 0 ? (result.budget.rebarCostYuan / result.totals.rebarTotalTon) : 4900;
@@ -3605,10 +3700,6 @@
       var estYuan = (sb.totalRebarKg / 1000) * avgRebarPrice + sb.totalConcM3 * avgConcPrice + sb.couplers * 10 + sb.welds * 4.5;
       sb.estCostWan = Number((estYuan / 10000).toFixed(2));
     });
-    var smTk = (typeof window !== "undefined" ? window.FrameSteelMulti : (typeof globalThis !== "undefined" ? globalThis.FrameSteelMulti : null)) || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
-    if (smTk && typeof smTk.calcSteelTakeoff === "function" && ctx && ctx.model) {
-      result.steelTakeoff = smTk.calcSteelTakeoff(ctx.model, ctx);
-    }
     return result;
   }
 
@@ -3635,6 +3726,10 @@
       couplersTotal: diffObj(baselineRes.totals.couplersTotal, currentRes.totals.couplersTotal),
       totalDirectWan: diffObj(baselineRes.budget.totalDirectWan, currentRes.budget.totalDirectWan),
       costPerM2Yuan: diffObj(baselineRes.budget.costPerM2Yuan, currentRes.budget.costPerM2Yuan),
+      steelGrossTon: diffObj(baselineRes.steelTakeoff ? baselineRes.steelTakeoff.grossSteelTon : 0, currentRes.steelTakeoff ? currentRes.steelTakeoff.grossSteelTon : 0),
+      steelKgPerM2: diffObj(baselineRes.steelTakeoff ? baselineRes.steelTakeoff.kgPerM2 : 0, currentRes.steelTakeoff ? currentRes.steelTakeoff.kgPerM2 : 0),
+      steelConnTon: diffObj(baselineRes.steelTakeoff ? baselineRes.steelTakeoff.connAllowanceTon : 0, currentRes.steelTakeoff ? currentRes.steelTakeoff.connAllowanceTon : 0),
+      hsBoltsTotal: diffObj(baselineRes.steelTakeoff && baselineRes.steelTakeoff.bolts ? baselineRes.steelTakeoff.bolts.hsTotal : 0, currentRes.steelTakeoff && currentRes.steelTakeoff.bolts ? currentRes.steelTakeoff.bolts.hsTotal : 0),
       byCategory: byCategory
     };
   }
@@ -4103,6 +4198,30 @@
       + sheet("钢筋规格汇总表", s2)
       + sheet("分层分构件表", s3)
       + sheet("构件计算式明细表", s4)
+      + (function () {
+          var st = takeoffRes && takeoffRes.steelTakeoff;
+          if (!st || !st.hasSteel) { return ""; }
+          var s5 = [row([cell("类别"), cell("材质"), cell("截面规格"), cell("根数"), cell("轴线长(m)"), cell("扣减净长(m)"), cell("净重(t)"), cell("防火面积(m²)")])];
+          (st.bySection || []).forEach(function (sec) {
+            s5.push(row([cell(sec.catName), cell(sec.grade), cell(sec.secStr), cell(sec.count, "Number"), cell(Number(sec.totalClLenM.toFixed(2)), "Number"), cell(Number(sec.totalNetLenM.toFixed(2)), "Number"), cell(Number((sec.netWeightKg / 1000).toFixed(3)), "Number"), cell(Number(sec.fireAreaM2.toFixed(2)), "Number")]));
+          });
+          s5.push(row([cell("---"), cell("节点明细"), cell("节点类型"), cell("数量"), cell("高强螺栓/锚栓"), cell("实算重(kg)"), cell("实算重(t)"), cell("占比%")]));
+          var cb = st.connBreakdown || {};
+          Object.keys(cb).forEach(function (k) {
+            var it = cb[k];
+            if (!it || it.weightKg <= 0) { return; }
+            var pct = st.netSteelTon > 0 ? Number(((it.weightKg / 1000) / st.netSteelTon * 100).toFixed(2)) : 0;
+            s5.push(row([cell(it.code), cell("节点板"), cell(it.name), cell(it.count, "Number"), cell(it.boltCount || it.anchorCount || 0, "Number"), cell(Number(it.weightKg.toFixed(1)), "Number"), cell(Number((it.weightKg / 1000).toFixed(3)), "Number"), cell(pct, "Number")]));
+          });
+          var s6 = [row([cell("紧固件规格"), cell("梁柱栓焊(套)"), cell("主次梁铰接(套)"), cell("支撑节点(套)"), cell("柱拼接(套)"), cell("净数量(套)"), cell("含2%损耗(套)")])];
+          ((st.bolts && st.bolts.hsByDia) || []).forEach(function (b) {
+            s6.push(row([cell(b.label), cell(b.beamCol, "Number"), cell(b.subPin, "Number"), cell(b.brace, "Number"), cell(b.colSplice, "Number"), cell(b.total, "Number"), cell(Math.ceil(b.total * 1.02), "Number")]));
+          });
+          ((st.bolts && st.bolts.anchorByDia) || []).forEach(function (a) {
+            s6.push(row([cell(a.label), cell(0, "Number"), cell(0, "Number"), cell(0, "Number"), cell(0, "Number"), cell(a.count, "Number"), cell(a.count, "Number")]));
+          });
+          return sheet("钢构构件与节点明细", s5) + sheet("高强螺栓与锚栓统计", s6);
+        })()
       + '</Workbook>';
   }
 

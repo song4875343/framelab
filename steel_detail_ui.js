@@ -284,7 +284,7 @@
         '翼缘分担弯矩 M<sub>f</sub> = ' + fx(res.Mf, 1) + ' kN·m（占比 ' + fx(res.flangeShare * 100, 1) + '%），翼缘拉力 N<sub>f</sub> = ' + fx(res.Nf, 1) + ' kN。<br/>' +
         '焊缝正应力 σ = N<sub>f</sub> / (B<sub>b</sub>·t<sub>fb</sub>) = <b>' + esc(res.checks[0].val) + '</b> ≤ f<sub>t</sub><sup>w</sup> = ' + esc(res.checks[0].lim) + '（η=' + fx(res.checks[0].eta, 2) + '）</p>');
       h.push('<p><b>2. 梁腹板高强摩擦型螺栓剪切板连接</b><br/>' +
-        '布置 ' + res.nBolts + '×M' + res.boltD + '（10.9S，' + num(p.boltRows, 4) + '行×' + num(p.boltCols, 1) + '列），剪切板 t=' + res.tTab + 'mm，h=' + fx(res.hTab, 0) + 'mm。<br/>' +
+        '布置 ' + res.nBolts + '×M' + res.boltD + '（10.9S，' + (res.shearModeText || '单板单剪') + '，' + num(p.boltRows, 4) + '行×' + num(p.boltCols, 1) + '列），剪切板 ' + (res.nPlates || 1) + '×' + res.tTab + 'mm，h=' + fx(res.hTab, 0) + 'mm。<br/>' +
         '单栓最大剪力 V<sub>max</sub> = <b>' + esc(res.checks[1].val) + '</b> ≤ N<sub>v</sub><sup>b</sup> = ' + esc(res.checks[1].lim) + '（η=' + fx(res.checks[1].eta, 2) + '）</p>');
       h.push('<p><b>3. 柱节点域抗剪与内隔板构造</b><br/>' +
         '节点域体积 V<sub>p</sub> = ' + fx(res.Vp / 1e6, 2) + '×10<sup>6</sup> mm³，剪应力 τ = <b>' + esc(res.checks[4].val) + '</b> ≤ 限值 ' + esc(res.checks[4].lim) +
@@ -526,17 +526,67 @@
     var prefixCounter = {};
     var groups = [];
     var codeByKey = {};
+    function autoOptimizeGroupParams(mode, baseP) {
+      if (mode === "bolt_weld" && sm && typeof sm.autoConfigBoltWeldJoint === "function") {
+        var optBw = sm.autoConfigBoltWeldJoint(baseP);
+        return optBw && optBw.params ? Object.assign({}, baseP, optBw.params) : baseP;
+      }
+      if (mode === "sub_pin") {
+        var pS = Object.assign({}, baseP);
+        var diasS = [20, 22, 24];
+        for (var di = 0; di < diasS.length; di++) {
+          for (var nr = 2; nr <= 6; nr++) {
+            for (var tp = 8; tp <= 14; tp += 2) {
+              var candS = Object.assign({}, pS, { boltD: diasS[di], boltRows: nr, plateT: tp, weldHf: Math.min(tp, 10) });
+              if (calcSubPinJoint(candS).ok) { return candS; }
+            }
+          }
+        }
+        return pS;
+      }
+      if (mode === "brace_gusset") {
+        var pB = Object.assign({}, baseP);
+        var diasB = [20, 22, 24];
+        for (var bi = 0; bi < diasB.length; bi++) {
+          for (var bc = 1; bc <= 2; bc++) {
+            for (var br = 3; br <= 6; br++) {
+              for (var gt = 12; gt <= 20; gt += 2) {
+                var candB = Object.assign({}, pB, { boltD: diasB[bi], boltCols: bc, boltRows: br, gussetT: gt, weldHf: Math.min(gt, 12) });
+                if (calcBraceGussetJoint(candB).ok) { return candB; }
+              }
+            }
+          }
+        }
+        return pB;
+      }
+      if (mode === "col_base") {
+        var pC = Object.assign({}, baseP);
+        var ancDs = [24, 27, 30, 36, 42];
+        var tps = [24, 28, 32, 36, 42];
+        for (var ai = 0; ai < ancDs.length; ai++) {
+          for (var ti = 0; ti < tps.length; ti++) {
+            var candC = Object.assign({}, pC, { anchorD: ancDs[ai], tp: tps[ti], anchorN: ancDs[ai] >= 36 ? 10 : 8 });
+            if (calcColBaseJoint(candC).ok) { return candC; }
+          }
+        }
+        return pC;
+      }
+      return baseP;
+    }
+
     Object.keys(groupsMap).forEach(function (key) {
       var gr = groupsMap[key];
       prefixCounter[gr.prefix] = (prefixCounter[gr.prefix] || 0) + 1;
       var code = gr.prefix + "-" + prefixCounter[gr.prefix];
       codeByKey[key] = code;
-      var effParams = state.jointOverrides[code] ? Object.assign({}, gr.baseParams, state.jointOverrides[code]) : Object.assign({}, gr.baseParams);
+      var autoBase = autoOptimizeGroupParams(gr.mode, gr.baseParams);
+      gr.baseParams = autoBase;
+      var effParams = state.jointOverrides[code] ? Object.assign({}, autoBase, state.jointOverrides[code]) : Object.assign({}, autoBase);
       var calc = calcGroup(gr.mode, effParams);
       groups.push({
         code: code, key: key, mode: gr.mode, title: gr.title,
         count: gr.count, instances: gr.instances,
-        baseParams: gr.baseParams, calc: calc, ok: calc.ok, maxEta: calc.maxEta
+        baseParams: autoBase, calc: calc, ok: calc.ok, maxEta: calc.maxEta
       });
     });
 
@@ -623,20 +673,40 @@
       }
     });
 
-    // 钢梁（主梁粗实线 / 次梁绿色虚线+两端铰接圆圈）
+    // 钢梁（主梁粗实线 + 柱边刚接实心倒三角▼ / 次梁绿色虚线 + 两端铰接空心圆圈○）
+    var colNodeSet = {};
+    d.floorCols.forEach(function (fc) { colNodeSet[fc.n.id] = true; });
+    var drawRigidTri = function (cx, cy, color) {
+      // 标准钢结构平面图刚接符号：实心倒三角 ▼
+      var pts = (cx - 5.5).toFixed(1) + "," + (cy - 4.5).toFixed(1) + " " +
+                (cx + 5.5).toFixed(1) + "," + (cy - 4.5).toFixed(1) + " " +
+                cx.toFixed(1) + "," + (cy + 5.5).toFixed(1);
+      p.push('<polygon points="' + pts + '" fill="' + color + '" stroke="' + bg + '" stroke-width="0.9"/>');
+    };
+    var drawPinCircle = function (cx, cy, color) {
+      p.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.2" fill="' + bg + '" stroke="' + color + '" stroke-width="1.6"/>');
+    };
     d.floorBeams.forEach(function (fb) {
       var x1 = px(fb.nA.x), y1 = py(fb.nA.y), x2 = px(fb.nB.x), y2 = py(fb.nB.y);
+      var dx = x2 - x1, dy = y2 - y1;
+      var Lpx = Math.hypot(dx, dy) || 1;
+      var ux = dx / Lpx, uy = dy / Lpx;
+      var offA = Math.min(Lpx * 0.22, colNodeSet[fb.m.a] ? 15 : 8);
+      var offB = Math.min(Lpx * 0.22, colNodeSet[fb.m.b] ? 15 : 8);
+      var rigidC = dark ? "#f8fafc" : "#0f172a";
       if (fb.isSub) {
         p.push('<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + subC + '" stroke-width="2.2" stroke-dasharray="7,4"/>');
-        p.push('<circle cx="' + (x1 + (x2 - x1) * 0.06).toFixed(1) + '" cy="' + (y1 + (y2 - y1) * 0.06).toFixed(1) + '" r="3.5" fill="' + bg + '" stroke="' + subC + '" stroke-width="1.5"/>');
-        p.push('<circle cx="' + (x2 - (x2 - x1) * 0.06).toFixed(1) + '" cy="' + (y2 - (y2 - y1) * 0.06).toFixed(1) + '" r="3.5" fill="' + bg + '" stroke="' + subC + '" stroke-width="1.5"/>');
+        drawPinCircle(x1 + ux * offA, y1 + uy * offA, subC);
+        drawPinCircle(x2 - ux * offB, y2 - uy * offB, subC);
       } else {
         p.push('<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + beamC + '" stroke-width="4"/>');
+        if (colNodeSet[fb.m.a]) { drawRigidTri(x1 + ux * offA, y1 + uy * offA, rigidC); }
+        if (colNodeSet[fb.m.b]) { drawRigidTri(x2 - ux * offB, y2 - uy * offB, rigidC); }
       }
       if (state.showBeamTag) {
         var mx = 0.5 * (x1 + x2), my = 0.5 * (y1 + y2);
         var isVert = Math.abs(y2 - y1) > Math.abs(x2 - x1);
-        var lenPx = Math.hypot(x2 - x1, y2 - y1);
+        var lenPx = Lpx;
         if (lenPx > 46) {
           if (isVert) {
             p.push('<text x="' + (mx + 6).toFixed(1) + '" y="' + (my + 3).toFixed(1) + '" fill="' + (fb.isSub ? subC : tx1) + '" font-size="10" font-weight="600">' + esc(fb.code) + '</text>');
@@ -702,12 +772,22 @@
       });
     }
 
-    // 底部图例
+    // 底部标准图例（两行清晰排版，含钢构刚接实心倒三角▼与铰接空心圆圈○）
+    var lgRigidC = dark ? "#f8fafc" : "#0f172a";
     p.push('<g transform="translate(54,884)">' +
-      '<line x1="0" y1="0" x2="28" y2="0" stroke="' + beamC + '" stroke-width="4"/><text x="36" y="4" fill="' + tx2 + '" font-size="11">钢主梁 GL（栓焊刚接）</text>' +
-      '<line x1="190" y1="0" x2="218" y2="0" stroke="' + subC + '" stroke-width="2.2" stroke-dasharray="7,4"/><circle cx="192" cy="0" r="3" fill="' + bg + '" stroke="' + subC + '"/><circle cx="216" cy="0" r="3" fill="' + bg + '" stroke="' + subC + '"/><text x="226" y="4" fill="' + tx2 + '" font-size="11">钢次梁 GCL（两端铰接）</text>' +
-      '<rect x="382" y="-7" width="14" height="14" fill="none" stroke="' + colC + '" stroke-width="2"/><text x="404" y="4" fill="' + tx2 + '" font-size="11">钢柱 GZ</text>' +
-      '<rect x="466" y="-7" width="28" height="14" rx="2" fill="rgba(22,163,74,.2)" stroke="#22c55e"/><text x="502" y="4" fill="' + tx2 + '" font-size="11">归并节点（点击弹出计算书与参数）</text>' +
+      '<rect x="-12" y="-16" width="906" height="58" rx="4" fill="' + (dark ? "rgba(15,23,42,0.72)" : "rgba(241,245,249,0.85)") + '" stroke="' + gridC + '" stroke-width="1"/>' +
+      '<text x="0" y="0" fill="' + tx1 + '" font-size="11" font-weight="700">图例：</text>' +
+      '<line x1="42" y1="-4" x2="72" y2="-4" stroke="' + beamC + '" stroke-width="4"/><text x="79" y="0" fill="' + tx2 + '" font-size="11">钢主梁 GL</text>' +
+      '<line x1="158" y1="-4" x2="188" y2="-4" stroke="' + subC + '" stroke-width="2.2" stroke-dasharray="7,4"/><text x="195" y="0" fill="' + tx2 + '" font-size="11">钢次梁 GCL</text>' +
+      '<rect x="276" y="-11" width="14" height="14" fill="' + bg + '" stroke="' + colC + '" stroke-width="2"/><rect x="280" y="-7" width="6" height="6" fill="' + colC + '" opacity="0.45"/><text x="297" y="0" fill="' + tx2 + '" font-size="11">钢柱 GZ</text>' +
+      '<line x1="364" y1="-4" x2="394" y2="-4" stroke="#f59e0b" stroke-width="4" stroke-dasharray="8,4" opacity="0.8"/><text x="401" y="0" fill="' + tx2 + '" font-size="11">中心支撑 ZC</text>' +
+      '<polygon points="484,-9 496,-9 490,2" fill="' + lgRigidC + '" stroke="' + bg + '" stroke-width="0.9"/><text x="504" y="0" fill="' + tx1 + '" font-size="11" font-weight="600">刚接节点（倒三角 ▼，栓焊刚接）</text>' +
+      '<circle cx="716" cy="-4" r="4.5" fill="' + bg + '" stroke="' + subC + '" stroke-width="1.8"/><text x="728" y="0" fill="' + tx1 + '" font-size="11" font-weight="600">铰接节点（圆圈 ○，剪切板铰接）</text>' +
+      // 第二行：节点索引徽章说明
+      '<rect x="42" y="16" width="32" height="14" rx="2" fill="rgba(22,163,74,.2)" stroke="#22c55e" stroke-width="1.2"/><text x="58" y="26.5" text-anchor="middle" fill="' + tx1 + '" font-size="8.5" font-weight="700">JD-1</text>' +
+      '<text x="81" y="27" fill="' + tx2 + '" font-size="11">归并节点编号（绿框=验算满足）</text>' +
+      '<rect x="280" y="16" width="32" height="14" rx="2" fill="rgba(220,38,38,.24)" stroke="#f87171" stroke-width="1.2"/><text x="296" y="26.5" text-anchor="middle" fill="' + tx1 + '" font-size="8.5" font-weight="700">JD-2</text>' +
+      '<text x="319" y="27" fill="' + tx2 + '" font-size="11">待加强/超限节点（点击徽章或右侧螺栓表行弹出计算书与参数）</text>' +
       '</g>');
 
     // 右侧：梁柱材料表 + 节点螺栓与焊缝表
@@ -986,9 +1066,11 @@
       h += f("tfb", "梁翼缘 tfb(mm)", "num", "1");
       h += f("boltD", "腹板螺栓", "sel", [[16, "M16"], [20, "M20"], [22, "M22"], [24, "M24"], [27, "M27"], [30, "M30"]]);
       h += f("boltRows", "螺栓行数", "num", "1");
-      h += f("boltCols", "螺栓列数", "sel", [[1, "单列 (1)"], [2, "双列 (2)"]]);
-      h += f("shearTabT", "剪切板厚 t(mm)", "num", "1");
+      h += f("boltCols", "螺栓列数", "sel", [[1, "单排 (1列)"], [2, "双排 (2列)"]]);
+      h += f("shearPlates", "剪切劲板", "sel", [[1, "单板单剪 (1块)"], [2, "双板双剪 (2块劲板)"]]);
+      h += f("shearTabT", "单板厚 t(mm)", "num", "1");
       h += f("weldHf", "角焊缝脚 hf(mm)", "num", "1");
+      h += f("doublerT", "节点域补强板(mm)", "num", "2");
       h += f("accessHoleR", "过焊孔 R(mm)", "num", "1");
       h += f("isDoubleSide", "中柱双侧来梁", "chk");
     } else if (g.mode === "sub_pin") {
@@ -1062,7 +1144,10 @@
           '<div class="pd-modal-right" id="sd-m-form">' + buildModalForm(g, state.modalDraft) + '</div>' +
         '</div>' +
         '<div class="pd-modal-foot">' +
-          '<button type="button" class="ibtn" id="sd-m-reset">↺ 恢复自动默认</button>' +
+          '<div style="display:flex;gap:6px">' +
+            '<button type="button" class="ibtn" id="sd-m-reset">↺ 恢复默认</button>' +
+            '<button type="button" class="ibtn" id="sd-m-auto" title="按当前内力自动阶梯优选：单剪1排→单剪2排→双剪双劲板+补强板">⚡ 自动优选配置</button>' +
+          '</div>' +
           '<div style="display:flex;gap:8px">' +
             '<button type="button" class="ibtn" id="sd-m-cancel">取消</button>' +
             '<button type="button" class="pd-btn-primary" id="sd-m-apply" style="width:auto;padding:0 16px;margin:0">✔ 确定并更新详图</button>' +
@@ -1079,6 +1164,15 @@
       state.modalDraft = JSON.parse(JSON.stringify(g.baseParams));
       renderJointModal();
     };
+    if ($("sd-m-auto")) {
+      $("sd-m-auto").onclick = function () {
+        if (g.mode === "bolt_weld" && sm && typeof sm.autoConfigBoltWeldJoint === "function") {
+          var optR = sm.autoConfigBoltWeldJoint(state.modalDraft);
+          if (optR && optR.params) { state.modalDraft = Object.assign({}, state.modalDraft, optR.params); }
+          renderJointModal();
+        }
+      };
+    }
     $("sd-m-apply").onclick = function () {
       state.jointOverrides[g.code] = JSON.parse(JSON.stringify(state.modalDraft));
       closeJointModal();
@@ -1095,9 +1189,10 @@
     }
     var inputs = el.querySelectorAll("[data-sd-mk]");
     for (var ii = 0; ii < inputs.length; ii++) {
-      inputs[ii].addEventListener("input", function () {
+      var onValChg = function () {
         var k = this.getAttribute("data-sd-mk");
-        state.modalDraft[k] = this.type === "checkbox" ? this.checked : (this.type === "number" ? num(this.value, 0) : this.value);
+        var isNumSel = (k === "boltD" || k === "boltCols" || k === "shearPlates" || k === "anchorD");
+        state.modalDraft[k] = this.type === "checkbox" ? this.checked : ((this.type === "number" || isNumSel) ? num(this.value, 0) : this.value);
         var lc = calcGroup(g.mode, state.modalDraft);
         $("sd-m-left-view").innerHTML = buildModalLeft(g, lc);
         var st = $("sd-m-status");
@@ -1105,7 +1200,9 @@
           st.style.color = lc.ok ? "#22c55e" : "#ef4444";
           st.textContent = (lc.ok ? "✔ 全部满足" : "✘ 存在超限") + " (η=" + fx(lc.maxEta, 2) + ")";
         }
-      });
+      };
+      inputs[ii].addEventListener("input", onValChg);
+      inputs[ii].addEventListener("change", onValChg);
     }
   }
 
