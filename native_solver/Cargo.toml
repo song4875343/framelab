@@ -1,0 +1,22 @@
+[package]
+name = "framelab_faer_native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "FrameLab native 64-bit supernodal sparse Cholesky solver powered by Rust faer (cdylib for Python ctypes)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = []
+
+[dependencies]
+faer = { version = "0.24", default-features = false, features = ["std", "sparse"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
