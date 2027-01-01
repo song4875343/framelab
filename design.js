@@ -2926,9 +2926,11 @@
               code: codeSteel, grade: gradeS,
               L: L, l0x: L, l0y: l0yBeam, lamLim: lamLimSB,
               N: NdBeam, Mx: Mabs, My: 0, Vy: Vabs, Vx: 0,
+              T: Math.abs((zi && zi.ctrl && zi.ctrl.T) || 0),
+              isBeam: true,
               directAnalysis: (opts.inPlaneMethod === "direct_elastic"),
               e0RatioX: damE0OvB, e0RatioY: damE0OvB,
-              hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
+              hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true) || !!(opts.overallCfg && opts.overallCfg.beamSlabRestraint === true))
             }, tbSecSB));
             if (tbRes && isFinite(tbRes.etaMax)) {
               eta = tbRes.etaMax;
@@ -2986,15 +2988,28 @@
       var strOkB = etaStrB <= 1.0 + 1e-6;
       var stabOkB = etaStabB <= 1.0 + 1e-6;
       var okS = zonesS.every(function (z) { return z.ok; });
-      // 钢梁计算长度：面内按跨长 l0x=L（μx=1）；面外取受压翼缘侧撑间距包络 l0y（隅撑/系杆间距）
+      var slabRestrainedB = (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true) || !!(opts.overallCfg && opts.overallCfg.beamSlabRestraint === true));
+      // 钢梁计算长度：面内按跨长 l0x=L（μx=1）；若楼板连续约束钢梁上翼缘则免算面外计算长度与整体稳定
       var l0yEffB = zonesS.reduce(function (mx, z) { return Math.max(mx, isFinite(z.l0y) ? z.l0y : 0); }, 0);
       if (!(l0yEffB > 0)) { l0yEffB = L; }
       l0yEffB = Math.min(L, Math.max(0.1, l0yEffB));
-      var effLenB = {
-        material: "steel", memberKind: kind, swayMode: "beam",
-        muX: 1.0, l0x: L, muY: l0yEffB / Math.max(L, 1e-6), l0y: l0yEffB,
-        note: "钢梁面内计算长度取跨长 l0x=L（μx=1.00）；面外取受压翼缘侧撑间距包络 l0y"
-      };
+      var effLenB = slabRestrainedB
+        ? {
+            material: "steel", memberKind: kind, swayMode: "beam",
+            slabRestrained: true,
+            muX: 1.0, l0x: L, muY: null, l0y: null,
+            note: "楼板连续侧向约束钢梁上翼缘（免算梁面外计算长度与整体稳定 φb/λy）"
+          }
+        : {
+            material: "steel", memberKind: kind, swayMode: "beam",
+            muX: 1.0, l0x: L, muY: l0yEffB / Math.max(L, 1e-6), l0y: l0yEffB,
+            note: "钢梁面内计算长度取跨长 l0x=L（μx=1.00）；面外取受压翼缘侧撑间距包络 l0y"
+          };
+      var failReasonsB = [];
+      if (!strOkB) { failReasonsB.push("强度超限 η=" + etaStrB.toFixed(2)); }
+      if (!stabOkB) { failReasonsB.push("稳定超限 η=" + etaStabB.toFixed(2)); }
+      if (!locOkB) { failReasonsB.push("局部稳定宽厚比超限"); }
+      if (slB && !slB.ok) { failReasonsB.push("长细比超限 λ=" + Number(slB.lamMax || 0).toFixed(1) + ">" + Number(slB.lamLim || 150).toFixed(0)); }
       return {
         mid: mid, type: "steel", mat: effSteelMat, rawMat: matLabel, kind: kind, cls: cls, L: L,
         sec: sec, codeConc: codeConc, codeSteel: codeSteel, effLen: effLenB,
@@ -3008,10 +3023,11 @@
         slender: slB ? { lamX: slB.lamX, lamY: slB.lamY, lamYZ: slB.lamYZ != null ? slB.lamYZ : slB.lamY, lamMax: slB.lamMax, lamLim: slB.lamLim, ok: slB.ok } : null,
         strengthOk: strOkB, stabOk: stabOkB, localOk: locOkB,
         stress: worst.sigma, allow: (worst.tbRes && worst.tbRes.mat) ? worst.tbRes.mat.f : fdes, ratio: worst.ratio,
+        maxEta: worst.ratio, failReasons: failReasonsB,
         asCalc: 0, asMin: 0, asTheory: 0, asReal: null,
         defl: 0, deflAllow: L / 250 * 1000, crack: 0, crackAllow: 0.3,
         ok: okS, margin: 1 - worst.ratio,
-        note: "钢梁强=" + etaStrB.toFixed(2) + " 稳=" + etaStabInB.toFixed(2) + "/" + etaStabOutB.toFixed(2) + "（三区段包络 " + yjkEta(ratios3) + "）" + matAutoSteelNote
+        note: (slabRestrainedB ? "钢梁[板约束]强=" + etaStrB.toFixed(2) + " 免算稳定/l0y" : ("钢梁强=" + etaStrB.toFixed(2) + " 稳=" + etaStabInB.toFixed(2) + "/" + etaStabOutB.toFixed(2))) + "（三区段包络 " + yjkEta(ratios3) + "）" + matAutoSteelNote
       };
     }
 
@@ -7394,14 +7410,17 @@
     }
     var effLenEngAll = getEffLenEngine();
     var effLenCtxAll = (effLenEngAll && model) ? effLenEngAll.buildTopologyContext(model, nodesMap, args.memMat, args.memSec, args.memReleases, args.memEcc) : null;
-    var rawInPlaneMethod = args.inPlaneMethod || "gb51022_a08";
+    var is3DRouting = (args.dim === "3d") || (model && (model.nodes || []).some(function (n) { return n && isFinite(n.z) && Math.abs(Number(n.y) || 0) > 1e-4; }));
+    var isPortalCfgRouting = !!(args.overallCfg && (args.overallCfg.structSys === "portal_frame" || args.overallCfg.presetMode === "portal" || args.overallCfg.codeSteel === "GB51022-2015"));
+    var isMultiSteelRouting = !isPortalCfgRouting && is3DRouting && (storyZs.length > 2 || (args.overallCfg && (args.overallCfg.structSys === "steel_frame" || args.overallCfg.structSys === "steel_brace")));
+    var rawInPlaneMethod = args.inPlaneMethod || (isMultiSteelRouting ? "gb50017_e" : "gb51022_a08");
     var inPlaneMethodAll = (effLenEngAll && effLenEngAll.normalizeInPlaneMethod)
       ? effLenEngAll.normalizeInPlaneMethod(rawInPlaneMethod)
       : rawInPlaneMethod;
     var outPlaneMethodAll = args.outPlaneMethod || (args.overallCfg && args.overallCfg.outPlaneMethod) || "brace_spacing";
     var damProtocolAll = args.damProtocol || (args.overallCfg && args.overallCfg.damProtocol) || "gb50017_table522";
     var damUseTauBAll = !!(args.damUseTauB || (args.overallCfg && args.overallCfg.damUseTauB));
-    var impModeAll = args.imperfectionMode || (args.bucklingCfg && args.bucklingCfg.imperfectionMode) || "auto";
+    var impModeAll = args.imperfectionMode || (args.overallCfg && args.overallCfg.imperfectionMode) || (args.bucklingCfg && args.bucklingCfg.imperfectionMode) || "auto";
 
     // 预检是否存在钢构件（供多方法稳定校核自动对比 & 3D 自动多阶特征值屈曲触发）
     var hasSteelMemAll = allMems.some(function (mm) {
@@ -7671,6 +7690,7 @@
         axialMap: axialMapAll,
         memReleases: args.memReleases || null,
         secondOrderMeta: secondOrderMetaAll,
+        overallCfg: args.overallCfg || null,
         rigidZone: !!(args.rigidZone || (args.overallCfg && args.overallCfg.rigidZone)),
         enableTBeam: args.enableTBeam !== false,
         beamFaceMoment: args.beamFaceMoment !== false,
@@ -8223,6 +8243,14 @@
       scwbSummary: scwbSummary,
       columnSchedule: columnSchedule,
       v02qSummary: v02qSummary,
+      steelMulti: (function () {
+        var sm = global.FrameSteelMulti || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+        return (hasSteelMemAll && sm && typeof sm.runSteelMultiChecks === "function") ? sm.runSteelMultiChecks(model, nodesMap, members, args) : null;
+      })(),
+      steelTakeoff: (function () {
+        var sm = global.FrameSteelMulti || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+        return (hasSteelMemAll && sm && typeof sm.calcSteelTakeoff === "function") ? sm.calcSteelTakeoff(model, args) : null;
+      })(),
       combos: args.combos || null,
       envId: args.envId || "1", seismicId: args.seismicId || "none"
     };

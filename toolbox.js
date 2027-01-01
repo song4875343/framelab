@@ -4042,23 +4042,43 @@
     }
 
     if (type === "steel_conn") {
-      var isWeld = p.connMode === "weld_group", isEp = p.connMode === "endplate";
+      var isWeld = p.connMode === "weld_group", isEp = p.connMode === "endplate", isBw = p.connMode === "bolt_weld";
       var isBoxE = p.colSecType === "box", isFlushE = p.epType === "flush";
       return (
         '<div class="tbx-group">' +
           '<div class="tbx-group-head"><span>钢结构节点参数表（MSteel 规范精算）</span><span class="tbx-mat-chip">GB 50017 / GB 51022</span></div>' +
           '<table class="tbx-pkpm-grid cols3">' +
-            '<tr>' + pkCell("connMode", "节点类型", p.connMode, "", [["bolt_group", "高强螺栓群"], ["weld_group", "偏心角焊缝"], ["endplate", "刚接端板节点"]]) +
+            '<tr>' + pkCell("connMode", "节点类型", p.connMode, "", [["bolt_weld", "梁柱栓焊刚接节点"], ["bolt_group", "高强螺栓群"], ["weld_group", "偏心角焊缝"], ["endplate", "刚接端板节点"]]) +
                      pkCell("grade", "钢材牌号", p.grade, "", ["Q235", "Q355", "Q390"]) +
-                     pkCell("N", "轴力 N(+拉)", p.N, "kN", "num", 10, -1000, 3000) + '</tr>' +
+                     (isBw ? pkCell("colSecType", "柱截面型", p.colSecType || "box", "", [["box", "箱形钢柱"], ["I", "H型钢柱"]]) : pkCell("N", "轴力 N(+拉)", p.N, "kN", "num", 10, -1000, 3000)) + '</tr>' +
             '<tr>' + pkCell("V", "剪力 V", p.V, "kN", "num", 10, 0, 3000) +
                      pkCell("M", "弯矩 M", p.M, "kN·m", "num", 5, 0, 1500) +
-                     (!isWeld && !isEp
-                       ? pkCell("M_out", "面外弯矩", p.M_out != null ? p.M_out : 0, "kN·m", "num", 2, 0, 500)
-                       : (isWeld
-                         ? pkCell("ecc", "剪力偏心e", p.ecc != null ? p.ecc : 0, "mm", "num", 10, 0, 500)
-                         : pkCell("colSecType", "柱截面型", p.colSecType || "H", "", [["H", "H型钢柱"], ["box", "矩形钢管柱"]]))) + '</tr>' +
-            (isWeld
+                     (isBw
+                       ? pkCell("Mb2", "对侧弯矩Mb2", p.Mb2 != null ? p.Mb2 : 0, "kN·m", "num", 10, 0, 1500)
+                       : (!isWeld && !isEp
+                         ? pkCell("M_out", "面外弯矩", p.M_out != null ? p.M_out : 0, "kN·m", "num", 2, 0, 500)
+                         : (isWeld
+                           ? pkCell("ecc", "剪力偏心e", p.ecc != null ? p.ecc : 0, "mm", "num", 10, 0, 500)
+                           : pkCell("colSecType", "柱截面型", p.colSecType || "H", "", [["H", "H型钢柱"], ["box", "矩形钢管柱"]])))) + '</tr>' +
+            (isBw
+              ? ('<tr>' + pkCell("Hc", "柱高 Hc", p.Hc != null ? p.Hc : 400, "mm", "num", 20, 150, 1200) +
+                          pkCell("Bc", "柱宽 Bc", p.Bc != null ? p.Bc : 400, "mm", "num", 20, 120, 1200) +
+                          pkCell("twc", "柱腹板/壁twc", p.twc != null ? p.twc : 16, "mm", "num", 1, 6, 60) + '</tr>' +
+                 '<tr>' + pkCell("tfc", "柱翼缘tfc", p.tfc != null ? p.tfc : 16, "mm", "num", 1, 8, 60) +
+                          pkCell("Hb", "梁高 Hb", p.Hb != null ? p.Hb : 500, "mm", "num", 20, 180, 1200) +
+                          pkCell("Bb", "梁宽 Bb", p.Bb != null ? p.Bb : 200, "mm", "num", 10, 100, 600) + '</tr>' +
+                 '<tr>' + pkCell("twb", "梁腹板twb", p.twb != null ? p.twb : 10, "mm", "num", 1, 5, 40) +
+                          pkCell("tfb", "梁翼缘tfb", p.tfb != null ? p.tfb : 16, "mm", "num", 1, 6, 50) +
+                          pkCell("seismicId", "抗震等级", p.seismicId || "g4", "", [["none", "非抗震"], ["g4", "四级"], ["g3", "三级"], ["g2", "二级"], ["g1", "一级"]]) + '</tr>' +
+                 '<tr>' + pkCell("boltD", "螺栓直径", p.boltD != null ? p.boltD : 20, "mm", [[16, "M16"], [20, "M20"], [22, "M22"], [24, "M24"], [27, "M27"], [30, "M30"]]) +
+                          pkCell("boltRows", "螺栓行数", p.boltRows != null ? p.boltRows : 4, "行", [[2, "2"], [3, "3"], [4, "4"], [5, "5"], [6, "6"], [7, "7"], [8, "8"]]) +
+                          pkCell("boltCols", "螺栓列数", p.boltCols != null ? p.boltCols : 1, "列", [[1, "单列(1)"], [2, "双列(2)"]]) + '</tr>' +
+                 '<tr>' + pkCell("shearTabT", "剪切板厚t", p.shearTabT != null ? p.shearTabT : 12, "mm", "num", 1, 8, 40) +
+                          pkCell("weldHf", "角焊缝hf", p.weldHf != null ? p.weldHf : 8, "mm", "num", 1, 6, 20) +
+                          pkCell("accessHoleR", "过焊孔R", p.accessHoleR != null ? p.accessHoleR : 30, "mm", "num", 2, 20, 40) + '</tr>' +
+                 '<tr>' + pkCell("isDoubleSide", "中柱双侧梁", !!p.isDoubleSide, "", "chk") +
+                          '<td colspan="6" class="unit">翼缘一级全熔透对接焊缝 + 腹板高强摩擦螺栓剪切板 + 节点域抗剪</td></tr>')
+              : (isWeld
               ? ('<tr>' + pkCell("weldType", "焊缝布置", p.weldType, "", [["double_side", "双侧竖缝"], ["three_side", "三面围焊"], ["four_side", "四面围焊"]]) +
                           pkCell("loadType", "荷载性质", p.loadType || "static", "", [["static", "静载(βf=1.22)"], ["dynamic", "动载(βf=1.0)"]]) +
                           pkCell("hf", "焊脚 hf", p.hf, "mm", "num", 1, 4, 24) + '</tr>' +
@@ -4099,7 +4119,7 @@
                             pkCell("tPlate", "连接板Σt", p.tPlate != null ? p.tPlate : 16, "mm", "num", 2, 6, 80) + '</tr>' +
                    '<tr>' + pkCell("eEnd", "顺力端距e1", p.eEnd != null ? p.eEnd : 50, "mm", "num", 5, 25, 160) +
                             pkCell("eEdge", "垂力边距e2", p.eEdge != null ? p.eEdge : 40, "mm", "num", 5, 20, 140) +
-                            pkCell("muSlip", "抗滑移 μ", p.muSlip, "", "num", 0.05, 0.25, 0.55) + '</tr>'))) +
+                            pkCell("muSlip", "抗滑移 μ", p.muSlip, "", "num", 0.05, 0.25, 0.55) + '</tr>')))) +
           '</table>' +
         '</div>'
       );
@@ -5968,7 +5988,7 @@
                               : (state.type === "steel_base"
                                 ? ((res.isBox ? "矩形钢管" : "H型钢") + (res.styleName || (res.isFixed ? "刚接" : "铰接")) + "柱脚 · " + res.geom.L + "×" + res.geom.B + "×" + res.geom.tBase)
                                 : (state.type === "steel_conn"
-                                  ? ("钢节点 · " + (res.connMode === "weld_group" ? "偏心角焊缝" : (res.connMode === "endplate" ? ((res.isBoxCol ? "箱柱" : "H柱") + (res.isFlush ? "平齐" : "外伸") + "端板") : "高强螺栓群")))
+                                  ? ("钢节点 · " + (res.connMode === "bolt_weld" ? "梁柱栓焊刚接节点" : (res.connMode === "weld_group" ? "偏心角焊缝" : (res.connMode === "endplate" ? ((res.isBoxCol ? "箱柱" : "H柱") + (res.isFlush ? "平齐" : "外伸") + "端板") : "高强螺栓群"))))
                                   : (state.type === "pile_cap"
                                     ? (res.geom.nP + "桩承台 · H=" + res.geom.Hcap + "mm · d=" + res.geom.dp + "mm")
                                     : (state.type === "retro_cfrp"

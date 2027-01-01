@@ -36,7 +36,10 @@
     slabT: 0.12,
     support: "fixed",              // "fixed" | "pin"
     connType: "bolt_weld",         // 固定默认栓焊刚接（非端板/法兰）
-    compositeBeam: false
+    compositeBeam: false,
+    beamSlabRestraint: true,       // 楼板连续约束钢梁上翼缘（免算梁整体稳定与面外计算长度）
+    inPlaneMethod: "gb50017_e",    // "gb50017_e" | "second_order_elastic" | "direct_elastic" | "buckling"
+    imperfectionMode: "notional"   // "notional" 等效假想水平力 | "buckling_mode" 一致屈曲模态
   };
 
   var SLAB_SYSTEM_INFO = {
@@ -233,7 +236,8 @@
       bracePattern: bracePat,
       braceLayout: braceLay,
       connType: "bolt_weld", // 严格使用栓焊刚接（非端板/法兰）
-      compositeBeam: !!opts.compositeBeam
+      compositeBeam: !!opts.compositeBeam,
+      beamSlabRestraint: opts.beamSlabRestraint !== false
     };
 
     var grid = (proj.grids || [])[0];
@@ -311,8 +315,12 @@
         return br;
       };
 
-      // 4) 自动布置铰接钢次梁（每跨 1~2 道）
+      // 4) 自动布置铰接钢次梁（每跨 1~2 道），并按次梁切分既有楼板确保真实导荷
       if (subCount > 0 && nx >= 2 && ny >= 2) {
+        var origSlab = (sf.slabs && sf.slabs[0]) || null;
+        var origSlabT = origSlab ? num(origSlab.t, 0.12) : num(opts.slabT, 0.12);
+        var origSlabMode = (origSlab && origSlab.loadMode) || "twoWay";
+        var origSlabLoads = (origSlab && origSlab.loads) ? Object.assign({}, origSlab.loads) : { D: -2.0, L: -2.0 };
         for (var ix = 0; ix < nx - 1; ix++) {
           for (var iy = 0; iy < ny - 1; iy++) {
             var x0 = xs[ix], x1 = xs[ix + 1], y0 = ys[iy], y1 = ys[iy + 1];
@@ -328,15 +336,36 @@
                 nA = findNodeAt(xm, y0);
                 nB = findNodeAt(xm, y1);
               }
-              addBeam(nA, nB, {
+              var subOpts = {
                 role: "sub",
                 mat: Object.assign({}, mat),
                 sec: Object.assign({}, subSec),
                 releaseA: true,
                 releaseB: true
-              });
+              };
+              if (YJK && typeof YJK.addStdBeamAutoSplit === "function") {
+                YJK.addStdBeamAutoSplit(sf, nA, nB, Object.assign({ autoSplit: true, proj: proj }, subOpts));
+              } else {
+                addBeam(nA, nB, subOpts);
+              }
             }
           }
+        }
+        // 重新切分楼板，让次梁真实分担楼面荷载并消除跨厚比虚高预警
+        if (YJK && typeof YJK.autoDetectSlabs === "function" && sf.slabs && sf.slabs.length) {
+          YJK.autoDetectSlabs(sf, {
+            t: origSlabT,
+            mat: Object.assign({}, slabMat),
+            loadMode: origSlabMode,
+            loads: origSlabLoads,
+            overwriteExisting: false,
+            proj: proj
+          });
+          (sf.slabs || []).forEach(function (sl) {
+            sl.mat = Object.assign({}, slabMat);
+            sl.slabSystem = slabSys;
+            sl.rebar = null;
+          });
         }
       }
 
@@ -869,7 +898,20 @@
     });
 
     if (worstJointForConn) {
-      out.boltWeldSummary = calcBoltWeldJoint(worstJointForConn);
+      // 按梁腹板净高与过焊孔严格计算可容许最大螺栓行数，避免剪切板超出腹板净高
+      var hwAvailAuto = Math.max(100, worstJointForConn.Hb - 2 * worstJointForConn.tfb - 60);
+      var autoRows = clamp(Math.floor((hwAvailAuto - 80) / 70) + 1, 2, 8);
+      var candParams = Object.assign({}, worstJointForConn, { boltRows: autoRows, boltCols: 1, boltD: 20 });
+      var tryRes = calcBoltWeldJoint(candParams);
+      if (!tryRes.ok && tryRes.checks.some(function (c) { return c.id === "web_bolts" && !c.ok; })) {
+        candParams.boltCols = 2;
+        tryRes = calcBoltWeldJoint(candParams);
+        if (!tryRes.ok && tryRes.checks.some(function (c) { return c.id === "web_bolts" && !c.ok; })) {
+          candParams.boltD = 24;
+          tryRes = calcBoltWeldJoint(candParams);
+        }
+      }
+      out.boltWeldSummary = tryRes;
     }
 
     // 3) 中心支撑抗震验算 (GB 50011 §8.2.6 / §8.3.1) & 4) 钢梁挠度验算 (GB 50017 附录B) & 5) 组合梁
@@ -1003,6 +1045,30 @@
     var beamTotalLenM = 0;
     var steelCount = 0;
 
+    var floorZs = [];
+    if (model && Array.isArray(model.nodes)) {
+      var zSetMap = {};
+      model.nodes.forEach(function (nd) {
+        var zr = Math.round(num(nd.z, 0) * 100) / 100;
+        if (zr > 0.1) { zSetMap[zr] = zr; }
+      });
+      floorZs = Object.keys(zSetMap).map(Number).sort(function (a, b) { return a - b; });
+    }
+    var inferStoryNo = function (m, nA, nB) {
+      if (m.storyNo) { return m.storyNo; }
+      if (m.meta && m.meta.storyNo) { return m.meta.storyNo; }
+      if (floorZs.length && nA && nB) {
+        var zTop = Math.max(num(nA.z, 0), num(nB.z, 0));
+        var bestIdx = 0, bestD = Infinity;
+        for (var zi = 0; zi < floorZs.length; zi++) {
+          var d = Math.abs(floorZs[zi] - zTop);
+          if (d < bestD) { bestD = d; bestIdx = zi; }
+        }
+        return bestIdx + 1;
+      }
+      return 1;
+    };
+
     ((model && model.members) || []).forEach(function (m) {
       var matObj = memMat[m.id] || {};
       var sec = memSec[m.id];
@@ -1034,7 +1100,7 @@
         beamTotalLenM += L;
       }
 
-      var stNo = (m.storyNo || (m.meta && m.meta.storyNo) || 1);
+      var stNo = inferStoryNo(m, nA, nB);
       var sk = String(stNo) + "F";
       if (!byStory[sk]) { byStory[sk] = { storyNo: stNo, name: sk, colKg: 0, beamKg: 0, braceKg: 0, totalKg: 0 }; }
       if (kind === "col") { byStory[sk].colKg += wKg; }
@@ -1254,6 +1320,18 @@
       h.push('<tr><td>最不利梁柱栓焊刚接节点</td><td>GB 50011 §8.2.8</td><td>' + bw.checks.length + ' 项</td><td>' + bw.failCount + '</td><td>' + fx(bw.maxEta, 3) + '</td><td>' + (bw.ok ? "✓ 满足" : "✗ 需加强") + '</td></tr>');
     }
     h.push('</tbody></table>');
+
+    // 1b. 嵌入最不利梁柱栓焊刚接节点 SVG 详图
+    if (sm.boltWeldSummary) {
+      h.push('<h4>最不利梁柱栓焊刚接节点详图（' + esc(sm.boltWeldSummary.connTitle || "") + '）</h4>');
+      h.push('<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;margin:8px 0">');
+      h.push('<div style="flex:1;min-width:300px">' + renderBoltWeldSVG(sm.boltWeldSummary) + '</div>');
+      h.push('<div style="flex:1;min-width:260px"><table class="or-tbl"><thead><tr><th>验算项目</th><th>规范</th><th>计算值</th><th>限值</th><th>η</th></tr></thead><tbody>');
+      (sm.boltWeldSummary.checks || []).forEach(function (ck) {
+        h.push('<tr><td>' + esc(ck.name) + '</td><td>' + esc(ck.clause) + '</td><td>' + esc(ck.val) + '</td><td>' + esc(ck.lim) + '</td><td>' + fx(ck.eta, 2) + (ck.ok ? ' ✓' : ' ✗') + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+    }
 
     // 2. 钢框撑 0.25V0 剪力调整表
     if (extras && extras.v25Adjustment && extras.v25Adjustment.enabled && extras.v25Adjustment.rows.length) {

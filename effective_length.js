@@ -110,6 +110,13 @@
       cons: "开口截面无足够侧撑时按 §5.5.7-2 仍须核受弯侧扭 φb；不追踪弹塑性极限承载力拐点"
     },
     {
+      id: "gb50017_e",
+      name: "GB 50017 附录 E 框架柱计算长度系数法（多高层钢框架默认）",
+      scope: "多高层 2D/3D 钢框架、钢框架-中心支撑体系",
+      pros: "按柱上下端刚接梁柱线刚度比 K1/K2 精确求解 GB 50017 附录 E 表 E.0.1/E.0.2 超越方程，支持 3D X/Y 双向独立计算且自动贯通被次梁打断的主梁",
+      cons: "不含整体二阶效应与初始缺陷（高柔或侧移敏感结构建议改用二阶弹性法或直接分析法复核）"
+    },
+    {
       id: "manual",
       name: "手动覆写 μx / l0x（需自行承担规范校核）",
       scope: "已有权威手算/PKPM/3D3S 阶形柱（GB 50017 附录 D）计算长度结果时人工指定",
@@ -126,7 +133,7 @@
   function normalizeInPlaneMethod(raw) {
     if (!raw || raw === "first_order") { return "gb51022_a08"; }
     if (raw === "gb51022_table") { return "gb51022_a"; }
-    if (raw === "gb51022_a08" || raw === "gb51022_a" || raw === "buckling" ||
+    if (raw === "gb51022_a08" || raw === "gb51022_a" || raw === "gb50017_e" || raw === "buckling" ||
         raw === "second_order_elastic" || raw === "direct_elastic" || raw === "manual") {
       return raw;
     }
@@ -2507,12 +2514,16 @@
                 farOtherBeams.push({ m: fm, info: fInfo });
               }
             }
-            if (!farHasCol && !farRotFix && !curFarRel && farOtherBeams.length === 1) {
-              var obWrap = farOtherBeams[0];
-              var ob = obWrap.info;
-              var obm = obWrap.m;
-              var dotB = Math.abs(ob.vec.ux * curInfo.vec.ux + ob.vec.uy * curInfo.vec.uy + ob.vec.uz * curInfo.vec.uz);
-              if (dotB >= 0.999) {
+            if (!farHasCol && !farRotFix && !curFarRel && farOtherBeams.length >= 1) {
+              var collinearBeams = farOtherBeams.filter(function (bw) {
+                var ob2 = bw.info;
+                var dot2 = Math.abs(ob2.vec.ux * curInfo.vec.ux + ob2.vec.uy * curInfo.vec.uy + ob2.vec.uz * curInfo.vec.uz);
+                return dot2 >= 0.99;
+              });
+              if (collinearBeams.length === 1) {
+                var obWrap = collinearBeams[0];
+                var ob = obWrap.info;
+                var obm = obWrap.m;
                 var obRels = getMemberEndReleases(obm, memRelA);
                 var obNearRel = (obm.a === curFarNid) ? obRels.rA : obRels.rB;
                 if (!obNearRel) {
@@ -2525,7 +2536,7 @@
                   continue;
                 }
                 curFarRel = true;
-              } else {
+              } else if (farOtherBeams.length === 1) {
                 farIsRidge = true;
               }
             }
@@ -2588,6 +2599,86 @@
       topKy = calcAxisEndKz(topo.y.topNodeId, "y", topo.y, topColRelY, false);
       botKy = calcAxisEndKz(topo.y.botNodeId, "y", topo.y, botColRelY, true);
       K1y = topKy.K; K2y = botKy.K;
+    }
+
+    // 1b. GB 50017-2017 附录 E 多高层框架柱计算长度系数法（K1/K2 超越方程 + 全链路白盒追溯）
+    if (inPlaneMethod === "gb50017_e") {
+      function evalAppendixEResidual(mu, K1, K2, swayFlag) {
+        if (!isFinite(mu) || mu <= 1e-6) { return NaN; }
+        var a = Math.PI / mu;
+        var sn = Math.sin(a), cs = Math.cos(a);
+        if (swayFlag) {
+          return (36 * K1 * K2 - a * a) * sn + 6 * (K1 + K2) * a * cs;
+        }
+        return 4 * K1 * K2 * (2 * (1 - cs) - a * sn) + 2 * (K1 + K2) * a * (sn - a * cs) + a * a * a * sn;
+      }
+      var muXE = isSway ? solveMuSway(K1x, K2x) : solveMuNonSway(K1x, K2x);
+      var mechXE = isSway && K1x < 1e-6 && K2x < 1e-6;
+      if (mechXE) { muXE = 2.0; }
+      var alphaXE = Math.PI / Math.max(muXE, 1e-6);
+      var eqResXE = mechXE ? NaN : evalAppendixEResidual(muXE, Math.max(0, Math.min(K1x, 1e4)), Math.max(0, Math.min(K2x, 1e4)), isSway);
+      var muYE, mechYE = false, alphaYE = null, eqResYE = null;
+      if (opRes.muY != null) {
+        muYE = opRes.muY;
+      } else if (is3D) {
+        muYE = isSway ? solveMuSway(K1y, K2y) : solveMuNonSway(K1y, K2y);
+        mechYE = isSway && K1y < 1e-6 && K2y < 1e-6;
+        if (mechYE) { muYE = 2.0; }
+        alphaYE = Math.PI / Math.max(muYE, 1e-6);
+        eqResYE = mechYE ? NaN : evalAppendixEResidual(muYE, Math.max(0, Math.min(K1y, 1e4)), Math.max(0, Math.min(K2y, 1e4)), isSway);
+      } else {
+        muYE = 1.0;
+      }
+      var l0xE = muXE * LuX;
+      var l0yE = opRes.l0y != null ? opRes.l0y : (muYE * LuY);
+      var tblRefE = isSway ? "表 E.0.2（有侧移框架）" : "表 E.0.1（无侧移框架）";
+      var notesE = ["GB 50017 附录E（" + tblRefE + "）"];
+      notesE.push("K1x=" + K1x.toFixed(2) + ", K2x=" + K2x.toFixed(2) + " → μx=" + muXE.toFixed(3));
+      if (is3D && K1y != null && K2y != null) {
+        notesE.push("K1y=" + K1y.toFixed(2) + ", K2y=" + K2y.toFixed(2) + " → μy=" + muYE.toFixed(3));
+      }
+      if (mechXE || mechYE) {
+        notesE.push("⚠ 某主轴两端无抗转约束（建议核查支撑/框架梁连接）");
+      }
+      var mkTrace = function (tr) {
+        return tr ? {
+          Kz: tr.Kz, KzTotal: tr.KzTotal, K: tr.K, colShare: tr.colShare,
+          sumCol: tr.sumCol, sumBeamEq: tr.sumBeamEq, beamKFac: tr.beamKFac,
+          beamTraces: tr.beamTraces, botFixed: tr.botFixed, selfIc: tr.selfIc, fixNote: tr.fixNote
+        } : null;
+      };
+      return {
+        material: "steel",
+        method: "gb50017_e",
+        inPlaneMethod: "gb50017_e",
+        requestedMethod: inPlaneMethod,
+        outPlaneMethod: opRes.method,
+        swayMode: isSway ? "sway" : "nonsway",
+        swayLabel: "GB 50017 附录E " + (isSway ? "有侧移框架（表E.0.2）" : "无侧移框架（表E.0.1）"),
+        tableRef: tblRefE,
+        alphaX: alphaXE, eqResidualX: eqResXE,
+        alphaY: alphaYE, eqResidualY: eqResYE,
+        endTraceTop: mkTrace(topKx),
+        endTraceBot: mkTrace(botKx),
+        endTraceTopY: mkTrace(topKy),
+        endTraceBotY: mkTrace(botKy),
+        manual: false,
+        mechanism: !!(mechXE || mechYE),
+        skipInPlanePhi: false,
+        directAnalysis: false,
+        segL: L, LuX: LuX, LuY: LuY,
+        chainX: topo.x.chainIds, chainY: topo.y.chainIds,
+        mergedX: topo.x.isMerged, mergedY: topo.y.isMerged,
+        K1x: K1x, K2x: K2x, K1y: K1y, K2y: K2y,
+        muX: muXE, muXMin: muXE, muY: muYE,
+        l0x: l0xE, l0y: l0yE,
+        l1Top: opRes.l1Top, l1Bot: opRes.l1Bot,
+        taperInfo: selfTaper,
+        refEnd: selfTaper.tapered ? "large" : "uniform",
+        availableMethods: IN_PLANE_METHODS,
+        topo: topo,
+        note: notesE.join("；")
+      };
     }
 
     // 2. GB 51022-2015 附录 A.0.1~A.0.6 局部法

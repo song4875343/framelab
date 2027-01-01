@@ -1,13 +1,13 @@
 /* FrameLab 单榀门式刚架设计详图模块样式（复用 raft.css 的 .raft-stepper 流程条样式） */
 
-#host-design-portal-detail {
+#host-design-portal-detail, #host-design-steel-detail {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
-#host-design-portal-detail.hidden { display: none !important; }
+#host-design-portal-detail.hidden, #host-design-steel-detail.hidden, #steelJointModal.hidden { display: none !important; }
 
 /* 左侧面板卡片与摘要 */
 .pd-banner {
@@ -99,7 +99,7 @@ body.light .pd-banner.fail { color: #b91c1c; }
 .pd-eta-fill { height: 100%; border-radius: 2px; }
 
 /* 中央交互详图画布舞台 */
-#portalDetailStage {
+#portalDetailStage, #steelDetailStage {
   position: absolute;
   inset: 0;
   display: flex;
@@ -108,7 +108,7 @@ body.light .pd-banner.fail { color: #b91c1c; }
   z-index: 12;
   overflow: hidden;
 }
-#portalDetailStage.hidden { display: none !important; }
+#portalDetailStage.hidden, #steelDetailStage.hidden { display: none !important; }
 #portalDetailStage.light { background: #e2e8f0; }
 
 .pd-stage-bar {

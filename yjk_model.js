@@ -720,6 +720,8 @@
       mat: clone(opts.mat || DEFAULT_MAT_STEEL),
       sec: clone(opts.sec || DEFAULT_BRACE_SEC),
       rebar: opts.rebar ? clone(opts.rebar) : null,
+      releaseA: !!opts.releaseA,
+      releaseB: !!opts.releaseB,
       loads: opts.loads ? clone(opts.loads) : emptyCaseLoads()
     };
     sf.braces.push(br);
@@ -1480,9 +1482,10 @@
       }
     }
     if (opts.slabs !== false) {
+      var slabMatUse = opts.slabMat || (opts.mat && isConcLabel(opts.mat.label) ? opts.mat : DEFAULT_MAT_CONC);
       autoDetectSlabs(sf, {
         t: num(opts.slabT, 0.12),
-        mat: opts.mat || DEFAULT_MAT_CONC,
+        mat: slabMatUse,
         loadMode: opts.slabLoadMode || "twoWay",
         loads: { D: num(opts.slabD, -5.0), L: num(opts.slabL, -2.0) }
       });
@@ -5134,7 +5137,7 @@
         ctxS.braces.push({
           raw: br, excluded: false,
           mat: resolveStoryMat(st, br.mat), sec: br.sec, rebar: br.rebar, stiffFactor: null,
-          releaseA: false, releaseB: false,
+          releaseA: !!br.releaseA, releaseB: !!br.releaseB,
           loads: clone(br.loads || emptyCaseLoads()),
           l3Override: null
         });

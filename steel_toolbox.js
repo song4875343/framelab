@@ -590,11 +590,12 @@
     var gammaY = allowPlastic ? sec.gammaY0 : 1.0;
 
     // 3. 长细比验算（变截面按大端截面 secStab，GB 51022 §7.1.5）
+    var skipBeamOutPlane = !!(p.hasLateralSupport === true && (p.isBeam === true || p.skipOutPlaneSlender === true));
     var lamX = l0xMm / Math.max(secStab.ix, 1e-3);
     var lamY = l0yMm / Math.max(secStab.iy, 1e-3);
     // 单轴对称开口截面（槽钢、C型）计入弯扭换算长细比 λyz（GB 50017 §7.2.2 / GB 50018 §5.4.2）
     var lamW = 0, lamYZ = lamY, NcrW = 0, beta0 = 1;
-    if (secStab.open && secStab.sym === "mono" && secStab.Iw > 0) {
+    if (!skipBeamOutPlane && secStab.open && secStab.sym === "mono" && secStab.Iw > 0) {
       NcrW = (Math.PI * Math.PI * mat.E * secStab.Iw / (l0yMm * l0yMm) + mat.G * secStab.It) / Math.max(secStab.i0 * secStab.i0, 1);
       lamW = Math.sqrt(Math.PI * Math.PI * mat.E * secStab.A / Math.max(NcrW, 1));
       beta0 = 1 - (secStab.x0 * secStab.x0) / Math.max(secStab.i0 * secStab.i0, 1);
@@ -602,7 +603,7 @@
       var discW = Math.max(0, tmpSum * tmpSum - 4 * beta0 * lamY * lamY * lamW * lamW);
       lamYZ = Math.sqrt(0.5 * (tmpSum + Math.sqrt(discW)));
     }
-    var lamMax = Math.max(lamX, lamYZ);
+    var lamMax = skipBeamOutPlane ? lamX : Math.max(lamX, lamYZ);
     var lamLim = Math.max(50, num(p.lamLim, codeInfo.defLamLim));
     var lamOk = lamMax <= lamLim + 1e-6;
 
@@ -678,7 +679,10 @@
     // 梁受弯整体稳定系数 φb（GB 50017 附录 C / 门刚 / 冷弯）
     var betaB = clamp(num(p.betaB, 1.07), 0.5, 2.5);
     var phiB = 1.0, phiBRaw = 99, Mcr_kNm = Infinity, skipPhiB = false, termW = 0, termT = 0;
-    if (secStab.type === "pipe") {
+    if (skipBeamOutPlane) {
+      // 受压翼缘由楼板/组合楼板连续侧向约束（GB 50017 §6.2.1）：免算梁整体稳定与面外计算长度
+      phiB = 1.0; skipPhiB = true;
+    } else if (secStab.type === "pipe") {
       phiB = 1.0; skipPhiB = true;
     } else if (secStab.type === "box" && (secStab.H / secStab.B <= 6 && l0yMm / secStab.B <= 95 * (235 / mat.fy))) {
       // GB 50017 §6.2.1 箱形截面免验算整体稳定条件
@@ -733,6 +737,10 @@
       if (N_N >= 1.25 * NEyP) { etaStabOut = Math.max(etaStabOut, 2.5); }
     }
     var okStabIn = etaStabIn <= 1.0 + 1e-6;
+    if (skipBeamOutPlane) {
+      outTerms = inTerms.slice();
+      etaStabOut = etaStabIn;
+    }
     var okStabOut = etaStabOut <= 1.0 + 1e-6;
     // GB 50017-2017 §5.5 直接分析法（PKPM SATWE 不细分构件路线）：
     //   1) 整体分析已完成 DF1/DF2 假想水平力与 K+K_g 的 P-Δ 效应；

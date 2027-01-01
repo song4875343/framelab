@@ -1701,6 +1701,13 @@
     }
 
     /* ---------- B. 梁柱刚接端板节点（MSteel / GB 51022 / GB 50017） ---------- */
+    if (p.connMode === "bolt_weld") {
+      var smBw = global.FrameSteelMulti || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+      if (smBw && typeof smBw.calcBoltWeldJoint === "function") {
+        var bwRes = smBw.calcBoltWeldJoint(p);
+        return Object.assign({ memberType: "steel_conn" }, bwRes);
+      }
+    }
     if (p.connMode === "endplate") {
       var isBoxCol = p.colSecType === "box";
       var isFlush = p.epType === "flush";
@@ -2400,6 +2407,9 @@
       right += '<text x="170" y="276" text-anchor="middle" fill="' + loadC + '" font-size="10">τMx=' + fx(cw.tauMx, 1) + ' · τMy=' + fx(cw.tauMy, 1) + ' MPa</text>';
 
     /* ---- 2. 梁柱刚接端板节点 SVG ---- */
+    } else if (res.connMode === "bolt_weld") {
+      var smSvg = global.FrameSteelMulti || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+      return (smSvg && typeof smSvg.renderBoltWeldSVG === "function") ? smSvg.renderBoltWeldSVG(res) : "";
     } else if (res.connMode === "endplate") {
       var ge = res.geom, ce = res.calc, fe = res.forces;
       var epTitle = (res.isBoxCol ? "矩形钢管柱" : "H型钢柱") + (res.isFlush ? "平齐" : "外伸") + "端板节点立面";

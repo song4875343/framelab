@@ -1218,6 +1218,32 @@
             var muYRawTxt = (el.muYRaw != null && Math.abs(el.muYRaw - el.muY) > 1e-3) ? ('（原始 ' + fx(el.muYRaw, 3) + '，限幅至 ' + fx(el.muY, 3) + '）') : '';
             steps.push('④ 3D 弱轴（Y向）屈曲反算（控制阶 B' + (el.bucklingModeNoY || el.bucklingModeNo || 1) + '，<code>λcr,y = ' + fx(bLamY, 3) + '</code>）：<code>NE,y = π²·E·Iy / L² = ' + fx(bNEy, 1) + ' kN</code>，<code>Pcr,y = λcr,y × Nref = ' + fx(el.PcrY, 1) + ' kN</code> → <code>μy = √(NE,y / Pcr,y) = <b>' + fx(el.muY, 3) + '</b></code>' + muYRawTxt + ' → <code>l0y = <b>' + fx(el.l0y, 3) + ' m</b></code>');
           }
+        } else if (mth === "gb50017_e") {
+          function fmtEndTraceE(lbl, et, axisK) {
+            if (!et) { return ""; }
+            var bDesc = (et.beamTraces && et.beamTraces.length)
+              ? et.beamTraces.map(function (bt) {
+                  var farTxt = bt.farPinned ? "远端铰接" : (bt.farFixed ? "远端固接" : (bt.isSway ? "有侧移对称反弯" : "无侧移远端刚接"));
+                  return '梁链[M' + bt.ids.join('-M') + ', ΣL=' + fx(bt.totalL, 2) + 'm, ' + farTxt + ']: Kz=' + fx(bt.kz, 1) + ' kN·m/rad';
+                }).join('；')
+              : (et.fixNote || '无刚接梁（Kz=0）');
+            return lbl + '：<code>ic = E·I/Lu = ' + fx(et.selfIc, 1) + '</code>，<code>Σic = ' + fx(et.sumCol, 1) + '</code>，' + bDesc +
+              ' → <code>Σ(Kz/' + (et.beamKFac || 6) + ') = ' + fx(et.sumBeamEq, 1) + '</code> → <b>' + axisK + ' = ' + fmtK(et.K) + '</b>';
+          }
+          if (el.endTraceTop) { steps.push('① X向柱顶约束：' + fmtEndTraceE("上端", el.endTraceTop, "K1x")); }
+          if (el.endTraceBot) { steps.push('② X向柱底约束：' + fmtEndTraceE("下端", el.endTraceBot, "K2x")); }
+          var eqXStr = (el.eqResidualX != null && isFinite(el.eqResidualX)) ? ('，方程残差 <code>|f(αx)| = ' + sci(Math.abs(el.eqResidualX), 2) + '</code>') : '';
+          var tblTagE = el.tableRef || (el.swayMode === "nonsway" ? "表 E.0.1（无侧移框架）" : "表 E.0.2（有侧移框架）");
+          var eqFormulaE = (el.swayMode === "nonsway")
+            ? '4K₁K₂[2(1−cosα)−αsinα]+2(K₁+K₂)α(sinα−αcosα)+α³sinα=0'
+            : '(36K₁K₂−α²)sinα+6(K₁+K₂)αcosα=0';
+          steps.push('③ GB 50017 附录E <b>' + esc(tblTagE) + '</b> 超越方程求解（<code>' + eqFormulaE + '</code>，<code>α = π/μ</code>）：<code>K1x=' + fmtK(el.K1x) + ', K2x=' + fmtK(el.K2x) + '</code> → <code>αx = ' + fx(el.alphaX || (Math.PI / Math.max(el.muX, 1e-6)), 4) + '</code>' + eqXStr + ' → <code>μx = π/αx = <b>' + fx(el.muX, 3) + '</b></code> → <code>l0x = μx·Lu,x = ' + fx(el.muX, 3) + ' × ' + fx(el.LuX || r.L, 2) + ' = <b>' + fx(el.l0x, 2) + ' m</b></code>');
+          if (el.K1y != null && el.K2y != null) {
+            if (el.endTraceTopY) { steps.push('④ Y向柱顶约束：' + fmtEndTraceE("上端", el.endTraceTopY, "K1y")); }
+            if (el.endTraceBotY) { steps.push('⑤ Y向柱底约束：' + fmtEndTraceE("下端", el.endTraceBotY, "K2y")); }
+            var eqYStr = (el.eqResidualY != null && isFinite(el.eqResidualY)) ? ('，方程残差 <code>|f(αy)| = ' + sci(Math.abs(el.eqResidualY), 2) + '</code>') : '';
+            steps.push('⑥ Y向超越方程求解：<code>K1y=' + fmtK(el.K1y) + ', K2y=' + fmtK(el.K2y) + '</code> → <code>αy = ' + fx(el.alphaY || (Math.PI / Math.max(el.muY, 1e-6)), 4) + '</code>' + eqYStr + ' → <code>μy = <b>' + fx(el.muY, 3) + '</b></code> → <code>l0y = <b>' + fx(el.l0y, 2) + ' m</b></code>');
+          }
         } else if (mth === "second_order_elastic") {
           var sm = el.secondOrderMeta || {};
           var th0 = sm.theta0 != null ? sm.theta0 : 0.004;
@@ -1275,7 +1301,7 @@
           ? ('侧向支撑/隅撑间距法（l1Top=' + (el.l1Top != null ? fx(el.l1Top, 2) + 'm' : '—') + ', l1Bot=' + (el.l1Bot != null ? fx(el.l1Bot, 2) + 'm' : '—') + '）')
           : (el.K1y != null ? ('3D Y向线刚度比法 K1y=' + fmtK(el.K1y) + ', K2y=' + fmtK(el.K2y) + ' → μy=' + fx(el.muY, 3)) : ('默认 μy=' + fx(el.muY, 3)));
         steps.push('面外计算长度来源：' + opSrc + ' → <code>l0y = <b>' + fx(el.l0y, 2) + ' m</b></code>');
-        out += '<div class="cb-zone-card ok" style="margin-top:6px"><div class="cb-steps">' + eqStep("计算长度分步推导与代入", el.inPlaneMethod === "gb51022_a08" ? "GB 51022-2015 附录 A.0.8" : (el.inPlaneMethod === "gb51022_a" ? "GB 51022-2015 附录 A.0.1~A.0.6" : "GB 50017-2017"), steps) + '</div></div>';
+        out += '<div class="cb-zone-card ok" style="margin-top:6px"><div class="cb-steps">' + eqStep("计算长度分步推导与代入", el.inPlaneMethod === "gb50017_e" ? "GB 50017-2017 附录 E" : (el.inPlaneMethod === "gb51022_a08" ? "GB 51022-2015 附录 A.0.8" : (el.inPlaneMethod === "gb51022_a" ? "GB 51022-2015 附录 A.0.1~A.0.6" : "GB 50017-2017")), steps) + '</div></div>';
       }
       if (el.note) {
         out += '<div style="margin-top:5px;font-size:11px;color:' + (el.mechanism ? pal.fail : pal.dim) + '">备注：' + esc(el.note) + '</div>';
@@ -1531,7 +1557,7 @@
     var nextSecIdx = 2;
     var cnNums = ["", "一", "二", "三", "四", "五", "六"];
     if (el) {
-      h.push(effLenHtml(cnNums[nextSecIdx++] + "、计算长度完整推导过程（" + (el.inPlaneMethod === "gb51022_a08" ? "GB 51022 附录 A.0.8" : (el.inPlaneMethod === "gb51022_a" ? "GB 51022 附录 A.0.1~A.0.6" : (el.inPlaneMethod === "buckling" ? "弹性屈曲模态反算法" : "GB 50017 二阶/直接法"))) + "）", true));
+      h.push(effLenHtml(cnNums[nextSecIdx++] + "、计算长度完整推导过程（" + (el.inPlaneMethod === "gb50017_e" ? "GB 50017 附录 E 计算长度法" : (el.inPlaneMethod === "gb51022_a08" ? "GB 51022 附录 A.0.8" : (el.inPlaneMethod === "gb51022_a" ? "GB 51022 附录 A.0.1~A.0.6" : (el.inPlaneMethod === "buckling" ? "弹性屈曲模态反算法" : "GB 50017 二阶/直接法")))) + "）", true));
     }
 
     if (isCol && slRes) {
@@ -2434,6 +2460,7 @@
     }
     var mth = dRes.inPlaneMethod || "gb51022_a08";
     var methodTitles = {
+      gb50017_e: "GB 50017-2017 附录 E 框架柱计算长度系数法（K1/K2 双向超越方程白盒推导）",
       buckling: "特征值屈曲模态反算法（Ke·φ = λcr·(-Kg)·φ → 反算 μx/μy + φ 验算）",
       second_order_elastic: "二阶弹性分析法（GB 50017-2017 §5.4 · 缺陷 + K+Kg 迭代 + μ=1.0 保留 φ）",
       direct_elastic: "二阶直接分析法 DAM-E（GB 50017-2017 §5.5 · 缺陷 + K+Kg + P-δ · 免算 μ/φ）",
@@ -2470,7 +2497,7 @@
     var kpiCards = [];
     kpiCards.push('<div style="padding:8px 10px;border-radius:6px;border:1px solid ' + pal.border + ';background:' + pal.card + '">' +
       '<div style="font-size:10.5px;color:' + pal.dim + '">当前稳定算法</div>' +
-      '<div style="font-size:13px;font-weight:700;color:' + pal.text + ';margin-top:2px">' + esc(mth === "buckling" ? "1. 特征值屈曲法" : (mth === "second_order_elastic" ? "2. 二阶弹性法 §5.4" : (mth === "direct_elastic" ? "3. 二阶直接法 §5.5" : mth))) + '</div>' +
+      '<div style="font-size:13px;font-weight:700;color:' + pal.text + ';margin-top:2px">' + esc(mth === "gb50017_e" ? "GB 50017 附录 E" : (mth === "buckling" ? "1. 特征值屈曲法" : (mth === "second_order_elastic" ? "2. 二阶弹性法 §5.4" : (mth === "direct_elastic" ? "3. 二阶直接法 §5.5" : mth)))) + '</div>' +
       '<div style="font-size:10.5px;color:' + pal.dim + ';margin-top:2px">' + esc(dRes.codeSteel || "GB50017-2017") + (dRes.outPlaneMethod === "buckling_3d" ? " · 3D双向屈曲" : "") + '</div></div>');
 
     if (bDet && isFinite(bDet.governingLambdaCr)) {
@@ -2618,6 +2645,35 @@
           '<td>' + badge(okM, "✔", "✘") + '</td></tr>');
       });
       h.push('</tbody></table></div></div>');
+    }
+
+    // === 方式 0：GB 50017-2017 附录 E 框架柱计算长度系数白盒汇总表 ===
+    if (mth === "gb50017_e") {
+      var colItemsE = steelMems.filter(function (it) { return it.r && it.r.kind === "col" && it.r.effLen; });
+      if (colItemsE.length) {
+        h.push('<div class="cb-sec"><h3>一、GB 50017-2017 附录 E 钢柱 K1/K2 双向计算长度白盒校验表</h3>');
+        h.push('<div style="font-size:11.2px;color:' + pal.dim + ';margin-bottom:6px">依据 GB 50017-2017 表 E.0.1（无侧移）/ 表 E.0.2（有侧移）超越方程求解，右侧实时给出残差 <code>|f(α)|</code> 供手工核对（越接近 0 越精确）。</div>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact cb-tbl-nowrap"><thead><tr>' +
+          '<th>柱号</th><th>截面</th><th>Lu,x / Lu,y (m)</th><th>K1x / K2x</th><th>μx</th><th>l0x (m)</th><th>|f(αx)|</th><th>K1y / K2y</th><th>μy</th><th>l0y (m)</th><th>|f(αy)|</th><th>最大η</th></tr></thead><tbody>');
+        colItemsE.forEach(function (it) {
+          var elE = it.r.effLen;
+          var etaE = Math.max(Number(it.r.ratio) || 0, Number(it.r.etaStabIn) || 0, Number(it.r.etaStabOut) || 0);
+          h.push('<tr' + (!it.r.ok ? ' class="cb-fail-row"' : '') + '>' +
+            '<td><a href="javascript:void(0)" data-stab-mid="' + it.m.id + '" style="color:' + pal.accent + ';font-weight:700;text-decoration:underline">M' + it.m.id + '</a></td>' +
+            '<td>' + esc(fmtSecStr(it.r.sec)) + '</td>' +
+            '<td>' + fx(elE.LuX, 2) + ' / ' + fx(elE.LuY, 2) + '</td>' +
+            '<td>' + fx(elE.K1x, 2) + ' / ' + fx(elE.K2x, 2) + '</td>' +
+            '<td><b>' + fx(elE.muX, 3) + '</b></td>' +
+            '<td>' + fx(elE.l0x, 2) + '</td>' +
+            '<td>' + (elE.eqResidualX != null && isFinite(elE.eqResidualX) ? sci(Math.abs(elE.eqResidualX), 1) : '—') + '</td>' +
+            '<td>' + (elE.K1y != null ? (fx(elE.K1y, 2) + ' / ' + fx(elE.K2y, 2)) : '—') + '</td>' +
+            '<td><b>' + fx(elE.muY, 3) + '</b></td>' +
+            '<td>' + fx(elE.l0y, 2) + '</td>' +
+            '<td>' + (elE.eqResidualY != null && isFinite(elE.eqResidualY) ? sci(Math.abs(elE.eqResidualY), 1) : '—') + '</td>' +
+            '<td style="font-weight:700;color:' + (it.r.ok ? pal.ok : pal.fail) + '">' + fx(etaE, 3) + (it.r.ok ? ' ✔' : ' ✘') + '</td></tr>');
+        });
+        h.push('</tbody></table></div></div>');
+      }
     }
 
     // === 方式 2 & 方式 3：二阶弹性法 (§5.4) / 二阶直接分析法 (§5.5 DAM-E) 公共前序与迭代日志 ===
@@ -2815,6 +2871,10 @@
       h.push('</tbody></table></div></div>');
     }
 
+    var smCb = global.FrameSteelMulti || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+    if (smCb && opts && opts.design && opts.design.steelMulti && opts.design.steelMulti.enabled) {
+      h.push(smCb.renderSteelMultiReportHTML(opts.design.steelMulti, opts.design.steelTakeoff, null));
+    }
     h.push('</div>');
     return h.join("");
   }

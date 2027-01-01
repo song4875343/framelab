@@ -19,6 +19,7 @@
     tplApplyPreset: true,
     tplPresetMap: { portal: "portal", complex_steel: "space_steel", frame3d: "rc_multi", truss: "space_steel" },
     tplPortalSub: "geo", // "geo" | "sec" | "wind" | "snow" | "crane"
+    tplFrame3dSub: "rc", // "rc" | "steel"（3D多高层：混凝土 / 钢结构分项）
     tplPortalPreview: "geo", // "geo" | "WxL" | "WxR" | "S1" | "S2" | "S3" | "S4" | "CDL" | "CDR" | "CTL" | "CTR"
     tplComplexSub: "dxf", // "dxf" | "sec" | "stab" | "load"
     tplComplexPreview: "geo", // "geo" | "DL" | "Wx" | "Wy"
@@ -212,7 +213,25 @@
       slabLoadMode: "twoWay",
       matKey: "C30",
       support: "fixed",
-      slabT: 0.12
+      slabT: 0.12,
+      // 钢结构多高层专属参数（GB 50017 / GB 50011 / JGJ 99，梁柱采用栓焊刚接）
+      steelStructSys: "steel_frame",
+      steelMatKey: "Q355",
+      steelColSecStr: "□400×400×16",
+      steelBeamSecStr: "H500×200×10×16",
+      steelBeamYSecStr: "",
+      subBeamCount: 1,
+      subBeamDir: "X",
+      subBeamSecStr: "H300×150×6.5×9",
+      bracePattern: "X",
+      braceLayout: "corners",
+      braceSecStr: "H250×250×9×14",
+      slabSystem: "composite_deck",
+      steelSupport: "fixed",
+      compositeBeam: false,
+      beamSlabRestraint: true,
+      steelInPlaneMethod: "gb50017_e",      // "gb50017_e" | "second_order_elastic" | "direct_elastic" | "buckling"
+      steelImperfectionMode: "notional"     // "notional" 等效假想水平力 | "buckling_mode" 一致缺陷模态
     },
     truss: {
       pattern: "square", // "square" 正放四角锥 | "diag" 斜放四角锥
@@ -3033,6 +3052,49 @@
         for (var iy4 = 0; iy4 < ys3.length - 1; iy4++) {
           for (var ix4 = 0; ix4 < xs3.length; ix4++) { addM(grid[kz3][iy4][ix4], grid[kz3][iy4 + 1][ix4], "beam"); }
         }
+        if (ui.tplFrame3dSub === "steel") {
+          var scCnt = Math.max(0, Math.min(2, parseInt(p.subBeamCount, 10) || 0));
+          if (scCnt > 0) {
+            for (var iyS = 0; iyS < ys3.length - 1; iyS++) {
+              for (var ixS = 0; ixS < xs3.length - 1; ixS++) {
+                for (var sk = 1; sk <= scCnt; sk++) {
+                  var fS = sk / (scCnt + 1);
+                  if ((p.subBeamDir || "X") === "X") {
+                    var yM = ys3[iyS] + (ys3[iyS + 1] - ys3[iyS]) * fS;
+                    addM(addN(xs3[ixS], yM, zs3[kz3], null), addN(xs3[ixS + 1], yM, zs3[kz3], null), "beam");
+                  } else {
+                    var xM = xs3[ixS] + (xs3[ixS + 1] - xs3[ixS]) * fS;
+                    addM(addN(xM, ys3[iyS], zs3[kz3], null), addN(xM, ys3[iyS + 1], zs3[kz3], null), "beam");
+                  }
+                }
+              }
+            }
+          }
+          if (p.steelStructSys === "steel_brace" && (p.bracePattern || "X") !== "none") {
+            var addBrPrev = function (n1b, n2b, n1t, n2t) {
+              if (p.bracePattern === "X") { addM(n1b, n2t, "brace"); addM(n2b, n1t, "brace"); }
+              else if (p.bracePattern === "chevron_invV") {
+                var p1 = nodes[n1t - 1], p2 = nodes[n2t - 1];
+                var nm = addN(0.5 * (p1.x + p2.x), 0.5 * (p1.y + p2.y), zs3[kz3], null);
+                addM(n1b, nm, "brace"); addM(n2b, nm, "brace");
+              } else if (p.bracePattern === "chevron_V") {
+                var q1 = nodes[n1b - 1], q2 = nodes[n2b - 1];
+                var nm2 = addN(0.5 * (q1.x + q2.x), 0.5 * (q1.y + q2.y), zs3[kz3 - 1], null);
+                addM(n1t, nm2, "brace"); addM(n2t, nm2, "brace");
+              }
+            };
+            var bxList = (p.braceLayout === "perimeter") ? Array.from({ length: xs3.length - 1 }, function (_, i) { return i; }) : (xs3.length - 1 >= 2 ? [0, xs3.length - 2] : [0]);
+            var byList = (p.braceLayout === "perimeter") ? Array.from({ length: ys3.length - 1 }, function (_, i) { return i; }) : (ys3.length - 1 >= 2 ? [0, ys3.length - 2] : [0]);
+            bxList.forEach(function (bx) {
+              addBrPrev(grid[kz3 - 1][0][bx], grid[kz3 - 1][0][bx + 1], grid[kz3][0][bx], grid[kz3][0][bx + 1]);
+              addBrPrev(grid[kz3 - 1][ys3.length - 1][bx], grid[kz3 - 1][ys3.length - 1][bx + 1], grid[kz3][ys3.length - 1][bx], grid[kz3][ys3.length - 1][bx + 1]);
+            });
+            byList.forEach(function (by) {
+              addBrPrev(grid[kz3 - 1][by][0], grid[kz3 - 1][by + 1][0], grid[kz3][by][0], grid[kz3][by + 1][0]);
+              addBrPrev(grid[kz3 - 1][by][xs3.length - 1], grid[kz3 - 1][by + 1][xs3.length - 1], grid[kz3][by][xs3.length - 1], grid[kz3][by + 1][xs3.length - 1]);
+            });
+          }
+        }
         if (p.slabLoadMode !== "none") {
           for (var iy5 = 0; iy5 < ys3.length - 1; iy5++) {
             for (var ix5 = 0; ix5 < xs3.length - 1; ix5++) {
@@ -4304,6 +4366,7 @@
             '<tr><td class="lbl">稳定方法</td><td class="val" colspan="8">' + tpSel("inPlaneMethod", [
               ["gb51022_a08", "GB 51022 附录 A.0.8 整体侧向刚度法（默认）"],
               ["gb51022_a", "GB 51022 附录 A.0.1~A.0.6（含阶形柱/摇摆柱）"],
+              ["gb50017_e", "GB 50017 附录 E 框架柱计算长度系数法（白盒推导）"],
               ["buckling", "一阶弹性屈曲模态反算法（仅 2D）"],
               ["second_order_elastic", "GB 50017 §5.4 二阶弹性法（假想力 + K+Kg）"],
               ["direct_elastic", "GB 50017 §5.5 直接分析法（免 μ/φx/φy）"]
@@ -4720,26 +4783,80 @@
         '</div>');
       }
     } else if (ui.tplType === "frame3d") {
-      var matOpts3 = ["C25", "C30", "C35", "C40", "C45", "C50", "Q235", "Q345", "Q355", "AL6061"].map(function (mk) { return [mk, mk]; });
-      h.push('<div class="tpl-pkpm-group">' +
-        '<div class="tpl-pkpm-head"><span>YJK 轴网与 3D 框架参数</span><span class="tpl-pkpm-chip">' + esc(p.matKey || "C30") + '</span></div>' +
-        '<table class="tpl-pkpm-grid">' +
-          '<tr><td class="lbl">X向开间</td><td class="val" colspan="2">' + tpTxt("xSpacings", p.xSpacings) + '</td>' +
-              '<td class="lbl">Y向进深</td><td class="val" colspan="2">' + tpTxt("ySpacings", p.ySpacings) + '</td>' +
-              tpCell("自然层数", tpNum("stories", p.stories, 1, 1, 30), "层") + '</tr>' +
-          '<tr>' + tpCell("首层层高", tpNum("firstH", p.firstH, 0.1, 0.5), "m") +
-                   tpCell("标准层高", tpNum("storyH", p.storyH, 0.1, 0.5), "m") +
-                   tpCell("楼板假定", tpSel("slabAssumption", [["rigid", "刚性楼板"], ["elastic", "弹性楼板"], ["none", "无隔板"]], p.slabAssumption), "", true) + '</tr>' +
-          '<tr>' + tpCell("柱截面", tpTxt("colSecStr", p.colSecStr), "m") +
-                   tpCell("主梁截面", tpTxt("beamSecStr", p.beamSecStr), "m") +
-                   tpCell("主体材料", tpSel("matKey", matOpts3, p.matKey || "C30"), "", true) + '</tr>' +
-          '<tr><td class="lbl" id="tpl-sd-lab">' + (p.autoSlabSelfWeight ? "附加恒载" : "总恒载 D") + '</td><td class="val">' + tpNum("slabD", p.slabD, 0.5) + '</td><td class="unit">kN/m²</td>' +
-              tpCell("楼面活载", tpNum("slabL", p.slabL, 0.5), "kN/m²") +
-              tpCell("导荷策略", tpSel("slabLoadMode", [["twoWay", "双向板45°"], ["oneWayX", "单向板 X"], ["oneWayY", "单向板 Y"], ["femShell", "壳板 shell"]], p.slabLoadMode), "", true) + '</tr>' +
-          '<tr>' + tpChkCell("自动板重", "autoSlabSelfWeight", !!p.autoSlabSelfWeight) +
-                   '<td colspan="6" class="unit" style="text-align:center">按 γ·t 计入 D（120mm C30 板约 -3.0 kN/m²）</td></tr>' +
-        '</table>' +
+      var f3Sub = ui.tplFrame3dSub || "rc";
+      h.push('<div class="tpl-subtabs" style="margin-bottom:8px;display:flex;gap:6px">' +
+        '<button type="button" class="ibtn' + (f3Sub === "rc" ? ' solid' : '') + '" data-f3sub="rc" style="flex:1">🧱 混凝土多高层 (RC)</button>' +
+        '<button type="button" class="ibtn' + (f3Sub === "steel" ? ' solid' : '') + '" data-f3sub="steel" style="flex:1">🏗 钢结构多高层 (钢框架 / 钢框撑)</button>' +
       '</div>');
+      if (f3Sub === "steel") {
+        var stMatOpts = ["Q235", "Q345", "Q355", "Q390", "Q420"].map(function (mk) { return [mk, mk]; });
+        var isBraced = (p.steelStructSys === "steel_brace");
+        h.push('<div class="tpl-pkpm-group">' +
+          '<div class="tpl-pkpm-head"><span>YJK 3D 钢结构多高层参数（梁柱栓焊刚接）</span><span class="tpl-pkpm-chip">' + esc(p.steelMatKey || "Q355") + '</span></div>' +
+          '<table class="tpl-pkpm-grid">' +
+            '<tr>' + tpCell("结构体系", tpSel("steelStructSys", [["steel_frame", "钢框架"], ["steel_brace", "钢框架-中心支撑"]], p.steelStructSys || "steel_frame"), "", true) +
+                     tpCell("钢材牌号", tpSel("steelMatKey", stMatOpts, p.steelMatKey || "Q355"), "", true) +
+                     tpCell("柱脚支座", tpSel("steelSupport", [["fixed", "刚接柱脚"], ["pin", "铰接柱脚"]], p.steelSupport || "fixed"), "", true) + '</tr>' +
+            '<tr><td class="lbl">X向开间</td><td class="val" colspan="2">' + tpTxt("xSpacings", p.xSpacings) + '</td>' +
+                '<td class="lbl">Y向进深</td><td class="val" colspan="2">' + tpTxt("ySpacings", p.ySpacings) + '</td>' +
+                tpCell("自然层数", tpNum("stories", p.stories, 1, 1, 30), "层") + '</tr>' +
+            '<tr>' + tpCell("首层层高", tpNum("firstH", p.firstH, 0.1, 0.5), "m") +
+                     tpCell("标准层高", tpNum("storyH", p.storyH, 0.1, 0.5), "m") +
+                     tpCell("楼板假定", tpSel("slabAssumption", [["rigid", "刚性楼板"], ["elastic", "弹性楼板"], ["none", "无隔板"]], p.slabAssumption), "", true) + '</tr>' +
+            '<tr>' + tpCell("钢柱截面", tpTxt("steelColSecStr", p.steelColSecStr || "□400×400×16"), "mm") +
+                     tpCell("X主梁截面", tpTxt("steelBeamSecStr", p.steelBeamSecStr || "H500×200×10×16"), "mm") +
+                     tpCell("Y主梁截面", tpTxt("steelBeamYSecStr", p.steelBeamYSecStr || ""), "留空同X") + '</tr>' +
+            '<tr>' + tpCell("次梁道数", tpSel("subBeamCount", [["0", "无次梁"], ["1", "每跨1道(铰接)"], ["2", "每跨2道(铰接)"]], String(p.subBeamCount != null ? p.subBeamCount : 1)), "", true) +
+                     tpCell("次梁方向", tpSel("subBeamDir", [["X", "沿 X 向"], ["Y", "沿 Y 向"]], p.subBeamDir || "X"), "", true) +
+                     tpCell("次梁截面", tpTxt("subBeamSecStr", p.subBeamSecStr || "H300×150×6.5×9"), "mm") + '</tr>' +
+            (isBraced ? (
+              '<tr>' + tpCell("支撑形式", tpSel("bracePattern", [["X", "X形交叉"], ["chevron_invV", "人字形(倒V)"], ["chevron_V", "V形支撑"]], p.bracePattern || "X"), "", true) +
+                       tpCell("支撑布置", tpSel("braceLayout", [["corners", "四角边跨"], ["perimeter", "周边全跨"]], p.braceLayout || "corners"), "", true) +
+                       tpCell("支撑截面", tpTxt("braceSecStr", p.braceSecStr || "H250×250×9×14"), "mm") + '</tr>'
+            ) : '') +
+            '<tr>' + tpCell("楼板体系", tpSel("slabSystem", [["composite_deck", "压型钢板组合板"], ["truss_deck", "钢筋桁架楼承板"], ["cast_in_situ", "现浇C30板"]], p.slabSystem || "composite_deck"), "", true) +
+                     tpCell("楼板厚度", tpNum("slabT", p.slabT || 0.12, 0.01, 0.08, 0.30), "m") +
+                     tpCell("导荷策略", tpSel("slabLoadMode", [["twoWay", "双向板45°"], ["oneWayX", "单向板 X"], ["oneWayY", "单向板 Y"], ["femShell", "壳板 shell"]], p.slabLoadMode), "", true) + '</tr>' +
+            '<tr><td class="lbl" id="tpl-sd-lab">' + (p.autoSlabSelfWeight ? "附加恒载" : "总恒载 D") + '</td><td class="val">' + tpNum("slabD", p.slabD, 0.5) + '</td><td class="unit">kN/m²</td>' +
+                tpCell("楼面活载", tpNum("slabL", p.slabL, 0.5), "kN/m²") +
+                tpChkCell("组合梁效应", "compositeBeam", !!p.compositeBeam) + '</tr>' +
+            '<tr>' + tpChkCell("自动板重", "autoSlabSelfWeight", !!p.autoSlabSelfWeight) +
+                     tpChkCell("楼板约束梁(免稳定/l0y)", "beamSlabRestraint", p.beamSlabRestraint !== false) +
+                     '<td colspan="3" class="unit" style="text-align:left;padding-left:6px">主梁-柱默认<b>栓焊混合刚接</b>（非端板/法兰）</td></tr>' +
+            '<tr><td class="lbl">稳定算法</td><td class="val" colspan="5">' + tpSel("steelInPlaneMethod", [
+              ["gb50017_e", "GB 50017 附录 E 框架柱计算长度法（K1/K2 白盒推导）"],
+              ["second_order_elastic", "GB 50017 §5.4 假想力二阶弹性法（Hn,i=±θ0·Gi + K+Kg + μ=1.0）"],
+              ["direct_elastic", "GB 50017 §5.5 直接分析法 DAM-E（表5.2.2缺陷 + B1，免μ/φ）"],
+              ["buckling", "3D 弹性屈曲特征值模态反算法"]
+            ], p.steelInPlaneMethod || "gb50017_e") + '</td>' +
+            '<td class="lbl">初始缺陷</td><td class="val" colspan="2">' + tpSel("steelImperfectionMode", [
+              ["notional", "等效假想水平力 (±θ0·Gi)"],
+              ["buckling_mode", "一致屈曲模态 (±Δ0)"]
+            ], p.steelImperfectionMode || "notional") + '</td></tr>' +
+          '</table>' +
+        '</div>');
+      } else {
+        var matOpts3 = ["C25", "C30", "C35", "C40", "C45", "C50"].map(function (mk) { return [mk, mk]; });
+        h.push('<div class="tpl-pkpm-group">' +
+          '<div class="tpl-pkpm-head"><span>YJK 轴网与 3D 混凝土框架参数</span><span class="tpl-pkpm-chip">' + esc(p.matKey || "C30") + '</span></div>' +
+          '<table class="tpl-pkpm-grid">' +
+            '<tr><td class="lbl">X向开间</td><td class="val" colspan="2">' + tpTxt("xSpacings", p.xSpacings) + '</td>' +
+                '<td class="lbl">Y向进深</td><td class="val" colspan="2">' + tpTxt("ySpacings", p.ySpacings) + '</td>' +
+                tpCell("自然层数", tpNum("stories", p.stories, 1, 1, 30), "层") + '</tr>' +
+            '<tr>' + tpCell("首层层高", tpNum("firstH", p.firstH, 0.1, 0.5), "m") +
+                     tpCell("标准层高", tpNum("storyH", p.storyH, 0.1, 0.5), "m") +
+                     tpCell("楼板假定", tpSel("slabAssumption", [["rigid", "刚性楼板"], ["elastic", "弹性楼板"], ["none", "无隔板"]], p.slabAssumption), "", true) + '</tr>' +
+            '<tr>' + tpCell("柱截面", tpTxt("colSecStr", p.colSecStr), "m") +
+                     tpCell("主梁截面", tpTxt("beamSecStr", p.beamSecStr), "m") +
+                     tpCell("主体材料", tpSel("matKey", matOpts3, p.matKey || "C30"), "", true) + '</tr>' +
+            '<tr><td class="lbl" id="tpl-sd-lab">' + (p.autoSlabSelfWeight ? "附加恒载" : "总恒载 D") + '</td><td class="val">' + tpNum("slabD", p.slabD, 0.5) + '</td><td class="unit">kN/m²</td>' +
+                tpCell("楼面活载", tpNum("slabL", p.slabL, 0.5), "kN/m²") +
+                tpCell("导荷策略", tpSel("slabLoadMode", [["twoWay", "双向板45°"], ["oneWayX", "单向板 X"], ["oneWayY", "单向板 Y"], ["femShell", "壳板 shell"]], p.slabLoadMode), "", true) + '</tr>' +
+            '<tr>' + tpChkCell("自动板重", "autoSlabSelfWeight", !!p.autoSlabSelfWeight) +
+                     '<td colspan="6" class="unit" style="text-align:center">按 γ·t 计入 D（120mm C30 板约 -3.0 kN/m²）</td></tr>' +
+          '</table>' +
+        '</div>');
+      }
     } else if (ui.tplType === "truss") {
       h.push('<div class="tpl-pkpm-group">' +
         '<div class="tpl-pkpm-head"><span>空间网架参数</span><span class="tpl-pkpm-chip">3D Truss</span></div>' +
@@ -4804,6 +4921,14 @@
       btn.onclick = function () {
         ui.tplPortalSub = btn.getAttribute("data-psub");
         renderTemplateParams();
+      };
+    });
+    body.querySelectorAll("button[data-f3sub]").forEach(function (btn) {
+      btn.onclick = function () {
+        ui.tplFrame3dSub = btn.getAttribute("data-f3sub") || "rc";
+        ui.tplPresetMap.frame3d = (ui.tplFrame3dSub === "steel") ? "steel_multi" : "rc_multi";
+        renderTemplateParams();
+        drawTemplatePreview();
       };
     });
     body.querySelectorAll("button[data-cxsub]").forEach(function (btn) {
@@ -4920,6 +5045,9 @@
         }
         else {
           p[k] = inp.value;
+          if (ui.tplType === "frame3d" && (k === "steelStructSys" || k === "bracePattern" || k === "subBeamCount")) {
+            needRerender = true;
+          }
           if (ui.tplType === "portal" && (k === "upperColSecStr" || k === "upperMidColSecStr") && p.hasCrane && !p.craneIsSuspended) {
             if (p.craneColMode !== "stepped") {
               p.craneColMode = "stepped";
@@ -5052,29 +5180,76 @@
         if (key === "C50") { return { label: "C50", E: 3.45e7, nu: 0.20 }; }
         return { label: "C30", E: 3.0e7, nu: 0.20 };
       };
-      var colS3 = parseBxH3(p.colSecStr, 0.5, 0.5);
-      var bmS3 = parseBxH3(p.beamSecStr, 0.3, 0.6);
+      var isSteel3 = (ui.tplFrame3dSub === "steel");
+      var smEng = global.FrameSteelMulti || null;
       var autoSw3 = !!p.autoSlabSelfWeight;
+      var colSecObj3, bmSecObj3, bmYSecObj3 = null, matObj3, slabMatObj3;
+      if (isSteel3) {
+        var stKey3 = String(p.steelMatKey || "Q355").toUpperCase();
+        matObj3 = { label: stKey3, E: 2.06e8, nu: 0.30 };
+        slabMatObj3 = { label: "C30", E: 3.0e7, nu: 0.20 };
+        colSecObj3 = smEng ? smEng.parseSteelSecStr(p.steelColSecStr || "□400×400×16", { type: "box", h: 0.4, b: 0.4, tw: 0.016, tf: 0.016 }) : { type: "box", h: 0.4, b: 0.4, tw: 0.016, tf: 0.016 };
+        bmSecObj3 = smEng ? smEng.parseSteelSecStr(p.steelBeamSecStr || "H500×200×10×16", { type: "I", h: 0.5, b: 0.2, tw: 0.010, tf: 0.016 }) : { type: "I", h: 0.5, b: 0.2, tw: 0.010, tf: 0.016 };
+        if (String(p.steelBeamYSecStr || "").trim()) {
+          bmYSecObj3 = smEng ? smEng.parseSteelSecStr(p.steelBeamYSecStr, bmSecObj3) : bmSecObj3;
+        }
+      } else {
+        var colS3 = parseBxH3(p.colSecStr, 0.5, 0.5);
+        var bmS3 = parseBxH3(p.beamSecStr, 0.3, 0.6);
+        colSecObj3 = { type: "rect", b: colS3.b, h: colS3.h };
+        bmSecObj3 = { type: "rect", b: bmS3.b, h: bmS3.h };
+        matObj3 = matSpecOf3(p.matKey);
+        slabMatObj3 = matObj3;
+      }
       var np3 = global.FrameYJK.createDefaultProject({
         xSpacings: parseList3(p.xSpacings, [6, 6]),
         ySpacings: parseList3(p.ySpacings, [6, 6]),
         stories: Math.max(1, parseInt(p.stories, 10) || 4),
         firstHeight: Math.max(0.5, numVal(p.firstH, 4.2)),
         typicalHeight: Math.max(0.5, numVal(p.storyH, 3.6)),
-        colSec: { type: "rect", b: colS3.b, h: colS3.h },
-        beamSec: { type: "rect", b: bmS3.b, h: bmS3.h },
-        mat: matSpecOf3(p.matKey),
+        colSec: colSecObj3,
+        beamSec: bmSecObj3,
+        mat: matObj3,
+        slabMat: slabMatObj3,
+        slabT: numVal(p.slabT, 0.12),
         slabD: numVal(p.slabD, autoSw3 ? -2.0 : -5.0),
         slabL: numVal(p.slabL, -2.0),
         autoSlabSelfWeight: autoSw3,
         slabLoadMode: p.slabLoadMode || "twoWay",
         slabAssumption: p.slabAssumption || "rigid"
       });
+      if (isSteel3 && smEng && typeof smEng.applySteelMultiToYJKProject === "function") {
+        smEng.applySteelMultiToYJKProject(np3, {
+          structSys: p.steelStructSys || "steel_frame",
+          mat: matObj3,
+          slabMat: slabMatObj3,
+          slabSystem: p.slabSystem || "composite_deck",
+          beamYSec: bmYSecObj3,
+          subBeamCount: parseInt(p.subBeamCount, 10) || 0,
+          subBeamDir: p.subBeamDir || "X",
+          subBeamSecStr: p.subBeamSecStr || "H300×150×6.5×9",
+          bracePattern: p.steelStructSys === "steel_brace" ? (p.bracePattern || "X") : "none",
+          braceLayout: p.braceLayout || "corners",
+          braceSecStr: p.braceSecStr || "H250×250×9×14",
+          support: p.steelSupport || "fixed",
+          compositeBeam: !!p.compositeBeam,
+          beamSlabRestraint: p.beamSlabRestraint !== false
+        }, global.FrameYJK);
+      }
       if (ui.tplApplyPreset && typeof B.applyOverallPresetMode === "function") {
-        B.applyOverallPresetMode(ui.tplPresetMap[ui.tplType] || "rc_multi");
+        var presetId3 = isSteel3 ? "steel_multi" : (ui.tplPresetMap[ui.tplType] || "rc_multi");
+        B.applyOverallPresetMode(presetId3);
+        if (isSteel3 && B.D && B.D.overallCfg) {
+          B.D.overallCfg.structSys = p.steelStructSys || "steel_frame";
+          B.D.overallCfg.driftLimDen = (p.steelStructSys === "steel_brace") ? 300 : 250;
+          B.D.overallCfg.compositeBeam = !!p.compositeBeam;
+          B.D.overallCfg.beamSlabRestraint = p.beamSlabRestraint !== false;
+          B.D.overallCfg.inPlaneMethod = p.steelInPlaneMethod || "gb50017_e";
+          B.D.overallCfg.imperfectionMode = p.steelImperfectionMode || "notional";
+        }
       }
       closeTemplateModal();
-      B.enterYJKWithProject(np3, "已按模板生成 " + np3.storyAssembly.length + " 层 YJK 模型。");
+      B.enterYJKWithProject(np3, "已按模板生成 " + np3.storyAssembly.length + " 层 YJK " + (isSteel3 ? "钢结构多高层" : "混凝土多高层") + "模型。");
       renderAll();
       return;
     }

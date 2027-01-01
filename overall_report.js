@@ -221,6 +221,7 @@
         beamStiffAmp: 1.20, beamTorReduce: 1.00, cbStiffReduce: 1.00, beamEndMReduce: 1.00,
         weakStoryAmp: 1.25, strongColCoef: 1.20, shearWeightAdj: true, v02qAdj: false,
         codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "g4",
+        inPlaneMethod: "gb50017_e", beamSlabRestraint: true,
         wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 0.90, shearCapRatioLim: 0.80, steelNetGross: 0.85,
         beamCover: 25, colCover: 25, wallCover: 20, wallVertRho: 0, wallHorizSpacing: 200, bottomStrengthenStories: 0, edgeCombineMode: "sum", wallDesignMode: "pier", compositeWallSets: "", beamRhoMin: 0.20, colRhoMin: 0.60,
         beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
@@ -517,7 +518,8 @@
           help: "GB 50017-2017 / GB 51022-2015 钢构件强度、整体稳定及变截面门刚验算。" },
         { key: "inPlaneMethod", label: "钢结构稳定设计方法", type: "select",
           options: [
-            ["gb51022_a08", "GB 51022 附录 A.0.8 整体侧向刚度法（默认 · 仅单层等高无阶形）"],
+            ["gb50017_e", "GB 50017 附录 E 框架柱计算长度系数法（多高层钢框架默认）"],
+            ["gb51022_a08", "GB 51022 附录 A.0.8 整体侧向刚度法（单层等高门刚默认）"],
             ["gb51022_a", "GB 51022 附录 A.0.1~A.0.6 局部法（含 A.0.5 阶形柱 / A.0.6 η）"],
             ["buckling", "一阶弹性屈曲模态反算法（2D/3D 通用 · 自动跳过局部模态）"],
             ["second_order_elastic", "GB 50017 §5.4 二阶弹性法（P-Δ + 缺陷 + μ=1.0 保留 φ）"],
@@ -2985,6 +2987,7 @@
         // 6) 整体稳定与二阶效应信息
         var inPlaneMethod = (designRes && designRes.inPlaneMethod) || "gb51022_a08";
         var methodLabels = {
+          gb50017_e: "GB 50017 附录 E 框架柱计算长度系数法（K1/K2 白盒超越方程）",
           gb51022_a08: "GB 51022 附录 A.0.8 整体侧向刚度法",
           gb51022_a: "GB 51022 附录 A.0.2~A.0.6 查表/摇摆放大法",
           buckling: "2D/3D 弹性特征值屈曲模态反算法",
@@ -4673,6 +4676,13 @@
         '<b>剪重比初筛</b>：' + esc(scB.shearWeight.note) + '<br/>' +
         '<b>超限汇总</b>：' + esc(scB.overlimits.note) +
       '</div></div>');
+    }
+
+    // 多高层钢结构专项汇总（GB 50017 / GB 50011 / JGJ 99，栓焊刚接）
+    var smRepEng = global.FrameSteelMulti || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+    if (smRepEng && rep && rep.design && rep.design.steelMulti && rep.design.steelMulti.enabled) {
+      var stExtras = smRepEng.calcSteelOverallExtras(rep.cfg, rep.storyShears || [], rep.geometry && rep.geometry.H);
+      h.push(smRepEng.renderSteelMultiReportHTML(rep.design.steelMulti, rep.design.steelTakeoff, stExtras));
     }
 
     // 底部结论卡片

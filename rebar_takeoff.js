@@ -3605,6 +3605,10 @@
       var estYuan = (sb.totalRebarKg / 1000) * avgRebarPrice + sb.totalConcM3 * avgConcPrice + sb.couplers * 10 + sb.welds * 4.5;
       sb.estCostWan = Number((estYuan / 10000).toFixed(2));
     });
+    var smTk = (typeof window !== "undefined" ? window.FrameSteelMulti : (typeof globalThis !== "undefined" ? globalThis.FrameSteelMulti : null)) || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+    if (smTk && typeof smTk.calcSteelTakeoff === "function" && ctx && ctx.model) {
+      result.steelTakeoff = smTk.calcSteelTakeoff(ctx.model, ctx);
+    }
     return result;
   }
 

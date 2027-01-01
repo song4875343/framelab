@@ -643,6 +643,7 @@
           <div id="host-design-sel"></div>
           <div id="host-design-toolbox" class="hidden"></div>
           <div id="host-design-portal-detail" class="hidden"></div>
+          <div id="host-design-steel-detail" class="hidden"></div>
         </div>
 
         <!-- F. 设置面板 -->
@@ -1449,6 +1450,7 @@
       <div id="toolboxView" class="hidden"></div>
       <div id="budgetStage" class="hidden"></div>
       <div id="portalDetailStage" class="hidden"></div>
+      <div id="steelDetailStage" class="hidden"></div>
       <div id="raftStage" class="hidden">
         <div class="raft-canvas-wrap">
           <canvas id="raftCanvas"></canvas>
@@ -2070,6 +2072,7 @@
 <script src="second_order.js"></script>
 <script src="effective_length.js"></script>
 <script src="wall_design.js"></script>
+<script src="steel_multi_engine.js"></script>
 <script src="design.js"></script>
 <script src="overall_report.js"></script>
 <script src="calcbook.js"></script>
@@ -2101,6 +2104,7 @@
 <script src="portal_joint_engine.js"></script>
 <script src="portal_detail_scene.js"></script>
 <script src="portal_detail_ui.js"></script>
+<script src="steel_detail_ui.js"></script>
 <script>
 (function () {
   function _t(key, vars) { return (window.FrameI18n && window.FrameI18n.t) ? window.FrameI18n.t(key, vars) : key; }
@@ -10785,23 +10789,34 @@
     }
     return false;
   }
+  function isSteelMultiOverallProject() {
+    return isSteelOverallProject() && !isPortalOverallProject();
+  }
   function isPortalDetailActive() {
     return D.menu === "design" && D.designMode === "crack" && isPortalOverallProject() && !toolboxOpen;
   }
+  function isSteelDetailActive() {
+    return D.menu === "design" && D.designMode === "crack" && isSteelMultiOverallProject() && !toolboxOpen;
+  }
   function syncPortalDetailView() {
     var active = isPortalDetailActive();
+    var sActive = isSteelDetailActive();
     var pHost = $("host-design-portal-detail");
     var pStage = $("portalDetailStage");
+    var sHost = $("host-design-steel-detail");
+    var sStage = $("steelDetailStage");
     var dMain = $("host-design-main");
     var dSel = $("host-design-sel");
     if (pHost) { pHost.classList.toggle("hidden", !active); }
     if (pStage) { pStage.classList.toggle("hidden", !active); }
+    if (sHost) { sHost.classList.toggle("hidden", !sActive); }
+    if (sStage) { sStage.classList.toggle("hidden", !sActive); }
     if (D.menu === "design" && !toolboxOpen) {
-      if (dMain) { dMain.classList.toggle("hidden", active); }
-      if (dSel) { dSel.classList.toggle("hidden", active); }
+      if (dMain) { dMain.classList.toggle("hidden", active || sActive); }
+      if (dSel) { dSel.classList.toggle("hidden", active || sActive); }
     }
     if ($("stageRight")) {
-      $("stageRight").classList.toggle("hidden", D.menu === "raft" || active);
+      $("stageRight").classList.toggle("hidden", D.menu === "raft" || active || sActive);
     }
     if (window.FramePortalDetailUI) {
       if (active) {
@@ -10825,6 +10840,26 @@
         FramePortalDetailUI.deactivate();
       }
     }
+    if (window.FrameSteelDetailUI) {
+      if (sActive) {
+        FrameSteelDetailUI.activate({
+          getContext: function () {
+            return {
+              model: model,
+              memSec: memSec,
+              memMat: memMat,
+              memReleases: memReleases,
+              memDesignKind: memDesignKind,
+              designRes: designRes,
+              overallCfg: D.overallCfg || null
+            };
+          },
+          setStatusHelp: function (txt) { var el = $("status-help"); if (el) { el.textContent = txt; } }
+        });
+      } else {
+        FrameSteelDetailUI.deactivate();
+      }
+    }
   }
   function syncDesignModeLabels() {
     var steelProj = isSteelOverallProject();
@@ -10836,8 +10871,9 @@
       if (tip) { btns[i].setAttribute("title", tip); } else { btns[i].removeAttribute("title"); }
     }
     var portalProj = isPortalOverallProject();
-    var cTxt = portalProj ? _t("rib.dPortalDetail") : _t("rib.dCrack");
-    var cTip = portalProj ? _t("rib.dPortalDetailTip") : "";
+    var steelMultiProj = isSteelMultiOverallProject();
+    var cTxt = portalProj ? _t("rib.dPortalDetail") : (steelMultiProj ? _t("rib.dSteelDetail") : _t("rib.dCrack"));
+    var cTip = portalProj ? _t("rib.dPortalDetailTip") : (steelMultiProj ? _t("rib.dSteelDetailTip") : "");
     var cBtns = qAll("#rib-dmodes [data-rdmode='crack'], #designModes [data-dmode='crack']");
     for (var j = 0; j < cBtns.length; j++) {
       cBtns[j].textContent = cTxt;

@@ -5464,6 +5464,19 @@
 
     var counts = { error: 0, warning: 0, info: 0, fixable: 0, total: issues.length };
     var byCategory = { geo: 0, bc: 0, prop: 0, load: 0, code: 0, abnormal: 0, custom: 0 };
+    // 多高层钢结构专项数检规则 (ST-*)
+    var smChk = global.FrameSteelMulti || (typeof require === "function" ? (function () { try { return require("./steel_multi_engine.js"); } catch (e) { return null; } })() : null);
+    if (smChk && typeof smChk.runSteelMultiModelChecks === "function" && !(ctx && ctx.overallCfg && ctx.overallCfg.structSys === "portal_frame")) {
+      var stFinds = smChk.runSteelMultiModelChecks(model, ctx);
+      stFinds.forEach(function (sfItem) {
+        issues.push({
+          code: sfItem.code, category: sfItem.category || "code", stage: "model",
+          severity: sfItem.severity || "info", title: sfItem.title,
+          summary: sfItem.detail, ids: sfItem.ids || [], lines: []
+        });
+      });
+      counts.total = issues.length;
+    }
     var byStage = { data: 0, param: 0, model: 0 };
     var issuesByStage = { data: [], param: [], model: [] };
     issues.forEach(function (it) {
