@@ -673,15 +673,22 @@
       }
     });
 
-    // 钢梁（主梁粗实线 + 柱边刚接实心倒三角▼ / 次梁绿色虚线 + 两端铰接空心圆圈○）
+    // 钢梁（主梁粗实线 + 柱边刚接实心三角 / 次梁绿色虚线 + 两端铰接空心圆圈○）
     var colNodeSet = {};
     d.floorCols.forEach(function (fc) { colNodeSet[fc.n.id] = true; });
-    var drawRigidTri = function (cx, cy, color) {
-      // 标准钢结构平面图刚接符号：实心倒三角 ▼
-      var pts = (cx - 5.5).toFixed(1) + "," + (cy - 4.5).toFixed(1) + " " +
-                (cx + 5.5).toFixed(1) + "," + (cy - 4.5).toFixed(1) + " " +
-                cx.toFixed(1) + "," + (cy + 5.5).toFixed(1);
-      p.push('<polygon points="' + pts + '" fill="' + color + '" stroke="' + bg + '" stroke-width="0.9"/>');
+    var COL_HALF_PX = 10.0; // 与钢柱 18×18 + 2.4px 描边外皮对齐
+    var drawRigidTri = function (x0, y0, dirX, dirY, colHalf, color) {
+      // 标准钢结构平面图刚接符号（03G102 / GB/T 50105）：底边紧贴柱外皮，尖端沿梁轴线指向梁跨中
+      var edgeDist = colHalf / Math.max(Math.abs(dirX), Math.abs(dirY), 0.707);
+      var bx = x0 + dirX * edgeDist;
+      var by = y0 + dirY * edgeDist;
+      var halfW = 5.0;
+      var triLen = 9.5;
+      var nx = -dirY, ny = dirX;
+      var pts = (bx + nx * halfW).toFixed(1) + "," + (by + ny * halfW).toFixed(1) + " " +
+                (bx - nx * halfW).toFixed(1) + "," + (by - ny * halfW).toFixed(1) + " " +
+                (bx + dirX * triLen).toFixed(1) + "," + (by + dirY * triLen).toFixed(1);
+      p.push('<polygon points="' + pts + '" fill="' + color + '" stroke="' + bg + '" stroke-width="0.8"/>');
     };
     var drawPinCircle = function (cx, cy, color) {
       p.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.2" fill="' + bg + '" stroke="' + color + '" stroke-width="1.6"/>');
@@ -700,8 +707,10 @@
         drawPinCircle(x2 - ux * offB, y2 - uy * offB, subC);
       } else {
         p.push('<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + beamC + '" stroke-width="4"/>');
-        if (colNodeSet[fb.m.a]) { drawRigidTri(x1 + ux * offA, y1 + uy * offA, rigidC); }
-        if (colNodeSet[fb.m.b]) { drawRigidTri(x2 - ux * offB, y2 - uy * offB, rigidC); }
+        if (Lpx > COL_HALF_PX * 2 + 12) {
+          if (colNodeSet[fb.m.a]) { drawRigidTri(x1, y1,  ux,  uy, COL_HALF_PX, rigidC); }
+          if (colNodeSet[fb.m.b]) { drawRigidTri(x2, y2, -ux, -uy, COL_HALF_PX, rigidC); }
+        }
       }
       if (state.showBeamTag) {
         var mx = 0.5 * (x1 + x2), my = 0.5 * (y1 + y2);
@@ -772,7 +781,7 @@
       });
     }
 
-    // 底部标准图例（两行清晰排版，含钢构刚接实心倒三角▼与铰接空心圆圈○）
+    // 底部标准图例（两行清晰排版，含钢构刚接实心三角与铰接空心圆圈○）
     var lgRigidC = dark ? "#f8fafc" : "#0f172a";
     p.push('<g transform="translate(54,884)">' +
       '<rect x="-12" y="-16" width="906" height="58" rx="4" fill="' + (dark ? "rgba(15,23,42,0.72)" : "rgba(241,245,249,0.85)") + '" stroke="' + gridC + '" stroke-width="1"/>' +
@@ -781,8 +790,8 @@
       '<line x1="158" y1="-4" x2="188" y2="-4" stroke="' + subC + '" stroke-width="2.2" stroke-dasharray="7,4"/><text x="195" y="0" fill="' + tx2 + '" font-size="11">钢次梁 GCL</text>' +
       '<rect x="276" y="-11" width="14" height="14" fill="' + bg + '" stroke="' + colC + '" stroke-width="2"/><rect x="280" y="-7" width="6" height="6" fill="' + colC + '" opacity="0.45"/><text x="297" y="0" fill="' + tx2 + '" font-size="11">钢柱 GZ</text>' +
       '<line x1="364" y1="-4" x2="394" y2="-4" stroke="#f59e0b" stroke-width="4" stroke-dasharray="8,4" opacity="0.8"/><text x="401" y="0" fill="' + tx2 + '" font-size="11">中心支撑 ZC</text>' +
-      '<polygon points="484,-9 496,-9 490,2" fill="' + lgRigidC + '" stroke="' + bg + '" stroke-width="0.9"/><text x="504" y="0" fill="' + tx1 + '" font-size="11" font-weight="600">刚接节点（倒三角 ▼，栓焊刚接）</text>' +
-      '<circle cx="716" cy="-4" r="4.5" fill="' + bg + '" stroke="' + subC + '" stroke-width="1.8"/><text x="728" y="0" fill="' + tx1 + '" font-size="11" font-weight="600">铰接节点（圆圈 ○，剪切板铰接）</text>' +
+      '<rect x="478" y="-10" width="8" height="12" fill="' + bg + '" stroke="' + colC + '" stroke-width="1.5"/><line x1="487" y1="-4" x2="508" y2="-4" stroke="' + beamC + '" stroke-width="2.4"/><polygon points="487,-8.5 487,0.5 496.5,-4" fill="' + lgRigidC + '" stroke="' + bg + '" stroke-width="0.7"/><text x="514" y="0" fill="' + tx1 + '" font-size="11" font-weight="600">刚接节点（实心三角 ▶，尖指跨中）</text>' +
+      '<circle cx="718" cy="-4" r="4.5" fill="' + bg + '" stroke="' + subC + '" stroke-width="1.8"/><text x="729" y="0" fill="' + tx1 + '" font-size="11" font-weight="600">铰接节点（圆圈 ○，剪切板铰接）</text>' +
       // 第二行：节点索引徽章说明
       '<rect x="42" y="16" width="32" height="14" rx="2" fill="rgba(22,163,74,.2)" stroke="#22c55e" stroke-width="1.2"/><text x="58" y="26.5" text-anchor="middle" fill="' + tx1 + '" font-size="8.5" font-weight="700">JD-1</text>' +
       '<text x="81" y="27" fill="' + tx2 + '" font-size="11">归并节点编号（绿框=验算满足）</text>' +
