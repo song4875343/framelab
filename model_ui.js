@@ -1,7 +1,7 @@
 /* ============================================================================
  * FrameLab 模型模式 UI 重构模块 (model_ui.js)
  * - 左侧 3 子面板：定义 (材料/截面/面库) · 属性 (上下文驱动) · 编辑 (平移/复制/镜像/拓扑)
- * - 模板向导弹窗 (SAP2000 / PKPM 风格)：门式刚架 · 平面框架 · 3D框架 · 网架 + 实时预览画布
+ * - 模板向导弹窗 (SAP2000 / PKPM 风格)：门式刚架 · 复杂钢结构(DXF) · 3D框架 · 网架 + 实时预览画布
  * ============================================================================ */
 (function (global) {
   "use strict";
@@ -14,12 +14,14 @@
     defEditSec: null,    // sec id being edited or "__new__"
     defEditArea: null,   // area sec id being edited or "__new__"
     defFold: { mat: false, sec: false, area: false }, // 各类库折叠状态
-    tplType: "portal",   // "portal" | "frame2d" | "frame3d" | "truss"
+    tplType: "portal",   // "portal" | "complex_steel" | "frame3d" | "truss"
     tplReplace: true,
     tplApplyPreset: true,
-    tplPresetMap: { portal: "portal", frame2d: "rc_multi", frame3d: "rc_multi", truss: "space_steel" },
+    tplPresetMap: { portal: "portal", complex_steel: "space_steel", frame3d: "rc_multi", truss: "space_steel" },
     tplPortalSub: "geo", // "geo" | "sec" | "wind" | "snow" | "crane"
     tplPortalPreview: "geo", // "geo" | "WxL" | "WxR" | "S1" | "S2" | "S3" | "S4" | "CDL" | "CDR" | "CTL" | "CTR"
+    tplComplexSub: "dxf", // "dxf" | "sec" | "stab" | "load"
+    tplComplexPreview: "geo", // "geo" | "DL" | "Wx" | "Wy"
     tplYaw: -0.62,
     tplPitch: 0.36,
     tplDrag: null
@@ -127,14 +129,73 @@
       craneBeamG: 1.40,             // 吊车梁及轨道附件自重 (kN/m，计入 D)
       craneBrakeOn: true            // 自动生成横向刹车工况 CTL / CTR
     },
-    frame2d: {
-      spans: "6, 6, 6", // 各跨跨度 (m)
-      stories: 3,       // 层数
-      storyH: 3.6,      // 标准层高 (m)
-      firstH: 4.2,      // 首层层高 (m)
-      support: "fixed", // "fixed" | "pin"
-      colB: 0.5, colH: 0.5,
-      beamB: 0.3, beamH: 0.6
+    complex_steel: {
+      // 1. DXF 源文件与解析参数（默认内置二阶树形分叉结构 3D DXF，可随时读取本地任意 .dxf）
+      dxfSource: "builtin_tree", // "builtin_tree" | "uploaded"
+      dxfFileName: "二阶树形分叉钢结构(默认).dxf",
+      dxfCustomText: "",
+      dxfUnitMode: "auto",       // "auto" | "mm" | "m"
+      dxfTolMm: 20,              // 节点合并容差 (mm)
+      dxfNormalizeZ: true,       // 底部标高自动归零至 Z=0
+      dxfCenterXY: true,         // X/Y 中心归零
+      supportMode: "fixed",      // "fixed" 底部固结 | "pin" 底部铰支
+      supportZTol: 0.08,         // 底部支座节点识别标高容差 (m)
+      jointMode: "rigid",        // "rigid" 全刚接(焊接空间树默认，无铰接机构) | "hybrid" 树枝刚接+系杆单端铰接
+      // 默认二阶树形分叉结构参数（修改时实时重生成标准 ASCII DXF 并经 FrameDXF.parseDXF 解析）
+      trunkH: 4.2,               // 主干柱高 H1 (m)
+      branch1H: 3.2,             // 一级分叉高 H2 (m)
+      branch2H: 2.6,             // 二级分叉高 H3 (m)
+      branch1R: 2.8,             // 一级分叉水平半径 R1 (m)
+      branch2R: 5.6,             // 二级分叉水平半径 R2 (m)
+      nBranch1: 4,               // 一级分叉枝数（每枝再分2枝，共 2*nBranch1=8 根二级枝）
+      treeUnits: 1,              // 1=单树单元 | 2=双树连体
+      includeCanopy: true,       // 生成屋面环梁与中心联系系杆
+      includeMidRing: false,     // 可选一级分叉腰环拉杆
+      // 2. 材料与按 DXF 图层映射截面
+      matKey: "Q355",
+      codeSteel: "GB50017-2017",
+      defaultSecStr: "Ø273×10",
+      layerSections: {
+        TRUNK: "Ø550×18",
+        BRANCH_1: "Ø377×14",
+        BRANCH_2: "Ø273×10",
+        ROOF_RING: "H350×200×8×12",
+        ROOF_TIE: "Ø245×10"
+      },
+      layerPinned: {
+        TRUNK: false,
+        BRANCH_1: false,
+        BRANCH_2: false,
+        ROOF_RING: false,
+        ROOF_TIE: false
+      },
+      // 3. 钢结构稳定计算方法（严格对标《钢结构稳定设计汇总.md》三种核心路径）
+      stabilityMethod: "buckling",     // "buckling" | "second_order_elastic" | "direct_elastic"
+      // 3A. 特征值屈曲法参数 (buckling)
+      buckleNumModes: 6,               // 屈曲提取阶数
+      buckleRefMode: "single",         // "single" 自动重力ULS组合 | "all_uls" 全ULS组合扫描
+      buckleLocalThresh: 0.65,         // 局部细杆伪模态单杆能量占比阈值
+      buckleOutPlane3D: true,          // 3D 双向屈曲反算 μx / μy (outPlaneMethod="buckling_3d")
+      // 3B. 二阶弹性法 & 直接分析法共用整体初始缺陷与迭代参数 (GB 50017 §5.2 / §5.4 / §5.5)
+      imperfectionMode: "buckling_mode", // "buckling_mode" 一致缺陷模态法 | "notional" 等效假想水平力
+      imperfectionBase: "H_250",       // "H_250" 树状柱/塔类 §5.2.1 | "L_300" 网壳/大跨拱 JGJ 7 | "custom"
+      imperfectionDenom: 250,          // 自定义分母
+      imperfectionBidirectional: true, // ±Δ 正负双向包络
+      pDeltaMaxIter: 15,               // P-Δ 最大迭代次数
+      pDeltaTol: 1e-4,                 // 收敛容差
+      // 3C. 二阶直接分析法 (DAM-E) 规范口径（两套口径严禁混用）
+      damProtocol: "gb50017_table522", // "gb50017_table522" GB 50017 §5.5 表5.2.2(EI×1.0) | "aisc_080_l1000" AISC(0.80 EI/EA + l/1000)
+      damUseTauB: false,               // AISC 口径高轴压 τ_b 二次刚度折减
+      // 4. 荷载与自动风荷载 (GB 50009-2012)
+      applyLoads: true,
+      autoSelfWeight: true,
+      roofD: 0.60,                     // 屋面恒载 (kN/m²，按树冠投影面积导荷至顶层节点)
+      roofL: 0.50,                     // 屋面活载 (kN/m²)
+      applyAutoWind: true,             // 启用自动风荷载 (Wx / Wy)
+      w0: 0.45,                        // 基本风压 w0 (kN/m²)
+      windRoughness: "B",              // 地面粗糙度 A/B/C/D
+      windMuS: 1.30,                   // 体型系数 μs
+      windBetaZ: 1.20                  // 风振系数 βz
     },
     frame3d: {
       xSpacings: "6, 6, 6",
@@ -2809,29 +2870,128 @@
           }
         }
       }
-    } else if (type === "frame2d") {
-      var spans = parseSpansList(p.spans, [6, 6, 6]);
-      var S2 = Math.max(1, Math.min(15, parseInt(p.stories, 10) || 3));
-      var h1 = Math.max(1.5, numVal(p.firstH, 4.2));
-      var hs = Math.max(1.5, numVal(p.storyH, 3.6));
-      var bc2 = p.support === "pin" ? { ux: true, uz: true } : { ux: true, uz: true, ry: true };
-      var xs = [0];
-      spans.forEach(function (w) { xs.push(xs[xs.length - 1] + w); });
-      var zs = [0];
-      for (var r = 1; r <= S2; r++) { zs.push(zs[r - 1] + (r === 1 ? h1 : hs)); }
-      var g = [];
-      for (var r2 = 0; r2 <= S2; r2++) {
-        g[r2] = [];
-        for (var c = 0; c < xs.length; c++) {
-          g[r2][c] = addN(xs[c], 0, zs[r2], r2 === 0 ? bc2 : null);
+    } else if (type === "complex_steel") {
+      var dxfMod = global.FrameDXF;
+      var dxfTxt = "";
+      if (p.dxfSource === "uploaded" && p.dxfCustomText) {
+        dxfTxt = p.dxfCustomText;
+      } else if (dxfMod && typeof dxfMod.buildTreeBifurcationDXF === "function") {
+        dxfTxt = dxfMod.buildTreeBifurcationDXF({
+          trunkH: numVal(p.trunkH, 4.2),
+          branch1H: numVal(p.branch1H, 3.2),
+          branch2H: numVal(p.branch2H, 2.6),
+          branch1R: numVal(p.branch1R, 2.8),
+          branch2R: numVal(p.branch2R, 5.6),
+          nBranch1: parseInt(p.nBranch1, 10) || 4,
+          treeUnits: parseInt(p.treeUnits, 10) || 1,
+          includeCanopy: p.includeCanopy !== false,
+          includeMidRing: !!p.includeMidRing
+        });
+      }
+      var parsed = (dxfMod && typeof dxfMod.parseDXF === "function" && dxfTxt)
+        ? dxfMod.parseDXF(dxfTxt, {
+            unitMode: p.dxfUnitMode || "auto",
+            tol: Math.max(0.002, numVal(p.dxfTolMm, 20) / 1000),
+            normalizeBaseZ: p.dxfNormalizeZ !== false,
+            centerXY: p.dxfCenterXY !== false
+          })
+        : { nodes: [], members: [], layers: [], is3D: true, bounds: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0, spanX: 0, spanY: 0, height: 0 }, stats: { rawSegments: 0, nodeCount: 0, memberCount: 0, layerCount: 0, scaleUsed: 1 } };
+
+      is3d = !!parsed.is3D;
+      var zMinC = (parsed.bounds && isFinite(parsed.bounds.minZ)) ? parsed.bounds.minZ : 0;
+      var zMaxC = (parsed.bounds && isFinite(parsed.bounds.maxZ)) ? parsed.bounds.maxZ : 0;
+      var supTol = Math.max(0.01, numVal(p.supportZTol, 0.08));
+      var supBc = is3d
+        ? (p.supportMode === "pin"
+            ? { ux: true, uy: true, uz: true }
+            : { ux: true, uy: true, uz: true, rx: true, ry: true, rz: true })
+        : (p.supportMode === "pin"
+            ? { ux: true, uz: true }
+            : { ux: true, uz: true, ry: true });
+
+      var dxfIdToIdx = {};
+      var supCount = 0;
+      var topNodeIndices = [];
+      var topTol = Math.max(0.50, (zMaxC - zMinC) * 0.06);
+      (parsed.nodes || []).forEach(function (dn) {
+        var isSup = Math.abs((dn.z || 0) - zMinC) <= supTol;
+        if (isSup) { supCount++; }
+        var idx = addN(dn.x, is3d ? dn.y : 0, dn.z, isSup ? supBc : null);
+        dxfIdToIdx[dn.id] = idx;
+        if ((zMaxC - zMinC) > 0.2 && (zMaxC - (dn.z || 0)) <= topTol) {
+          topNodeIndices.push(idx);
         }
-      }
-      for (var r3 = 0; r3 < S2; r3++) {
-        for (var c2 = 0; c2 < xs.length; c2++) { addM(g[r3][c2], g[r3 + 1][c2], "col"); }
-      }
-      for (var r4 = 1; r4 <= S2; r4++) {
-        for (var c3 = 0; c3 < xs.length - 1; c3++) { addM(g[r4][c3], g[r4][c3 + 1], "beam"); }
-      }
+      });
+
+      var layerSecs = p.layerSections || {};
+      var layerPins = p.layerPinned || {};
+      var defSecC = parsePortalSection(p.defaultSecStr || "Ø273×10", { type: "pipe", d: 0.273, t: 0.010 });
+      var rawMemsC = [];
+      (parsed.members || []).forEach(function (dm) {
+        var ia = dxfIdToIdx[dm.i], ib = dxfIdToIdx[dm.j];
+        if (ia == null || ib == null || ia === ib) { return; }
+        var ly = String(dm.layer || "0");
+        var nA = nodes[ia], nB = nodes[ib];
+        var dx = nB.x - nA.x, dy = nB.y - nA.y, dz = nB.z - nA.z;
+        var L = Math.hypot(dx, dy, dz) || 1;
+        var az = Math.abs(dz / L);
+        var roleC = "col";
+        if (ly === "TRUNK") { roleC = "col"; }
+        else if (ly === "BRANCH_1" || ly === "BRANCH_2") { roleC = "branch"; }
+        else if (ly === "ROOF_RING") { roleC = "beam"; }
+        else if (ly === "ROOF_TIE") { roleC = "tie"; }
+        else { roleC = (az >= 0.707) ? "col" : (az <= 0.15 ? "beam" : "branch"); }
+        var secStrL = layerSecs[ly] || p.defaultSecStr || "Ø273×10";
+        var secObjL = parsePortalSection(secStrL, defSecC);
+        var isPinL = (p.jointMode === "hybrid")
+          ? (layerPins[ly] != null ? !!layerPins[ly] : (ly === "ROOF_TIE"))
+          : !!layerPins[ly];
+        rawMemsC.push({ ia: ia, ib: ib, roleC: roleC, layer: ly, sec: secObjL, releaseA: isPinL, releaseB: isPinL });
+      });
+      // 安全防机构守卫：若某无支座节点的全部相连杆件均被设为铰接释放，则自动保留其中 1 根杆端刚接，杜绝 BC-03 转动机构
+      var nodeInc = {};
+      rawMemsC.forEach(function (rm, rIdx) {
+        (nodeInc[rm.ia] = nodeInc[rm.ia] || []).push({ rIdx: rIdx, end: "A" });
+        (nodeInc[rm.ib] = nodeInc[rm.ib] || []).push({ rIdx: rIdx, end: "B" });
+      });
+      Object.keys(nodeInc).forEach(function (nk) {
+        var idxN = +nk;
+        var nd = nodes[idxN];
+        if (nd && nd.bc && (nd.bc.rx || nd.bc.ry || nd.bc.rz)) { return; }
+        var inc = nodeInc[nk];
+        if (!inc || !inc.length) { return; }
+        var allRel = inc.every(function (it) {
+          var rm = rawMemsC[it.rIdx];
+          return it.end === "A" ? rm.releaseA : rm.releaseB;
+        });
+        if (allRel) {
+          // 保留全部连接于该中心/枢纽节点的该端刚接（如屋面中心焊接球/铸钢节点），彻底消除零转动刚度机构
+          inc.forEach(function (it) {
+            var rm = rawMemsC[it.rIdx];
+            if (it.end === "A") { rm.releaseA = false; } else { rm.releaseB = false; }
+          });
+        }
+      });
+      rawMemsC.forEach(function (rm) {
+        addM(rm.ia, rm.ib, rm.roleC, {
+          layer: rm.layer,
+          sec: rm.sec,
+          releaseA: rm.releaseA,
+          releaseB: rm.releaseB
+        });
+      });
+
+      var complexMeta = {
+        dxfText: dxfTxt,
+        fileName: p.dxfFileName || "二阶树形分叉钢结构(默认).dxf",
+        source: p.dxfSource || "builtin_tree",
+        bounds: parsed.bounds,
+        layers: parsed.layers || [],
+        stats: parsed.stats || {},
+        supportCount: supCount,
+        topNodeIndices: topNodeIndices
+      };
+      return { nodes: nodes, members: members, areas: areas, is3d: is3d, portalMeta: null, complexMeta: complexMeta };
     } else if (type === "frame3d") {
       is3d = true;
       var xList = String(p.xSpacings || "6, 6, 6").split(/[,，\s]+/).map(Number).filter(function (v) { return isFinite(v) && v >= 0.5; });
@@ -3237,9 +3397,101 @@
     return buckets;
   }
 
+  /* ---- 复杂钢结构（DXF 树形/空间结构）荷载与自动风预览生成器 ---- */
+  function complexLayerColor(layer, light) {
+    var ly = String(layer || "0").toUpperCase();
+    if (ly === "TRUNK") { return light ? "#1d4ed8" : "#60a5fa"; }
+    if (ly === "BRANCH_1") { return light ? "#0284c7" : "#38bdf8"; }
+    if (ly === "BRANCH_2") { return light ? "#059669" : "#34d399"; }
+    if (ly === "ROOF_RING") { return light ? "#d97706" : "#fbbf24"; }
+    if (ly === "ROOF_TIE") { return light ? "#7c3aed" : "#c084fc"; }
+    var palette = light
+      ? ["#2563eb", "#0891b2", "#059669", "#d97706", "#7c3aed", "#dc2626"]
+      : ["#60a5fa", "#22d3ee", "#34d399", "#fbbf24", "#c084fc", "#f87171"];
+    var h = 0;
+    for (var i = 0; i < ly.length; i++) { h = (h * 31 + ly.charCodeAt(i)) >>> 0; }
+    return palette[h % palette.length];
+  }
+
+  function buildComplexSteelLoads(p, geo, nodeIds) {
+    var out = { D: { nodeLoads: {}, memLoads: {}, areaLoads: {} }, L: { nodeLoads: {}, memLoads: {}, areaLoads: {} }, summary: { canopyArea: 0, totalD: 0, totalL: 0, topNodeCount: 0 } };
+    if (!geo || !geo.nodes || !geo.nodes.length || !p.applyLoads) { return out; }
+    var cm = geo.complexMeta || {};
+    var bnd = cm.bounds || { spanX: 10, spanY: 10, height: 10 };
+    var topIdxs = Array.isArray(cm.topNodeIndices) && cm.topNodeIndices.length ? cm.topNodeIndices : [];
+    if (!topIdxs.length) {
+      var zMax = -Infinity;
+      geo.nodes.forEach(function (n) { if (n.z > zMax) zMax = n.z; });
+      geo.nodes.forEach(function (n, idx) { if (Math.abs(n.z - zMax) <= 0.6) { topIdxs.push(idx); } });
+    }
+    var canopyArea = geo.is3d
+      ? Math.max(4.0, (Math.PI * 0.25) * Math.max(1, bnd.spanX || 10) * Math.max(1, bnd.spanY || 10))
+      : Math.max(4.0, (bnd.spanX || 10) * 6.0);
+    var qD = Math.max(0, numVal(p.roofD, 0.60));
+    var qL = Math.max(0, numVal(p.roofL, 0.50));
+    var totD = canopyArea * qD;
+    var totL = canopyArea * qL;
+    var nTop = Math.max(1, topIdxs.length);
+    var fzD = -(totD / nTop);
+    var fzL = -(totL / nTop);
+    topIdxs.forEach(function (idx) {
+      var nk = nodeIds ? nodeIds[idx] : idx;
+      if (Math.abs(fzD) > 1e-6) {
+        out.D.nodeLoads[nk] = { fx: 0, fy: 0, fz: +fzD.toFixed(3), mx: 0, my: 0, mz: 0 };
+      }
+      if (Math.abs(fzL) > 1e-6) {
+        out.L.nodeLoads[nk] = { fx: 0, fy: 0, fz: +fzL.toFixed(3), mx: 0, my: 0, mz: 0 };
+      }
+    });
+    out.summary = { canopyArea: canopyArea, totalD: totD, totalL: totL, topNodeCount: topIdxs.length, fzDEach: fzD, fzLEach: fzL };
+    return out;
+  }
+
+  function buildComplexSteelPreviewWind(p, geo) {
+    if (!geo || !geo.nodes || !geo.nodes.length || !p.applyAutoWind || !global.FrameLoadCases || !global.FrameLoadCases.generateWindLoads) {
+      return null;
+    }
+    var tmpModel = {
+      nodes: geo.nodes.map(function (n, idx) { return { id: idx + 1, x: n.x, y: n.y, z: n.z, bc: n.bc || {} }; }),
+      members: geo.members.map(function (m, idx) { return { id: idx + 1, a: m.a + 1, b: m.b + 1 }; }),
+      areas: []
+    };
+    return global.FrameLoadCases.generateWindLoads(tmpModel, {
+      w0: Math.max(0.05, numVal(p.w0, 0.45)),
+      roughness: String(p.windRoughness || "B").toUpperCase(),
+      muS: Math.max(0.2, numVal(p.windMuS, 1.30)),
+      betaZ: Math.max(0.5, numVal(p.windBetaZ, 1.20)),
+      dir: "both"
+    });
+  }
+
   function renderTemplatePreviewBar() {
     var bar = $("tplPreviewBar");
     if (!bar) { return; }
+    if (ui.tplType === "complex_steel") {
+      var pc = TPL_PARAMS.complex_steel;
+      var cBtns = [{ id: "geo", label: "DXF几何与图层" }];
+      if (pc.applyLoads) { cBtns.push({ id: "DL", label: "树冠恒活载 D+L" }); }
+      if (pc.applyAutoWind) {
+        cBtns.push({ id: "Wx", label: "自动风 Wx" });
+        cBtns.push({ id: "Wy", label: "自动风 Wy" });
+      }
+      if (!cBtns.some(function (b) { return b.id === ui.tplComplexPreview; })) {
+        ui.tplComplexPreview = "geo";
+      }
+      bar.classList.remove("hidden");
+      bar.innerHTML = cBtns.map(function (b) {
+        return '<button type="button" data-tpv-c="' + b.id + '"' + (ui.tplComplexPreview === b.id ? ' class="active"' : '') + '>' + b.label + '</button>';
+      }).join("");
+      bar.querySelectorAll("button[data-tpv-c]").forEach(function (btn) {
+        btn.onclick = function () {
+          ui.tplComplexPreview = btn.getAttribute("data-tpv-c");
+          renderTemplatePreviewBar();
+          renderTemplatePreview();
+        };
+      });
+      return;
+    }
     if (ui.tplType !== "portal") {
       bar.classList.add("hidden");
       bar.innerHTML = "";
@@ -3451,7 +3703,14 @@
       ctx.beginPath();
       ctx.moveTo(pa.x, pa.y);
       ctx.lineTo(pb.x, pb.y);
-      if (m.role === "col" || m.role === "colOuter") { ctx.strokeStyle = light ? "#1d4ed8" : "#60a5fa"; ctx.lineWidth = 2.6; }
+      if (ui.tplType === "complex_steel") {
+        var cCol = complexLayerColor(m.layer, light);
+        ctx.strokeStyle = cCol;
+        var secD = m.sec ? Number(m.sec.d || m.sec.h || 0.22) : 0.22;
+        ctx.lineWidth = Math.max(1.4, Math.min(5.2, secD * 10.5));
+        if (m.releaseA && m.releaseB) { ctx.setLineDash([4, 2]); }
+      }
+      else if (m.role === "col" || m.role === "colOuter") { ctx.strokeStyle = light ? "#1d4ed8" : "#60a5fa"; ctx.lineWidth = 2.6; }
       else if (m.role === "colInner") { ctx.strokeStyle = light ? "#2563eb" : "#93c5fd"; ctx.lineWidth = 2.0; }
       else if (m.role === "colRocker") { ctx.strokeStyle = light ? "#7c3aed" : "#c084fc"; ctx.lineWidth = 1.8; ctx.setLineDash([5, 3]); }
       else if (m.role === "haunch") { ctx.strokeStyle = light ? "#b45309" : "#f59e0b"; ctx.lineWidth = 3.6; }
@@ -3757,6 +4016,85 @@
       ctx.fill();
     });
 
+    // 复杂钢结构：DXF 图层图例 + 竖向树冠荷载(D+L) / 自动风荷载(Wx/Wy) 箭头预览
+    if (ui.tplType === "complex_steel" && geo.complexMeta) {
+      var pcPrev = TPL_PARAMS.complex_steel;
+      var cmPrev = geo.complexMeta;
+      // 左上角图层颜色图例
+      if (cmPrev.layers && cmPrev.layers.length) {
+        ctx.save();
+        var lyY = 14;
+        ctx.font = "10.5px system-ui, sans-serif";
+        ctx.textAlign = "left";
+        cmPrev.layers.slice(0, 6).forEach(function (ly) {
+          var lc = complexLayerColor(ly.name, light);
+          ctx.fillStyle = lc;
+          ctx.fillRect(12, lyY - 7, 10, 4);
+          ctx.fillStyle = light ? "#334155" : "#cbd5e1";
+          var secLbl = (pcPrev.layerSections && pcPrev.layerSections[ly.name]) || pcPrev.defaultSecStr || "";
+          ctx.fillText(ly.name + " (" + ly.count + "根 · " + secLbl + ")", 27, lyY - 2);
+          lyY += 15;
+        });
+        ctx.restore();
+      }
+      if (ui.tplComplexPreview === "DL" && pcPrev.applyLoads) {
+        var dlPrev = buildComplexSteelLoads(pcPrev, geo, null);
+        var dlCol = light ? "#dc2626" : "#f87171";
+        Object.keys(dlPrev.D.nodeLoads || {}).forEach(function (nk) {
+          var idxN = +nk;
+          var sp = spts[idxN];
+          if (!sp) { return; }
+          var fzD = Math.abs((dlPrev.D.nodeLoads[nk] && dlPrev.D.nodeLoads[nk].fz) || 0);
+          var fzL = Math.abs((dlPrev.L.nodeLoads[nk] && dlPrev.L.nodeLoads[nk].fz) || 0);
+          var fTot = fzD + fzL;
+          if (fTot < 1e-4) { return; }
+          ctx.save();
+          ctx.strokeStyle = dlCol; ctx.fillStyle = dlCol; ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(sp.x, sp.y - 28); ctx.lineTo(sp.x, sp.y - 3); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(sp.x, sp.y - 1); ctx.lineTo(sp.x - 3.5, sp.y - 8); ctx.lineTo(sp.x + 3.5, sp.y - 8); ctx.closePath(); ctx.fill();
+          ctx.font = "9.5px Consolas, monospace"; ctx.textAlign = "center";
+          ctx.fillText("-" + fTot.toFixed(1) + "kN", sp.x, sp.y - 31);
+          ctx.restore();
+        });
+      } else if ((ui.tplComplexPreview === "Wx" || ui.tplComplexPreview === "Wy") && pcPrev.applyAutoWind) {
+        var wPrev = buildComplexSteelPreviewWind(pcPrev, geo);
+        var wBucket = wPrev && wPrev[ui.tplComplexPreview];
+        if (wBucket && wBucket.nodeLoads) {
+          var wCol = light ? "#0284c7" : "#38bdf8";
+          var isWyP = (ui.tplComplexPreview === "Wy");
+          Object.keys(wBucket.nodeLoads).forEach(function (nidStr) {
+            var nIdx = (+nidStr) - 1;
+            var nd = geo.nodes[nIdx];
+            var nl = wBucket.nodeLoads[nidStr];
+            if (!nd || !nl) { return; }
+            var fv = isWyP ? (nl.fy || 0) : (nl.fx || 0);
+            if (Math.abs(fv) < 1e-4) { return; }
+            var spEnd = spts[nIdx];
+            var dirVec = isWyP
+              ? { x: nd.x, y: nd.y - 1.8 * Math.sign(fv), z: nd.z }
+              : { x: nd.x - 1.8 * Math.sign(fv), y: nd.y, z: nd.z };
+            var spStart = toScreen(dirVec);
+            var dxA = spEnd.x - spStart.x, dyA = spEnd.y - spStart.y;
+            var lenA = Math.hypot(dxA, dyA) || 1;
+            var ux = dxA / lenA, uy = dyA / lenA;
+            var aPx = Math.max(24, Math.min(44, lenA));
+            var sx0 = spEnd.x - ux * aPx, sy0 = spEnd.y - uy * aPx;
+            ctx.save();
+            ctx.strokeStyle = wCol; ctx.fillStyle = wCol; ctx.lineWidth = 1.9;
+            ctx.beginPath(); ctx.moveTo(sx0, sy0); ctx.lineTo(spEnd.x - ux * 3, spEnd.y - uy * 3); ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(spEnd.x, spEnd.y);
+            ctx.lineTo(spEnd.x - ux * 8 - uy * 3.5, spEnd.y - uy * 8 + ux * 3.5);
+            ctx.lineTo(spEnd.x - ux * 8 + uy * 3.5, spEnd.y - uy * 8 - ux * 3.5);
+            ctx.closePath(); ctx.fill();
+            ctx.font = "9.5px Consolas, monospace"; ctx.textAlign = "center";
+            ctx.fillText(fv.toFixed(1) + "kN", sx0, sy0 - 4);
+            ctx.restore();
+          });
+        }
+      }
+    }
+
     // 右下角统计角标
     var metaEl = $("tplPreviewMeta");
     if (metaEl) {
@@ -3765,6 +4103,11 @@
         var pm = geo.portalMeta;
         extraTxt = " · " + pm.spans.length + "跨(总宽" + pm.totalL.toFixed(1) + "m) · 脊高" + pm.ridgeH.toFixed(2) + "m";
         if (previewCase !== "geo") { extraTxt += " · 预览:" + previewCase + "(kN/m)"; }
+      } else if (ui.tplType === "complex_steel" && geo.complexMeta) {
+        var cm2 = geo.complexMeta;
+        var mLblMap = { buckling: "特征值屈曲法", second_order_elastic: "二阶弹性法§5.4", direct_elastic: "二阶直接法§5.5" };
+        extraTxt = " · " + (cm2.layers ? cm2.layers.length : 0) + "图层 · H=" + (cm2.bounds ? cm2.bounds.height.toFixed(1) : "0") + "m · " +
+          (mLblMap[TPL_PARAMS.complex_steel.stabilityMethod] || "特征值屈曲法");
       }
       metaEl.textContent = (geo.is3d ? "3D 预览（可拖拽旋转） · " : "2D 立面预览 · ") +
         geo.nodes.length + " 节点 · " + geo.members.length + " 杆件" + (geo.areas.length ? (" · " + geo.areas.length + " 面") : "") + extraTxt;
@@ -4130,20 +4473,252 @@
           '</div>');
         }
       }
-    } else if (ui.tplType === "frame2d") {
-      h.push('<div class="tpl-pkpm-group">' +
-        '<div class="tpl-pkpm-head"><span>平面框架几何与截面参数</span><span class="tpl-pkpm-chip">2D Frame</span></div>' +
-        '<table class="tpl-pkpm-grid">' +
-          '<tr><td class="lbl">各跨跨度</td><td class="val" colspan="5">' + tpTxt("spans", p.spans) + '</td>' +
-              tpCell("柱底支座", tpSel("support", [["fixed", "固结"], ["pin", "铰支"]], p.support), "", true) + '</tr>' +
-          '<tr>' + tpCell("总层数", tpNum("stories", p.stories, 1, 1, 15), "层") +
-                   tpCell("首层层高", tpNum("firstH", p.firstH, 0.3, 1.5), "m") +
-                   tpCell("标准层高", tpNum("storyH", p.storyH, 0.3, 1.5), "m") + '</tr>' +
-          '<tr>' + tpCell("柱宽/高", tpNum("colB", p.colB, 0.05, 0.2), "m") +
-                   tpCell("梁高 h", tpNum("beamH", p.beamH, 0.05, 0.2), "m") +
-                   '<td colspan="3" class="unit" style="text-align:center">逗号分隔支持不等跨</td></tr>' +
-        '</table>' +
+    } else if (ui.tplType === "complex_steel") {
+      var cSub = ui.tplComplexSub || "dxf";
+      var cGeo = buildTemplateGeometry("complex_steel", p);
+      var cm = cGeo.complexMeta || { layers: [], bounds: { spanX: 0, spanY: 0, height: 0 }, stats: {}, supportCount: 0 };
+      var cLayers = cm.layers || [];
+      if (!p.layerSections) { p.layerSections = {}; }
+      if (!p.layerPinned) { p.layerPinned = {}; }
+      cLayers.forEach(function (ly) {
+        if (!p.layerSections[ly.name]) { p.layerSections[ly.name] = p.defaultSecStr || "Ø219×10"; }
+        if (p.layerPinned[ly.name] == null) { p.layerPinned[ly.name] = (ly.name === "ROOF_TIE"); }
+      });
+
+      h.push('<div class="tpl-subtabs cols-4">' +
+        '<button type="button" data-cxsub="dxf"' + (cSub === "dxf" ? ' class="active"' : '') + '>1.DXF几何</button>' +
+        '<button type="button" data-cxsub="sec"' + (cSub === "sec" ? ' class="active"' : '') + '>2.图层截面</button>' +
+        '<button type="button" data-cxsub="stab"' + (cSub === "stab" ? ' class="active"' : '') + '>3.稳定3法</button>' +
+        '<button type="button" data-cxsub="load"' + (cSub === "load" ? ' class="active"' : '') + '>4.荷载自动风</button>' +
       '</div>');
+
+      if (cSub === "dxf") {
+        var isBuiltinTree = (p.dxfSource !== "uploaded");
+        h.push('<div class="tpl-pkpm-group">' +
+          '<div class="tpl-pkpm-head"><span>DXF 源文件读取与解析（杆系钢结构）</span><span class="tpl-pkpm-chip">' + (isBuiltinTree ? "默认二阶树形 DXF" : "自定义 DXF") + '</span></div>' +
+          '<div class="tpl-dxf-bar">' +
+            '<input type="file" id="tplComplexDxfFile" accept=".dxf,.DXF" style="display:none" />' +
+            '<button type="button" class="ibtn solid" id="btnComplexDxfUpload">📂 读取本地 DXF</button>' +
+            '<button type="button" class="ibtn" id="btnComplexDxfDefault">🌲 默认二阶树形</button>' +
+            '<button type="button" class="ibtn" id="btnComplexDxfExport">⬇ 导出 DXF</button>' +
+            '<span class="tpl-dxf-src" title="' + esc(p.dxfFileName || "") + '">' + esc(p.dxfFileName || "") + '</span>' +
+          '</div>' +
+          '<table class="tpl-pkpm-grid">' +
+            '<tr>' +
+              tpCell("DXF 单位", tpSel("dxfUnitMode", [["auto", "自动识别"], ["mm", "毫米(mm)"], ["m", "米(m)"]], p.dxfUnitMode || "auto"), "", true) +
+              tpCell("合并容差", tpNum("dxfTolMm", p.dxfTolMm, 5, 2, 200), "mm") +
+              tpCell("支座容差", tpNum("supportZTol", p.supportZTol, 0.02, 0.01, 1.0), "m") +
+            '</tr>' +
+            '<tr>' +
+              tpCell("底部支座", tpSel("supportMode", [["fixed", "固结(6约束)"], ["pin", "铰支(3约束)"]], p.supportMode || "fixed"), "", true) +
+              tpCell("节点连接", tpSel("jointMode", [["hybrid", "主枝刚接+系杆铰"], ["rigid", "全刚接"]], p.jointMode || "hybrid"), "", true) +
+              tpChkCell("底标归零", "dxfNormalizeZ", p.dxfNormalizeZ !== false) +
+            '</tr>' +
+          '</table>' +
+          '<div class="tpl-pkpm-note ok">ℹ 默认模型由标准 3D ASCII DXF 实时生成并经 <code>FrameDXF.parseDXF</code> 解析（支持 LINE / LWPOLYLINE / 3D POLYLINE）。</div>' +
+        '</div>');
+
+        if (isBuiltinTree) {
+          h.push('<div class="tpl-pkpm-group">' +
+            '<div class="tpl-pkpm-head"><span>默认二阶树形分叉 DXF 参数（1 → ' + (p.nBranch1 || 4) + ' → ' + ((p.nBranch1 || 4) * 2) + ' 空间分叉）</span><span class="tpl-pkpm-chip">H=' + (numVal(p.trunkH, 4.2) + numVal(p.branch1H, 3.2) + numVal(p.branch2H, 2.6)).toFixed(1) + 'm</span></div>' +
+            '<table class="tpl-pkpm-grid">' +
+              '<tr>' +
+                tpCell("主干高H1", tpNum("trunkH", p.trunkH, 0.2, 1.5, 20), "m") +
+                tpCell("一级高H2", tpNum("branch1H", p.branch1H, 0.2, 1.0, 15), "m") +
+                tpCell("二级高H3", tpNum("branch2H", p.branch2H, 0.2, 1.0, 15), "m") +
+              '</tr>' +
+              '<tr>' +
+                tpCell("一级半径", tpNum("branch1R", p.branch1R, 0.2, 0.8, 12), "m") +
+                tpCell("二级半径", tpNum("branch2R", p.branch2R, 0.2, 1.5, 24), "m") +
+                tpCell("一级枝数", tpSel("nBranch1", [[3, "3枝(→6)"], [4, "4枝(→8)"], [6, "6枝(→12)"]], parseInt(p.nBranch1, 10) || 4), "", true) +
+              '</tr>' +
+              '<tr>' +
+                tpCell("树单元数", tpSel("treeUnits", [[1, "单树单元"], [2, "双树连体"]], parseInt(p.treeUnits, 10) || 1), "", true) +
+                tpChkCell("屋面环梁", "includeCanopy", p.includeCanopy !== false) +
+                tpChkCell("一级腰环", "includeMidRing", !!p.includeMidRing) +
+              '</tr>' +
+            '</table>' +
+          '</div>');
+        }
+
+        h.push('<div class="tpl-kpi-strip">' +
+          '<div class="tpl-kpi">DXF 节点 / 杆件<b>' + cGeo.nodes.length + ' 节点 / ' + cGeo.members.length + ' 杆</b></div>' +
+          '<div class="tpl-kpi">包络尺寸 (X×Y×H)<b>' + (cm.bounds ? (cm.bounds.spanX.toFixed(1) + '×' + cm.bounds.spanY.toFixed(1) + '×' + cm.bounds.height.toFixed(1) + ' m') : "—") + '</b></div>' +
+          '<div class="tpl-kpi">识别图层 / 支座<b>' + cLayers.length + ' 层 / ' + (cm.supportCount || 0) + ' 支座</b></div>' +
+        '</div>');
+
+      } else if (cSub === "sec") {
+        var steelMatsC = [["Q235", "Q235"], ["Q345", "Q345"], ["Q355", "Q355"], ["Q390", "Q390"], ["Q420", "Q420"]];
+        h.push('<div class="tpl-pkpm-group">' +
+          '<div class="tpl-pkpm-head"><span>钢材材质与默认兜底截面</span><span class="tpl-pkpm-chip">' + esc(p.matKey || "Q355") + '</span></div>' +
+          '<table class="tpl-pkpm-grid">' +
+            '<tr>' +
+              tpCell("主体钢号", tpSel("matKey", steelMatsC, p.matKey || "Q355"), "", true) +
+              tpCell("设计规范", tpSel("codeSteel", [["GB50017-2017", "GB 50017-2017"], ["GB50017-2003", "GB 50017-2003"]], p.codeSteel || "GB50017-2017"), "", true) +
+              tpCell("默认截面", tpTxt("defaultSecStr", p.defaultSecStr || "Ø219×10"), "", true) +
+            '</tr>' +
+          '</table>' +
+          '<div class="tpl-pkpm-note">支持圆管 <code>Ø500×16</code>、方/矩形管 <code>□300×300×12</code>、H 型钢 <code>H350×200×8×12</code>。</div>' +
+        '</div>');
+
+        var lyRows = cLayers.map(function (ly) {
+          var lName = ly.name;
+          var lSec = (p.layerSections && p.layerSections[lName]) || p.defaultSecStr || "Ø219×10";
+          var lPin = !!(p.layerPinned && p.layerPinned[lName]);
+          var lDot = complexLayerColor(lName, document.body.classList.contains("light"));
+          var cnAlias = lName === "TRUNK" ? "主干柱" : (lName === "BRANCH_1" ? "一级分叉" : (lName === "BRANCH_2" ? "二级分叉" : (lName === "ROOF_RING" ? "屋面环梁" : (lName === "ROOF_TIE" ? "屋面系杆" : "DXF图层"))));
+          return '<tr>' +
+            '<td class="lbl" style="width:160px;text-align:left;padding-left:6px"><span class="tpl-layer-dot" style="background:' + lDot + '"></span><b>' + esc(lName) + '</b> <span style="opacity:.72;font-weight:400">(' + cnAlias + ')</span></td>' +
+            '<td class="val" style="width:72px;text-align:center;font-size:10.5px;color:var(--tx-2)">' + ly.count + '根 / ' + ly.totalLen.toFixed(1) + 'm</td>' +
+            '<td class="val"><input type="text" data-cly-sec="' + esc(lName) + '" value="' + esc(lSec) + '" /></td>' +
+            '<td class="val chk-cell" style="width:62px"><label class="chk" style="margin:0;justify-content:center;font-size:10px"><input type="checkbox" data-cly-pin="' + esc(lName) + '"' + (lPin ? ' checked' : '') + ' /> 铰接</label></td>' +
+          '</tr>';
+        }).join("");
+
+        h.push('<div class="tpl-pkpm-group">' +
+          '<div class="tpl-pkpm-head"><span>按 DXF 图层映射截面与杆端释放</span><span class="tpl-pkpm-chip">' + cLayers.length + ' 图层</span></div>' +
+          '<table class="tpl-pkpm-grid">' + (lyRows || '<tr><td colspan="4" class="unit">未解析到有效 DXF 图层</td></tr>') + '</table>' +
+          '<div class="tpl-pkpm-note ok">ℹ 树形结构主干与一/二级分叉默认刚接（抗弯+抗压），屋面系杆在“混合连接”模式下两端铰接释放弯矩。</div>' +
+        '</div>');
+
+      } else if (cSub === "stab") {
+        var sm = p.stabilityMethod || "buckling";
+        h.push('<div class="tpl-stab-cards">' +
+          '<button type="button" class="tpl-stab-card' + (sm === "buckling" ? ' active' : '') + '" data-cstab="buckling">' +
+            '<span class="sc-tag">方法 1 · Buckling</span>' +
+            '<span class="sc-ttl">特征值屈曲法</span>' +
+            '<span class="sc-sub">Ke·φ=λKg·φ 反算 μx/μy + φ 验算</span>' +
+          '</button>' +
+          '<button type="button" class="tpl-stab-card' + (sm === "second_order_elastic" ? ' active' : '') + '" data-cstab="second_order_elastic">' +
+            '<span class="sc-tag">方法 2 · GB50017 §5.4</span>' +
+            '<span class="sc-ttl">二阶弹性法</span>' +
+            '<span class="sc-sub">P-Δ 迭代 + 缺陷 + μ=1.0 保留 φ</span>' +
+          '</button>' +
+          '<button type="button" class="tpl-stab-card' + (sm === "direct_elastic" ? ' active' : '') + '" data-cstab="direct_elastic">' +
+            '<span class="sc-tag">方法 3 · GB50017 §5.5</span>' +
+            '<span class="sc-ttl">二阶直接分析法</span>' +
+            '<span class="sc-sub">P-Δ+P-δ+缺陷 · 免算 μ/φ</span>' +
+          '</button>' +
+        '</div>');
+
+        if (sm === "buckling") {
+          h.push('<div class="tpl-pkpm-group">' +
+            '<div class="tpl-pkpm-head"><span>特征值屈曲法参数（2D/3D 屈曲模态反算计算长度）</span><span class="tpl-pkpm-chip">Ke·φ = λcr·(-Kg)·φ</span></div>' +
+            '<table class="tpl-pkpm-grid">' +
+              '<tr>' +
+                tpCell("提取阶数", tpNum("buckleNumModes", p.buckleNumModes, 1, 1, 20), "阶") +
+                tpCell("参考荷载", tpSel("buckleRefMode", [["single", "自动重力 ULS"], ["all_uls", "全 ULS 扫描"]], p.buckleRefMode || "single"), "", true) +
+                tpCell("局部阈值", tpNum("buckleLocalThresh", p.buckleLocalThresh, 0.05, 0.35, 0.95), "") +
+              '</tr>' +
+              '<tr>' +
+                tpChkCell("3D反算μy", "buckleOutPlane3D", p.buckleOutPlane3D !== false) +
+                '<td colspan="6" class="unit" style="text-align:left;padding-left:6px">自动跳过局部细杆伪模态（单杆能量占比 &gt; 阈值），按 X/Y 主导整体模态反算 μx/μy</td>' +
+              '</tr>' +
+            '</table>' +
+            '<div class="tpl-pkpm-note ok"><b>手工校验链路：</b>① 解广义特征值 <code>λcr</code> 及 <code>θ_II = 1/λcr</code> → ② 逐杆求 <code>Pcr = λcr·Nref</code> → ③ 欧拉反算 <code>μ = √[π²EI/(Pcr·L²)]</code> → ④ <code>l0 = μL, λ = l0/i → φx/φy</code> → ⑤ GB 50017 §8.2.5 压弯稳定验算。</div>' +
+          '</div>');
+        } else if (sm === "second_order_elastic") {
+          h.push('<div class="tpl-pkpm-group">' +
+            '<div class="tpl-pkpm-head"><span>二阶弹性分析法参数（GB 50017-2017 §5.4 · P-Δ + μ=1.0）</span><span class="tpl-pkpm-chip">按组合独立迭代</span></div>' +
+            '<table class="tpl-pkpm-grid">' +
+              '<tr>' +
+                tpCell("初始缺陷", tpSel("imperfectionMode", [["buckling_mode", "一致缺陷模态法"], ["notional", "等效假想水平力"]], p.imperfectionMode || "buckling_mode"), "", true) +
+                tpCell("幅值基准", tpSel("imperfectionBase", [["H_250", "H/250 (树状柱)"], ["L_300", "L/300 (网壳/拱)"], ["custom", "自定义 1/N"]], p.imperfectionBase || "H_250"), "", true) +
+                tpCell("分母 1/N", tpNum("imperfectionDenom", p.imperfectionDenom, 10, 50, 1000), "") +
+              '</tr>' +
+              '<tr>' +
+                tpCell("屈曲阶数", tpNum("buckleNumModes", p.buckleNumModes, 1, 1, 20), "阶") +
+                tpCell("迭代上限", tpNum("pDeltaMaxIter", p.pDeltaMaxIter, 1, 5, 30), "步") +
+                tpChkCell("±Δ 双向", "imperfectionBidirectional", p.imperfectionBidirectional !== false) +
+              '</tr>' +
+            '</table>' +
+            '<div class="tpl-pkpm-note ok"><b>手工校验链路：</b>① 提取整体屈曲模态叠加 <code>±Δ0</code>（树状柱 <code>H/250</code>，网壳 <code>L/300</code>）或施加假想力 → ② 按各 ULS 组合独立做 <code>K+Kg(N)</code> 二阶迭代（记录每步收敛误差与 <code>u_II/u_I</code>）→ ③ 对比一阶/二阶内力并校核 <code>θ_II</code> (§5.1.6) → ④ 柱强制取 <code>μ=1.0</code> 保留 <code>φx/φy</code> 稳定验算。</div>' +
+          '</div>');
+        } else {
+          var isAisc = (p.damProtocol === "aisc_080_l1000");
+          h.push('<div class="tpl-pkpm-group">' +
+            '<div class="tpl-pkpm-head"><span>二阶直接分析法 DAM-E 参数（GB 50017 §5.5 / AISC 360）</span><span class="tpl-pkpm-chip">免算 μ / φx / φy</span></div>' +
+            '<table class="tpl-pkpm-grid">' +
+              '<tr><td class="lbl">规范口径</td><td class="val" colspan="8">' + tpSel("damProtocol", [
+                ["gb50017_table522", "GB 50017 §5.5 不细分后处理（EI×1.00 + 表5.2.2缺陷 a~d + B1放大，推荐）"],
+                ["aisc_080_l1000", "AISC 360-16 显式折减口径（EI×0.80 / EA×0.80 + 构件 l/1000 + NSUB=4）"]
+              ], p.damProtocol || "gb50017_table522") + '</td></tr>' +
+              '<tr>' +
+                tpCell("整体缺陷", tpSel("imperfectionMode", [["buckling_mode", "一致缺陷模态法(推荐)"], ["notional", "等效假想水平力"]], p.imperfectionMode || "buckling_mode"), "", true) +
+                tpCell("幅值基准", tpSel("imperfectionBase", [["H_250", "H/250 (树状柱/塔类)"], ["L_300", "L/300 (网壳/大跨拱)"], ["custom", "自定义 1/N"]], p.imperfectionBase || "H_250"), "", true) +
+                tpCell("迭代上限", tpNum("pDeltaMaxIter", p.pDeltaMaxIter, 1, 5, 30), "步") +
+              '</tr>' +
+              '<tr>' +
+                tpChkCell("±Δ 双向", "imperfectionBidirectional", p.imperfectionBidirectional !== false) +
+                (isAisc
+                  ? tpChkCell("启用 τ_b", "damUseTauB", !!p.damUseTauB)
+                  : '<td colspan="3" class="unit" style="text-align:center">刚度 EI×1.0 / EA×1.0</td>') +
+                '<td colspan="3" class="unit" style="text-align:center">' + (isAisc ? "构件缺陷 e0 = l/1000" : "表5.2.2: a1/400~d1/250") + '</td>' +
+              '</tr>' +
+            '</table>' +
+            '<div class="tpl-pkpm-note ' + (isAisc ? 'warn' : 'ok') + '">' +
+              (isAisc
+                ? '⚠ <b>口径严格配套：</b>已锁定 <code>0.80 EI / 0.80 EA + l/1000 + NSUB=4</code>（AISC 360-16），禁止与 GB 50017 表 5.2.2 混用。'
+                : '<b>手工校验链路：</b>① 整体缺陷 <code>±Δ0</code> + <code>K+Kg</code> 二阶迭代 → ② 逐杆求 <code>e0=(e0/l)·L</code>、<code>Mimp=N·e0</code>、<code>Ncr=π²EI/L²</code>、<code>B1=1/(1-N/Ncr)</code> → ③ <code>M_eff=B1(|M_II|+Mimp)</code> → ④ §5.5.7-1/2 截面强度验算（免算 μ/φx/φy）。') +
+            '</div>' +
+          '</div>');
+        }
+
+        h.push('<div class="tpl-pkpm-group" style="margin-bottom:0">' +
+          '<div class="tpl-pkpm-head"><span>GB 50017-2017 §5.1.6 侧移刚度准入门槛 &amp; 中间过程核验</span><span class="tpl-pkpm-chip">可手工复核</span></div>' +
+          '<div class="tpl-pkpm-note">• <b>θ_II ≤ 0.10 (λcr ≥ 10)</b>：可采用特征值屈曲法或一阶分析；<b>0.10 &lt; θ_II ≤ 0.25 (4 ≤ λcr &lt; 10)</b>：宜用二阶弹性法或直接法；<b>θ_II &gt; 0.25 (λcr &lt; 4)</b>：须直接分析法或加大刚度。<br>• 设计完成后，点击顶部「<b>稳定校验</b>」或单杆「<b>计算书</b>」即可查看每步公式代入与迭代收敛表。</div>' +
+        '</div>');
+
+      } else if (cSub === "load") {
+        var dlInfo = buildComplexSteelLoads(p, cGeo, null);
+        var wInfo = buildComplexSteelPreviewWind(p, cGeo);
+        var sumFwx = 0, sumFwy = 0, maxWk = 0, maxMuz = 1.0;
+        if (wInfo && Array.isArray(wInfo.stories)) {
+          wInfo.stories.forEach(function (st) {
+            sumFwx += Number(st.Fwx || 0);
+            sumFwy += Number(st.Fwy || 0);
+            if (Number(st.wk || 0) > maxWk) { maxWk = Number(st.wk || 0); }
+            if (Number(st.muZ || 0) > maxMuz) { maxMuz = Number(st.muZ || 0); }
+          });
+        }
+        h.push('<div class="tpl-pkpm-group">' +
+          '<div class="tpl-pkpm-head"><span>屋面/树冠竖向荷载（恒载 D / 活载 L）</span><span class="tpl-pkpm-chip">' + (p.applyLoads ? "已启用" : "未启用") + '</span></div>' +
+          '<table class="tpl-pkpm-grid">' +
+            '<tr>' +
+              tpChkCell("自动导荷", "applyLoads", p.applyLoads !== false) +
+              tpChkCell("钢构自重", "autoSelfWeight", p.autoSelfWeight !== false) +
+              '<td colspan="3" style="font-size:10.5px;color:var(--tx-2);text-align:center;white-space:nowrap">顶部 ' + dlInfo.summary.topNodeCount + ' 节点导荷</td>' +
+            '</tr>' +
+            '<tr>' +
+              tpCell("屋面恒载", tpNum("roofD", p.roofD, 0.1, 0, 20), "kN/m²") +
+              tpCell("屋面活载", tpNum("roofL", p.roofL, 0.1, 0, 20), "kN/m²") +
+              '<td colspan="3" style="font-size:10.5px;color:var(--tx-2);text-align:center;white-space:nowrap">面积≈' + dlInfo.summary.canopyArea.toFixed(1) + ' m²</td>' +
+            '</tr>' +
+          '</table>' +
+          '<div class="tpl-pkpm-note ok">单顶节点竖向集中力：<code>D = ' + (dlInfo.summary.fzDEach || 0).toFixed(2) + ' kN</code>（总 ' + dlInfo.summary.totalD.toFixed(1) + ' kN），<code>L = ' + (dlInfo.summary.fzLEach || 0).toFixed(2) + ' kN</code>（总 ' + dlInfo.summary.totalL.toFixed(1) + ' kN）。</div>' +
+        '</div>');
+
+        h.push('<div class="tpl-pkpm-group">' +
+          '<div class="tpl-pkpm-head"><span>自动风荷载（GB 50009-2012 · Wx / Wy 双向）</span><span class="tpl-pkpm-chip">' + (p.applyAutoWind ? "自动联动总信息" : "已关闭") + '</span></div>' +
+          '<table class="tpl-pkpm-grid">' +
+            '<tr>' +
+              tpChkCell("自动风载", "applyAutoWind", p.applyAutoWind !== false) +
+              tpCell("基本风压", tpNum("w0", p.w0, 0.05, 0.15, 2.0), "kN/m²") +
+              tpCell("粗糙类别", tpSel("windRoughness", [["A", "A类(海面)"], ["B", "B类(郊区)"], ["C", "C类(市区)"], ["D", "D类(密集)"]], p.windRoughness || "B"), "", true) +
+            '</tr>' +
+            '<tr>' +
+              tpCell("体型系数", tpNum("windMuS", p.windMuS, 0.1, 0.4, 2.5), "") +
+              tpCell("风振系数", tpNum("windBetaZ", p.windBetaZ, 0.05, 1.0, 2.5), "") +
+              '<td colspan="3" class="unit" style="text-align:center">wk = βz·μs·μz·w0</td>' +
+            '</tr>' +
+          '</table>' +
+          '<div class="tpl-kpi-strip" style="padding:5px 6px">' +
+            '<div class="tpl-kpi">顶标高 μz / wk<b>' + maxMuz.toFixed(2) + ' / ' + maxWk.toFixed(2) + ' kN/m²</b></div>' +
+            '<div class="tpl-kpi">X向基底总风剪力<b>' + sumFwx.toFixed(1) + ' kN</b></div>' +
+            '<div class="tpl-kpi">Y向基底总风剪力<b>' + sumFwy.toFixed(1) + ' kN</b></div>' +
+          '</div>' +
+        '</div>');
+      }
     } else if (ui.tplType === "frame3d") {
       var matOpts3 = ["C25", "C30", "C35", "C40", "C45", "C50", "Q235", "Q345", "Q355", "AL6061"].map(function (mk) { return [mk, mk]; });
       h.push('<div class="tpl-pkpm-group">' +
@@ -4179,8 +4754,10 @@
       '</div>');
     }
 
-    // 关联总信息「0. 常用模式」预设：门刚仅在第 1 页「几何多跨」保留，其余分页不再重复展示
-    var showPresetBox = (ui.tplType !== "portal") || ((ui.tplPortalSub || "geo") === "geo");
+    // 关联总信息「0. 常用模式」预设：门刚仅在第 1 页「几何多跨」、复杂钢结构仅在第 1 页「DXF几何」保留
+    var showPresetBox = (ui.tplType !== "portal" && ui.tplType !== "complex_steel") ||
+      (ui.tplType === "portal" && (ui.tplPortalSub || "geo") === "geo") ||
+      (ui.tplType === "complex_steel" && (ui.tplComplexSub || "dxf") === "dxf");
     if (showPresetBox) {
       var curModeId = ui.tplPresetMap[ui.tplType] || "rc_multi";
       var modesList = (window.FrameOverallReport && FrameOverallReport.listCommonModes)
@@ -4229,6 +4806,69 @@
         renderTemplateParams();
       };
     });
+    body.querySelectorAll("button[data-cxsub]").forEach(function (btn) {
+      btn.onclick = function () {
+        ui.tplComplexSub = btn.getAttribute("data-cxsub");
+        renderTemplateParams();
+      };
+    });
+    body.querySelectorAll("button[data-cstab]").forEach(function (btn) {
+      btn.onclick = function () {
+        TPL_PARAMS.complex_steel.stabilityMethod = btn.getAttribute("data-cstab");
+        renderTemplateParams();
+      };
+    });
+    body.querySelectorAll("[data-cly-sec]").forEach(function (inp) {
+      inp.addEventListener("input", function () {
+        var ly = inp.getAttribute("data-cly-sec");
+        if (!TPL_PARAMS.complex_steel.layerSections) { TPL_PARAMS.complex_steel.layerSections = {}; }
+        TPL_PARAMS.complex_steel.layerSections[ly] = inp.value;
+        renderTemplatePreview();
+      });
+    });
+    body.querySelectorAll("[data-cly-pin]").forEach(function (chk) {
+      chk.addEventListener("change", function () {
+        var ly = chk.getAttribute("data-cly-pin");
+        if (!TPL_PARAMS.complex_steel.layerPinned) { TPL_PARAMS.complex_steel.layerPinned = {}; }
+        TPL_PARAMS.complex_steel.layerPinned[ly] = chk.checked;
+        renderTemplatePreview();
+      });
+    });
+    if ($("btnComplexDxfUpload") && $("tplComplexDxfFile")) {
+      $("btnComplexDxfUpload").onclick = function () { $("tplComplexDxfFile").click(); };
+      $("tplComplexDxfFile").onchange = function (ev) {
+        var f = ev.target && ev.target.files && ev.target.files[0];
+        if (!f) { return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+          var txt = String(reader.result || "");
+          var pc = TPL_PARAMS.complex_steel;
+          pc.dxfSource = "uploaded";
+          pc.dxfFileName = f.name || "imported.dxf";
+          pc.dxfCustomText = txt;
+          renderTemplateParams();
+        };
+        reader.readAsText(f);
+      };
+    }
+    if ($("btnComplexDxfDefault")) {
+      $("btnComplexDxfDefault").onclick = function () {
+        var pc = TPL_PARAMS.complex_steel;
+        pc.dxfSource = "builtin_tree";
+        pc.dxfFileName = "二阶树形分叉钢结构(默认).dxf";
+        pc.dxfCustomText = "";
+        renderTemplateParams();
+      };
+    }
+    if ($("btnComplexDxfExport")) {
+      $("btnComplexDxfExport").onclick = function () {
+        var gExp = buildTemplateGeometry("complex_steel", TPL_PARAMS.complex_steel);
+        var txtExp = (gExp && gExp.complexMeta && gExp.complexMeta.dxfText) || "";
+        if (txtExp && global.FrameDXF && typeof global.FrameDXF.downloadTextFile === "function") {
+          global.FrameDXF.downloadTextFile(TPL_PARAMS.complex_steel.dxfFileName || "complex_steel_tree.dxf", txtExp);
+        }
+      };
+    }
     body.querySelectorAll("[data-tp]").forEach(function (inp) {
       var ev = (inp.tagName === "SELECT" || inp.type === "checkbox") ? "change" : "input";
       inp.addEventListener(ev, function () {
@@ -4241,6 +4881,9 @@
             if (k === "hasCrane" && inp.checked) {
               applyPortalCraneDefaults(p);
             }
+            needRerender = true;
+          }
+          if (ui.tplType === "complex_steel" && (k === "applyLoads" || k === "applyAutoWind" || k === "includeCanopy" || k === "includeMidRing" || k === "dxfNormalizeZ" || k === "imperfectionBidirectional" || k === "buckleOutPlane3D" || k === "damUseTauB")) {
             needRerender = true;
           }
           if (k === "autoSlabSelfWeight" && ui.tplType === "frame3d") {
@@ -4287,6 +4930,13 @@
           }
           if (ui.tplType === "portal" && (k === "colSecStr" || k === "midColSecStr")) {
             syncCraneLiveUI(body, p);
+          }
+          if (ui.tplType === "complex_steel" && (k === "damProtocol" || k === "imperfectionMode" || k === "imperfectionBase" || k === "nBranch1" || k === "treeUnits" || k === "dxfUnitMode" || k === "supportMode" || k === "jointMode" || k === "windRoughness" || k === "matKey" || k === "buckleRefMode")) {
+            if (k === "imperfectionBase") {
+              if (inp.value === "H_250") { p.imperfectionDenom = 250; }
+              else if (inp.value === "L_300") { p.imperfectionDenom = 300; }
+            }
+            needRerender = true;
           }
           if (ui.tplType === "portal" && k === "windPreset" && PORTAL_WIND_PRESETS[inp.value]) {
             var wp = PORTAL_WIND_PRESETS[inp.value];
@@ -4458,6 +5108,20 @@
       beamSecId = ensureSecInLib(Object.assign({ name: secDesc(bObj) }, bObj));
       haunchSecId = ensureSecInLib(Object.assign({ name: secDesc(hObj) }, hObj));
       webSecId = ensureSecInLib(Object.assign({ name: secDesc(tObj) }, tObj));
+    } else if (ui.tplType === "complex_steel") {
+      var mkC = String(p.matKey || "Q355").toUpperCase();
+      matId = ensureMatInLib({ id: mkC, name: mkC, E: 2.06e8, nu: 0.30, isConc: false, rebar: "" });
+      var defSecObjC = parsePortalSection(p.defaultSecStr || "Ø219×10", { type: "pipe", d: 0.219, t: 0.010 });
+      colSecId = ensureSecInLib(Object.assign({ name: secDesc(defSecObjC) }, defSecObjC));
+      midColSecId = colSecId;
+      beamSecId = colSecId;
+      haunchSecId = colSecId;
+      webSecId = colSecId;
+      var lyMapC = p.layerSections || {};
+      Object.keys(lyMapC).forEach(function (lk) {
+        var so = parsePortalSection(lyMapC[lk], defSecObjC);
+        ensureSecInLib(Object.assign({ name: secDesc(so) }, so));
+      });
     } else if (ui.tplType === "truss") {
       matId = ensureMatInLib({ id: "Q345", name: "Q345", E: 2.06e8, nu: 0.30, isConc: false, rebar: "" });
       colSecId = ensureSecInLib({ name: "Ø140", type: "circle", d: numVal(p.pipeD, 0.14) });
@@ -4485,16 +5149,17 @@
     });
 
     var memIdMap = geo.members.map(function (m) {
-      var role = (m.role === "col" || m.role === "colOuter" || m.role === "colInner" || m.role === "colRocker") ? "col" : "beam";
+      var role = (m.role === "col" || m.role === "colOuter" || m.role === "colInner" || m.role === "colRocker" || m.role === "branch") ? "col" : "beam";
       var nm = B.addMemberById(idMap[m.a], idMap[m.b], role);
       if (!nm) { return null; }
+      if (m.layer) { nm.dxfLayer = m.layer; }
       var useSec = beamSec;
       var flipRafter = (ui.tplType === "portal" && m.role === "rafter" && m.slopeDir === "down");
       if (m.role === "col" || m.role === "colOuter") { useSec = colSec; }
       else if (m.role === "colInner" || m.role === "colRocker") { useSec = midColSec; }
       else if (m.role === "haunch") { useSec = haunchSec; }
       else if (m.role === "web" || m.role === "tie" || m.role === "brace") { useSec = webSec; }
-      if (ui.tplType === "portal" && m.sec) {
+      if ((ui.tplType === "portal" || ui.tplType === "complex_steel") && m.sec) {
         maps.memSec[nm.id] = Object.assign({}, m.sec);
       } else if (useSec) {
         var payload = makeMemSecPayload(useSec);
@@ -4572,6 +5237,67 @@
     if (ui.tplApplyPreset && typeof B.applyOverallPresetMode === "function") {
       var linkedMode = ui.tplPresetMap[ui.tplType] || "rc_multi";
       B.applyOverallPresetMode(linkedMode);
+    }
+
+    if (ui.tplType === "complex_steel") {
+      if (p.applyLoads && typeof B.setLoadCaseBucket === "function") {
+        var cBuckets = buildComplexSteelLoads(p, geo, idMap);
+        B.setLoadCaseBucket("D", cBuckets.D);
+        B.setLoadCaseBucket("L", cBuckets.L);
+      }
+      if (B.D) {
+        if (!B.D.overallCfg) { B.D.overallCfg = {}; }
+        var smC = p.stabilityMethod || "buckling";
+        var isAiscC = (smC === "direct_elastic" && p.damProtocol === "aisc_080_l1000");
+        B.D.designSteel = p.codeSteel || "GB50017-2017";
+        B.D.overallCfg.codeSteel = p.codeSteel || "GB50017-2017";
+        B.D.overallCfg.inPlaneMethod = smC;
+        B.D.overallCfg.outPlaneMethod = (smC === "buckling" && p.buckleOutPlane3D !== false) ? "buckling_3d" : "brace_spacing";
+        B.D.overallCfg.damProtocol = p.damProtocol || "gb50017_table522";
+        B.D.overallCfg.damUseTauB = !!p.damUseTauB;
+        B.D.overallCfg.damEiFactor = isAiscC ? 0.80 : 1.0;
+        B.D.overallCfg.damEaFactor = isAiscC ? 0.80 : 1.0;
+        B.D.overallCfg.damNsubMin = isAiscC ? 4 : 1;
+        B.D.overallCfg.pDeltaMaxIter = Math.max(5, parseInt(p.pDeltaMaxIter, 10) || 15);
+        B.D.overallCfg.pDeltaTol = numVal(p.pDeltaTol, 1e-4);
+        B.D.overallCfg.windW0 = Math.max(0.05, numVal(p.w0, 0.45));
+        B.D.overallCfg.windRoughness = String(p.windRoughness || "B").toUpperCase();
+        B.D.overallCfg.windShapeCoef = Math.max(0.2, numVal(p.windMuS, 1.30));
+        B.D.bucklingCfg = {
+          numModes: Math.max(1, Math.min(20, parseInt(p.buckleNumModes, 10) || 6)),
+          refMode: p.buckleRefMode || "single",
+          refCaseKey: "AUTO_GRAVITY",
+          localEnergyThresh: numVal(p.buckleLocalThresh, 0.65),
+          selectedModes: [],
+          imperfectionMode: p.imperfectionMode || "buckling_mode",
+          imperfectionBase: p.imperfectionBase || "H_250",
+          imperfectionDenom: Math.max(50, parseInt(p.imperfectionDenom, 10) || 250),
+          imperfectionBidirectional: p.imperfectionBidirectional !== false
+        };
+      }
+      if (typeof B.syncTemplateLoads === "function") {
+        B.syncTemplateLoads({
+          autoSelfWeight: p.autoSelfWeight !== false,
+          activeCase: "D",
+          autoWindCfg: p.applyAutoWind !== false ? {
+            w0: Math.max(0.05, numVal(p.w0, 0.45)),
+            roughness: String(p.windRoughness || "B").toUpperCase(),
+            muS: Math.max(0.2, numVal(p.windMuS, 1.30)),
+            betaZ: Math.max(0.5, numVal(p.windBetaZ, 1.20))
+          } : null,
+          disableAutoWind: p.applyAutoWind === false,
+          autoSpectrum: false
+        });
+      }
+    }
+    if (ui.tplType === "portal" && B.D) {
+      if (!B.D.overallCfg) { B.D.overallCfg = {}; }
+      var chosenMethodP = p.inPlaneMethod || "gb51022_a08";
+      if (p.hasCrane && !p.craneIsSuspended && p.craneColMode === "stepped" && chosenMethodP === "gb51022_a08") {
+        chosenMethodP = "gb51022_a";
+      }
+      B.D.overallCfg.inPlaneMethod = chosenMethodP;
+      B.D.overallCfg.outPlaneMethod = "brace_spacing";
     }
     closeTemplateModal();
     B.rebuild();

@@ -879,7 +879,139 @@
   }
 
   /**
-   * 解析标准 ASCII DXF 文本（提取 LINE / LWPOLYLINE 为结构节点与杆件）
+   * 生成内置默认「二阶树形分叉钢结构」标准 3D ASCII DXF 文本（单位 mm，兼容 AutoCAD / 3D3S / FrameLab）
+   * 拓扑结构（1 → nBranch1 → nBranch1×2 二阶空间分叉 + 屋面环梁与联系系杆）：
+   *   - TRUNK:     主干柱 (0,0,0) → (0,0,h1)
+   *   - BRANCH_1:  一级分叉主枝 (n1 根，默认 4 根) → 标高 h1+h2，半径 r1
+   *   - BRANCH_2:  二级分叉次枝 (每根主枝再分 2 枝，共 2*n1 = 8 根) → 标高 h1+h2+h3，半径 r2
+   *   - ROOF_RING: 屋面周边环梁（闭合多边形，形成空间刚性顶环）
+   *   - ROOF_TIE:  屋面交叉联系杆/对角弦杆（连接外环并形成稳定空间屋盖格构）
+   */
+  function addLine3D(out, layer, x1, y1, z1, x2, y2, z2, color) {
+    out.push(
+      "0", "LINE",
+      "8", layer,
+      "10", Number(x1).toFixed(2),
+      "20", Number(y1).toFixed(2),
+      "30", Number(z1).toFixed(2),
+      "11", Number(x2).toFixed(2),
+      "21", Number(y2).toFixed(2),
+      "31", Number(z2).toFixed(2)
+    );
+    if (color != null) { out.push("62", String(color)); }
+  }
+
+  function buildTreeBifurcationDXF(opts) {
+    opts = opts || {};
+    var h1 = Math.max(1.5, Number(opts.trunkH != null ? opts.trunkH : 4.2));
+    var h2 = Math.max(1.0, Number(opts.branch1H != null ? opts.branch1H : 3.2));
+    var h3 = Math.max(1.0, Number(opts.branch2H != null ? opts.branch2H : 2.6));
+    var r1 = Math.max(0.8, Number(opts.branch1R != null ? opts.branch1R : 2.8));
+    var r2 = Math.max(r1 + 0.6, Number(opts.branch2R != null ? opts.branch2R : 5.6));
+    var n1 = Math.max(3, Math.min(6, Math.round(Number(opts.nBranch1 != null ? opts.nBranch1 : 4))));
+    var includeCanopy = opts.includeCanopy !== false;
+    var includeMidRing = !!opts.includeMidRing;
+    var treeUnits = Math.max(1, Math.min(2, Math.round(Number(opts.treeUnits || 1))));
+    var treeSpacing = Math.max(r2 * 2.0, Number(opts.treeSpacing || (r2 * 2.0)));
+    var sc = 1000; // 输出标准 mm 单位 DXF
+
+    var layers = [
+      { name: "TRUNK", color: 5 },
+      { name: "BRANCH_1", color: 4 },
+      { name: "BRANCH_2", color: 3 },
+      { name: "ROOF_RING", color: 2 },
+      { name: "ROOF_TIE", color: 6 }
+    ];
+    var out = dxfHeader(layers);
+
+    var z0 = 0;
+    var z1 = h1;
+    var z2 = h1 + h2;
+    var z3 = h1 + h2 + h3;
+
+    var allTopLoops = [];
+    for (var ti = 0; ti < treeUnits; ti++) {
+      var ox = (treeUnits === 2) ? ((ti === 0 ? -0.5 : 0.5) * treeSpacing) : 0;
+      var oy = 0;
+
+      // 1. 主干柱 TRUNK
+      addLine3D(out, "TRUNK", ox * sc, oy * sc, z0 * sc, ox * sc, oy * sc, z1 * sc, 5);
+
+      var b1Pts = [];
+      var b2Pts = [];
+      var baseAngle = Math.PI / n1; // 使 4 枝对称落在 ±45°/±135°
+      var spreadHalf = Math.PI / (2 * n1); // 二级分叉扇角半角，均匀布满 2*n1 顶点
+
+      for (var i = 0; i < n1; i++) {
+        var ang1 = baseAngle + (2 * Math.PI * i) / n1;
+        var p1x = ox + r1 * Math.cos(ang1);
+        var p1y = oy + r1 * Math.sin(ang1);
+        b1Pts.push([p1x, p1y, z2]);
+        // 2. 一级分叉枝 BRANCH_1
+        addLine3D(out, "BRANCH_1", ox * sc, oy * sc, z1 * sc, p1x * sc, p1y * sc, z2 * sc, 4);
+
+        // 3. 二级分叉枝 BRANCH_2（每根主枝分叉为 2 根次枝）
+        for (var s = -1; s <= 1; s += 2) {
+          var ang2 = ang1 + s * spreadHalf;
+          var p2x = ox + r2 * Math.cos(ang2);
+          var p2y = oy + r2 * Math.sin(ang2);
+          b2Pts.push([p2x, p2y, z3]);
+          addLine3D(out, "BRANCH_2", p1x * sc, p1y * sc, z2 * sc, p2x * sc, p2y * sc, z3 * sc, 3);
+        }
+      }
+
+      // 可选一级分叉腰环拉杆
+      if (includeMidRing) {
+        for (var m1 = 0; m1 < b1Pts.length; m1++) {
+          var a1 = b1Pts[m1], a2 = b1Pts[(m1 + 1) % b1Pts.length];
+          addLine3D(out, "ROOF_TIE", a1[0] * sc, a1[1] * sc, a1[2] * sc, a2[0] * sc, a2[1] * sc, a2[2] * sc, 6);
+        }
+      }
+
+      // 4. 屋面顶环梁与空间联系系杆
+      if (includeCanopy && b2Pts.length >= 4) {
+        var nTop = b2Pts.length;
+        for (var k = 0; k < nTop; k++) {
+          var qA = b2Pts[k], qB = b2Pts[(k + 1) % nTop];
+          addLine3D(out, "ROOF_RING", qA[0] * sc, qA[1] * sc, qA[2] * sc, qB[0] * sc, qB[1] * sc, qB[2] * sc, 2);
+        }
+        // 屋面中心顶点（与屋面环梁共面 Z=z3，避免产生 0.35m 极矮假楼层与极小风载警告）+ 径向联系系杆
+        var zCrown = z3;
+        for (var k2 = 0; k2 < nTop; k2++) {
+          var qC = b2Pts[k2];
+          addLine3D(out, "ROOF_TIE", qC[0] * sc, qC[1] * sc, qC[2] * sc, ox * sc, oy * sc, zCrown * sc, 6);
+        }
+      }
+      allTopLoops.push(b2Pts);
+    }
+
+    // 双树连体时连接相邻树冠边缘节点
+    if (treeUnits === 2 && includeCanopy && allTopLoops.length === 2) {
+      var leftLoop = allTopLoops[0], rightLoop = allTopLoops[1];
+      // 找到左树最右侧 2 点与右树最左侧 2 点相连
+      var lSorted = leftLoop.slice().sort(function (a, b) { return b[0] - a[0]; }).slice(0, 2);
+      var rSorted = rightLoop.slice().sort(function (a, b) { return a[0] - b[0]; }).slice(0, 2);
+      lSorted.sort(function (a, b) { return a[1] - b[1]; });
+      rSorted.sort(function (a, b) { return a[1] - b[1]; });
+      for (var ci = 0; ci < Math.min(lSorted.length, rSorted.length); ci++) {
+        var lp = lSorted[ci], rp = rSorted[ci];
+        if (Math.hypot(lp[0] - rp[0], lp[1] - rp[1], lp[2] - rp[2]) > 0.1) {
+          addLine3D(out, "ROOF_RING", lp[0] * sc, lp[1] * sc, lp[2] * sc, rp[0] * sc, rp[1] * sc, rp[2] * sc, 2);
+        }
+      }
+    }
+
+    return dxfFooter(out);
+  }
+
+  /**
+   * 解析标准 ASCII DXF 文本（提取 LINE / LWPOLYLINE / 3D POLYLINE+VERTEX 为结构节点与杆件）
+   * opts: {
+   *   unitMode: "auto" | "mm" | "m", scale?: number,
+   *   tol?: number (m), minLen?: number (m),
+   *   elevZ?: number, normalizeBaseZ?: boolean, centerXY?: boolean,
+   *   keepOrigin?: boolean
+   * }
    */
   function parseDXF(dxfText, opts) {
     opts = opts || {};
@@ -893,8 +1025,41 @@
     var segs = [];
     var curType = null;
     var curObj = null;
+    var inPoly3D = false;
+    var poly3DLayer = "0";
+    var poly3DClosed = false;
+    var poly3DPts = [];
+    var curVert = null;
+
+    function flushPoly3D() {
+      if (poly3DPts.length >= 2) {
+        for (var k = 0; k < poly3DPts.length - 1; k++) {
+          segs.push({
+            x1: poly3DPts[k][0], y1: poly3DPts[k][1], z1: poly3DPts[k][2],
+            x2: poly3DPts[k + 1][0], y2: poly3DPts[k + 1][1], z2: poly3DPts[k + 1][2],
+            layer: poly3DLayer || "0"
+          });
+        }
+        if (poly3DClosed && poly3DPts.length >= 3) {
+          segs.push({
+            x1: poly3DPts[poly3DPts.length - 1][0], y1: poly3DPts[poly3DPts.length - 1][1], z1: poly3DPts[poly3DPts.length - 1][2],
+            x2: poly3DPts[0][0], y2: poly3DPts[0][1], z2: poly3DPts[0][2],
+            layer: poly3DLayer || "0"
+          });
+        }
+      }
+      inPoly3D = false;
+      poly3DPts = [];
+      curVert = null;
+    }
 
     function flushEntity() {
+      if (curVert && inPoly3D) {
+        if (curVert.x != null && curVert.y != null) {
+          poly3DPts.push([curVert.x, curVert.y, curVert.z || 0]);
+        }
+        curVert = null;
+      }
       if (!curType || !curObj) { return; }
       if (curType === "LINE" && curObj.x1 != null && curObj.x2 != null) {
         segs.push({
@@ -924,13 +1089,48 @@
     for (var pi = 0; pi < pairs.length; pi++) {
       var code = pairs[pi][0], val = pairs[pi][1];
       if (code === "2" && val === "ENTITIES") { inEntities = true; continue; }
-      if (inEntities && code === "0" && val === "ENDSEC") { flushEntity(); break; }
+      if (inEntities && code === "0" && val === "ENDSEC") { flushEntity(); if (inPoly3D) { flushPoly3D(); } break; }
       if (!inEntities) { continue; }
 
       if (code === "0") {
         flushEntity();
+        if (val === "POLYLINE") {
+          if (inPoly3D) { flushPoly3D(); }
+          inPoly3D = true;
+          poly3DLayer = "0";
+          poly3DClosed = false;
+          poly3DPts = [];
+          curType = "POLYLINE";
+          curObj = {};
+          continue;
+        }
+        if (val === "VERTEX" && inPoly3D) {
+          curType = "VERTEX";
+          curVert = { x: null, y: null, z: 0 };
+          curObj = null;
+          continue;
+        }
+        if (val === "SEQEND" && inPoly3D) {
+          flushPoly3D();
+          curType = null;
+          curObj = null;
+          continue;
+        }
+        if (inPoly3D) { flushPoly3D(); }
         curType = val;
         curObj = { pts: [] };
+        continue;
+      }
+
+      if (curType === "POLYLINE" && inPoly3D) {
+        if (code === "8") { poly3DLayer = val; }
+        else if (code === "70") { poly3DClosed = (parseInt(val, 10) & 1) === 1; }
+        continue;
+      }
+      if (curType === "VERTEX" && curVert) {
+        if (code === "10") { curVert.x = parseFloat(val); }
+        else if (code === "20") { curVert.y = parseFloat(val); }
+        else if (code === "30") { curVert.z = parseFloat(val); }
         continue;
       }
       if (!curObj) { continue; }
@@ -953,19 +1153,37 @@
     }
 
     if (!segs.length) {
-      return { nodes: [], members: [], stats: { rawSegments: 0, scaleUsed: 1 } };
+      return {
+        nodes: [], members: [], layers: [], is3D: false,
+        bounds: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0, spanX: 0, spanY: 0, height: 0 },
+        stats: { rawSegments: 0, nodeCount: 0, memberCount: 0, layerCount: 0, scaleUsed: 1 }
+      };
     }
 
-    // 自动判断单位：跨度 > 150 认为是 mm，按 0.001 转为 m
-    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    // 自动判断单位：综合 X/Y/Z 三个方向的最大跨度，> 150 认为是 mm 按 0.001 转为 m
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
     segs.forEach(function (g) {
       minX = Math.min(minX, g.x1, g.x2); maxX = Math.max(maxX, g.x1, g.x2);
       minY = Math.min(minY, g.y1, g.y2); maxY = Math.max(maxY, g.y1, g.y2);
+      minZ = Math.min(minZ, g.z1, g.z2); maxZ = Math.max(maxZ, g.z1, g.z2);
     });
-    var span = Math.max(maxX - minX, maxY - minY);
-    var unitScale = opts.scale != null ? Number(opts.scale) : (span > 150 ? 0.001 : 1.0);
+    var span = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+    var unitScale;
+    if (opts.scale != null && isFinite(Number(opts.scale)) && Number(opts.scale) > 0) {
+      unitScale = Number(opts.scale);
+    } else if (opts.unitMode === "mm") {
+      unitScale = 0.001;
+    } else if (opts.unitMode === "m") {
+      unitScale = 1.0;
+    } else {
+      unitScale = span > 150 ? 0.001 : 1.0;
+    }
     var baseZ = Number(opts.elevZ != null ? opts.elevZ : 0);
-    var tol = Number(opts.tol || 0.02);
+    var tol = Math.max(1e-4, Number(opts.tol != null ? opts.tol : 0.02));
+    var minLen = Math.max(1e-3, Number(opts.minLen != null ? opts.minLen : 0.05));
+    var shiftX = opts.centerXY ? (0.5 * (minX + maxX)) : (opts.keepOrigin ? 0 : minX);
+    var shiftY = opts.centerXY ? (0.5 * (minY + maxY)) : (opts.keepOrigin ? 0 : minY);
+    var shiftZ = opts.normalizeBaseZ ? minZ : 0;
 
     var nodes = [];
     function getOrAddNode(x, y, z) {
@@ -981,23 +1199,56 @@
 
     var members = [];
     var seen = {};
+    var layerMap = {};
     segs.forEach(function (g) {
-      var x1 = (g.x1 - minX) * unitScale, y1 = (g.y1 - minY) * unitScale, z1 = g.z1 * unitScale + baseZ;
-      var x2 = (g.x2 - minX) * unitScale, y2 = (g.y2 - minY) * unitScale, z2 = g.z2 * unitScale + baseZ;
-      if (Math.hypot(x2 - x1, y2 - y1, z2 - z1) < 0.05) { return; }
+      var x1 = (g.x1 - shiftX) * unitScale, y1 = (g.y1 - shiftY) * unitScale, z1 = (g.z1 - shiftZ) * unitScale + baseZ;
+      var x2 = (g.x2 - shiftX) * unitScale, y2 = (g.y2 - shiftY) * unitScale, z2 = (g.z2 - shiftZ) * unitScale + baseZ;
+      var len = Math.hypot(x2 - x1, y2 - y1, z2 - z1);
+      if (len < minLen) { return; }
       var ni = getOrAddNode(x1, y1, z1);
       var nj = getOrAddNode(x2, y2, z2);
       if (ni === nj) { return; }
       var key = ni < nj ? (ni + "-" + nj) : (nj + "-" + ni);
       if (seen[key]) { return; }
       seen[key] = true;
-      members.push({ id: members.length + 1, i: ni, j: nj, layer: g.layer });
+      var ly = String(g.layer || "0");
+      members.push({ id: members.length + 1, i: ni, j: nj, layer: ly, length: +len.toFixed(4) });
+      if (!layerMap[ly]) { layerMap[ly] = { name: ly, count: 0, totalLen: 0 }; }
+      layerMap[ly].count++;
+      layerMap[ly].totalLen += len;
+    });
+
+    var bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity;
+    nodes.forEach(function (n) {
+      if (n.x < bMinX) bMinX = n.x; if (n.x > bMaxX) bMaxX = n.x;
+      if (n.y < bMinY) bMinY = n.y; if (n.y > bMaxY) bMaxY = n.y;
+      if (n.z < bMinZ) bMinZ = n.z; if (n.z > bMaxZ) bMaxZ = n.z;
+    });
+    if (!nodes.length) { bMinX = bMaxX = bMinY = bMaxY = bMinZ = bMaxZ = 0; }
+    var spanX = bMaxX - bMinX, spanY = bMaxY - bMinY, height = bMaxZ - bMinZ;
+    var is3D = (spanY > 0.05 && height > 0.05) || (spanY > 0.05 && spanX > 0.05);
+    var layerList = Object.keys(layerMap).map(function (k) {
+      return { name: k, count: layerMap[k].count, totalLen: +layerMap[k].totalLen.toFixed(2) };
     });
 
     return {
       nodes: nodes,
       members: members,
-      stats: { rawSegments: segs.length, nodeCount: nodes.length, memberCount: members.length, scaleUsed: unitScale }
+      layers: layerList,
+      is3D: is3D,
+      bounds: {
+        minX: +bMinX.toFixed(4), maxX: +bMaxX.toFixed(4),
+        minY: +bMinY.toFixed(4), maxY: +bMaxY.toFixed(4),
+        minZ: +bMinZ.toFixed(4), maxZ: +bMaxZ.toFixed(4),
+        spanX: +spanX.toFixed(4), spanY: +spanY.toFixed(4), height: +height.toFixed(4)
+      },
+      stats: {
+        rawSegments: segs.length,
+        nodeCount: nodes.length,
+        memberCount: members.length,
+        layerCount: layerList.length,
+        scaleUsed: unitScale
+      }
     };
   }
 
@@ -1236,6 +1487,7 @@
     exportMatrixRebarDXF: exportMatrixRebarDXF,
     exportLoadPlanDXF: exportLoadPlanDXF,
     exportPortalDetailDXF: exportPortalDetailDXF,
+    buildTreeBifurcationDXF: buildTreeBifurcationDXF,
     parseDXF: parseDXF,
     downloadTextFile: downloadTextFile
   };

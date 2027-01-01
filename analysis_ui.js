@@ -2793,7 +2793,7 @@
       if (inM === "buckling" || outM === "buckling_3d") { return true; }
       if (inM === "second_order_elastic" || inM === "direct_elastic") {
         var bcfg = getBucklingCfg();
-        if (bcfg.imperfectionMode === "buckling_mode") { return true; }
+        if (bcfg.imperfectionMode === "buckling_mode" || bcfg.imperfectionMode === "auto") { return true; }
       }
       return false;
     }
@@ -3037,6 +3037,95 @@
       if (typeof _H.syncRibbonToggles === "function") { _H.syncRibbonToggles(); }
     }
 
+    function previewGlobalImperfection(modeNum, sign) {
+      if (!_H.buckleRes || !_H.buckleRes.ok) {
+        runBucklingFromUI({ silent: true, keepView: true });
+        if (!_H.buckleRes || !_H.buckleRes.ok) { return null; }
+      }
+      var m = Math.max(1, Math.min(_H.buckleRes.modes.length, parseInt(modeNum, 10) || _H.buckleRes.governingGlobalMode || 1));
+      var sTag = (sign === "neg" || sign === "-" || Number(sign) < 0) ? "neg" : "pos";
+      _H.D.viewCase = "IMPERF:" + m + ":" + sTag;
+      _H.D.view = "disp";
+      _H.D.showDispVals = true;
+      if (!(_H.D.dispScale > 5)) {
+        _H.D.dispScale = 20;
+        if ($("s-dispScale")) { $("s-dispScale").value = "20"; }
+        if ($("v-dispScale")) { $("v-dispScale").textContent = "×20"; }
+      }
+      _H.D.menu = "result";
+      _H.setMenu("result", true);
+      if (_H.D.dim === "3d") {
+        var btnPersp = document.querySelector('#mainViewSwitch button[data-vswitch="persp"]');
+        if (btnPersp && !btnPersp.classList.contains("on")) { btnPersp.click(); }
+      }
+      if ($("f-dispvals")) { $("f-dispvals").checked = true; }
+      if ($("view-lc-rib")) { $("view-lc-rib").value = _H.D.viewCase; }
+      _H.designKeep = true;
+      _H.applyViewCaseFromCache();
+      if (typeof _H.syncRibbonToggles === "function") { _H.syncRibbonToggles(); }
+      return _H.buckleRes.modes[m - 1];
+    }
+
+    function openStabilityAuditReport(keepScroll) {
+      if (!window.FrameCalcBook || typeof FrameCalcBook.renderStabilityAuditHtml !== "function") {
+        alert("缺少 calcbook.js 中的稳定校验书渲染函数");
+        return;
+      }
+      if (_H.toolboxOpen) { _H.closeToolbox(); }
+      if (!_H.designRes || _H.dirtyFlags.design) {
+        runDesignFromUI();
+        if (!_H.designRes) { return; }
+      }
+      _H.calcPaneMode = "stability_audit";
+      _H.currentCalcMid = null;
+      _H.currentCalcSlab = null;
+      var body = $("calcBody");
+      var prevScroll = keepScroll ? body.scrollTop : 0;
+      var mthMap = {
+        buckling: "特征值屈曲法",
+        second_order_elastic: "二阶弹性法 §5.4",
+        direct_elastic: "二阶直接分析法 §5.5",
+        gb51022_a08: "门刚附录 A.0.8",
+        gb51022_a: "门刚附录 A"
+      };
+      var mthLabel = mthMap[_H.designRes.inPlaneMethod] || _H.designRes.inPlaneMethod || "钢结构稳定";
+      _H.lastCalcTitle = "钢结构稳定计算中间过程与手工校验书（" + mthLabel + "）";
+      _H.lastCalcMd = "";
+      _H.lastCalcHtml = FrameCalcBook.renderStabilityAuditHtml({
+        model: _H.model,
+        designRes: _H.designRes,
+        buckleRes: _H.buckleRes,
+        memMat: _H.memMat,
+        memSec: _H.memSec,
+        overallCfg: _H.D.overallCfg,
+        autoWindStories: (_H.D.autoWindMeta && Array.isArray(_H.D.autoWindMeta.stories)) ? _H.D.autoWindMeta.stories : [],
+        isLight: !!_H.D.light
+      });
+      $("calcTitle").textContent = _H.lastCalcTitle;
+      body.innerHTML = _H.lastCalcHtml;
+      body.querySelectorAll("[data-imp-preview]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var modeN = parseInt(btn.getAttribute("data-imp-mode"), 10) || 1;
+          var sgn = btn.getAttribute("data-imp-preview") || "pos";
+          previewGlobalImperfection(modeN, sgn);
+        });
+      });
+      body.querySelectorAll("[data-stab-mid]").forEach(function (a) {
+        a.addEventListener("click", function () {
+          var mid = parseInt(a.getAttribute("data-stab-mid"), 10);
+          if (mid && _H.designRes && _H.designRes.members && _H.designRes.members[mid]) {
+            _H.selNodes = {}; _H.selMembers = {}; _H.selAreas = {};
+            _H.selMembers[mid] = true;
+            renderCalcBookForMember(mid, false);
+            _H.draw();
+          }
+        });
+      });
+      $("calcPane").classList.remove("hidden");
+      if (keepScroll) { body.scrollTop = prevScroll; } else { body.scrollTop = 0; }
+      if (typeof _H.syncRibbonToggles === "function") { _H.syncRibbonToggles(); }
+    }
+
     function openBuckleCfgModal() {
       var modal = $("buckleCfgModal");
       if (!modal) { return; }
@@ -3202,6 +3291,16 @@
         steelSwayMode: (_H.D.overallCfg && _H.D.overallCfg.steelSwayMode) || "sway",
         inPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.inPlaneMethod) || "gb51022_a08",
         outPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.outPlaneMethod) || "brace_spacing",
+        damProtocol: (_H.D.overallCfg && _H.D.overallCfg.damProtocol) || "gb50017_table522",
+        damEiFactor: (_H.D.overallCfg && _H.D.overallCfg.damEiFactor != null) ? Number(_H.D.overallCfg.damEiFactor) : undefined,
+        damEaFactor: (_H.D.overallCfg && _H.D.overallCfg.damEaFactor != null) ? Number(_H.D.overallCfg.damEaFactor) : undefined,
+        damUseTauB: !!(_H.D.overallCfg && _H.D.overallCfg.damUseTauB),
+        damNsubMin: (_H.D.overallCfg && _H.D.overallCfg.damNsubMin != null) ? Number(_H.D.overallCfg.damNsubMin) : undefined,
+        pDeltaMaxIter: (_H.D.overallCfg && _H.D.overallCfg.pDeltaMaxIter != null) ? Number(_H.D.overallCfg.pDeltaMaxIter) : undefined,
+        pDeltaTol: (_H.D.overallCfg && _H.D.overallCfg.pDeltaTol != null) ? Number(_H.D.overallCfg.pDeltaTol) : undefined,
+        dim: _H.D.dim || "2d",
+        autoSelfWeight: !!_H.D.autoSelfWeight,
+        overallCfg: _H.D.overallCfg,
         memReleases: (typeof _H.memReleases !== "undefined") ? _H.memReleases : {},
         buckleRes: _H.buckleRes,
         bucklingCfg: getBucklingCfg(),
@@ -3218,6 +3317,7 @@
       updateDesignBrief();
       if (!$("calcPane").classList.contains("hidden")) {
         if (_H.calcPaneMode === "overall") { openOverallReport(true); }
+        else if (_H.calcPaneMode === "stability_audit") { openStabilityAuditReport(true); }
         else if (_H.calcPaneMode === "slab" && _H.currentCalcSlab) { renderCalcBookForSlab(_H.currentCalcSlab, true); }
         else if (_H.currentCalcMid != null && _H.designRes.members[_H.currentCalcMid]) { renderCalcBookForMember(_H.currentCalcMid, true); }
       }
@@ -3288,6 +3388,16 @@
           steelSwayMode: (_H.D.overallCfg && _H.D.overallCfg.steelSwayMode) || "sway",
         inPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.inPlaneMethod) || "gb51022_a08",
         outPlaneMethod: (_H.D.overallCfg && _H.D.overallCfg.outPlaneMethod) || "brace_spacing",
+        damProtocol: (_H.D.overallCfg && _H.D.overallCfg.damProtocol) || "gb50017_table522",
+        damEiFactor: (_H.D.overallCfg && _H.D.overallCfg.damEiFactor != null) ? Number(_H.D.overallCfg.damEiFactor) : undefined,
+        damEaFactor: (_H.D.overallCfg && _H.D.overallCfg.damEaFactor != null) ? Number(_H.D.overallCfg.damEaFactor) : undefined,
+        damUseTauB: !!(_H.D.overallCfg && _H.D.overallCfg.damUseTauB),
+        damNsubMin: (_H.D.overallCfg && _H.D.overallCfg.damNsubMin != null) ? Number(_H.D.overallCfg.damNsubMin) : undefined,
+        pDeltaMaxIter: (_H.D.overallCfg && _H.D.overallCfg.pDeltaMaxIter != null) ? Number(_H.D.overallCfg.pDeltaMaxIter) : undefined,
+        pDeltaTol: (_H.D.overallCfg && _H.D.overallCfg.pDeltaTol != null) ? Number(_H.D.overallCfg.pDeltaTol) : undefined,
+        dim: _H.D.dim || "2d",
+        autoSelfWeight: !!_H.D.autoSelfWeight,
+        overallCfg: _H.D.overallCfg,
         memReleases: (typeof _H.memReleases !== "undefined") ? _H.memReleases : {},
           buckleRes: _H.buckleRes,
           bucklingCfg: getBucklingCfg(),
@@ -3322,6 +3432,7 @@
             updateDesignBrief();
             if (!$("calcPane").classList.contains("hidden")) {
               if (_H.calcPaneMode === "overall") { openOverallReport(true); }
+              else if (_H.calcPaneMode === "stability_audit") { openStabilityAuditReport(true); }
               else if (_H.calcPaneMode === "slab" && _H.currentCalcSlab) { renderCalcBookForSlab(_H.currentCalcSlab, true); }
               else if (_H.currentCalcMid != null && _H.designRes.members[_H.currentCalcMid]) { renderCalcBookForMember(_H.currentCalcMid, true); }
             }
@@ -3419,8 +3530,9 @@
       var useW0 = Math.max(0.05, Number(w0 != null ? w0 : (cfg.windW0 != null ? cfg.windW0 : 0.40)) || 0.40);
       var useRough = String(roughness || cfg.windRoughness || "B").toUpperCase();
       var useMuS = Number(muS != null ? muS : (cfg.windShapeCoef != null ? cfg.windShapeCoef : 1.30)) > 0 ? Number(muS != null ? muS : cfg.windShapeCoef) : 1.30;
+      var useBetaZ = Number(cfg.windBetaZ) > 0 ? Number(cfg.windBetaZ) : 1.0;
       var wRes = FrameLoadCases.generateWindLoads(_H.model, {
-        w0: useW0, roughness: useRough, muS: useMuS, betaZ: 1.0, dir: "both"
+        w0: useW0, roughness: useRough, muS: useMuS, betaZ: useBetaZ, dir: "both"
       });
       if (typeof FrameLoadCases.setAutoWindBucket === "function") {
         _H.loadCaseStore.Wx = FrameLoadCases.setAutoWindBucket(_H.loadCaseStore.Wx || FrameLoadCases.emptyBucket(), wRes.Wx);
@@ -3440,6 +3552,7 @@
         geomSig: computeWindGeomSig(),
         wxCount: FrameLoadCases.countCaseItems(_H.loadCaseStore.Wx),
         wyCount: FrameLoadCases.countCaseItems(_H.loadCaseStore.Wy),
+        stories: Array.isArray(wRes.stories) ? wRes.stories : [],
         at: Date.now()
       };
       if (_H.D.modelMode === "yjk" && _H.yjkProject) {
@@ -4763,6 +4876,26 @@
           opts.push('<option value="BUCKLE:' + md.mode + '">屈曲 M' + md.mode + '（λcr=' + (isFinite(md.lambdaCr) ? md.lambdaCr.toFixed(3) : "—") + (dirTag ? (' · ' + dirTag) : "") + locTag + '）</option>');
         });
         opts.push('</optgroup>');
+        var impModes = (_H.buckleRes.selectedModes && _H.buckleRes.selectedModes.length)
+          ? _H.buckleRes.selectedModes.slice(0, 3)
+          : [_H.buckleRes.governingGlobalMode || 1];
+        var impAmpMm = (_H.designRes && _H.designRes.secondOrder && _H.designRes.secondOrder.imperfectionAmp > 0)
+          ? (_H.designRes.secondOrder.imperfectionAmp * 1000)
+          : (function () {
+              var bcfg = getBucklingCfg();
+              var gd = (window.FrameSecondOrder && FrameSecondOrder.computeModelSpanAndHeight)
+                ? FrameSecondOrder.computeModelSpanAndHeight(_H.model, _H.D.dim === "3d")
+                : { span: 10, height: 10 };
+              if (bcfg.imperfectionBase === "L_300") { return (gd.span / 300) * 1000; }
+              if (bcfg.imperfectionBase === "custom") { return (gd.height / Math.max(50, Number(bcfg.imperfectionDenom) || 250)) * 1000; }
+              return (gd.height / 250) * 1000;
+            })();
+        opts.push('<optgroup label="整体初始几何缺陷 (一致缺陷模态法)">');
+        impModes.forEach(function (mNo) {
+          opts.push('<option value="IMPERF:' + mNo + ':pos">初始缺陷 B' + mNo + ' (+Δ0 = ' + impAmpMm.toFixed(1) + 'mm)</option>');
+          opts.push('<option value="IMPERF:' + mNo + ':neg">初始缺陷 B' + mNo + ' (-Δ0 = ' + impAmpMm.toFixed(1) + 'mm)</option>');
+        });
+        opts.push('</optgroup>');
       }
       var htmlOpts = opts.join("");
       ["view-lc-rib", "chk-lc-rib"].forEach(function (sid) {
@@ -5117,6 +5250,7 @@
       openCheckRulesModal: openCheckRulesModal,
       openOverallModal: openOverallModal,
       openOverallReport: openOverallReport,
+      openStabilityAuditReport: openStabilityAuditReport,
       openResponseSpectrumReport: openResponseSpectrumReport,
       previewModeShape: previewModeShape,
       previewSpectrumDirection: previewSpectrumDirection,
@@ -5162,6 +5296,7 @@
       runBucklingAsync: runBucklingAsync,
       runBucklingFromUI: runBucklingFromUI,
       previewBuckleMode: previewBuckleMode,
+      previewGlobalImperfection: previewGlobalImperfection,
       openBucklingReport: openBucklingReport,
       openBuckleCfgModal: openBuckleCfgModal,
       resolveStaleBucklingModal: resolveStaleBucklingModal

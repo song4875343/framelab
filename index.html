@@ -278,6 +278,7 @@
           </div>
           <span class="rib-sep"></span>
           <button type="button" class="rbtn" data-rclick="btn-overall-report" data-i18n="rib.overallReport">指标报表</button>
+          <button type="button" class="rbtn" data-rclick="btn-stability-audit" title="打开钢结构稳定计算中间过程与手工校验书（支持屈曲法 / 二阶弹性法 / 二阶直接法）">📐 稳定校验</button>
           <button type="button" class="rbtn" data-rclick="btn-calcbook" data-i18n="rib.calcBook">计算书</button>
           <button type="button" class="rbtn" data-rclick="btn-design-toolbox" data-i18n="rib.toolbox">工具箱</button>
           <button type="button" class="rbtn" id="rib-foundation" title="GB 50007 柱下独立基础自动选型与冲切/配筋验算">🏗 独基设计</button>
@@ -365,7 +366,7 @@
 
       <!-- 建模阶段快捷条：模板 + 总信息（位于选择状态条正下方） -->
       <div class="model-ov-bar hidden" id="modelOverallBar">
-        <button type="button" class="ibtn" id="btn-model-template" title="打开结构建模模板向导（门式刚架 / 平面框架 / 3D框架 / 网架）">📐 模板</button>
+        <button type="button" class="ibtn" id="btn-model-template" title="打开结构建模模板向导（门式刚架 / 复杂钢结构 / 3D框架 / 网架）">📐 模板</button>
         <button type="button" class="ibtn" id="btn-model-overall-cfg" data-i18n="rib.overallCfg" title="计算参数与结构总信息设置（唯一参数源）">⚙ 总信息</button>
       </div>
 
@@ -880,6 +881,7 @@
             <button id="btn-overall-cfg" type="button"></button>
             <button id="btn-combos" type="button"></button>
             <button id="btn-overall-report" type="button"></button>
+            <button id="btn-stability-audit" type="button"></button>
             <div id="designModes">
               <button type="button" data-dmode="rebar" class="active"></button>
               <button type="button" data-dmode="real"></button>
@@ -2010,7 +2012,7 @@
     </div>
     <div class="tpl-tabs" id="tplTypeTabs">
       <button type="button" data-tpl="portal" class="active">门式刚架</button>
-      <button type="button" data-tpl="frame2d">平面框架</button>
+      <button type="button" data-tpl="complex_steel">复杂钢结构</button>
       <button type="button" data-tpl="frame3d">3D 框架</button>
       <button type="button" data-tpl="truss">网架</button>
     </div>
@@ -5321,6 +5323,23 @@
           out = FrameBuckling.getModeAna(buckleRes, bIdx);
         }
       }
+    } else if (vc.indexOf("IMPERF:") === 0 && typeof buckleRes !== "undefined" && buckleRes && buckleRes.ok && window.FrameBuckling && typeof FrameBuckling.getImperfectionAna === "function") {
+      var impParts = vc.slice(7).split(":");
+      var impIdx = Math.max(0, (parseInt(impParts[0], 10) || 1) - 1);
+      var impSgn = (impParts[1] === "neg" || impParts[1] === "-") ? -1 : 1;
+      var impAmp = (designRes && designRes.secondOrder && designRes.secondOrder.imperfectionAmp > 0)
+        ? Number(designRes.secondOrder.imperfectionAmp)
+        : (function () {
+            var bcfg = (D && D.bucklingCfg) || {};
+            var is3D = (D && D.dim === "3d");
+            var gd = (window.FrameSecondOrder && FrameSecondOrder.computeModelSpanAndHeight)
+              ? FrameSecondOrder.computeModelSpanAndHeight(model, is3D)
+              : { span: 10, height: 10 };
+            if (bcfg.imperfectionBase === "L_300") { return gd.span / 300.0; }
+            if (bcfg.imperfectionBase === "custom") { return gd.height / Math.max(50, Number(bcfg.imperfectionDenom) || 250); }
+            return gd.height / 250.0;
+          })();
+      out = FrameBuckling.getImperfectionAna(buckleRes, impIdx, impAmp, impSgn);
     } else if (vc.indexOf("CASE:") === 0) {
       var cid = vc.slice(5);
       if (caseAnas[cid] && caseAnas[cid].ok) { out = caseAnas[cid]; }
@@ -5904,6 +5923,7 @@
   function openCheckRulesModal() { if (anaUI) { return anaUI.openCheckRulesModal(); } }
   function openOverallModal(pageId) { if (anaUI) { return anaUI.openOverallModal(pageId); } }
   function openOverallReport(keepScroll) { if (anaUI) { return anaUI.openOverallReport(keepScroll); } }
+  function openStabilityAuditReport(keepScroll) { if (anaUI && anaUI.openStabilityAuditReport) { return anaUI.openStabilityAuditReport(keepScroll); } }
   function openResponseSpectrumReport(keepScroll) { if (anaUI) { return anaUI.openResponseSpectrumReport(keepScroll); } }
   function previewModeShape(modeNum) { if (anaUI) { return anaUI.previewModeShape(modeNum); } }
   function previewSpectrumDirection(dirKey) { if (anaUI) { return anaUI.previewSpectrumDirection(dirKey); } }
@@ -9563,6 +9583,21 @@
       openOverallReport(false);
     });
   }
+  if ($("btn-stability-audit")) {
+    $("btn-stability-audit").addEventListener("click", function () {
+      if (isCalcPaneOpen() && calcPaneMode === "stability_audit") {
+        closeCalcBook();
+        return;
+      }
+      if ((!designRes || dirtyFlags.static || dirtyFlags.design) && window.FrameCompute) {
+        runDesignAsync({ silent: false }).then(function (r) {
+          if (r) { openStabilityAuditReport(false); }
+        });
+        return;
+      }
+      openStabilityAuditReport(false);
+    });
+  }
   if ($("btn-design-toolbox")) {
     $("btn-design-toolbox").addEventListener("click", function () { if (toolboxOpen) { closeToolbox(); } else { openToolbox(); } });
   }
@@ -10348,6 +10383,7 @@
     var cmbModalOpen = !!($("comboModal") && !$("comboModal").classList.contains("hidden"));
 
     setBtnActiveById("btn-overall-report", calcOpen && calcPaneMode === "overall");
+    setBtnActiveById("btn-stability-audit", calcOpen && calcPaneMode === "stability_audit");
     setBtnActiveById("btn-calcbook", calcOpen && (calcPaneMode === "member" || calcPaneMode === "slab"));
     setBtnActiveById("btn-design-toolbox", !!toolboxOpen);
     setBtnActiveById("btn-rs-report", calcOpen && calcPaneMode === "spectrum");
@@ -13138,6 +13174,7 @@
           if (dim) { D.dim = dim === "3d" ? "3d" : "2d"; }
           newModel();
           resetAllLoadCases();
+          buckleRes = null; designRes = null; overallRes = null;
           memStiff = {}; memReleases = {}; memEcc = {}; memMat = {}; memSec = {}; memRebar = {}; areaRebar = {};
           areaMat = {}; areaSec = {}; memDiv = {}; areaDiv = {};
           selNodes = {}; selMembers = {}; selAreas = {}; selCuts = {}; selYjkSlab = null;
@@ -13156,6 +13193,19 @@
           if (opts.autoSelfWeight != null) { D.autoSelfWeight = !!opts.autoSelfWeight; }
           if (opts.craneComboOpts !== undefined) { D.craneComboOpts = opts.craneComboOpts || null; }
           if (opts.activeCase && loadCaseStore && loadCaseStore[opts.activeCase]) { activeEditCase = opts.activeCase; }
+          if (opts.autoWindCfg && typeof refreshAutoWindFromOverall === "function") {
+            if (!D.overallCfg) { D.overallCfg = {}; }
+            if (opts.autoWindCfg.w0 != null) { D.overallCfg.windW0 = Number(opts.autoWindCfg.w0); }
+            if (opts.autoWindCfg.roughness) { D.overallCfg.windRoughness = String(opts.autoWindCfg.roughness).toUpperCase(); }
+            if (opts.autoWindCfg.muS != null) { D.overallCfg.windShapeCoef = Number(opts.autoWindCfg.muS); }
+            if (opts.autoWindCfg.betaZ != null) { D.overallCfg.windBetaZ = Number(opts.autoWindCfg.betaZ); }
+            if (!D.autoLoads) { D.autoLoads = { wind: true, spectrum: false }; }
+            D.autoLoads.wind = true;
+            if (opts.autoSpectrum != null) { D.autoLoads.spectrum = !!opts.autoSpectrum; }
+            refreshAutoWindFromOverall({ silent: true, rebuild: false });
+          } else if (opts.disableAutoWind && typeof clearAutoWindLoads === "function") {
+            clearAutoWindLoads({ rebuild: false });
+          }
           if (typeof syncActiveCaseRefs === "function") { syncActiveCaseRefs(); }
           if (typeof ensureCombosUpToDate === "function") { ensureCombosUpToDate(true); }
           if (typeof refreshLoadCaseUI === "function") { refreshLoadCaseUI(); }

@@ -3154,6 +3154,7 @@
         }
         var iters = 0, pMaxIt = C.pDeltaMaxIter || 15, pTol = C.pDeltaTol || 1e-4;
         var pConv = false, pFail = false, pRelErr = Infinity;
+        var iterHist2 = [{ iter: 0, maxDispMm: maxU0 * 1000, maxLatMm: maxLat0 * 1000, relErr: null, ampRatio: 1.0, latAmpRatio: 1.0 }];
         for (var it = 0; it < pMaxIt; it++) {
           var Ktot = K.clone();
           caseElems.forEach(function (el) {
@@ -3177,6 +3178,19 @@
           for (var dd2 = 0; dd2 < ndof; dd2++) { diff = Math.max(diff, Math.abs(uNext[dd2] - u[dd2])); norm = Math.max(norm, Math.abs(uNext[dd2])); }
           pRelErr = diff / norm;
           u = uNext; iters = it + 1;
+          var curU2 = 0, curLat2 = 0;
+          for (var iiStep2 = 0; iiStep2 < all.length; iiStep2++) {
+            curU2 = Math.max(curU2, Math.hypot(u[3 * iiStep2], u[3 * iiStep2 + 1]));
+            curLat2 = Math.max(curLat2, Math.abs(u[3 * iiStep2]));
+          }
+          iterHist2.push({
+            iter: iters,
+            maxDispMm: curU2 * 1000,
+            maxLatMm: curLat2 * 1000,
+            relErr: pRelErr,
+            ampRatio: maxU0 > 1e-12 ? (curU2 / maxU0) : 1.0,
+            latAmpRatio: maxLat0 > 1e-12 ? (curLat2 / maxLat0) : 1.0
+          });
           if (pRelErr < pTol) { pConv = true; break; }
         }
         var maxU1 = 0, maxLat1 = 0;
@@ -3190,8 +3204,13 @@
           converged: pConv,
           failed: pFail,
           relErr: pRelErr,
+          maxDisp0Mm: maxU0 * 1000,
+          maxDisp1Mm: maxU1 * 1000,
+          maxLat0Mm: maxLat0 * 1000,
+          maxLat1Mm: maxLat1 * 1000,
           ampRatio: maxU0 > 1e-12 ? (maxU1 / maxU0) : 1.0,
-          latAmpRatio: maxLat0 > 1e-12 ? (maxLat1 / maxLat0) : 1.0
+          latAmpRatio: maxLat0 > 1e-12 ? (maxLat1 / maxLat0) : 1.0,
+          iterHistory: iterHist2
         };
       }
 
@@ -3561,7 +3580,7 @@
         }
       }
     }
-    var wantWasmFe = (_reqEng3 === "faer_wasm") && !_hasSpecial3 &&
+    var wantWasmFe = (_reqEng3 === "faer_wasm") && !_hasSpecial3 && !(ctx && ctx._needKsp) &&
       _wasmMod3 && typeof _wasmMod3.hasFeAssembly === "function" && _wasmMod3.hasFeAssembly() &&
       all.length > 10;
 
@@ -4686,6 +4705,7 @@
         }
         var iters3 = 0, pMaxIt3 = C.pDeltaMaxIter || 15, pTol3 = C.pDeltaTol || 1e-4;
         var pConv3 = false, pFail3 = false, pRelErr3 = Infinity;
+        var iterHist3 = [{ iter: 0, maxDispMm: maxU03 * 1000, maxLatMm: maxLat03 * 1000, relErr: null, ampRatio: 1.0, latAmpRatio: 1.0 }];
         for (var it3 = 0; it3 < pMaxIt3; it3++) {
           var Ktot3 = K.clone();
           caseElems.forEach(function (el) {
@@ -4713,6 +4733,19 @@
           for (var dd3 = 0; dd3 < ndof; dd3++) { diff3 = Math.max(diff3, Math.abs(uNext3[dd3] - u[dd3])); norm3 = Math.max(norm3, Math.abs(uNext3[dd3])); }
           pRelErr3 = diff3 / norm3;
           u = uNext3; iters3 = it3 + 1;
+          var curU3 = 0, curLat3 = 0;
+          for (var iiStep3 = 0; iiStep3 < all.length; iiStep3++) {
+            curU3 = Math.max(curU3, Math.hypot(u[6 * iiStep3], u[6 * iiStep3 + 1], u[6 * iiStep3 + 2]));
+            curLat3 = Math.max(curLat3, Math.hypot(u[6 * iiStep3], u[6 * iiStep3 + 1]));
+          }
+          iterHist3.push({
+            iter: iters3,
+            maxDispMm: curU3 * 1000,
+            maxLatMm: curLat3 * 1000,
+            relErr: pRelErr3,
+            ampRatio: maxU03 > 1e-12 ? (curU3 / maxU03) : 1.0,
+            latAmpRatio: maxLat03 > 1e-12 ? (curLat3 / maxLat03) : 1.0
+          });
           if (pRelErr3 < pTol3) { pConv3 = true; break; }
         }
         var maxU13 = 0, maxLat13 = 0;
@@ -4726,8 +4759,13 @@
           converged: pConv3,
           failed: pFail3,
           relErr: pRelErr3,
+          maxDisp0Mm: maxU03 * 1000,
+          maxDisp1Mm: maxU13 * 1000,
+          maxLat0Mm: maxLat03 * 1000,
+          maxLat1Mm: maxLat13 * 1000,
           ampRatio: maxU03 > 1e-12 ? (maxU13 / maxU03) : 1.0,
-          latAmpRatio: maxLat03 > 1e-12 ? (maxLat13 / maxLat03) : 1.0
+          latAmpRatio: maxLat03 > 1e-12 ? (maxLat13 / maxLat03) : 1.0,
+          iterHistory: iterHist3
         };
       }
 

@@ -21,6 +21,7 @@ function ensureScriptsLoaded() {
     "response_spectrum.js",
     "buckling_analysis.js",
     "column_pmm.js",
+    "steel_toolbox.js",
     "second_order.js",
     "effective_length.js",
     "design.js",
