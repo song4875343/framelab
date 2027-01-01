@@ -33,6 +33,32 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit, parse_qs
+import sqlite3
+import time as _time
+
+try:
+    from backend.db_schema import ModelDB, ResultDBReader, compare_result_dbs
+    from backend.job_manager import JobManager, get_host_memory_mb
+    _BACKEND_V2_OK = True
+except Exception:
+    _BACKEND_V2_OK = False
+
+_JOB_MGR = None
+
+
+def _get_job_mgr():
+    global _JOB_MGR
+    if _JOB_MGR is None and _BACKEND_V2_OK:
+        _JOB_MGR = JobManager(os.getcwd())
+    return _JOB_MGR
+
+
+def _native_faer_ready():
+    bin_dir = os.path.join(os.getcwd(), "backend", "bin")
+    for fn in ("framelab_faer_native.dll", "libframelab_faer_native.so", "libframelab_faer_native.dylib"):
+        if os.path.isfile(os.path.join(bin_dir, fn)):
+            return True
+    return False
 
 BEGIN = "FRAMELAB_JSON_BEGIN"
 END = "FRAMELAB_JSON_END"
@@ -143,8 +169,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         parts = urlsplit(self.path)
         if parts.path == "/api/health":
             xv = xara_version()
+            tot_mb, avail_mb = get_host_memory_mb() if _BACKEND_V2_OK else (0.0, 0.0)
             return self._json({"ok": True, "xara": xv,
                                "xara_ready": xv is not None,
+                               "native_faer_ready": _native_faer_ready(),
+                               "db_api": _BACKEND_V2_OK,
+                               "jobs_api": _BACKEND_V2_OK,
+                               "sqlite_version": sqlite3.sqlite_version,
+                               "host_ram_mb": round(tot_mb, 1),
+                               "host_ram_avail_mb": round(avail_mb, 1),
                                "python": sys.version.split()[0],
                                "projects_api": True,
                                "projects_dir": _projects_root()})
@@ -154,7 +187,110 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._list_projects()
         if parts.path == "/api/project/load":
             return self._load_project(parse_qs(parts.query).get("name", [""])[0])
+        if _BACKEND_V2_OK and parts.path == "/api/db/model/load":
+            return self._db_load_model(parse_qs(parts.query).get("name", [""])[0])
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/summary":
+            return self._db_result_summary(parse_qs(parts.query).get("name", [""])[0])
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/blob":
+            q = parse_qs(parts.query)
+            return self._db_result_blob(
+                q.get("name", [""])[0],
+                q.get("kind", [""])[0],
+                q.get("case", [""])[0],
+                q.get("story", [""])[0],
+                int(q.get("mode", ["0"])[0] or 0),
+            )
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/compare":
+            q = parse_qs(parts.query)
+            return self._db_result_compare(q.get("name", [""])[0], q.get("other", [""])[0])
+        if _BACKEND_V2_OK and parts.path.startswith("/api/jobs/"):
+            sub = parts.path[len("/api/jobs/"):].strip("/")
+            if sub.endswith("/events"):
+                return self._job_events_sse(sub[:-len("/events")].strip("/"))
+            return self._job_status(sub)
         return super().do_GET()
+
+    def _project_db_paths(self, raw_name):
+        name = _sanitize_project_name(raw_name)
+        if not name:
+            return None, None, None
+        proj_dir = os.path.realpath(os.path.join(_projects_root(), name))
+        if not proj_dir.startswith(_projects_root() + os.sep):
+            return None, None, None
+        return name, os.path.join(proj_dir, "model.db"), os.path.join(proj_dir, "result.db")
+
+    def _db_load_model(self, raw_name):
+        name, mdb_path, _ = self._project_db_paths(raw_name)
+        if not name:
+            return self._json({"ok": False, "error": "非法工程名"}, 400)
+        loaded = ModelDB(mdb_path).load_project()
+        if not loaded:
+            return self._json({"ok": False, "error": "model.db 不存在"}, 404)
+        return self._json({"ok": True, "name": name, **loaded})
+
+    def _db_result_summary(self, raw_name):
+        name, _, rdb_path = self._project_db_paths(raw_name)
+        if not name:
+            return self._json({"ok": False, "error": "非法工程名"}, 400)
+        bundle = ResultDBReader(rdb_path).get_summary_bundle()
+        if not bundle:
+            return self._json({"ok": False, "error": "result.db 不存在"}, 404)
+        return self._json(bundle)
+
+    def _db_result_blob(self, raw_name, kind, case_id, story_id, mode_no):
+        name, _, rdb_path = self._project_db_paths(raw_name)
+        if not name:
+            return self._json({"ok": False, "error": "非法工程名"}, 400)
+        res = ResultDBReader(rdb_path).get_blob(kind, case_id=case_id, story_id=story_id, mode_no=mode_no)
+        if not res:
+            return self._json({"ok": False, "error": "切片不存在"}, 404)
+        blob, hdrs = res
+        self.send_response(200)
+        self._cors()
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(blob)))
+        for hk, hv in hdrs.items():
+            self.send_header(hk, hv)
+        self.send_header("Access-Control-Expose-Headers", ", ".join(hdrs.keys()))
+        self.end_headers()
+        self.wfile.write(blob)
+
+    def _db_result_compare(self, name_a, name_b):
+        na, _, ra = self._project_db_paths(name_a)
+        nb, _, rb = self._project_db_paths(name_b)
+        if not na or not nb:
+            return self._json({"ok": False, "error": "非法工程名"}, 400)
+        return self._json(compare_result_dbs(ra, rb))
+
+    def _job_status(self, job_id):
+        mgr = _get_job_mgr()
+        rec = mgr.get_job(job_id) if mgr else None
+        if not rec:
+            return self._json({"ok": False, "error": "job not found"}, 404)
+        return self._json({"ok": True, **rec})
+
+    def _job_events_sse(self, job_id):
+        mgr = _get_job_mgr()
+        if not mgr or not mgr.get_job(job_id):
+            return self._json({"ok": False, "error": "job not found"}, 404)
+        self.send_response(200)
+        self._cors()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            while True:
+                rec = mgr.get_job(job_id)
+                if not rec:
+                    break
+                msg = ("data: " + json.dumps(rec, ensure_ascii=False) + "\n\n").encode("utf-8")
+                self.wfile.write(msg)
+                self.wfile.flush()
+                if rec.get("state") in ("completed", "failed", "cancelled"):
+                    break
+                _time.sleep(1.0)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def _list_projects(self):
         root = _projects_root()
@@ -345,9 +481,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path not in ("/api/analyze", "/api/project/save"):
+        if _BACKEND_V2_OK and path.startswith("/api/jobs/") and path.endswith("/cancel"):
+            jid = path[len("/api/jobs/"):-len("/cancel")].strip("/")
+            return self._json(_get_job_mgr().cancel_job(jid))
+        allowed = ("/api/analyze", "/api/project/save", "/api/db/model/save", "/api/jobs")
+        if path not in allowed:
             return self._json({"ok": False, "error": "unknown endpoint"}, 404)
-        max_len = MAX_PROJECT_BODY if path == "/api/project/save" else MAX_BODY
+        max_len = MAX_PROJECT_BODY if path in ("/api/project/save", "/api/db/model/save", "/api/jobs") else MAX_BODY
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -360,6 +500,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "JSON 解析失败：%s" % ex}, 400)
         if path == "/api/project/save":
             return self._save_project(data)
+        if _BACKEND_V2_OK and path == "/api/db/model/save":
+            name, mdb_path, _ = self._project_db_paths(data.get("name"))
+            if not name or not isinstance(data.get("snapshot"), dict):
+                return self._json({"ok": False, "error": "缺少工程名或 snapshot"}, 400)
+            return self._json(ModelDB(mdb_path).save_project(data["snapshot"]))
+        if _BACKEND_V2_OK and path == "/api/jobs":
+            name, mdb_path, rdb_path = self._project_db_paths(data.get("project") or data.get("name") or "default_job")
+            if not name:
+                return self._json({"ok": False, "error": "非法工程名"}, 400)
+            mver = None
+            if isinstance(data.get("snapshot"), dict):
+                sv = ModelDB(mdb_path).save_project(data["snapshot"])
+                mver = sv.get("model_version")
+            if not os.path.isfile(mdb_path):
+                return self._json({"ok": False, "error": "model.db 不存在，请先保存或附带 snapshot"}, 400)
+            eng = str(data.get("engine") or "opensees")
+            started = _get_job_mgr().start_job(name, mdb_path, rdb_path, engine=eng, opts=data.get("opts") or {})
+            if mver:
+                started["model_version"] = mver
+            return self._json(started)
         script = data.get("script") or ""
         timeout = data.get("timeout") or 300
         if not isinstance(script, str) or "xara" not in script:

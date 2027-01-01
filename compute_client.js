@@ -282,6 +282,9 @@
 
   function cancelAll() {
     cancelSlot(null);
+    if (global.FrameLabBackend && typeof global.FrameLabBackend.cancelActive === "function") {
+      try { global.FrameLabBackend.cancelActive(); } catch (_) {}
+    }
   }
 
   function run(kind, payload, opts) {
@@ -370,7 +373,16 @@
   //   "auto"   —— 始终编辑后自动重算
   //   "manual" —— 编辑时不自动重算，仅标脏待点「计算」
   //   "smart"  —— 核心自由度 <= 900 且总自由度 <= 4500 时自动重算，中大模型切为标脏按需算（保证 60fps 建模）
+  function _isBackendEngineSelected() {
+    try {
+      var el = global.document && global.document.getElementById("sel-solver-engine");
+      var v = el ? el.value : "";
+      return v === "opensees" || v === "opensees_umfpack" || v === "faer_native";
+    } catch (_) { return false; }
+  }
+
   function shouldAutoSolve(model, dim, autoMode, NSUB, AMESH, HMAX, areaDiv) {
+    if (_isBackendEngineSelected()) { return false; }
     var mode = autoMode || "smart";
     if (mode === "auto") { return true; }
     if (mode === "manual") { return false; }
@@ -389,6 +401,169 @@
     shouldAutoSolve: shouldAutoSolve,
     isBusy: function () { return !!_activeJob; }
   };
+
+
+
+  // Phase 3/4 后端引擎（OpenSees Mumps+AMD / UmfPack+AMD / faer 64位原生后端）无侵入集成
+  (function initBackendEnginesUI() {
+    if (!global.document) { return; }
+    var _activeBackendCancel = null;
+    var _remoteStore = null;
+
+    function ensureResultStoreScript(cb) {
+      if (global.FrameResultStore) { cb(global.FrameResultStore); return; }
+      var sc = global.document.createElement("script");
+      sc.src = "result_store.js";
+      sc.onload = function () { cb(global.FrameResultStore || null); };
+      sc.onerror = function () { cb(null); };
+      (global.document.head || global.document.body || global.document.documentElement).appendChild(sc);
+    }
+
+    function getRemoteStore() {
+      if (!_remoteStore && global.FrameResultStore) {
+        var baseUrl = (global.FrameXara && global.FrameXara.getServerUrl) ? global.FrameXara.getServerUrl() : "http://127.0.0.1:8007";
+        _remoteStore = global.FrameResultStore.createRemoteStore(baseUrl);
+      }
+      return _remoteStore;
+    }
+
+    function badgeLabelFor(eng) {
+      if (eng === "faer_native") { return "faer 原生后端"; }
+      if (eng === "opensees_umfpack") { return "OpenSees UmfPack+AMD"; }
+      return "OpenSees Mumps+AMD";
+    }
+
+    global.FrameLabBackend = {
+      getStore: getRemoteStore,
+      cancelActive: function () {
+        if (_activeBackendCancel) { try { _activeBackendCancel(); } catch (_) {} _activeBackendCancel = null; }
+      },
+      runFromUI: function (engine) {
+        ensureResultStoreScript(async function (frs) {
+          var badge = global.document.getElementById("rib-solver-badge");
+          var store = frs ? getRemoteStore() : null;
+          var projName = (global.FrameLab && global.FrameLab.getProjectName) ? (global.FrameLab.getProjectName() || "default") : "default";
+          if (!store) {
+            if (engine === "opensees" && global.FrameXara && global.FrameXara.runFromUI) { global.FrameXara.runFromUI(); }
+            return;
+          }
+          var engDisp = badgeLabelFor(engine);
+          try {
+            var health = await store.probeHealth();
+            if (!health || !health.jobs_api) {
+              if (engine === "opensees" && global.FrameXara && global.FrameXara.runFromUI) { global.FrameXara.runFromUI(); return; }
+              throw new Error("后端服务不支持 v2 异步作业接口");
+            }
+            if (engine === "faer_native" && !health.native_faer_ready) {
+              throw new Error("64位原生 faer 动态库未编译，请先运行 native_solver/build_native.bat");
+            }
+            var m = global.FrameLab && global.FrameLab.getModel ? global.FrameLab.getModel() : null;
+            if (!m) { throw new Error("当前无可求解模型"); }
+            if (badge) { badge.textContent = engDisp + " 写入模型库..."; }
+            var saveRes = await store.saveModel(projName, m);
+            var apiEng = (engine === "opensees_umfpack") ? "opensees" : engine;
+            var jobOpts = { nEigen: 0 };
+            if (engine === "opensees") { jobOpts.sparseSolver = "Mumps"; jobOpts.numberer = "AMD"; }
+            else if (engine === "opensees_umfpack") { jobOpts.sparseSolver = "UmfPack"; jobOpts.numberer = "AMD"; }
+            var run = store.runJobMonitored(projName, apiEng, null, jobOpts, function (st) {
+              if (!badge) { return; }
+              var pct = Math.round((st.progress || 0) * 100);
+              var rss = st.rssMb ? (" · " + st.rssMb + "MB") : "";
+              var warn = st.memWarning ? " ⚠内存高" : "";
+              badge.textContent = engDisp + " " + pct + "%" + rss + warn;
+              badge.title = (st.message || st.stage || "") + " (耗时 " + (st.elapsedSec || 0) + "s)";
+            });
+            _activeBackendCancel = run.cancel;
+            var finalSt = await run.promise;
+            _activeBackendCancel = null;
+            var summary = await store.getSummary(projName);
+            if (badge) {
+              badge.textContent = engDisp + " 完成 (" + (finalSt.elapsedSec || 0) + "s)";
+              badge.title = "模型版本 " + (saveRes.model_version || "").slice(0, 8) + " · 工况 " + (summary.cases || []).length;
+            }
+            global.__lastBackendSummary = summary;
+            global.__lastBackendStore = store;
+          } catch (err) {
+            _activeBackendCancel = null;
+            if (badge) {
+              badge.textContent = engDisp + " 失败";
+              badge.title = String((err && err.message) || err);
+            }
+            if (typeof console !== "undefined" && console.error) { console.error("[FrameLabBackend]", err); }
+          }
+        });
+      }
+    };
+
+    function mountUI() {
+      var sel = global.document.getElementById("sel-solver-engine");
+      if (!sel || sel.__framelabBackendMounted) { return; }
+      sel.__framelabBackendMounted = true;
+      ensureResultStoreScript(function () {});
+
+      // 更新下拉选项：保留 faer_wasm / js_skyline 不变，OpenSees 默认 Mumps+AMD，新增 UmfPack+AMD 与 faer 原生后端
+      for (var i = 0; i < sel.options.length; i++) {
+        if (sel.options[i].value === "opensees") {
+          sel.options[i].textContent = "OpenSees (Mumps+AMD)";
+        }
+      }
+      if (!sel.querySelector('option[value="opensees_umfpack"]')) {
+        var optUmf = global.document.createElement("option");
+        optUmf.value = "opensees_umfpack";
+        optUmf.textContent = "OpenSees (UmfPack+AMD)";
+        sel.appendChild(optUmf);
+      }
+      if (!sel.querySelector('option[value="faer_native"]')) {
+        var optFaer = global.document.createElement("option");
+        optFaer.value = "faer_native";
+        optFaer.textContent = "faer 原生后端 (64位)";
+        sel.appendChild(optFaer);
+      }
+
+      // 恢复上次选择的后端引擎（若有）
+      try {
+        var saved = global.localStorage && global.localStorage.getItem("framelab_solver_engine");
+        if (saved === "opensees_umfpack" || saved === "faer_native") {
+          sel.value = saved;
+          var b0 = global.document.getElementById("rib-solver-badge");
+          if (b0) { b0.textContent = badgeLabelFor(saved) + "（待计算）"; }
+        }
+      } catch (_) {}
+
+      // 捕获阶段拦截后端引擎切换，避免触发前端自动求解
+      sel.addEventListener("change", function (ev) {
+        var v = sel.value;
+        if (v === "opensees" || v === "opensees_umfpack" || v === "faer_native") {
+          try { if (global.localStorage) { global.localStorage.setItem("framelab_solver_engine", v); } } catch (_) {}
+          ev.stopImmediatePropagation();
+          var b = global.document.getElementById("rib-solver-badge");
+          if (b) {
+            b.textContent = badgeLabelFor(v) + "（待计算）";
+            b.title = "已选择 " + badgeLabelFor(v) + "（自动求解已关闭）；点击「静力计算」手动触发";
+          }
+        }
+      }, true);
+
+      // 捕获阶段拦截「静力计算」按钮：后端引擎走双 SQLite + 1秒实时监控，原前端双模式完全透传
+      var btn = global.document.getElementById("rib-rebuild");
+      if (btn) {
+        btn.addEventListener("click", function (ev) {
+          var v = sel.value;
+          if (v === "opensees" || v === "opensees_umfpack" || v === "faer_native") {
+            ev.stopImmediatePropagation();
+            ev.preventDefault();
+            global.FrameLabBackend.runFromUI(v);
+          }
+        }, true);
+      }
+    }
+
+    if (global.document.readyState === "loading") {
+      global.document.addEventListener("DOMContentLoaded", mountUI);
+    } else {
+      setTimeout(mountUI, 0);
+    }
+  })();
 
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   global.FrameCompute = api;
