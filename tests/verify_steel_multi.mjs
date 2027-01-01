@@ -188,5 +188,32 @@ const repHtml = SM.renderSteelMultiReportHTML(des.steelMulti, tk, exMid);
 const repMd = SM.renderSteelMultiCalcBookMD(des.steelMulti, tk, exMid);
 check("Report HTML & CalcBook MD render steel multi-story summary", repHtml.includes("栓焊混合刚接") && repHtml.includes("kg/m²") && repMd.includes("GB 50011"));
 
+// Phase 7: 4-Tier Bolted-Welded Auto-Config (1排单剪 -> 2排单剪 -> 双板双剪 + 节点域补强板)
+const acLight = SM.autoConfigBoltWeldJoint({ colSecType: "box", grade: "Q355", Hc: 400, Bc: 400, twc: 16, tfc: 16, Hb: 400, Bb: 200, twb: 8, tfb: 13, M: 110, V: 80, seismicId: "none" });
+check("AutoConfig Tier-1 non-seismic light passes in single-plate 1-col", acLight.ok && acLight.nPlates === 1 && acLight.boltCols === 1);
+const acHeavy = SM.autoConfigBoltWeldJoint({ colSecType: "box", grade: "Q355", Hc: 500, Bc: 500, twc: 20, tfc: 20, Hb: 600, Bb: 250, twb: 14, tfb: 22, M: 650, V: 520, seismicId: "g2" });
+check("AutoConfig heavy shear escalates to double-plate double-shear (nf=2) and passes", acHeavy.ok && acHeavy.nPlates === 2 && acHeavy.nfSurf === 2);
+const acDoubler = SM.autoConfigBoltWeldJoint({ colSecType: "I", grade: "Q355", Hc: 400, Bc: 400, twc: 13, tfc: 21, Hb: 500, Bb: 200, twb: 10, tfb: 16, M: 460, V: 280, isDoubleSide: true, Mb2: 380, seismicId: "g2" });
+check("AutoConfig thin H-col panel zone adds doublerT > 0 and passes", acDoubler.ok && acDoubler.doublerT > 0 && acDoubler.steelBreakdownKg.doublerKg > 0);
+const svgDouble = SM.renderBoltWeldSVG(acHeavy);
+check("Bolted-welded SVG renders double-shear plate annotation", svgDouble.includes("双剪双劲板"));
+
+// Phase 8: YJK & Glodon (GB/T 50854-2024) Steel Takeoff + Budget + Excel XML
+const RT = require("../rebar_takeoff.js");
+const tkSteel = RT.computeBuildingTakeoff({
+  model, dim: "3d", design: des,
+  memMat: compiled.memMat, memSec: compiled.memSec,
+  memDesignKind: compiled.memDesignKind, memReleases: compiled.memReleases,
+  areaMat: compiled.areaMat, areaSec: compiled.areaSec,
+  yjkModel: proj
+});
+const stTk = tkSteel.steelTakeoff;
+check("Steel takeoff itemized connection breakdown (JD/CJ/ZC/ZJ) > 0", stTk && stTk.hasSteel && stTk.connActualKg > 0 && stTk.connBreakdown.beamCol.weightKg > 0 && stTk.connBreakdown.colBase.weightKg > 0);
+check("Steel takeoff HS bolts & anchor bolts & studs populated", stTk.bolts.hsTotal > 0 && stTk.bolts.anchorTotal > 0 && stTk.studCount > 0 && stTk.bolts.hsByDia.length > 0);
+check("Steel takeoff net-length deduction saves steel vs centerline", stTk.deductionSavedKg > 0 && stTk.netSteelTon < stTk.centerlineSteelTon);
+check("Budget includes steel BOQ + C30 composite deck concrete + slab rebar", tkSteel.budget && tkSteel.budget.totalDirectYuan > 0 && tkSteel.budget.steelSharePct > 50 && tkSteel.totals.concNetVolM3 > 0 && tkSteel.totals.formworkAreaM2 === 0);
+const xmlOut = RT.exportExcelXML(tkSteel);
+check("Excel XML exports steel member/connection and bolt worksheets", xmlOut.includes("钢构构件与节点明细") && xmlOut.includes("高强螺栓与锚栓统计"));
+
 console.log(`\n=== SUMMARY: ${pass} PASS, ${fail} FAIL ===`);
 if (fail > 0) { process.exit(1); }
