@@ -520,10 +520,24 @@
             ["gb51022_a08", "GB 51022 附录 A.0.8 整体侧向刚度法（默认 · 仅单层等高无阶形）"],
             ["gb51022_a", "GB 51022 附录 A.0.1~A.0.6 局部法（含 A.0.5 阶形柱 / A.0.6 η）"],
             ["buckling", "一阶弹性屈曲模态反算法（2D/3D 通用 · 自动跳过局部模态）"],
-            ["second_order_elastic", "GB 50017 §5.4 二阶弹性法（P-Δ+μ=1.0 · 未含 P-δ）"],
-            ["direct_elastic", "GB 50017 §5.5 直接分析法 4A（DAM-E · 面内免 μ/φ，面外仍核）"]
+            ["second_order_elastic", "GB 50017 §5.4 二阶弹性法（P-Δ + 缺陷 + μ=1.0 保留 φ）"],
+            ["direct_elastic", "GB 50017 §5.5 直接分析法 DAM-E（P-Δ+P-δ + 缺陷 · 免算 μ/φ）"]
           ],
-          help: "【方法实测规律与局限】① A.0.8 常规单层等高门刚比屈曲基准偏保守 +4%~+8%，不适用于带吊车阶形柱/高低跨/3D 空间多开间（自动回退）；② A.0.1~A.0.6 已补齐 A.0.5 阶形柱（误差 <1.6%）与 A.0.6 摇摆柱放大系数 η（双跨坡梁失去中支点时 A.0.8/屈曲法更安全），高低跨低跨柱误差约 -20%；③ 屈曲模态反算法当前仅支持 2D X-Z 且不含缺陷；④ 二阶弹性法未含 P-δ，仍须 μ=1.0 + φ；⑤ 直接分析法 4A 默认 +X 单向假想力、EI/EA×0.80，2D 下面外仍按侧撑间距校核，不追踪弹塑性拐点。" },
+          help: "【方法实测规律与适用范围】① A.0.8 适用于常规单层等高门刚；② A.0.1~A.0.6 适用于单跨/带吊车阶形柱门刚；③ 屈曲模态反算法支持 2D/3D 空间钢结构（自动跳过局部伪模态并双向反算 μx/μy）；④ 二阶弹性法按 ULS 组合施加整体初始缺陷并做 K+Kg 迭代，强制 μ=1.0 保留 φ 验算；⑤ 直接分析法 DAM-E 同步计入整体与构件缺陷，免算 μ/φ 直接验算截面承载力。" },
+        { key: "outPlaneMethod", label: "钢构件面外稳定计算长度方式", type: "select",
+          options: [
+            ["brace_spacing", "侧向支撑/隅撑间距法（常规框架/门刚默认）"],
+            ["buckling_3d", "3D 弹性屈曲模态反算 μy（复杂空间钢结构/树状柱推荐）"]
+          ],
+          help: "当结构为 3D 复杂空间钢结构且采用特征值屈曲法时，选 buckling_3d 将自动由 3D 屈曲模态同步反算强弱轴 μx/μy。" },
+        { key: "damProtocol", label: "直接分析法 (DAM-E) 规范口径", type: "select",
+          options: [
+            ["gb50017_table522", "GB 50017-2017 §5.5 不细分后处理（EI×1.0 + 表5.2.2缺陷 + B1放大，推荐）"],
+            ["aisc_080_l1000", "AISC 360-16 刚度折减口径（EI×0.80 / EA×0.80 + 构件 l/1000 + NSUB≥4）"]
+          ],
+          help: "两套规范口径严格配套、禁止混用：选 GB 50017 表 5.2.2 时刚度不折减（残余应力已等效计入表 5.2.2 综合缺陷）；选 AISC 口径时弹性刚度折减 0.80 并采用构件 l/1000 制造容许初弯曲。" },
+        { key: "damUseTauB", label: "AISC 口径启用高轴压 τ_b 刚度折减", type: "bool",
+          help: "仅在 AISC 360-16 刚度折减口径下生效：当 αPr/Py > 0.5 时按 τ_b = 4α(1-α) 进一步折减受压构件 EI。" },
         { key: "frameSeismicGrade", label: "框架抗震等级", type: "select", presetTrigger: "grade", syncMain: "ds-seismic",
           options: [["none", "非抗震"], ["g4", "四级抗震"], ["g3", "三级抗震"], ["g2", "二级抗震"], ["g1", "一级抗震"]],
           help: "GB 50011 表6.1.2 / §6.3.3：与「1. 结构总体信息」同步，自动联动梁端受压区高度限值（一级0.25h0、二/三级0.35h0）、梁最大配筋率验算、柱轴压比限值、强柱弱梁系数 ηc 及最小配筋率。" },
@@ -682,7 +696,7 @@
       beamStiffAmp: 2.00, beamTorReduce: 0.40, cbStiffReduce: 0.70, beamEndMReduce: 0.85,
       weakStoryAmp: 1.25, strongColCoef: 1.00, shearWeightAdj: true, v02qAdj: false,
       codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "none",
-      wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelSwayMode: "sway", inPlaneMethod: "gb51022_a08", outPlaneMethod: "brace_spacing", steelNetGross: 0.85,
+      wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelSwayMode: "sway", inPlaneMethod: "gb51022_a08", outPlaneMethod: "brace_spacing", damProtocol: "gb50017_table522", damUseTauB: false, steelNetGross: 0.85,
       beamCover: 25, colCover: 25, wallCover: 20, wallVertRho: 0, wallHorizSpacing: 200, bottomStrengthenStories: 0, edgeCombineMode: "sum", wallDesignMode: "pier", compositeWallSets: "", beamRhoMin: 0.20, colRhoMin: 0.60,
       beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250, minBarDia: 12, maxBarDia: 32, slsControlRebar: true,
       pingfaTopContCount: 2, pingfaBotContMode: "both", pingfaAllowMixedDia: true, pingfaMaxDiaStep: 2,
@@ -3022,6 +3036,7 @@
           deflLimDen: deflLimDen, deflAllowMm: deflAllowMm, rafterDeflRows: rafterDeflRows, maxRafterDefl: maxRafterDefl,
           inPlaneMethod: inPlaneMethod, methodLabel: methodLabels[inPlaneMethod] || inPlaneMethod,
           a08: a08, buckling: buck, secondOrder: so,
+          stabilityCompare: (designRes && designRes.stabilityCompare) ? designRes.stabilityCompare : null,
           cols: colList, beams: beamList, braces: braceList,
           colStrMax: colStrMax, colInMax: colInMax, colOutMax: colOutMax, colLamMax: colLamMax, colLamLim: colLamLim, colLamAllOk: colLamAllOk, colFailCnt: colFailCnt,
           beamStrMax: beamStrMax, beamInMax: beamInMax, beamOutMax: beamOutMax, beamFailCnt: beamFailCnt, braceFailCnt: braceFailCnt,
@@ -3976,6 +3991,22 @@
       } else if (pd.a08 && pd.a08.applicable) {
         h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>整体抗侧刚度 K (kN/m)</th><th>竖向压力折算 Q (kN/m)</th><th>无量纲参数 λK</th><th>摇摆柱数</th><th>说明</th></tr></thead><tbody>');
         h.push('<tr><td>' + fx(pd.a08.Klat, 1) + '</td><td>' + fx(pd.a08.Qall, 1) + '</td><td><b>' + fx(pd.a08.lambdaK, 3) + '</b></td><td style="text-align:center">' + pd.a08.rockerCount + '</td><td style="text-align:left">' + esc(pd.a08.note || "") + '</td></tr>');
+        h.push('</tbody></table></div>');
+      }
+      if (pd.stabilityCompare && Array.isArray(pd.stabilityCompare.rows) && pd.stabilityCompare.rows.length) {
+        var scOr = pd.stabilityCompare;
+        var hasM5Or = scOr.methods.indexOf("direct_elastic") >= 0;
+        var s3o = scOr.summaries.buckling || {}, s4o = scOr.summaries.second_order_elastic || {}, s5o = scOr.summaries.direct_elastic || {};
+        h.push('<div class="cb-subcell" style="margin:6px 0 4px"><b>多方法稳定校核同台对比</b>（' +
+          (hasM5Or ? '方法三 屈曲 vs 方法四 §5.4 vs 方法五 §5.5' : '方法三 屈曲 vs 方法四 §5.4') +
+          ' · 方法四口径：' + esc(scOr.m4SolveSource === "independent_unreduced" ? "独立未折减二阶求解" : (scOr.m4SolveSource === "shared_same_stiffness" ? "同刚度复用" : "主分析")) +
+          ' · 判定翻转 <b>' + (scOr.flipCount || 0) + '</b> 根 · 偏差&gt;10% <b>' + (scOr.warnDiffCount || 0) + '</b> 根）</div>');
+        h.push('<div class="cb-tbl-wrap" style="margin-bottom:6px"><table class="cb-tbl cb-tbl-compact"><thead><tr><th>方法</th><th>ηmax</th><th>控制杆</th><th>超限 / 总数</th><th>关键参数</th></tr></thead><tbody>');
+        h.push('<tr><td style="text-align:left">方法三 · 弹性屈曲反算法</td><td><b>' + fx(s3o.maxEta || 0, 3) + '</b></td><td style="text-align:center">M' + (s3o.ctrlMid || '—') + '</td><td style="text-align:center">' + (s3o.failCount || 0) + ' / ' + (s3o.totalCount || 0) + '</td><td style="text-align:left">λcr=' + fx((scOr.bucklingMeta && scOr.bucklingMeta.lambdaCr) || 0, 2) + (scOr.bucklingMeta && scOr.bucklingMeta.numModesSolved ? ('（' + scOr.bucklingMeta.numModesSolved + '阶）') : '') + '</td></tr>');
+        h.push('<tr><td style="text-align:left">方法四 · GB 50017 §5.4 二阶弹性法</td><td><b>' + fx(s4o.maxEta || 0, 3) + '</b></td><td style="text-align:center">M' + (s4o.ctrlMid || '—') + '</td><td style="text-align:center">' + (s4o.failCount || 0) + ' / ' + (s4o.totalCount || 0) + '</td><td style="text-align:left">μ=1.0 保留 φ · θ_II=' + fx((scOr.m4SecondOrder && scOr.m4SecondOrder.maxThetaII) || 0, 4) + '</td></tr>');
+        if (hasM5Or) {
+          h.push('<tr><td style="text-align:left">方法五 · GB 50017 §5.5 直接分析法</td><td><b>' + fx(s5o.maxEta || 0, 3) + '</b></td><td style="text-align:center">M' + (s5o.ctrlMid || '—') + '</td><td style="text-align:center">' + (s5o.failCount || 0) + ' / ' + (s5o.totalCount || 0) + '</td><td style="text-align:left">表5.2.2+B1 · EI=' + fx((scOr.m5SecondOrder && scOr.m5SecondOrder.eiFactor) || 1, 2) + '</td></tr>');
+        }
         h.push('</tbody></table></div>');
       }
       if (pd.cols.length) {

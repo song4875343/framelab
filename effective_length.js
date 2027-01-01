@@ -1786,16 +1786,23 @@
       return { ok: false, method: "buckling", reason: "invalid lambdaCr", muByMember: {} };
     }
 
-    // 3D 时分别尝试匹配 X / Y 主导整体模态，缺失则统一取主控制整体模态
+    // 3D 时分别尝试匹配 X / Y 主导整体模态，并记录是否存在更低的扭转控制模态 T
     var govByDir = buckleRes.governingByDir || {};
+    var nonLocalModes = buckleRes.modes.filter(function (md) { return !md.isLocal; });
     var modeX = (govByDir.X && selList.indexOf(govByDir.X.mode) >= 0) ? modeMap[govByDir.X.mode] : primaryMode;
     var modeY = is3D
       ? ((govByDir.Y && selList.indexOf(govByDir.Y.mode) >= 0) ? modeMap[govByDir.Y.mode]
         : (govByDir.Y ? modeMap[govByDir.Y.mode] : primaryMode))
       : null;
+    var torsionMode = (is3D && govByDir.T) ? modeMap[govByDir.T.mode] : null;
+    var hasTorsionGov = !!(torsionMode && torsionMode.lambdaCr > 1e-9 &&
+      torsionMode.lambdaCr <= Math.min((modeX ? modeX.lambdaCr : Infinity), (modeY ? modeY.lambdaCr : Infinity)) * 1.05);
 
     var lambdaX = (modeX && modeX.lambdaCr > 1e-9) ? modeX.lambdaCr : lambdaPrimary;
     var lambdaY = (modeY && modeY.lambdaCr > 1e-9) ? modeY.lambdaCr : lambdaPrimary;
+    // 若扭转模态显著控制整体失稳，在 3D 下避免 X/Y 漏检，取保守较小特征值
+    if (hasTorsionGov && torsionMode.lambdaCr < lambdaX) { lambdaX = torsionMode.lambdaCr; modeX = torsionMode; }
+    if (hasTorsionGov && torsionMode.lambdaCr < lambdaY) { lambdaY = torsionMode.lambdaCr; modeY = torsionMode; }
 
     var refAx = buckleRes.refAxialByMember || {};
     var muByMember = {};
@@ -1825,30 +1832,61 @@
       var IyMax = tp.IyMax || tp.IzMax || 1e-4;
       var IyMin = tp.IyMin || IyMax;
 
+      var NEx = (Math.PI * Math.PI * E * IzMax) / Math.max(L * L, 1e-9);
       var PcrX = lambdaX * N;
-      var muX = Math.sqrt((Math.PI * Math.PI * E * IzMax) / Math.max(PcrX * L * L, 1e-9));
-      var muXMin = Math.sqrt((Math.PI * Math.PI * E * IzMin) / Math.max(PcrX * L * L, 1e-9));
+      var muXRaw = Math.sqrt(NEx / Math.max(PcrX, 1e-9));
+      var muX = clamp(muXRaw, 0.5, 10.0);
+      var muXMin = clamp(Math.sqrt((Math.PI * Math.PI * E * IzMin) / Math.max(PcrX * L * L, 1e-9)), 0.35, 10.0);
+      var lowAxialWarn = (N < 0.02 * NEx) && (muXRaw > 2.2);
+      var mXNo = modeX ? modeX.mode : primaryMode.mode;
+      var mXDir = modeX ? (modeX.domDir || "") : "";
+      // 按单杆应变能找出其在所有非局部模态中参与度最高的真实控制模态
+      var govMemMode = null, govMemEnergy = -1;
+      for (var gmI = 0; gmI < nonLocalModes.length; gmI++) {
+        var gmObj = nonLocalModes[gmI];
+        var eR = (gmObj.memberEnergyMap && gmObj.memberEnergyMap[String(mid)]) || 0;
+        if (eR > govMemEnergy) { govMemEnergy = eR; govMemMode = gmObj; }
+      }
       var rec = {
-        muX: clamp(muX, 0.5, 10.0),
-        muXMin: clamp(muXMin, 0.35, 10.0),
-        l0x: clamp(muX, 0.5, 10.0) * L,
-        N: N, Pcr: PcrX, Iref: IzMax, lambdaCr: lambdaX,
-        modeNo: modeX ? modeX.mode : primaryMode.mode,
+        muX: muX,
+        muXRaw: muXRaw,
+        muXMin: muXMin,
+        l0x: muX * L,
+        L: L,
+        E: E,
+        N: N, NEx: NEx, Pcr: PcrX, Iref: IzMax, lambdaCr: lambdaX,
+        modeNo: mXNo,
+        domDirX: mXDir,
+        sourceTagX: "B" + mXNo + (mXDir ? ("(" + mXDir + ")") : ""),
+        lowAxialWarn: lowAxialWarn,
+        hasTorsionGov: hasTorsionGov,
+        govMemberModeNo: govMemMode ? govMemMode.mode : mXNo,
+        govMemberModeDir: govMemMode ? (govMemMode.domDir || "") : mXDir,
+        govMemberEnergyPct: govMemEnergy > 0 ? Math.round(govMemEnergy * 1000) / 10 : 0,
         is3D: is3D,
         skippedLocalCount: buckleRes.localCount || 0,
         refCaseLabel: buckleRes.refCaseLabel || ""
       };
       if (is3D) {
+        var NEy = (Math.PI * Math.PI * E * IyMax) / Math.max(L * L, 1e-9);
         var PcrY = lambdaY * N;
-        var muY = Math.sqrt((Math.PI * Math.PI * E * IyMax) / Math.max(PcrY * L * L, 1e-9));
-        var muYMin = Math.sqrt((Math.PI * Math.PI * E * IyMin) / Math.max(PcrY * L * L, 1e-9));
-        rec.muY = clamp(muY, 0.5, 10.0);
-        rec.muYMin = clamp(muYMin, 0.35, 10.0);
+        var muYRaw = Math.sqrt(NEy / Math.max(PcrY, 1e-9));
+        var muY = clamp(muYRaw, 0.5, 10.0);
+        var muYMin = clamp(Math.sqrt((Math.PI * Math.PI * E * IyMin) / Math.max(PcrY * L * L, 1e-9)), 0.35, 10.0);
+        var mYNo = modeY ? modeY.mode : primaryMode.mode;
+        var mYDir = modeY ? (modeY.domDir || "") : "";
+        rec.muY = muY;
+        rec.muYRaw = muYRaw;
+        rec.muYMin = muYMin;
         rec.l0y = rec.muY * L;
+        rec.NEy = NEy;
         rec.PcrY = PcrY;
         rec.IyRef = IyMax;
         rec.lambdaCrY = lambdaY;
-        rec.modeNoY = modeY ? modeY.mode : primaryMode.mode;
+        rec.modeNoY = mYNo;
+        rec.domDirY = mYDir;
+        rec.sourceTagY = "B" + mYNo + (mYDir ? ("(" + mYDir + ")") : "");
+        if (N < 0.02 * NEy && muYRaw > 2.2) { rec.lowAxialWarn = true; }
       }
       muByMember[mid] = rec;
     });
@@ -2284,11 +2322,20 @@
         chainX: topo.x.chainIds, chainY: topo.y.chainIds,
         mergedX: topo.x.isMerged, mergedY: topo.y.isMerged,
         K1x: null, K2x: null, K1y: null, K2y: null,
-        muX: bRec.muX, muXMin: bRec.muXMin, muY: muYB,
+        muX: bRec.muX, muXRaw: bRec.muXRaw, muXMin: bRec.muXMin,
+        muY: muYB, muYRaw: bRec.muYRaw != null ? bRec.muYRaw : muYB,
         l0x: bRec.muX * L, l0y: l0yB,
         l1Top: opRes.l1Top, l1Bot: opRes.l1Bot,
-        lambdaCr: bRec.lambdaCr, Pcr: bRec.Pcr,
-        bucklingN: bRec.N, bucklingIref: bRec.Iref, bucklingE: selfInfo ? selfInfo.E : null,
+        lambdaCr: bRec.lambdaCr, Pcr: bRec.Pcr, NEx: bRec.NEx,
+        PcrY: bRec.PcrY, NEy: bRec.NEy, bucklingIyRef: bRec.IyRef,
+        bucklingDomDirX: bRec.domDirX || "", bucklingDomDirY: bRec.domDirY || "",
+        bucklingSourceTagX: bRec.sourceTagX || "", bucklingSourceTagY: bRec.sourceTagY || "",
+        bucklingLowAxialWarn: !!bRec.lowAxialWarn,
+        bucklingHasTorsionGov: !!bRec.hasTorsionGov,
+        bucklingGovMemberModeNo: bRec.govMemberModeNo || bRec.modeNo || 1,
+        bucklingGovMemberModeDir: bRec.govMemberModeDir || bRec.domDirX || "",
+        bucklingGovMemberEnergyPct: bRec.govMemberEnergyPct || 0,
+        bucklingN: bRec.N, bucklingIref: bRec.Iref, bucklingE: bRec.E || (selfInfo ? selfInfo.E : null),
         taperInfo: selfTaper, refEnd: selfTaper.tapered ? "large" : "uniform",
         availableMethods: IN_PLANE_METHODS,
         topo: topo,

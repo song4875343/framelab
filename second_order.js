@@ -760,7 +760,8 @@
       }
       return Object.assign({}, n, { x: nx, y: nz2 });
     });
-    return Object.assign({}, model, { nodes: newNodes });
+    var newMembers = (model.members || []).map(function (m) { return Object.assign({}, m); });
+    return Object.assign({}, model, { nodes: newNodes, members: newMembers });
   }
 
   function solveCombos(solveFn, baseCtx, loadCaseStore, combos, opts) {
@@ -773,28 +774,40 @@
     }
 
     var rules = getMemberDesignRules(mode);
-    var eiFactor = isDAM ? (opts.eiFactor != null ? Number(opts.eiFactor) : rules.eiFactor) : 1.0;
-    var eaFactor = isDAM ? (opts.eaFactor != null ? Number(opts.eaFactor) : rules.eaFactor) : 1.0;
+    var damProtocol = isDAM ? String(opts.damProtocol || "gb50017_table522") : "second_order_pdelta";
+    var isAiscProtocol = isDAM && (damProtocol === "aisc_080_l1000");
+    var eiFactor = isDAM ? (opts.eiFactor != null ? Number(opts.eiFactor) : (isAiscProtocol ? 0.80 : rules.eiFactor)) : 1.0;
+    var eaFactor = isDAM ? (opts.eaFactor != null ? Number(opts.eaFactor) : (isAiscProtocol ? 0.80 : rules.eaFactor)) : 1.0;
+    var e0RatioOverride = isDAM
+      ? (opts.e0RatioOverride != null && Number(opts.e0RatioOverride) > 0
+          ? Number(opts.e0RatioOverride)
+          : (isAiscProtocol ? (1 / 1000) : null))
+      : null;
     var useStiffRed = isDAM && (Math.abs(eiFactor - 1.0) > 1e-6 || Math.abs(eaFactor - 1.0) > 1e-6 || !!opts.useTauB);
-    var nsubUse = Math.max(Number(baseCtx.NSUB) || 1, opts.nsubMin || rules.nsubMin || 1);
+    var nsubUse = Math.max(Number(baseCtx.NSUB) || 1, opts.nsubMin || (isAiscProtocol ? 4 : rules.nsubMin) || 1);
     var pDeltaMaxIter = opts.pDeltaMaxIter != null ? opts.pDeltaMaxIter : 15;
     var pDeltaTol = opts.pDeltaTol != null ? opts.pDeltaTol : 1e-4;
 
     // 1. 楼层/屋面聚类（自动归并门刚双坡屋脊）
     var ctxStory = clusterStoryLevels(model, baseCtx.memReleases);
+    var geomDim = computeModelSpanAndHeight(model, ctxStory.is3D);
     // 2. 整体初始几何缺陷角 θ0（GB 50017-2017 §5.2.1：§5.4 与 §5.5 均必须施加假想力）
     var theta0 = (opts.theta0 != null && isFinite(opts.theta0))
       ? Math.max(0, Number(opts.theta0))
       : computeDefaultTheta0(ctxStory.nStories);
-    // 3. 整体初始缺陷模式：楼层假想水平力 (notional) vs 一致缺陷模态法 (buckling_mode)
+    // 3. 整体初始缺陷模式：
+    //    - notional: 仅楼层假想水平力 (±Hnx, 3D含±Hny)
+    //    - buckling_mode: 多阶代表性屈曲模态 (±Δ，3D 自动覆盖 X/Y/扭转/Z 最多 4 阶)
+    //    - multi_mode / auto(3D复杂且有屈曲解): 多阶屈曲模态 (±Δ) + 楼层假想水平力 (±Hnx/±Hny) 联合包络！
     var impModeReq = opts.imperfectionMode || "auto";
     var buckleRes = opts.buckleRes || null;
     var hasValidBuckle = !!(buckleRes && buckleRes.ok && Array.isArray(buckleRes.modes) && buckleRes.modes.length && Array.isArray(buckleRes.nodePhiMapByMode));
-    var useBucklingMode = hasValidBuckle && (impModeReq === "buckling_mode" || (impModeReq === "auto" && ctxStory.nStories <= 0));
-    var impAmpUsed = 0, impBaseLabel = "", impModeList = [];
+    var useMultiHybrid = hasValidBuckle && (impModeReq === "multi_mode" || impModeReq === "buckling_plus_notional" ||
+      (impModeReq === "auto" && ctxStory.is3D && ctxStory.nStories > 0));
+    var useBucklingMode = hasValidBuckle && (useMultiHybrid || impModeReq === "buckling_mode" || (impModeReq === "auto" && ctxStory.nStories <= 0));
+    var impAmpUsed = 0, impBaseLabel = "", impModeList = [], impTopNodeShifts = [], impTopNodeShiftsByMode = {};
     var dirList;
     if (useBucklingMode) {
-      var geomDim = computeModelSpanAndHeight(model, ctxStory.is3D);
       var impBase = opts.imperfectionBase || "auto";
       var impDenom = Math.max(50, Number(opts.imperfectionDenom) || 300);
       if (impBase === "H_250") {
@@ -817,8 +830,9 @@
           impBaseLabel = "H/250 (" + (impAmpUsed * 1000).toFixed(1) + "mm)";
         }
       }
+      var maxImpModes = (opts.maxImperfectionModes != null) ? Math.max(1, Number(opts.maxImperfectionModes)) : (ctxStory.is3D ? 4 : 3);
       var selModes = (Array.isArray(buckleRes.selectedModes) && buckleRes.selectedModes.length)
-        ? buckleRes.selectedModes.slice(0, 3)
+        ? buckleRes.selectedModes.slice(0, maxImpModes)
         : [buckleRes.governingGlobalMode || 1];
       var bidir = (opts.imperfectionBidirectional !== false);
       dirList = [];
@@ -826,23 +840,41 @@
         var mIdx = Math.round(Number(mNo)) - 1;
         var phiMap = buckleRes.nodePhiMapByMode[mIdx];
         if (!phiMap) { return; }
+        var mMeta = buckleRes.modes[mIdx] || {};
+        var mDirLbl = mMeta.domDir ? ("·" + mMeta.domDir) : "";
         impModeList.push(mNo);
+        var shiftsM = Object.keys(phiMap).map(function (nid) {
+          var ph = phiMap[nid] || [0, 0, 0];
+          var dx = impAmpUsed * (ph[0] || 0) * 1000;
+          var dy = impAmpUsed * (ph[1] || 0) * 1000;
+          var dz = impAmpUsed * (ph[2] || 0) * 1000;
+          return { nodeId: Number(nid), modeNo: mNo, domDir: mMeta.domDir || "", dxMm: dx, dyMm: dy, dzMm: dz, magMm: Math.hypot(dx, dy, dz) };
+        }).sort(function (a, b) { return b.magMm - a.magMm; }).slice(0, 8);
+        impTopNodeShiftsByMode[mNo] = shiftsM;
+        if (!impTopNodeShifts.length) { impTopNodeShifts = shiftsM; }
         var signs = bidir ? [1, -1] : [1];
         signs.forEach(function (sg) {
           dirList.push({
             key: "B" + mNo + (sg > 0 ? "_pos" : "_neg"),
-            label: "屈曲模态 B" + mNo + (sg > 0 ? " +Δ" : " -Δ"),
+            label: "屈曲模态 B" + mNo + mDirLbl + (sg > 0 ? " +Δ" : " -Δ"),
             axis: "x",
             sign: sg,
             isBucklingImperfection: true,
             modeNo: mNo,
+            domDir: mMeta.domDir || "",
             amp: impAmpUsed,
             nodePhiMap: phiMap
           });
         });
       });
+      // 若为多模态+假想力联合包络（3D复杂框架默认），追加 ±Hnx/±Hny 楼层假想力，避免单一缺陷模态漏检非控制方向杆件
+      if (useMultiHybrid && ctxStory.nStories > 0 && theta0 > 0) {
+        var notionalExtra = resolveNotionalDirs(ctxStory.is3D, opts);
+        notionalExtra.forEach(function (nd) { dirList.push(nd); });
+      }
       if (!dirList.length) {
         useBucklingMode = false;
+        useMultiHybrid = false;
         dirList = resolveNotionalDirs(ctxStory.is3D, opts);
       }
     } else {
@@ -886,9 +918,11 @@
         var anaC = solveFn(solveCtx);
 
         // 可选 AISC 360-16 §C2.3 τ_b 非弹性刚度二次折减（仅 DAM-E 且显式开启 useTauB）
+        var tauBAppliedCount = 0;
         if (isDAM && opts.useTauB && anaC && anaC.ok) {
           var tauBMap = calcTauBForMembers(model, baseCtx.memSec, baseCtx.memMat, anaC);
           if (tauBMap) {
+            tauBAppliedCount = Object.keys(tauBMap).length;
             var modTau = buildStiffnessMods(model, baseMods, true, eiFactor, eaFactor, tauBMap);
             anaC = solveFn(Object.assign({}, solveCtx, { memMods: modTau }));
           }
@@ -899,7 +933,7 @@
           ? (theta0 > 0 ? (baseName + " (" + dObj.label + ")") : baseName)
           : (baseName + " (" + dObj.label + ")");
 
-        var pd = (anaC && anaC.pDelta) || { enabled: false, iterations: 0, converged: false, failed: true, ampRatio: 1.0 };
+        var pd = (anaC && anaC.pDelta) || { enabled: false, iterations: 0, converged: false, failed: true, ampRatio: 1.0, iterHistory: [] };
         var okRun = !!(anaC && anaC.ok && !pd.failed);
         var thInfo = okRun ? evaluateThetaII(ctxStory, anaC, mld.storyLoads, dObj) : { value: 0, b2Eq: 1.0, zone: "first_order", verdict: "" };
 
@@ -919,8 +953,12 @@
             mode: mode,
             codeRef: rules.codeRef,
             isDAM: isDAM,
+            damProtocol: damProtocol,
+            e0RatioOverride: e0RatioOverride,
             eiFactor: eiFactor,
             eaFactor: eaFactor,
+            useTauB: !!opts.useTauB,
+            tauBAppliedCount: tauBAppliedCount,
             theta0: theta0,
             notionalDir: dObj.key,
             notionalLabel: dObj.label,
@@ -934,6 +972,12 @@
             iterations: pd.iterations,
             converged: pd.converged !== false,
             failed: !!pd.failed,
+            relErr: pd.relErr,
+            maxDisp0Mm: pd.maxDisp0Mm,
+            maxDisp1Mm: pd.maxDisp1Mm,
+            maxLat0Mm: pd.maxLat0Mm,
+            maxLat1Mm: pd.maxLat1Mm,
+            iterHistory: Array.isArray(pd.iterHistory) ? pd.iterHistory : [],
             ampRatio: ampUse,
             latAmpRatio: pd.latAmpRatio || ampUse,
             thetaII: thInfo.value,
@@ -967,6 +1011,12 @@
           dirLabel: dObj.label,
           totalVert: mld.totalVert,
           Hnotional: mld.Hnotional,
+          maxDisp0Mm: pd.maxDisp0Mm,
+          maxDisp1Mm: pd.maxDisp1Mm,
+          maxLat0Mm: pd.maxLat0Mm,
+          maxLat1Mm: pd.maxLat1Mm,
+          relErr: pd.relErr,
+          iterHistory: Array.isArray(pd.iterHistory) ? pd.iterHistory : [],
           ampRatio: (pd && isFinite(pd.ampRatio)) ? pd.ampRatio : 1.0,
           latAmpRatio: (pd && isFinite(pd.latAmpRatio)) ? pd.latAmpRatio : 1.0,
           thetaII: thInfo.value,
@@ -990,6 +1040,8 @@
       mode: mode,
       codeRef: rules.codeRef,
       isDAM: isDAM,
+      damProtocol: damProtocol,
+      e0RatioOverride: e0RatioOverride,
       count: solvedCount,
       runCount: runCount,
       failedRuns: failedRuns,
@@ -1007,13 +1059,19 @@
       },
       eiFactor: eiFactor,
       eaFactor: eaFactor,
+      useTauB: !!opts.useTauB,
       theta0: theta0,
       nStories: ctxStory.nStories,
+      geomDim: geomDim,
       nsubUse: nsubUse,
-      imperfectionSource: useBucklingMode ? "buckling_mode" : "notional",
+      pDeltaMaxIter: pDeltaMaxIter,
+      pDeltaTol: pDeltaTol,
+      imperfectionSource: useMultiHybrid ? "multi_mode_plus_notional" : (useBucklingMode ? "buckling_mode" : "notional"),
       imperfectionModes: impModeList,
       imperfectionAmp: impAmpUsed,
       imperfectionBaseLabel: impBaseLabel,
+      impTopNodeShifts: impTopNodeShifts,
+      impTopNodeShiftsByMode: impTopNodeShiftsByMode,
       notionalDirs: dirList.map(function (d) { return d.key; }),
       storySummary: govStorySummary,
       byCombo: byCombo

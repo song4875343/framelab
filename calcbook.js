@@ -1198,32 +1198,55 @@
           }
         } else if (mth === "buckling" || mth === "buckling_3d") {
           var bLam = el.lambdaCr, bN = el.bucklingN, bPcr = el.Pcr, bE = el.bucklingE || 2.06e8, bI = el.bucklingIref || tpI.IzMax, bH = el.segL || r.L;
+          var bNEx = el.NEx != null ? el.NEx : ((Math.PI * Math.PI * bE * bI) / Math.max(bH * bH, 1e-9));
           var dimTag = el.is3DBuckling ? "3D 空间" : "2D 平面";
-          var modeTag = el.bucklingModeNo ? ("控制阶 B" + el.bucklingModeNo) : "最小正屈曲模态";
+          var modeTag = el.bucklingModeNo ? ("控制阶 B" + el.bucklingModeNo + (el.bucklingDomDirX ? ("·" + el.bucklingDomDirX) : "")) : "最小正屈曲模态";
           var skipTag = el.bucklingSkippedLocal > 0 ? ("，已自动跳过 " + el.bucklingSkippedLocal + " 阶局部伪模态") : "";
           var refTag = el.bucklingRefCaseLabel ? ("，参考组合：" + esc(el.bucklingRefCaseLabel)) : "";
-          steps.push('① 整栋 ' + dimTag + '弹性特征值屈曲求解（<code>Ke·φ = λcr·(-Kg)·φ</code>，' + modeTag + skipTag + refTag + '）：临界系数 <code>λcr = <b>' + fx(bLam, 3) + '</b></code>');
+          var thEqB = (bLam > 1e-6) ? (1 / bLam) : 0;
+          steps.push('① 整栋 ' + dimTag + '弹性特征值屈曲求解（<code>Ke·φ = λcr·(-Kg)·φ</code>，' + modeTag + skipTag + refTag + '）：临界系数 <code>λcr,x = <b>' + fx(bLam, 3) + '</b></code>（等效 <code>θ_II = 1/λcr = ' + fx(thEqB, 4) + '</code>）');
           if (isFinite(bN) && isFinite(bPcr)) {
-            steps.push('② 本柱临界轴压力：<code>Pcr = λcr × N = ' + fx(bLam, 3) + ' × ' + fx(bN, 2) + ' = <b>' + fx(bPcr, 1) + ' kN</b></code>');
-            steps.push('③ 欧拉公式反算 μx：<code>μx = √[π²·E·I_max / (Pcr·H²)] = √[9.8696 × ' + sci(bE, 3) + ' × ' + sci(bI, 4) + ' / (' + fx(bPcr, 1) + ' × ' + fx(bH, 2) + '²)] = <b>' + fx(el.muX, 3) + '</b></code>');
+            steps.push('② 强轴单杆欧拉临界力与本杆临界轴压力：<code>NE,x = π²·E·Ix / L² = 9.8696 × ' + sci(bE, 3) + ' × ' + sci(bI, 4) + ' / ' + fx(bH, 3) + '² = <b>' + fx(bNEx, 1) + ' kN</b></code>；参考轴压 <code>Nref = ' + fx(bN, 2) + ' kN</code> → <code>Pcr,x = λcr,x × Nref = ' + fx(bLam, 3) + ' × ' + fx(bN, 2) + ' = <b>' + fx(bPcr, 1) + ' kN</b></code>');
+            var muXRawTxt = (el.muXRaw != null && Math.abs(el.muXRaw - el.muX) > 1e-3) ? ('（原始 ' + fx(el.muXRaw, 3) + '，限幅至 ' + fx(el.muX, 3) + '）') : '';
+            steps.push('③ 强轴计算长度系数反算：<code>μx = √(NE,x / Pcr,x) = √(' + fx(bNEx, 1) + ' / ' + fx(bPcr, 1) + ') = <b>' + fx(el.muX, 3) + '</b></code>' + muXRawTxt + ' → <code>l0x = μx × L = ' + fx(el.muX, 3) + ' × ' + fx(bH, 3) + ' = <b>' + fx(el.l0x, 3) + ' m</b></code>');
+          } else {
+            steps.push('② 面内计算长度：<code>l0x = μx × L = ' + fx(el.muX, 3) + ' × ' + fx(bH, 3) + ' = <b>' + fx(el.l0x, 3) + ' m</b></code>');
           }
-          steps.push('④ 面内计算长度：<code>l0x = μx × H = ' + fx(el.muX, 3) + ' × ' + fx(bH, 2) + ' = <b>' + fx(el.l0x, 2) + ' m</b></code>' + (el.is3DBuckling && el.outPlaneMethod === "buckling_3d" ? ('；3D 面外反算 <code>μy = <b>' + fx(el.muY, 3) + '</b></code>，<code>l0y = <b>' + fx(el.l0y, 2) + ' m</b></code>') : ''));
+          if (el.is3DBuckling && isFinite(el.PcrY) && isFinite(el.bucklingIyRef)) {
+            var bLamY = el.bucklingLambdaCrY || bLam;
+            var bNEy = el.NEy != null ? el.NEy : ((Math.PI * Math.PI * bE * el.bucklingIyRef) / Math.max(bH * bH, 1e-9));
+            var muYRawTxt = (el.muYRaw != null && Math.abs(el.muYRaw - el.muY) > 1e-3) ? ('（原始 ' + fx(el.muYRaw, 3) + '，限幅至 ' + fx(el.muY, 3) + '）') : '';
+            steps.push('④ 3D 弱轴（Y向）屈曲反算（控制阶 B' + (el.bucklingModeNoY || el.bucklingModeNo || 1) + '，<code>λcr,y = ' + fx(bLamY, 3) + '</code>）：<code>NE,y = π²·E·Iy / L² = ' + fx(bNEy, 1) + ' kN</code>，<code>Pcr,y = λcr,y × Nref = ' + fx(el.PcrY, 1) + ' kN</code> → <code>μy = √(NE,y / Pcr,y) = <b>' + fx(el.muY, 3) + '</b></code>' + muYRawTxt + ' → <code>l0y = <b>' + fx(el.l0y, 3) + ' m</b></code>');
+          }
         } else if (mth === "second_order_elastic") {
           var sm = el.secondOrderMeta || {};
           var th0 = sm.theta0 != null ? sm.theta0 : 0.004;
           if (sm.imperfectionSource === "buckling_mode") {
-            steps.push('① GB 50017 §5.4 / JGJ 7 一致缺陷模态法：采用整体屈曲模态 <code>B' + (sm.imperfectionModes || [1]).join(", B") + '</code>，按 <b>' + esc(sm.imperfectionBaseLabel || "L/300") + '</b> 施加 ±Δ 双向初始几何缺陷');
+            steps.push('① GB 50017 §5.4 / JGJ 7 一致缺陷模态法：采用整体屈曲模态 <code>B' + (sm.imperfectionModes || [1]).join(", B") + '</code>，按 <b>' + esc(sm.imperfectionBaseLabel || "H/250") + '</b>（最大节点偏移 <code>Δ0 = ' + fx((sm.imperfectionAmp || 0) * 1000, 2) + ' mm</code>）施加 ±Δ 双向初始几何缺陷');
           } else {
             steps.push('① GB 50017 §5.4 整体初始缺陷假想水平力：<code>n_s = ' + (sm.nStories || 1) + '</code> 层，<code>θ0 = min(1/250, √(0.2+1/n_s)/250) = <b>' + fx(th0, 5) + ' (≈1/' + Math.round(1 / Math.max(th0, 1e-6)) + ')</b></code>' + (sm.maxNotional != null ? ('，最大总假想力 <code>Hn = ' + fx(sm.maxNotional, 2) + ' kN</code>') : ''));
           }
-          steps.push('② 按组合 P-Δ（<code>K + Kg</code>）二阶弹性迭代求解：刚度未折减（<code>EI×1.00, EA×1.00</code>）' + (sm.maxAmpRatio != null ? ('，最大侧移放大系数 <code>amp = ' + fx(sm.maxAmpRatio, 4) + '</code>') : '') + (sm.thetaIICheck ? ('，二阶效应系数 <code>θ_II = ' + fx(sm.thetaIICheck.value, 4) + '</code>（区间：' + esc(sm.thetaIICheck.zone || "") + '）') : ''));
-          steps.push('③ 规范计算长度规则：整体 P-Δ 效应已在内力分析中直接计入，柱面内计算长度系数取 <code>μx = 1.000</code>，<code>l0x = 1.000 × ' + fx(el.LuX || r.L, 2) + ' = <b>' + fx(el.l0x, 2) + ' m</b></code>（仍按 φx/φy 验算构件稳定）。');
+          steps.push('② 按 ULS 组合独立执行 P-Δ（<code>K + Kg(N)</code>）二阶弹性迭代（刚度不折减 <code>EI×1.00, EA×1.00</code>，共 ' + (sm.runCount || 0) + ' 个工况向，' + (sm.allConverged !== false ? '全部收敛 ✔' : '⚠ 存在未收敛') + '）：最大位移放大 <code>u_II/u_I = <b>' + fx(sm.maxAmpRatio || 1, 4) + '</b></code>' + (sm.thetaIICheck ? ('，最大二阶效应系数 <code>θ_II = <b>' + fx(sm.thetaIICheck.value, 4) + '</b></code>（等效 <code>B2 = 1/(1−θ_II) = ' + fx(sm.thetaIICheck.b2Eq, 3) + '</code>）') : ''));
+          if (r.firstOrderForce) {
+            var f1s = r.firstOrderForce;
+            steps.push('③ 本杆一阶 vs 二阶控制内力对比（基准组合 <code>' + esc(f1s.baseComboId) + '</code>，站位 <code>x=' + fx(f1s.x, 2) + 'm</code>）：<code>N: ' + fx(f1s.N1, 2) + ' → <b>' + fx(f1s.N2, 2) + ' kN</b></code>；<code>Mx: ' + fx(f1s.Mx1, 2) + ' → <b>' + fx(f1s.Mx2, 2) + ' kN·m</b></code>' + (f1s.ampMx ? ('（放大 <b>' + fx(f1s.ampMx, 3) + '×</b>）') : '') + '；<code>My: ' + fx(f1s.My1, 2) + ' → <b>' + fx(f1s.My2, 2) + ' kN·m</b></code>' + (f1s.ampMy ? ('（放大 <b>' + fx(f1s.ampMy, 3) + '×</b>）') : ''));
+          }
+          steps.push('④ 规范计算长度规则（GB 50017 §5.4.1）：整体 P-Δ 效应已计入内力，但未显式计入构件自身 P-δ，柱计算长度系数强制取 <code>μx = 1.000</code>，<code>l0x = 1.000 × ' + fx(el.LuX || r.L, 3) + ' = <b>' + fx(el.l0x, 3) + ' m</b></code>（下方仍按 φx/φy 验算构件稳定）。');
         } else if (mth === "direct_elastic") {
           var dm = el.secondOrderMeta || {};
           var thD = dm.theta0 != null ? dm.theta0 : 0.004;
-          steps.push('① GB 50017 §5.5 直接分析法（PKPM SATWE 不细分路线）：<code>n_s = ' + (dm.nStories || 1) + '</code> 层，假想力倾角 <code>θ0 = ' + fx(thD, 5) + ' (≈1/' + Math.round(1 / Math.max(thD, 1e-6)) + ')</code>' + (dm.maxNotional != null ? ('，最大假想力 <code>Hn = ' + fx(dm.maxNotional, 2) + ' kN</code>') : ''));
-          steps.push('② 整体求解参数：<code>EI×' + fx(dm.eiFactor != null ? dm.eiFactor : 1.0, 2) + '</code>、<code>EA×' + fx(dm.eaFactor != null ? dm.eaFactor : 1.0, 2) + '</code>、<code>NSUB = ' + (dm.nsubUse || 1) + '</code>' + (dm.maxAmpRatio != null ? ('、最大 P-Δ 放大 <code>' + fx(dm.maxAmpRatio, 4) + '</code>') : '') + (dm.thetaIICheck ? ('、<code>θ_II = ' + fx(dm.thetaIICheck.value, 4) + '</code>') : ''));
-          steps.push('③ 验算规则：构件初始弯曲与 P-δ 效应在后处理阶段按表 5.2.2 施加（<code>Mimp = N·e0</code>，<code>B1 = 1/(1-N/Ncr)</code>），按 <b>§5.5.7</b> 免算 μ/φx/φy（计算长度取构件实际无支撑长度 <code>l0x = ' + fx(el.l0x, 2) + ' m</code> 仅用于长细比与 B1 参考）。');
+          var isAiscD = (dm.damProtocol === "aisc_080_l1000");
+          if (dm.imperfectionSource === "buckling_mode") {
+            steps.push('① 整体初始缺陷（一致缺陷模态法）：采用整体屈曲模态 <code>B' + (dm.imperfectionModes || [1]).join(", B") + '</code>，幅值 <b>' + esc(dm.imperfectionBaseLabel || "H/250") + '</b>（<code>Δ0 = ' + fx((dm.imperfectionAmp || 0) * 1000, 2) + ' mm</code>，±Δ 双向包络）');
+          } else {
+            steps.push('① 整体初始缺陷（等效假想水平力）：<code>n_s = ' + (dm.nStories || 1) + '</code> 层，倾角 <code>θ0 = ' + fx(thD, 5) + ' (≈1/' + Math.round(1 / Math.max(thD, 1e-6)) + ')</code>' + (dm.maxNotional != null ? ('，最大假想力 <code>Hn = ' + fx(dm.maxNotional, 2) + ' kN</code>') : ''));
+          }
+          steps.push('② 直接分析法规范口径与刚度配置：<b>' + (isAiscD ? 'AISC 360-16 显式刚度折减口径（严禁与表 5.2.2 混用）' : 'GB 50017-2017 §5.5 不细分后处理口径（残余应力已等效计入表 5.2.2）') + '</b> → <code>EI×' + fx(dm.eiFactor != null ? dm.eiFactor : 1.0, 2) + '</code>、<code>EA×' + fx(dm.eaFactor != null ? dm.eaFactor : 1.0, 2) + '</code>、<code>NSUB = ' + (dm.nsubUse || 1) + '</code>' + (dm.maxAmpRatio != null ? ('、最大 P-Δ 位移放大 <code>' + fx(dm.maxAmpRatio, 4) + '</code>') : '') + (dm.thetaIICheck ? ('、<code>θ_II = ' + fx(dm.thetaIICheck.value, 4) + '</code>') : ''));
+          if (r.firstOrderForce) {
+            var f1d = r.firstOrderForce;
+            steps.push('③ 本杆一阶 vs 二阶控制内力对比（基准组合 <code>' + esc(f1d.baseComboId) + '</code>，站位 <code>x=' + fx(f1d.x, 2) + 'm</code>）：<code>N: ' + fx(f1d.N1, 2) + ' → <b>' + fx(f1d.N2, 2) + ' kN</b></code>；<code>Mx: ' + fx(f1d.Mx1, 2) + ' → <b>' + fx(f1d.Mx2, 2) + ' kN·m</b></code>' + (f1d.ampMx ? ('（放大 <b>' + fx(f1d.ampMx, 3) + '×</b>）') : '') + '；<code>My: ' + fx(f1d.My1, 2) + ' → <b>' + fx(f1d.My2, 2) + ' kN·m</b></code>' + (f1d.ampMy ? ('（放大 <b>' + fx(f1d.ampMy, 3) + '×</b>）') : ''));
+          }
+          steps.push('④ 验算规则（GB 50017 §5.5.7）：构件初弯曲与单杆 P-δ 放大（' + (isAiscD ? '<code>e0/l = 1/1000</code>' : '表 5.2.2 综合缺陷代表值') + '，<code>Mimp = N·e0</code>，<code>B1 = 1/(1-N/Ncr)</code>）详见下方整体稳定卡片，<b>免算 μ / φx / φy</b> 直接验算截面承载力（无支撑长度 <code>l0x = ' + fx(el.l0x, 3) + ' m</code> 仅用于长细比与 B1 计算）。');
         } else {
           // gb51022_a 局部 Kz 法
           function fmtEndTrace(lbl, et) {
@@ -1403,10 +1426,27 @@
       var stabSteps = eqStep("1. 控制内力与等效弯矩系数", r.codeSteel + " §8.2.5", ctrlLines)
         + eqStep("2. 稳定系数与临界力推导", r.codeSteel + " 附录 C / 附录 D", coeffLines)
         + eqStep("3. 面内 / 面外整体稳定交互验算", r.codeSteel + " §8.2.5 / §6.2 / §5.5.7", checkLines);
+      var impSvgHtml = "";
+      if (sb.directAnalysisInfo) {
+        impSvgHtml = drawMemberImperfectionSVG({
+          mid: m.id,
+          L: r.L || 4.0,
+          N_kN: N_kN,
+          Mx_kNm: Mx_kNm,
+          cls: sb.directAnalysisInfo.clsX,
+          e0Ratio: sb.directAnalysisInfo.e0RatioX,
+          e0Mm: sb.directAnalysisInfo.e0xMm,
+          Mimp_kNm: sb.directAnalysisInfo.MimpX_kNm,
+          B1: sb.directAnalysisInfo.B1x,
+          Meff_kNm: sb.directAnalysisInfo.MxEff_kNm,
+          Ncr_kN: sb.directAnalysisInfo.NcrX_kN,
+          protocol: (el && el.secondOrderMeta && el.secondOrderMeta.damProtocol) || "gb50017_table522"
+        }, pal);
+      }
       return '<div class="cb-zone-card ' + (stabOk ? "ok" : "fail cb-fail-target") + '"><div class="cb-zc-head"><div class="cb-zc-title">'
         + (isCol ? "整柱整体稳定验算（按大端截面整柱唯一 · 面内 / 面外）" : "全梁整体稳定验算（面内 / 面外）")
         + ' · η内=' + fx(sb.etaIn, 3) + ' / η外=' + fx(sb.etaOut, 3) + '</div><div>' + badge(stabOk) + '</div></div><div class="cb-steps">'
-        + stabSteps + candHtmlM + '</div></div>';
+        + impSvgHtml + stabSteps + candHtmlM + '</div></div>';
     }
 
     function zoneSummaryTableHtml() {
@@ -2240,6 +2280,545 @@
     return h.join("");
   }
 
+  /* ==================== 9. 钢结构稳定计算全过程与手工校验书 ==================== */
+
+  function drawMemberImperfectionSVG(info, pal) {
+    if (!info) { return ""; }
+    var W = 540, H = 140;
+    var x0 = 66, x1 = 474, yMid = 80;
+    var bowPx = 28;
+    var e0Den = info.e0Ratio > 0 ? Math.round(1 / info.e0Ratio) : 400;
+    var isAisc = info.protocol === "aisc_080_l1000";
+    var pts = [];
+    for (var i = 0; i <= 24; i++) {
+      var t = i / 24;
+      var px = x0 + (x1 - x0) * t;
+      var py = yMid - bowPx * Math.sin(Math.PI * t);
+      pts.push(px.toFixed(1) + "," + py.toFixed(1));
+    }
+    var midX = 0.5 * (x0 + x1);
+    var s = '<div style="margin:6px 0 8px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;max-width:560px;height:auto;display:block;border:1px solid ' + pal.border + ';border-radius:6px;background:' + pal.bg + '">';
+    // 标题条
+    s += '<text x="10" y="16" font-size="11" font-weight="700" fill="' + pal.text + '">杆件 M' + esc(info.mid != null ? info.mid : "") + ' 初始弯曲缺陷示意图：δ(x) = e₀·sin(πx/L)（' + (isAisc ? 'AISC 360-16 制造容许 l/1000' : ('GB 50017 表5.2.2 ' + esc(info.cls || "b") + '类 l/' + e0Den)) + '）</text>';
+    // 理想直轴虚线
+    s += '<line x1="' + x0 + '" y1="' + yMid + '" x2="' + x1 + '" y2="' + yMid + '" stroke="' + pal.neutral + '" stroke-width="1.2" stroke-dasharray="5,4"/>';
+    // 半波正弦初始弯曲曲线
+    s += '<polyline points="' + pts.join(" ") + '" fill="none" stroke="' + pal.load + '" stroke-width="2.4"/>';
+    // 端部支点圆点
+    s += '<circle cx="' + x0 + '" cy="' + yMid + '" r="3.5" fill="' + pal.accent + '"/><circle cx="' + x1 + '" cy="' + yMid + '" r="3.5" fill="' + pal.accent + '"/>';
+    // 两端轴向压力 N 箭头
+    s += '<line x1="16" y1="' + yMid + '" x2="' + (x0 - 8) + '" y2="' + yMid + '" stroke="' + pal.fail + '" stroke-width="2.2"/>';
+    s += '<polygon points="' + (x0 - 6) + ',' + yMid + ' ' + (x0 - 15) + ',' + (yMid - 4.5) + ' ' + (x0 - 15) + ',' + (yMid + 4.5) + '" fill="' + pal.fail + '"/>';
+    s += '<text x="14" y="' + (yMid - 8) + '" font-size="10.5" font-weight="700" fill="' + pal.fail + '">N=' + fx(info.N_kN, 1) + 'kN</text>';
+    s += '<line x1="' + (W - 16) + '" y1="' + yMid + '" x2="' + (x1 + 8) + '" y2="' + yMid + '" stroke="' + pal.fail + '" stroke-width="2.2"/>';
+    s += '<polygon points="' + (x1 + 6) + ',' + yMid + ' ' + (x1 + 15) + ',' + (yMid - 4.5) + ' ' + (x1 + 15) + ',' + (yMid + 4.5) + '" fill="' + pal.fail + '"/>';
+    s += '<text x="' + (x1 + 10) + '" y="' + (yMid - 8) + '" font-size="10.5" font-weight="700" fill="' + pal.fail + '">N</text>';
+    // 跨中矢高 e0 标注（置于拱顶上方，避免与曲线重叠）
+    s += '<line x1="' + midX + '" y1="' + yMid + '" x2="' + midX + '" y2="' + (yMid - bowPx) + '" stroke="' + pal.load + '" stroke-width="1.5"/>';
+    s += '<polygon points="' + midX + ',' + (yMid - bowPx) + ' ' + (midX - 3.2) + ',' + (yMid - bowPx + 7) + ' ' + (midX + 3.2) + ',' + (yMid - bowPx + 7) + '" fill="' + pal.load + '"/>';
+    s += '<text x="' + midX + '" y="' + (yMid - bowPx - 7) + '" text-anchor="middle" font-size="11" font-weight="700" fill="' + pal.load + '">e₀ = ' + fx(info.e0Mm, 2) + ' mm (L/' + e0Den + ')</text>';
+    // 长度 L 标注与 P-δ 附加弯矩汇总
+    s += '<line x1="' + x0 + '" y1="102" x2="' + x1 + '" y2="102" stroke="' + pal.dim + '" stroke-width="1"/>';
+    s += '<line x1="' + x0 + '" y1="97" x2="' + x0 + '" y2="107" stroke="' + pal.dim + '" stroke-width="1"/>';
+    s += '<line x1="' + x1 + '" y1="97" x2="' + x1 + '" y2="107" stroke="' + pal.dim + '" stroke-width="1"/>';
+    s += '<rect x="' + (midX - 34) + '" y="94" width="68" height="14" fill="' + pal.bg + '"/>';
+    s += '<text x="' + midX + '" y="105" text-anchor="middle" font-size="10.5" fill="' + pal.dim + '">L = ' + fx(info.L, 3) + ' m</text>';
+    s += '<text x="10" y="129" font-size="10.5" fill="' + pal.text + '">等效缺陷弯矩 M_imp = N·e₀ = ' + fx(info.Mimp_kNm, 2) + ' kN·m  ｜  P-δ放大 B₁ = 1/(1−N/Ncr) = ' + fx(info.B1, 4) + '  →  M_eff = ' + fx(info.Meff_kNm, 2) + ' kN·m</text>';
+    s += '</svg></div>';
+    return s;
+  }
+
+  function drawGlobalImperfectionSVG(model, so, buckleRes, pal) {
+    var nodes = (model && model.nodes) || [];
+    var members = (model && model.members) || [];
+    if (!nodes.length || !members.length) { return ""; }
+    var phiMap = null;
+    var modeNo = 1;
+    if (buckleRes && Array.isArray(buckleRes.nodePhiMapByMode) && buckleRes.nodePhiMapByMode.length) {
+      modeNo = (so && Array.isArray(so.imperfectionModes) && so.imperfectionModes.length) ? so.imperfectionModes[0] : (buckleRes.governingGlobalMode || 1);
+      phiMap = buckleRes.nodePhiMapByMode[Math.max(0, modeNo - 1)] || buckleRes.nodePhiMapByMode[0];
+    }
+    if (!phiMap) { return ""; }
+    var W = 540, H = 220;
+    var yaw = -0.58, pitch = 0.28;
+    var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var cx = 0, cy0 = 0, cz = 0;
+    nodes.forEach(function (n) { cx += (n.x || 0); cy0 += (n.y || 0); cz += (n.z || 0); });
+    cx /= nodes.length; cy0 /= nodes.length; cz /= nodes.length;
+    function proj(x, y, z) {
+      var dx = x - cx, dy = y - cy0, dz = z - cz;
+      var rx = dx * cy - dy * sy;
+      var ry = dx * sy + dy * cy;
+      return { u: rx, v: dz * cp - ry * sp };
+    }
+    var minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    var pMap0 = {};
+    nodes.forEach(function (n) {
+      var pr = proj(n.x || 0, n.y || 0, n.z || 0);
+      pMap0[n.id] = pr;
+      if (pr.u < minU) minU = pr.u; if (pr.u > maxU) maxU = pr.u;
+      if (pr.v < minV) minV = pr.v; if (pr.v > maxV) maxV = pr.v;
+    });
+    var spanU = Math.max(1, maxU - minU), spanV = Math.max(1, maxV - minV);
+    var visualShift = Math.max(spanU, spanV) * 0.10; // 放大 10% 跨度清晰示意初始几何缺陷形态
+    var padX = 56, padTop = 30, padBot = 24;
+    var sc = Math.min((W - padX * 2) / (spanU + visualShift * 2), (H - padTop - padBot) / (spanV + visualShift * 1.2));
+    var offU = W * 0.5 - 0.5 * (minU + maxU) * sc;
+    var offV = padTop + (H - padTop - padBot) * 0.5 + 0.5 * (minV + maxV) * sc;
+    function toScr(pr) { return [pr.u * sc + offU, -pr.v * sc + offV]; }
+
+    var pPos = {}, pNeg = {};
+    var maxShiftNode = null, maxMag = -1;
+    nodes.forEach(function (n) {
+      var ph = phiMap[String(n.id)] || phiMap[n.id] || [0, 0, 0];
+      var mag = Math.hypot(ph[0] || 0, ph[1] || 0, ph[2] || 0);
+      if (mag > maxMag) { maxMag = mag; maxShiftNode = n; }
+      pPos[n.id] = toScr(proj((n.x || 0) + visualShift * (ph[0] || 0), (n.y || 0) + visualShift * (ph[1] || 0), (n.z || 0) + visualShift * (ph[2] || 0)));
+      pNeg[n.id] = toScr(proj((n.x || 0) - visualShift * (ph[0] || 0), (n.y || 0) - visualShift * (ph[1] || 0), (n.z || 0) - visualShift * (ph[2] || 0)));
+    });
+    var ampMm = (so && so.imperfectionAmp > 0) ? (so.imperfectionAmp * 1000) : 40.0;
+    var baseLbl = (so && so.imperfectionBaseLabel) ? so.imperfectionBaseLabel : ("H/250 (" + ampMm.toFixed(1) + "mm)");
+
+    var s = '<div style="margin:6px 0 8px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;max-width:560px;height:auto;display:block;border:1px solid ' + pal.border + ';border-radius:6px;background:' + pal.bg + '">';
+    s += '<text x="10" y="17" font-size="11" font-weight="700" fill="' + pal.text + '">整体初始几何缺陷示意（一致缺陷模态 B' + modeNo + ' · 幅值 ' + esc(baseLbl) + ' · 图形按比例放大示意）</text>';
+    // 理想未变形虚线
+    members.forEach(function (m) {
+      var a = pMap0[m.a] && toScr(pMap0[m.a]), b = pMap0[m.b] && toScr(pMap0[m.b]);
+      if (a && b) {
+        s += '<line x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) + '" stroke="' + pal.neutral + '" stroke-width="1.1" stroke-dasharray="4,3" opacity="0.65"/>';
+      }
+    });
+    // -Δ 负向缺陷虚线（红）
+    members.forEach(function (m) {
+      var a = pNeg[m.a], b = pNeg[m.b];
+      if (a && b) {
+        s += '<line x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) + '" stroke="' + pal.fail + '" stroke-width="1.1" stroke-dasharray="3,2" opacity="0.55"/>';
+      }
+    });
+    // +Δ 正向缺陷实线（蓝）
+    members.forEach(function (m) {
+      var a = pPos[m.a], b = pPos[m.b];
+      if (a && b) {
+        s += '<line x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) + '" stroke="' + pal.mPos + '" stroke-width="1.9"/>';
+      }
+    });
+    if (maxShiftNode && pMap0[maxShiftNode.id] && pPos[maxShiftNode.id]) {
+      var q0 = toScr(pMap0[maxShiftNode.id]), q1 = pPos[maxShiftNode.id];
+      s += '<line x1="' + q0[0].toFixed(1) + '" y1="' + q0[1].toFixed(1) + '" x2="' + q1[0].toFixed(1) + '" y2="' + q1[1].toFixed(1) + '" stroke="' + pal.load + '" stroke-width="2"/>';
+      s += '<circle cx="' + q1[0].toFixed(1) + '" cy="' + q1[1].toFixed(1) + '" r="3.5" fill="' + pal.load + '"/>';
+      s += '<text x="' + Math.min(W - 140, q1[0] + 6).toFixed(1) + '" y="' + Math.max(30, q1[1] - 4).toFixed(1) + '" font-size="10.5" font-weight="700" fill="' + pal.load + '">N' + maxShiftNode.id + ' Δ₀=' + ampMm.toFixed(1) + 'mm</text>';
+    }
+    // 图例
+    s += '<line x1="12" y1="' + (H - 10) + '" x2="30" y2="' + (H - 10) + '" stroke="' + pal.neutral + '" stroke-width="1.2" stroke-dasharray="4,3"/><text x="34" y="' + (H - 7) + '" font-size="10" fill="' + pal.dim + '">原理想几何</text>';
+    s += '<line x1="108" y1="' + (H - 10) + '" x2="126" y2="' + (H - 10) + '" stroke="' + pal.mPos + '" stroke-width="2"/><text x="130" y="' + (H - 7) + '" font-size="10" fill="' + pal.mPos + '">+Δ₀ 初始缺陷</text>';
+    s += '<line x1="214" y1="' + (H - 10) + '" x2="232" y2="' + (H - 10) + '" stroke="' + pal.fail + '" stroke-width="1.4" stroke-dasharray="3,2"/><text x="236" y="' + (H - 7) + '" font-size="10" fill="' + pal.fail + '">-Δ₀ 反向缺陷包络</text>';
+    s += '</svg></div>';
+    return s;
+  }
+
+  function renderStabilityAuditHtml(opts) {
+    opts = opts || {};
+    var model = opts.model || { nodes: [], members: [] };
+    var dRes = opts.designRes || null;
+    var bRes = opts.buckleRes || (dRes && dRes.bucklingDetail) || null;
+    var pal = palette(!!opts.isLight);
+    function sci(v, d) {
+      if (v == null || !isFinite(v)) { return "—"; }
+      var a = Math.abs(v);
+      if (a === 0) { return "0"; }
+      if (a >= 1e5 || a < 1e-2) { return Number(v).toExponential(d != null ? d : 2); }
+      return Number(v).toFixed(d != null ? d : 2);
+    }
+    if (!dRes || !dRes.members) {
+      return '<div class="cb-root"><div class="cb-empty">尚未运行钢结构设计计算，请先点击「▶ 开始设计」或「▶ 全过程设计」后再查看稳定中间过程与手工校验书。</div></div>';
+    }
+    var mth = dRes.inPlaneMethod || "gb51022_a08";
+    var methodTitles = {
+      buckling: "特征值屈曲模态反算法（Ke·φ = λcr·(-Kg)·φ → 反算 μx/μy + φ 验算）",
+      second_order_elastic: "二阶弹性分析法（GB 50017-2017 §5.4 · 缺陷 + K+Kg 迭代 + μ=1.0 保留 φ）",
+      direct_elastic: "二阶直接分析法 DAM-E（GB 50017-2017 §5.5 · 缺陷 + K+Kg + P-δ · 免算 μ/φ）",
+      gb51022_a08: "门刚附录 A.0.8 整体侧向刚度法",
+      gb51022_a: "门刚附录 A.0.1~A.0.6 局部法"
+    };
+    var so = dRes.secondOrder || null;
+    var bDet = dRes.bucklingDetail || (bRes && bRes.ok ? bRes : null);
+    var steelMems = (model.members || []).map(function (m) {
+      return { m: m, r: dRes.members[m.id] };
+    }).filter(function (it) { return it.r && it.r.type === "steel"; });
+
+    var maxEta = 0, failCnt = 0;
+    steelMems.forEach(function (it) {
+      var e = Math.max(Number(it.r.ratio) || 0, Number(it.r.etaStabIn) || 0, Number(it.r.etaStabOut) || 0);
+      if (e > maxEta) { maxEta = e; }
+      if (!it.r.ok) { failCnt++; }
+    });
+
+    function fmtSecStr(sec) {
+      if (!sec) { return "—"; }
+      if (sec.type === "pipe") { return "Ø" + Math.round((sec.d || 0) * 1000) + "×" + Math.round((sec.t || sec.tw || 0) * 1000); }
+      if (sec.type === "box") { return "□" + Math.round((sec.h || 0) * 1000) + "×" + Math.round((sec.b || 0) * 1000) + "×" + Math.round((sec.tw || sec.t || 0) * 1000); }
+      if (sec.type === "I") { return "H" + Math.round((sec.h || 0) * 1000) + "×" + Math.round((sec.b || 0) * 1000) + "×" + Math.round((sec.tw || 0) * 1000) + "×" + Math.round((sec.tf || 0) * 1000); }
+      return Math.round((sec.b || 0) * 1000) + "×" + Math.round((sec.h || 0) * 1000);
+    }
+
+    var h = ['<div class="cb-root">'];
+    h.push('<div class="cb-head" style="display:block"><h2 style="margin:0 0 4px">📐 钢结构稳定计算中间过程与手工校验书</h2>' +
+      '<div class="cb-meta">稳定算法：<b>' + esc(methodTitles[mth] || mth) + '</b> · 钢构件总数：<b>' + steelMems.length + '</b> 根 · ' +
+      '最大稳定/强度比：<b>' + fx(maxEta, 3) + '</b> · 超限：<b>' + failCnt + '</b> 根（点击杆号可跳转单杆详细计算书）</div></div>');
+
+    // KPI 总览卡片
+    var kpiCards = [];
+    kpiCards.push('<div style="padding:8px 10px;border-radius:6px;border:1px solid ' + pal.border + ';background:' + pal.card + '">' +
+      '<div style="font-size:10.5px;color:' + pal.dim + '">当前稳定算法</div>' +
+      '<div style="font-size:13px;font-weight:700;color:' + pal.text + ';margin-top:2px">' + esc(mth === "buckling" ? "1. 特征值屈曲法" : (mth === "second_order_elastic" ? "2. 二阶弹性法 §5.4" : (mth === "direct_elastic" ? "3. 二阶直接法 §5.5" : mth))) + '</div>' +
+      '<div style="font-size:10.5px;color:' + pal.dim + ';margin-top:2px">' + esc(dRes.codeSteel || "GB50017-2017") + (dRes.outPlaneMethod === "buckling_3d" ? " · 3D双向屈曲" : "") + '</div></div>');
+
+    if (bDet && isFinite(bDet.governingLambdaCr)) {
+      var lCr = bDet.governingLambdaCr;
+      var thB = lCr > 1e-6 ? (1 / lCr) : 0;
+      kpiCards.push('<div style="padding:8px 10px;border-radius:6px;border:1px solid ' + (lCr >= 10 ? pal.ok : (lCr >= 4 ? "#d97706" : pal.fail)) + ';background:' + pal.card + '">' +
+        '<div style="font-size:10.5px;color:' + pal.dim + '">最小整体屈曲系数 λcr (B' + (bDet.governingGlobalMode || 1) + ')</div>' +
+        '<div style="font-size:15px;font-weight:700;color:' + (lCr >= 10 ? pal.ok : (lCr >= 4 ? "#d97706" : pal.fail)) + ';margin-top:2px">λcr = ' + fx(lCr, 3) + '</div>' +
+        '<div style="font-size:10.5px;color:' + pal.dim + '">等效 θ_II = 1/λcr = ' + fx(thB, 4) + (bDet.localCount > 0 ? (' · 跳过' + bDet.localCount + '阶局部') : '') + '</div></div>');
+    }
+    if (so) {
+      var thV = so.maxThetaII || 0;
+      var thOk = thV <= 0.25;
+      kpiCards.push('<div style="padding:8px 10px;border-radius:6px;border:1px solid ' + (thOk ? pal.ok : pal.fail) + ';background:' + pal.card + '">' +
+        '<div style="font-size:10.5px;color:' + pal.dim + '">二阶效应系数 θ_II (GB 50017 §5.1.6)</div>' +
+        '<div style="font-size:15px;font-weight:700;color:' + (thOk ? pal.ok : pal.fail) + ';margin-top:2px">θ_II = ' + fx(thV, 4) + '</div>' +
+        '<div style="font-size:10.5px;color:' + pal.dim + '">最大位移放大 ' + fx(so.maxAmpRatio || 1, 4) + ' · ' + (so.allConverged ? '全部收敛 ✔' : '存在未收敛 ✘') + '</div></div>');
+    }
+    kpiCards.push('<div style="padding:8px 10px;border-radius:6px;border:1px solid ' + (failCnt === 0 ? pal.ok : pal.fail) + ';background:' + pal.card + '">' +
+      '<div style="font-size:10.5px;color:' + pal.dim + '">钢构件稳定验算结论</div>' +
+      '<div style="font-size:15px;font-weight:700;color:' + (failCnt === 0 ? pal.ok : pal.fail) + ';margin-top:2px">ηmax = ' + fx(maxEta, 3) + ' ' + (failCnt === 0 ? "✔" : "✘") + '</div>' +
+      '<div style="font-size:10.5px;color:' + pal.dim + '">通过 ' + (steelMems.length - failCnt) + ' / ' + steelMems.length + ' 根</div></div>');
+    h.push('<div style="display:grid;grid-template-columns:repeat(' + kpiCards.length + ',minmax(0,1fr));gap:8px;margin-bottom:10px">' + kpiCards.join("") + '</div>');
+
+    // === 多方法稳定校核同台对比（选 4 → 3 vs 4；选 5 → 3 vs 4 vs 5） ===
+    var scmp = dRes.stabilityCompare || null;
+    if (scmp && Array.isArray(scmp.rows) && scmp.rows.length) {
+      var hasM5 = scmp.methods.indexOf("direct_elastic") >= 0;
+      var s3 = scmp.summaries.buckling || {};
+      var s4 = scmp.summaries.second_order_elastic || {};
+      var s5 = hasM5 ? (scmp.summaries.direct_elastic || {}) : null;
+      var bm = scmp.bucklingMeta || {};
+      var m4SrcTxt = scmp.m4SolveSource === "independent_unreduced"
+        ? "独立未折减二阶求解 (EI=1.0, EA=1.0)"
+        : (scmp.m4SolveSource === "shared_same_stiffness" ? "同刚度复用 (EI=1.0, EA=1.0)" : "当前主分析");
+
+      h.push('<div class="cb-sec"><h3>⚖️ 多方法稳定校核同台对比（' + (hasM5 ? '方法三 屈曲 vs 方法四 §5.4 vs 方法五 §5.5' : '方法三 屈曲 vs 方法四 §5.4') + '）</h3>');
+      h.push('<div style="font-size:11.2px;color:' + pal.dim + ';margin-bottom:6px;padding:5px 8px;border-left:3px solid ' + pal.accent + ';background:' + pal.card + ';border-radius:3px">' +
+        '<b>口径说明</b>：方法四采用 <b>' + esc(m4SrcTxt) + '</b>；' +
+        (scmp.is3D ? ('3D 屈曲模态求解 <b>' + (bm.numModesSolved || "—") + '</b> 阶' + (bm.autoExpandedModes ? '（自动扩阶）' : '') + '，跳过局部 <b>' + (bm.localCount || 0) + '</b> 阶' + (bm.hasTorsionGov ? '，<b style="color:' + pal.fail + '">存在扭转主导失稳</b>' : '') + '；') : ('2D 屈曲跳过局部 <b>' + (bm.localCount || 0) + '</b> 阶；')) +
+        '判定翻转 <b>' + (scmp.flipCount || 0) + '</b> 根 · 偏差&gt;10% <b>' + (scmp.warnDiffCount || 0) + '</b> 根' +
+        (scmp.lowAxialCount ? (' · <span style="color:#d97706">小轴力 μ 虚高警示 <b>' + scmp.lowAxialCount + '</b> 根</span>') : '') + '</div>');
+
+      // 对比总览卡片
+      h.push('<div style="display:grid;grid-template-columns:repeat(' + (hasM5 ? 3 : 2) + ',minmax(0,1fr));gap:8px;margin-bottom:8px">');
+      function cmpCard(title, sum, sub, isPrimary) {
+        var okC = (sum.failCount || 0) === 0;
+        return '<div style="padding:7px 9px;border-radius:6px;border:1.5px solid ' + (isPrimary ? pal.accent : pal.border) + ';background:' + pal.card + '">' +
+          '<div style="font-size:11px;font-weight:700;color:' + pal.text + '">' + esc(title) + (isPrimary ? ' <span style="font-size:9.5px;color:' + pal.accent + '">[主判]</span>' : '') + '</div>' +
+          '<div style="font-size:14px;font-weight:700;color:' + (okC ? pal.ok : pal.fail) + ';margin-top:2px">ηmax = ' + fx(sum.maxEta || 0, 3) + '（M' + (sum.ctrlMid != null ? sum.ctrlMid : "—") + '）</div>' +
+          '<div style="font-size:10.3px;color:' + pal.dim + ';margin-top:2px">超限 <b>' + (sum.failCount || 0) + '</b> / ' + (sum.totalCount || 0) + ' 根 · ' + esc(sub) + '</div></div>';
+      }
+      h.push(cmpCard("方法三 · 弹性屈曲反算法", s3, bm.lambdaCr != null ? ("λcr=" + fx(bm.lambdaCr, 2) + " (B" + (bm.governingMode || 1) + ")") : "未求解", false));
+      h.push(cmpCard("方法四 · §5.4 二阶弹性法", s4, scmp.m4SecondOrder ? ("θ_II=" + fx(scmp.m4SecondOrder.maxThetaII || 0, 4) + " · μ=1.0") : "μ=1.0 保留 φ", scmp.primaryMethod === "second_order_elastic"));
+      if (hasM5) {
+        h.push(cmpCard("方法五 · §5.5 直接分析法", s5, scmp.m5SecondOrder ? ("θ_II=" + fx(scmp.m5SecondOrder.maxThetaII || 0, 4) + " · EI=" + fx(scmp.m5SecondOrder.eiFactor || 1, 2)) : "表5.2.2+B1", scmp.primaryMethod === "direct_elastic"));
+      }
+      h.push('</div>');
+
+      // 逐杆对比表
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact cb-tbl-nowrap"><thead><tr>' +
+        '<th>杆号</th><th>截面</th><th>方法三 (屈曲)<br><span style="font-weight:400;font-size:9.5px">模态 / μx,μy / φx,φy</span></th><th>方法三 η</th>' +
+        '<th>方法四 (§5.4)<br><span style="font-weight:400;font-size:9.5px">μ=1.0 / φx,φy</span></th><th>方法四 η</th>' +
+        (hasM5 ? '<th>方法五 (§5.5)<br><span style="font-weight:400;font-size:9.5px">B1 / Mimp</span></th><th>方法五 η</th>' : '') +
+        '<th>最大偏差</th><th>一致性</th></tr></thead><tbody>');
+      scmp.rows.forEach(function (rw) {
+        var rowCls = rw.flipped ? ' class="cb-fail-row"' : '';
+        var p3 = rw.m3, p4 = rw.m4, p5 = rw.m5;
+        var m3Tag = p3 ? (esc(p3.sourceTagX || (p3.govModeNo ? ("B" + p3.govModeNo) : "—")) + (p3.lowAxialWarn ? ' <span title="轴力极小导致 μ 虚高" style="color:#d97706">⚠低轴</span>' : '') +
+          '<br><span style="font-size:10px;color:' + pal.dim + '">μ=' + fx(p3.muX, 2) + '/' + fx(p3.muY, 2) + ' φ=' + fx(p3.phiX, 2) + '/' + fx(p3.phiY, 2) + '</span>') : "—";
+        var m4Tag = p4 ? ('μ=1.0 <span style="font-size:10px;color:' + pal.dim + '">φ=' + fx(p4.phiX, 2) + '/' + fx(p4.phiY, 2) + '</span>') : "—";
+        var m5Tag = p5 ? ('<span style="font-size:10px;color:' + pal.dim + '">' + (p5.B1 != null ? ("B1=" + fx(p5.B1, 3)) : "免μ/φ") + (p5.Mimp != null && p5.Mimp > 0.01 ? (" · Mimp=" + fx(p5.Mimp, 1)) : "") + '</span>') : "—";
+        var stBadge = rw.flipped
+          ? '<span style="color:' + pal.fail + ';font-weight:700">⚠ 判定翻转</span>'
+          : (rw.warnDiff ? '<span style="color:#d97706;font-weight:600">Δ&gt;10%</span>' : '<span style="color:' + pal.ok + '">✔ 一致</span>');
+        h.push('<tr' + rowCls + '>' +
+          '<td><a href="javascript:void(0)" data-stab-mid="' + rw.mid + '" style="color:' + pal.accent + ';font-weight:700;text-decoration:underline">M' + rw.mid + '</a></td>' +
+          '<td>' + esc(rw.secText) + '</td>' +
+          '<td>' + m3Tag + '</td>' +
+          '<td style="font-weight:700;color:' + (p3 && !p3.ok ? pal.fail : pal.text) + '">' + (p3 ? (fx(p3.eta, 3) + (p3.ok ? ' ✔' : ' ✘')) : '—') + '</td>' +
+          '<td>' + m4Tag + '</td>' +
+          '<td style="font-weight:700;color:' + (p4 && !p4.ok ? pal.fail : pal.text) + '">' + (p4 ? (fx(p4.eta, 3) + (p4.ok ? ' ✔' : ' ✘')) : '—') + '</td>' +
+          (hasM5 ? ('<td>' + m5Tag + '</td><td style="font-weight:700;color:' + (p5 && !p5.ok ? pal.fail : pal.text) + '">' + (p5 ? (fx(p5.eta, 3) + (p5.ok ? ' ✔' : ' ✘')) : '—') + '</td>') : '') +
+          '<td>' + fx(rw.maxDiff, 3) + ' <span style="font-size:10px;color:' + pal.dim + '">(' + fx(rw.maxDiffPct, 1) + '%)</span></td>' +
+          '<td>' + stBadge + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+    }
+
+    // === 多阶特征值屈曲与模态筛分明细表（方法三、四、五统一可见，彻底告别“只能看到一阶屈曲”） ===
+    if (bDet && Array.isArray(bDet.modes) && bDet.modes.length) {
+      var selSetCb = {};
+      (bDet.selectedModes || []).forEach(function (mn) { selSetCb[mn] = true; });
+      h.push('<div class="cb-sec"><h3>' + (mth === "buckling" ? '一、' : '附表、') + '全局特征值屈曲多阶模态与方向覆盖明细（Ke·φ = λcr·(-Kg)·φ · 共 ' + bDet.modes.length + ' 阶）</h3>');
+      h.push('<div style="font-size:11.5px;color:' + pal.dim + ';margin-bottom:6px">参考荷载：<b>' + esc(bDet.refCaseLabel || "自动重力 ULS 组合") + '</b> · 求解维度：<b>' + (bDet.is3D ? "3D 空间" : "2D 平面") + '</b> · 单元分段 <code>NSUB=' + (bDet.effNSUB || 4) + '</code> · 自由度 <code>' + (bDet.nDofFree || "—") + '</code> · 已选代表性缺陷模态：<b>' + ((bDet.selectedModes || []).map(function (x) { return "B" + x; }).join(", ") || "—") + '</b></div>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>' +
+        '<th>阶号</th><th>临界系数 λcr</th><th>等效 θ_II = 1/λcr</th><th>§5.1.6 分区</th><th>模态类别</th><th>主导方向</th><th>单杆最大能量占比 ηE</th><th>参与杆数</th></tr></thead><tbody>');
+      bDet.modes.forEach(function (md) {
+        var thM = md.lambdaCr > 1e-6 ? (1 / md.lambdaCr) : 0;
+        var zTxt = md.lambdaCr >= 10 ? "≤0.10 (一阶可行)" : (md.lambdaCr >= 4 ? "0.10~0.25 (宜二阶)" : ">0.25 (须直接法)");
+        var isSelM = !!selSetCb[md.mode];
+        h.push('<tr' + (md.isLocal ? ' style="opacity:0.7"' : (md.mode === bDet.governingGlobalMode ? ' style="font-weight:600"' : '')) + '>' +
+          '<td><b>B' + md.mode + '</b>' + (md.mode === bDet.governingGlobalMode ? ' ★' : (isSelM ? ' <span title="已纳入多模态缺陷包络" style="color:' + pal.accent + '">◆</span>' : '')) + '</td>' +
+          '<td><b>' + fx(md.lambdaCr, 4) + '</b></td>' +
+          '<td>' + fx(thM, 4) + '</td>' +
+          '<td>' + zTxt + '</td>' +
+          '<td>' + (md.isLocal ? ('⚠ 局部伪模态(M' + esc(md.domMemberId || "?") + ')') : '✔ 整体失稳') + '</td>' +
+          '<td>' + esc(md.domDir || "—") + '</td>' +
+          '<td>' + fx((md.energyConcentration || 0) * 100, 1) + '%</td>' +
+          '<td>' + (md.participatingMembers || 0) + ' / ' + (md.totalMembers || 0) + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+    }
+
+    // === 方式 1：特征值屈曲法中间过程 ===
+    if (mth === "buckling") {
+      h.push('<div class="cb-sec"><h3>二、逐杆欧拉反算计算长度 μx / μy 与规范稳定验算手工校验表</h3>');
+      h.push('<div style="font-size:11.5px;color:' + pal.dim + ';margin-bottom:6px">手算复核公式：<code>NE = π²·E·I / L²</code>，<code>Pcr = λcr × Nref</code>，<code>μ = √(NE / Pcr) = √[π²·E·I / (λcr·Nref·L²)]</code>，<code>l0 = μ·L</code>，<code>λ = l0 / i</code> → 查表求 <code>φ</code> 并代入 GB 50017 §8.2.5。</div>');
+      h.push('<div style="font-size:11.2px;color:' + pal.dim + ';margin-bottom:6px;padding:5px 8px;border-left:3px solid ' + pal.accent + ';background:' + pal.card + ';border-radius:3px">💡 <b>缺陷处理说明</b>：特征值屈曲法属于一阶线弹性+计算长度法，不显式施加几何缺陷；构件初弯曲 <code>e0</code> 与残余应力已隐含计入 GB 50017 附录 D 稳定折减系数 <code>φx / φy</code>（点击任意杆号可查看该杆 <code>φ</code> 查表过程；若需显式查看整体缺陷形态与杆件初弯曲图，请切至「二阶弹性法」或「二阶直接分析法」）。</div>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact cb-tbl-nowrap"><thead><tr>' +
+        '<th>杆号</th><th>图层</th><th>截面</th><th>L (m)</th><th>Nref (kN)</th><th>NE,x (kN)</th><th>Pcr,x (kN)</th>' +
+        '<th>μx</th><th>l0x (m)</th><th>μy</th><th>l0y (m)</th><th>λx / λy</th><th>φx / φy</th><th>η内 / η外</th><th>判定</th></tr></thead><tbody>');
+      steelMems.forEach(function (it) {
+        var m = it.m, r = it.r;
+        var el = r.effLen || {};
+        var sl = r.slender || (r.memberStabRes && r.memberStabRes.slender) || {};
+        var sb = (r.memberStabRes && r.memberStabRes.stability) || (r.worstZone && r.worstZone.tbRes && r.worstZone.tbRes.stability) || {};
+        var sec = (opts.memSec && opts.memSec[m.id]) || r.sec;
+        var okM = !!r.ok;
+        h.push('<tr' + (!okM ? ' class="cb-fail-row"' : '') + '>' +
+          '<td><a href="javascript:void(0)" data-stab-mid="' + m.id + '" style="color:' + pal.accent + ';font-weight:700;text-decoration:underline">M' + m.id + '</a></td>' +
+          '<td>' + esc(m.dxfLayer || (r.kind === "col" ? "柱" : "梁")) + '</td>' +
+          '<td>' + esc(fmtSecStr(sec)) + '</td>' +
+          '<td>' + fx(r.L, 3) + '</td>' +
+          '<td>' + (isFinite(el.bucklingN) ? fx(el.bucklingN, 2) : "—") + '</td>' +
+          '<td>' + (isFinite(el.NEx) ? fx(el.NEx, 1) : "—") + '</td>' +
+          '<td>' + (isFinite(el.Pcr) ? fx(el.Pcr, 1) : "—") + '</td>' +
+          '<td><b>' + (isFinite(el.muX) ? fx(el.muX, 3) : "—") + '</b></td>' +
+          '<td>' + (isFinite(el.l0x) ? fx(el.l0x, 3) : "—") + '</td>' +
+          '<td><b>' + (isFinite(el.muY) ? fx(el.muY, 3) : "—") + '</b></td>' +
+          '<td>' + (isFinite(el.l0y) ? fx(el.l0y, 3) : "—") + '</td>' +
+          '<td>' + (isFinite(sl.lamX) ? (fx(sl.lamX, 1) + ' / ' + fx(sl.lamYZ != null ? sl.lamYZ : sl.lamY, 1)) : "—") + '</td>' +
+          '<td>' + (isFinite(sb.phiX) ? (fx(sb.phiX, 3) + ' / ' + fx(sb.phiY, 3)) : "—") + '</td>' +
+          '<td><b>' + fx(r.etaStabIn != null ? r.etaStabIn : sb.etaIn, 3) + ' / ' + fx(r.etaStabOut != null ? r.etaStabOut : sb.etaOut, 3) + '</b></td>' +
+          '<td>' + badge(okM, "✔", "✘") + '</td></tr>');
+      });
+      h.push('</tbody></table></div></div>');
+    }
+
+    // === 方式 2 & 方式 3：二阶弹性法 (§5.4) / 二阶直接分析法 (§5.5 DAM-E) 公共前序与迭代日志 ===
+    if ((mth === "second_order_elastic" || mth === "direct_elastic") && so) {
+      var isDAM = (mth === "direct_elastic");
+      var isAisc = isDAM && (so.damProtocol === "aisc_080_l1000");
+      h.push('<div class="cb-sec"><h3>一、整体初始缺陷施加与刚度配置核查（' + (isDAM ? "GB 50017 §5.5 / AISC 360" : "GB 50017 §5.4") + '）</h3>');
+      h.push('<div class="cb-kv-grid">' +
+        '<div><span>整体初始缺陷方式</span><b>' + (so.imperfectionSource === "multi_mode_plus_notional" ? ('多模态缺陷(B' + (so.imperfectionModes || [1]).join(", B") + ') + 假想力联合包络 · ' + esc(so.imperfectionBaseLabel || "")) : (so.imperfectionSource === "buckling_mode" ? ('一致缺陷模态法 · B' + (so.imperfectionModes || [1]).join(", B") + ' · ' + esc(so.imperfectionBaseLabel || "")) : ('等效假想水平力 · n_s=' + (so.nStories || 1) + ' · θ0=' + fx(so.theta0, 5)))) + '</b></div>' +
+        '<div><span>缺陷方向包络</span><b>' + esc((so.notionalDirs || []).join(", ")) + '（共 ' + (so.runCount || 0) + ' 个独立二阶工况）</b></div>' +
+        '<div><span>刚度折减与单元分段</span><b>EI×' + fx(so.eiFactor != null ? so.eiFactor : 1.0, 2) + ' · EA×' + fx(so.eaFactor != null ? so.eaFactor : 1.0, 2) + ' · NSUB=' + (so.nsubUse || 1) + (so.useTauB ? ' · 含 τ_b' : '') + '</b></div>' +
+        '<div><span>规范口径自洽校验</span><b>' + (isDAM ? (isAisc ? 'AISC 360-16（0.80 EI/EA + 构件 l/1000）✔' : 'GB 50017 §5.5（EI×1.00 + 表5.2.2缺陷 + B1）✔') : 'GB 50017 §5.4（EI×1.00 + P-Δ + μ=1.0 保留 φ）✔') + '</b></div>' +
+      '</div>');
+
+      if (so.imperfectionSource === "buckling_mode" || so.imperfectionSource === "multi_mode_plus_notional") {
+        var impModesArr = (Array.isArray(so.imperfectionModes) && so.imperfectionModes.length) ? so.imperfectionModes : [1];
+        h.push('<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 4px">');
+        impModesArr.forEach(function (mNo) {
+          h.push('<button type="button" class="ibtn solid" data-imp-preview="pos" data-imp-mode="' + mNo + '">👁 3D缺陷 B' + mNo + ' (+Δ₀=' + fx((so.imperfectionAmp || 0) * 1000, 1) + 'mm)</button>');
+          h.push('<button type="button" class="ibtn" data-imp-preview="neg" data-imp-mode="' + mNo + '">B' + mNo + ' (-Δ₀)</button>');
+        });
+        h.push('<span style="font-size:11px;color:' + pal.dim + '">（已生成 ' + impModesArr.length + ' 阶代表性缺陷模态的 ±Δ₀ 独立工况，可逐阶点击预览）</span></div>');
+        h.push(drawGlobalImperfectionSVG(model, so, bRes, pal));
+      }
+
+      if ((so.imperfectionSource === "buckling_mode" || so.imperfectionSource === "multi_mode_plus_notional") && Array.isArray(so.impTopNodeShifts) && so.impTopNodeShifts.length) {
+        var shiftModes = (so.impTopNodeShiftsByMode && Object.keys(so.impTopNodeShiftsByMode).length)
+          ? Object.keys(so.impTopNodeShiftsByMode).map(function (k) { return Number(k); }).sort(function (a, b) { return a - b; })
+          : [so.impTopNodeShifts[0].modeNo || 1];
+        shiftModes.forEach(function (smNo, sIdx) {
+          var sRows = (so.impTopNodeShiftsByMode && so.impTopNodeShiftsByMode[smNo]) || so.impTopNodeShifts;
+          var sDirTxt = (sRows[0] && sRows[0].domDir) ? (" · " + sRows[0].domDir) : "";
+          h.push('<details class="cb-details"' + (sIdx === 0 ? ' open' : '') + ' style="margin-top:6px"><summary>节点几何偏移明细：缺陷模态 B' + smNo + esc(sDirTxt) + '（幅值 Δ0 = ' + fx((so.imperfectionAmp || 0) * 1000, 2) + ' mm，按 ±Δ 双向施加）</summary>' +
+            '<table class="cb-tbl cb-tbl-compact"><thead><tr><th>节点号</th><th>δx (mm)</th><th>δy (mm)</th><th>δz (mm)</th><th>总偏移 |δ| (mm)</th></tr></thead><tbody>');
+          sRows.forEach(function (ns) {
+            h.push('<tr><td><b>N' + ns.nodeId + '</b></td><td>' + fx(ns.dxMm, 2) + '</td><td>' + fx(ns.dyMm, 2) + '</td><td>' + fx(ns.dzMm, 2) + '</td><td><b>' + fx(ns.magMm, 2) + '</b></td></tr>');
+          });
+          h.push('</tbody></table></details>');
+        });
+      }
+      if (Array.isArray(so.storySummary) && so.storySummary.length) {
+        h.push('<details class="cb-details" open style="margin-top:6px"><summary>查看分层等效假想水平力明细（Hn,i = ±θ0·Gi，θ0 = ' + fx(so.theta0, 5) + '）</summary>' +
+          '<table class="cb-tbl cb-tbl-compact"><thead><tr><th>层号</th><th>标高 z (m)</th><th>层高 h (m)</th><th>本层重力 Gi (kN)</th><th>假想水平力 Hn,i (kN)</th></tr></thead><tbody>');
+        so.storySummary.forEach(function (st) {
+          h.push('<tr><td>' + st.story + 'F</td><td>' + fx(st.z, 2) + '</td><td>' + fx(st.h, 2) + '</td><td>' + fx(st.G, 2) + '</td><td><b>' + fx(st.Hn, 3) + '</b></td></tr>');
+        });
+        h.push('</tbody></table></details>');
+      }
+      h.push('</div>');
+
+      // 二、各 ULS 组合 P-Δ 非线性迭代收敛日志表
+      if (Array.isArray(so.byCombo) && so.byCombo.length) {
+        h.push('<div class="cb-sec"><h3>二、各 ULS 组合 P-Δ（K + Kg(N)）非线性迭代收敛日志</h3>');
+        h.push('<div style="font-size:11.5px;color:' + pal.dim + ';margin-bottom:6px">非线性求解严禁工况线性叠加：每个 ULS 组合与缺陷方向均独立组装荷载并迭代更新几何刚度阵 <code>Ktot = Ke + Kg(N)</code>（收敛容差 <code>' + sci(so.pDeltaTol || 1e-4, 1) + '</code>）。</div>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact cb-tbl-nowrap"><thead><tr>' +
+          '<th>组合与缺陷方向</th><th>总竖向力 G (kN)</th><th>一阶 u_I (mm)</th><th>二阶 u_II (mm)</th><th>放大 u_II/u_I</th><th>θ_II</th><th>等效 B2</th><th>迭代步数</th><th>终步误差 ε</th><th>状态</th></tr></thead><tbody>');
+        so.byCombo.forEach(function (cb) {
+          h.push('<tr' + (cb.failed || !cb.converged ? ' class="cb-fail-row"' : '') + '>' +
+            '<td style="text-align:left"><b>' + esc(cb.name || cb.cid) + '</b></td>' +
+            '<td>' + fx(cb.totalVert, 1) + '</td>' +
+            '<td>' + (isFinite(cb.maxDisp0Mm) ? fx(cb.maxDisp0Mm, 3) : "—") + '</td>' +
+            '<td><b>' + (isFinite(cb.maxDisp1Mm) ? fx(cb.maxDisp1Mm, 3) : "—") + '</b></td>' +
+            '<td><b>' + fx(cb.ampRatio, 4) + '</b></td>' +
+            '<td>' + fx(cb.thetaII, 4) + '</td>' +
+            '<td>' + (isFinite(cb.b2Eq) ? fx(cb.b2Eq, 3) : "∞") + '</td>' +
+            '<td>' + cb.iterations + '</td>' +
+            '<td>' + (isFinite(cb.relErr) ? sci(cb.relErr, 2) : "—") + '</td>' +
+            '<td>' + badge(!cb.failed && cb.converged, "收敛", "失败") + '</td></tr>');
+        });
+        h.push('</tbody></table></div>');
+
+        // 展示控制组合（放大比最大）的逐次迭代历史，方便手工核对收敛过程
+        var govCb = so.byCombo.slice().sort(function (a, b) { return (b.ampRatio || 0) - (a.ampRatio || 0); })[0];
+        if (govCb && Array.isArray(govCb.iterHistory) && govCb.iterHistory.length) {
+          h.push('<details class="cb-details" open style="margin-top:6px"><summary>控制组合「' + esc(govCb.name || govCb.cid) + '」逐次迭代收敛过程（共 ' + govCb.iterations + ' 步）</summary>' +
+            '<table class="cb-tbl cb-tbl-compact"><thead><tr><th>迭代步 k</th><th>最大总位移 u_max (mm)</th><th>最大侧移 u_lat (mm)</th><th>位移放大比 u(k)/u(0)</th><th>相对位移误差 ||Δu||/||u||</th></tr></thead><tbody>');
+          govCb.iterHistory.forEach(function (ih) {
+            h.push('<tr><td>' + (ih.iter === 0 ? "0 (一阶弹性)" : ("第 " + ih.iter + " 步")) + '</td>' +
+              '<td>' + fx(ih.maxDispMm, 4) + '</td><td>' + fx(ih.maxLatMm, 4) + '</td>' +
+              '<td><b>' + fx(ih.ampRatio, 5) + '</b></td>' +
+              '<td>' + (ih.relErr != null ? sci(ih.relErr, 3) : "—") + '</td></tr>');
+          });
+          h.push('</tbody></table></details>');
+        }
+        h.push('</div>');
+      }
+
+      // 三、逐杆手工校验表（区分二阶弹性法 vs 二阶直接分析法）
+      if (!isDAM) {
+        h.push('<div class="cb-sec"><h3>三、逐杆一阶 vs 二阶内力对比与 μ=1.0 整体稳定手工校验表（GB 50017 §5.4）</h3>');
+        h.push('<div style="font-size:11.5px;color:' + pal.dim + ';margin-bottom:6px">手算复核规则：内力取二阶 P-Δ 迭代结果（已含整体初始缺陷与侧移放大），构件计算长度强制取 <code>μx = 1.000, l0x = L</code>，构件自身初弯曲与残余应力仍隐含计入 GB 50017 附录 D 的 <code>φx / φy / φb</code>（若需显式查看每根杆件的 <code>e0</code> 初弯曲图与 <code>M_imp = N·e0 / B1</code>，请选用「3. 二阶直接分析法 DAM-E」）。</div>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact cb-tbl-nowrap"><thead><tr>' +
+          '<th>杆号</th><th>图层</th><th>截面</th><th>控制组合</th><th>N_I → N_II (kN)</th><th>Mx_I → Mx_II (kN·m)</th><th>Mx放大</th>' +
+          '<th>My_II (kN·m)</th><th>μx / l0x</th><th>λx / λy</th><th>φx / φy</th><th>η内 / η外</th><th>判定</th></tr></thead><tbody>');
+        steelMems.forEach(function (it) {
+          var m = it.m, r = it.r;
+          var f1 = r.firstOrderForce || null;
+          var el = r.effLen || {};
+          var sl = r.slender || (r.memberStabRes && r.memberStabRes.slender) || {};
+          var sb = (r.memberStabRes && r.memberStabRes.stability) || (r.worstZone && r.worstZone.tbRes && r.worstZone.tbRes.stability) || {};
+          var mm = r.memberStabMeta || (r.worstZone ? { comboId: r.worstZone.comboId, N: r.worstZone.N, Mx: r.worstZone.Mx, My: r.worstZone.My } : {});
+          var sec = (opts.memSec && opts.memSec[m.id]) || r.sec;
+          var okM = !!r.ok;
+          h.push('<tr' + (!okM ? ' class="cb-fail-row"' : '') + '>' +
+            '<td><a href="javascript:void(0)" data-stab-mid="' + m.id + '" style="color:' + pal.accent + ';font-weight:700;text-decoration:underline">M' + m.id + '</a></td>' +
+            '<td>' + esc(m.dxfLayer || "—") + '</td>' +
+            '<td>' + esc(fmtSecStr(sec)) + '</td>' +
+            '<td>' + esc(mm.comboId || "—") + '</td>' +
+            '<td>' + (f1 ? (fx(f1.N1, 1) + ' → <b>' + fx(f1.N2, 1) + '</b>') : fx(mm.N, 1)) + '</td>' +
+            '<td>' + (f1 ? (fx(f1.Mx1, 2) + ' → <b>' + fx(f1.Mx2, 2) + '</b>') : fx(mm.Mx, 2)) + '</td>' +
+            '<td>' + (f1 && f1.ampMx ? (fx(f1.ampMx, 3) + '×') : "—") + '</td>' +
+            '<td>' + fx(f1 ? f1.My2 : mm.My, 2) + '</td>' +
+            '<td>' + fx(el.muX || 1, 2) + ' / ' + fx(el.l0x || r.L, 2) + 'm</td>' +
+            '<td>' + (isFinite(sl.lamX) ? (fx(sl.lamX, 1) + ' / ' + fx(sl.lamYZ != null ? sl.lamYZ : sl.lamY, 1)) : "—") + '</td>' +
+            '<td>' + (isFinite(sb.phiX) ? (fx(sb.phiX, 3) + ' / ' + fx(sb.phiY, 3)) : "—") + '</td>' +
+            '<td><b>' + fx(r.etaStabIn != null ? r.etaStabIn : sb.etaIn, 3) + ' / ' + fx(r.etaStabOut != null ? r.etaStabOut : sb.etaOut, 3) + '</b></td>' +
+            '<td>' + badge(okM, "✔", "✘") + '</td></tr>');
+        });
+        h.push('</tbody></table></div></div>');
+      } else {
+        h.push('<div class="cb-sec"><h3>三、逐杆直接分析法（缺陷弯矩 Mimp、P-δ 放大 B1 与 §5.5.7 免 μ/φ 验算）手工校验表</h3>');
+        h.push('<div style="font-size:11.5px;color:' + pal.dim + ';margin-bottom:6px">手算复核公式：<code>e0 = (e0/l)·L</code>，<code>Mimp = N·e0</code>，<code>Ncr = π²·E·I / L²</code>，<code>B1 = 1 / (1 − N/Ncr)</code>，<code>M_eff = B1·(|M_II| + Mimp)</code> → 代入 §5.5.7-1：<code>N/(Ae·f) + Mx,eff/(γx·Wex·f) + My,eff/(γy·Wey·f) ≤ 1.0</code>（免算 μ / φx / φy）。</div>');
+        // 控制受压杆件初始弯曲缺陷可视化示意图（点击任意杆号亦可在单杆计算书中查看该杆专属缺陷图）
+        var topImpItem = steelMems.slice().sort(function (a, b) {
+          var da = a.r && a.r.memberStabRes && a.r.memberStabRes.stability && a.r.memberStabRes.stability.directAnalysisInfo;
+          var db = b.r && b.r.memberStabRes && b.r.memberStabRes.stability && b.r.memberStabRes.stability.directAnalysisInfo;
+          return ((db && db.MimpX_kNm) || 0) - ((da && da.MimpX_kNm) || 0);
+        })[0];
+        if (topImpItem && topImpItem.r && topImpItem.r.memberStabRes && topImpItem.r.memberStabRes.stability && topImpItem.r.memberStabRes.stability.directAnalysisInfo) {
+          var tDai = topImpItem.r.memberStabRes.stability.directAnalysisInfo;
+          var tMm = topImpItem.r.memberStabMeta || {};
+          h.push(drawMemberImperfectionSVG({
+            mid: topImpItem.m.id,
+            L: topImpItem.r.L,
+            N_kN: tMm.N || 0,
+            Mx_kNm: tMm.Mx || 0,
+            cls: tDai.clsX,
+            e0Ratio: tDai.e0RatioX,
+            e0Mm: tDai.e0xMm,
+            Mimp_kNm: tDai.MimpX_kNm,
+            B1: tDai.B1x,
+            Meff_kNm: tDai.MxEff_kNm,
+            Ncr_kN: tDai.NcrX_kN,
+            protocol: so.damProtocol || "gb50017_table522"
+          }, pal));
+        }
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact cb-tbl-nowrap"><thead><tr>' +
+          '<th>杆号</th><th>图层</th><th>截面</th><th>控制组合</th><th>N_II (kN)</th><th>Mx_I→Mx_II</th><th>截面类</th><th>e0/l</th>' +
+          '<th>e0x (mm)</th><th>Mimp,x (kN·m)</th><th>Ncr,x (kN)</th><th>B1x</th><th>Mx,eff (kN·m)</th><th>My,eff (kN·m)</th><th>η_5.5.7</th><th>判定</th></tr></thead><tbody>');
+        steelMems.forEach(function (it) {
+          var m = it.m, r = it.r;
+          var f1 = r.firstOrderForce || null;
+          var sb = (r.memberStabRes && r.memberStabRes.stability) || (r.worstZone && r.worstZone.tbRes && r.worstZone.tbRes.stability) || {};
+          var dai = sb.directAnalysisInfo || null;
+          var mm = r.memberStabMeta || (r.worstZone ? { comboId: r.worstZone.comboId, N: r.worstZone.N, Mx: r.worstZone.Mx, My: r.worstZone.My } : {});
+          var sec = (opts.memSec && opts.memSec[m.id]) || r.sec;
+          var okM = !!r.ok;
+          h.push('<tr' + (!okM ? ' class="cb-fail-row"' : '') + '>' +
+            '<td><a href="javascript:void(0)" data-stab-mid="' + m.id + '" style="color:' + pal.accent + ';font-weight:700;text-decoration:underline">M' + m.id + '</a></td>' +
+            '<td>' + esc(m.dxfLayer || "—") + '</td>' +
+            '<td>' + esc(fmtSecStr(sec)) + '</td>' +
+            '<td>' + esc(mm.comboId || "—") + '</td>' +
+            '<td><b>' + fx(f1 ? f1.N2 : mm.N, 1) + '</b></td>' +
+            '<td>' + (f1 ? (fx(f1.Mx1, 2) + '→' + fx(f1.Mx2, 2)) : fx(mm.Mx, 2)) + '</td>' +
+            '<td>' + (dai ? esc(dai.clsX + "/" + dai.clsY) : "—") + '</td>' +
+            '<td>' + (dai && dai.e0RatioX ? ("1/" + Math.round(1 / dai.e0RatioX)) : "—") + '</td>' +
+            '<td>' + (dai ? fx(dai.e0xMm, 2) : "—") + '</td>' +
+            '<td>' + (dai ? fx(dai.MimpX_kNm, 2) : "—") + '</td>' +
+            '<td>' + (dai && isFinite(dai.NcrX_kN) ? fx(dai.NcrX_kN, 1) : "—") + '</td>' +
+            '<td><b>' + (dai ? fx(dai.B1x, 4) : "—") + '</b></td>' +
+            '<td><b>' + (dai ? fx(dai.MxEff_kNm, 2) : "—") + '</b></td>' +
+            '<td>' + (dai ? fx(dai.MyEff_kNm, 2) : "—") + '</td>' +
+            '<td><b>' + fx(Math.max(sb.etaIn || 0, sb.etaOut || 0, r.ratio || 0), 3) + '</b></td>' +
+            '<td>' + badge(okM, "✔", "✘") + '</td></tr>');
+        });
+        h.push('</tbody></table></div></div>');
+      }
+    }
+
+    // === 附加：自动风荷载分层手工校验表（GB 50009-2012） ===
+    var wStories = Array.isArray(opts.autoWindStories) ? opts.autoWindStories : [];
+    if (wStories.length) {
+      var wSumX = 0, wSumY = 0;
+      h.push('<div class="cb-sec"><h3>附表、自动风荷载分层计算明细（GB 50009-2012 · wk = βz·μs·μz·w0）</h3>');
+      h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>' +
+        '<th>标高层</th><th>标高 z (m)</th><th>受风高 htrib (m)</th><th>高度系数 μz</th><th>风压 wk (kN/m²)</th><th>X向迎风宽 (m)</th><th>Fwx (kN)</th><th>Y向迎风宽 (m)</th><th>Fwy (kN)</th></tr></thead><tbody>');
+      wStories.forEach(function (st) {
+        wSumX += Number(st.Fwx || 0);
+        wSumY += Number(st.Fwy || 0);
+        var wxW = st.windWidthX != null ? st.windWidthX : st.widthX;
+        var wyW = st.windWidthY != null ? st.windWidthY : st.widthY;
+        h.push('<tr><td>' + esc(st.name || (st.storyNo + "F")) + '</td><td>' + fx(st.z, 2) + '</td><td>' + fx(st.hTrib, 2) + '</td><td>' + fx(st.muZ, 3) + '</td><td><b>' + fx(st.wk, 3) + '</b></td><td>' + fx(wxW, 2) + '</td><td><b>' + fx(st.Fwx, 2) + '</b></td><td>' + fx(wyW, 2) + '</td><td><b>' + fx(st.Fwy, 2) + '</b></td></tr>');
+      });
+      h.push('<tr style="font-weight:700"><td colspan="6">基底总风剪力合计</td><td>' + fx(wSumX, 2) + ' kN</td><td></td><td>' + fx(wSumY, 2) + ' kN</td></tr>');
+      h.push('</tbody></table></div></div>');
+    }
+
+    h.push('</div>');
+    return h.join("");
+  }
+
   var api = {
     drawMemberEnvelopeSVG: drawMemberEnvelopeSVG,
     drawBeamSectionSVG: drawBeamSectionSVG,
@@ -2247,6 +2826,7 @@
     drawSlabSectionDiagramSVG: drawSlabSectionDiagramSVG,
     renderSlabHtml: renderSlabHtml,
     renderWallPierHtml: renderWallPierHtml,
+    renderStabilityAuditHtml: renderStabilityAuditHtml,
     renderHtml: renderHtml,
     bindInteractions: bindInteractions
   };

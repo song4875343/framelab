@@ -2616,7 +2616,9 @@
         var whSC = rectWH(sec) || { b: 0.3, h: 0.3 };
         var bSC = (whSC.b || 0.3) * 1000, hSC = (whSC.h || 0.3) * 1000;
         var colZonesSC = extractColZones(profile, L, bSC, hSC, S3raw);
-        var effLen = (kind === "col")
+        var useFullEffLen = (kind === "col") ||
+          (opts.inPlaneMethod === "buckling" || opts.inPlaneMethod === "second_order_elastic" || opts.inPlaneMethod === "direct_elastic" || opts.outPlaneMethod === "buckling_3d");
+        var effLen = useFullEffLen
           ? computeSteelFrameEffectiveLength(mObj, opts.model, opts.nodesMap, opts.memMat, opts.memSec, {
               swayMode: opts.steelSwayMode || "sway",
               inPlaneMethod: opts.inPlaneMethod || "gb51022_a08",
@@ -2632,6 +2634,7 @@
               K1x: null, K2x: null, K1y: null, K2y: null, muX: 1.0, muY: 1.0, l0x: L, l0y: L,
               note: "斜撑构件按两端铰接取 l0x=l0y=L"
             };
+        var damE0OvSC = (opts.secondOrderMeta && opts.secondOrderMeta.e0RatioOverride > 0) ? Number(opts.secondOrderMeta.e0RatioOverride) : undefined;
         var lamLimSC = steelColSlenderLim(opts.seismicId || "none", gradeS);
         if (codeSteel === "GB51022-2015" && (!opts.seismicId || opts.seismicId === "none")) {
           lamLimSC = Math.max(lamLimSC, 180);
@@ -2708,6 +2711,7 @@
                   N: NdC, Mx: MxC, My: MyC, Vy: VyC, Vx: VxC, T: TC,
                   betaMx: bMx, betaMy: bMy, lamLim: lamLimSC,
                   directAnalysis: useDirectSC,
+                  e0RatioX: damE0OvSC, e0RatioY: damE0OvSC,
                   hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
                 }, tbSecSC));
                 if (tbC && tbC.strength && isFinite(tbC.strength.etaMax)) {
@@ -2917,11 +2921,13 @@
         var tbRes = null;
         if (steelEng && tbSecSB) {
           try {
+            var damE0OvB = (opts.secondOrderMeta && opts.secondOrderMeta.e0RatioOverride > 0) ? Number(opts.secondOrderMeta.e0RatioOverride) : undefined;
             tbRes = steelEng.calcSteel(Object.assign({
               code: codeSteel, grade: gradeS,
               L: L, l0x: L, l0y: l0yBeam, lamLim: lamLimSB,
               N: NdBeam, Mx: Mabs, My: 0, Vy: Vabs, Vx: 0,
               directAnalysis: (opts.inPlaneMethod === "direct_elastic"),
+              e0RatioX: damE0OvB, e0RatioY: damE0OvB,
               hasLateralSupport: (ov.hasLateralSupport === true || (mObj && mObj.hasLateralSupport === true))
             }, tbSecSB));
             if (tbRes && isFinite(tbRes.etaMax)) {
@@ -7392,10 +7398,62 @@
     var inPlaneMethodAll = (effLenEngAll && effLenEngAll.normalizeInPlaneMethod)
       ? effLenEngAll.normalizeInPlaneMethod(rawInPlaneMethod)
       : rawInPlaneMethod;
-    var outPlaneMethodAll = args.outPlaneMethod || "brace_spacing";
+    var outPlaneMethodAll = args.outPlaneMethod || (args.overallCfg && args.overallCfg.outPlaneMethod) || "brace_spacing";
+    var damProtocolAll = args.damProtocol || (args.overallCfg && args.overallCfg.damProtocol) || "gb50017_table522";
+    var damUseTauBAll = !!(args.damUseTauB || (args.overallCfg && args.overallCfg.damUseTauB));
+    var impModeAll = args.imperfectionMode || (args.bucklingCfg && args.bucklingCfg.imperfectionMode) || "auto";
+
+    // 预检是否存在钢构件（供多方法稳定校核自动对比 & 3D 自动多阶特征值屈曲触发）
+    var hasSteelMemAll = allMems.some(function (mm) {
+      if (!mm || mm.isWallEmbed) { return false; }
+      var mo = (args.memMat || {})[mm.id] || {};
+      return isSteel(mo.label || "", mo);
+    });
+    var wantStabCmp = !args._isComparePass && (args.compareStability !== false) && hasSteelMemAll &&
+      (inPlaneMethodAll === "second_order_elastic" || inPlaneMethodAll === "direct_elastic");
+
+    // 若需要 2D/3D 屈曲结果但尚未传入，自动调用一级屈曲模块 FrameBuckling.run（保证 3D 屈曲反算、一致缺陷模态法及多方法对比开箱即用）
+    var effectiveBuckleRes = (args.buckleRes && args.buckleRes.ok) ? args.buckleRes : null;
+    var needAutoBuckle = !effectiveBuckleRes && (
+      inPlaneMethodAll === "buckling" ||
+      outPlaneMethodAll === "buckling_3d" ||
+      wantStabCmp ||
+      ((inPlaneMethodAll === "second_order_elastic" || inPlaneMethodAll === "direct_elastic") &&
+        (impModeAll === "buckling_mode" || impModeAll === "auto"))
+    );
+    var is3DRunCtx = (args.dim === "3d") || (model.nodes || []).some(function (n) { return n && isFinite(n.z) && Math.abs(Number(n.y) || 0) > 1e-4; });
+    if (needAutoBuckle && model && (model.members || []).length) {
+      var bkModAuto = global.FrameBuckling ||
+        (typeof require === "function" ? (function () { try { return require("./buckling_analysis.js"); } catch (e) { return null; } })() : null);
+      var solverModAuto = args.solver || global.FrameSolver ||
+        (typeof require === "function" ? (function () { try { return require("./solver.js"); } catch (e) { return null; } })() : null);
+      if (bkModAuto && typeof bkModAuto.run === "function" && solverModAuto) {
+        try {
+          var bkCfgAuto = Object.assign({}, args.bucklingCfg || {});
+          var autoBk = bkModAuto.run({
+            solver: solverModAuto,
+            model: model,
+            dim: is3DRunCtx ? "3d" : "2d",
+            memMat: args.memMat,
+            memSec: args.memSec,
+            memReleases: args.memReleases || {},
+            memMods: args.memMods || {},
+            areaMat: args.areaMat,
+            areaSec: args.areaSec,
+            loadCaseStore: args.loadCaseStore,
+            combos: args.combos,
+            autoSelfWeight: args.autoSelfWeight !== false,
+            autoSlabSelfWeight: !!args.autoSlabSelfWeight,
+            min3DModes: (is3DRunCtx && wantStabCmp) ? 12 : undefined,
+            bucklingCfg: bkCfgAuto
+          });
+          if (autoBk && autoBk.ok) { effectiveBuckleRes = autoBk; }
+        } catch (eBkAuto) {}
+      }
+    }
 
     // 若为二阶弹性法 (§5.4) 或直接分析法 4A (§5.5 DAM-E)，交由独立模块 second_order.js 编排：
-    // 分层施加假想水平力 H_ni + 按组合用应力刚化/柔化矩阵 K+K_g(N) 迭代求解（含 ±X 双向包络），杜绝线性叠加
+    // 分层施加假想水平力 H_ni 或一致缺陷模态法 + 按组合用应力刚化/柔化矩阵 K+K_g(N) 迭代求解（含 ±双向包络），杜绝线性叠加
     var secondOrderEngineAll = getSecondOrderEngine();
     var secondOrderMetaAll = args.secondOrderMeta || null;
     var secondOrderResAll = null;
@@ -7407,8 +7465,10 @@
       var solveFnSo = args.solveFn || (global.FrameSolver && global.FrameSolver.solve) ||
         (typeof require === "function" ? (function () { try { return require("./solver.js").solve; } catch (e) { return null; } })() : null);
       if (typeof solveFnSo === "function") {
+        var is3DSo = (args.dim === "3d") || (model.nodes || []).some(function (n) { return n && isFinite(n.z) && Math.abs(Number(n.y) || 0) > 1e-4; });
         var baseCtxSo = {
-          model: model, memMat: args.memMat, memSec: args.memSec,
+          model: model, dim: is3DSo ? "3d" : "2d",
+          memMat: args.memMat, memSec: args.memSec,
           memReleases: args.memReleases || {},
           memMods: args.memMods || {},
           areaMat: args.areaMat, areaSec: args.areaSec,
@@ -7417,9 +7477,10 @@
         };
         var soOpts = {
           mode: inPlaneMethodAll,
+          damProtocol: damProtocolAll,
           eiFactor: args.damEiFactor,
           eaFactor: args.damEaFactor,
-          useTauB: !!args.damUseTauB,
+          useTauB: damUseTauBAll,
           theta0: args.damTheta0,
           notionalDir: args.damNotionalDir,
           notionalDirs: args.damNotionalDirs,
@@ -7428,8 +7489,8 @@
           nsubMin: args.damNsubMin,
           pDeltaMaxIter: args.pDeltaMaxIter,
           pDeltaTol: args.pDeltaTol,
-          buckleRes: args.buckleRes || null,
-          imperfectionMode: args.imperfectionMode || (args.bucklingCfg && args.bucklingCfg.imperfectionMode) || "auto",
+          buckleRes: effectiveBuckleRes || null,
+          imperfectionMode: impModeAll,
           imperfectionBase: args.imperfectionBase || (args.bucklingCfg && args.bucklingCfg.imperfectionBase) || "auto",
           imperfectionDenom: args.imperfectionDenom || (args.bucklingCfg && args.bucklingCfg.imperfectionDenom) || 300,
           imperfectionBidirectional: (args.imperfectionBidirectional != null) ? !!args.imperfectionBidirectional : (!args.bucklingCfg || args.bucklingCfg.imperfectionBidirectional !== false)
@@ -7499,8 +7560,8 @@
         a08ResAll = effLenEngAll.solveGB51022A08EffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapAll, {});
       }
       if ((inPlaneMethodAll === "buckling" || outPlaneMethodAll === "buckling_3d")) {
-        if (args.buckleRes && args.buckleRes.ok && effLenEngAll.computeBucklingEffectiveLengthsFromRes) {
-          bucklingResAll = effLenEngAll.computeBucklingEffectiveLengthsFromRes(model, args.memMat, args.memSec, axialMapAll, args.buckleRes, {});
+        if (effectiveBuckleRes && effectiveBuckleRes.ok && effLenEngAll.computeBucklingEffectiveLengthsFromRes) {
+          bucklingResAll = effLenEngAll.computeBucklingEffectiveLengthsFromRes(model, args.memMat, args.memSec, axialMapAll, effectiveBuckleRes, {});
         } else if (inPlaneMethodAll === "buckling" && effLenEngAll.solve2DBucklingEffectiveLengths) {
           bucklingResAll = effLenEngAll.solve2DBucklingEffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axialMapAll, {});
         }
@@ -7629,6 +7690,64 @@
       // 2) 剪力墙洞顶连梁专项设计（GB 50011 §6.4.7）
       if (r.type === "conc" && (m.isCouplingBeam || m.kind === "coupling" || manualKind === "coupling")) {
         enhanceCouplingBeamDesign(r, m, sec, mat, rb.grade, effSeismic);
+      }
+      // 若采用二阶弹性/直接分析法，提取同基准组合下的一阶线性内力（N_I, Mx_I, My_I）供手工校验对比放大效应
+      if (secondOrderResAll && secondOrderResAll.ok && r.type === "steel" && args.caseAnas && Array.isArray(args.combos)) {
+        var metaC = r.memberStabMeta || (r.worstZone ? { comboId: r.worstZone.comboId, comboName: r.worstZone.comboM, x: r.worstZone.xM } : null);
+        var cidRun = metaC && metaC.comboId;
+        var baseIdHit = cidRun;
+        if (Array.isArray(secondOrderResAll.effCombos) && cidRun) {
+          var ecHit = secondOrderResAll.effCombos.filter(function (ec) { return ec && ec.id === cidRun; })[0];
+          if (ecHit && ecHit.baseId) { baseIdHit = ecHit.baseId; }
+        }
+        var baseComboObj = baseIdHit ? args.combos.filter(function (cb) { return cb && (cb.id === baseIdHit || cb.name === baseIdHit); })[0] : null;
+        if (baseComboObj && baseComboObj.factors) {
+          var n1Sum = 0, mx1Sum = 0, my1Sum = 0, any1 = false;
+          var xSample = (metaC && isFinite(metaC.x)) ? Number(metaC.x) : 0;
+          Object.keys(baseComboObj.factors).forEach(function (ck) {
+            var fv = Number(baseComboObj.factors[ck]) || 0;
+            if (!fv) { return; }
+            var ca1 = args.caseAnas[ck];
+            if (!ca1) { return; }
+            var s1 = (lcMod && typeof lcMod.sampleMemberFromAna === "function")
+              ? lcMod.sampleMemberFromAna(ca1, m.id, xSample)
+              : null;
+            if (s1) {
+              n1Sum += fv * (-(Number(s1.N) || 0)); // 压+ 拉-
+              mx1Sum += fv * (Number(s1.Mz != null ? s1.Mz : s1.M) || 0);
+              my1Sum += fv * (Number(s1.My) || 0);
+              any1 = true;
+            } else if (ca1.byMember && ca1.byMember[m.id]) {
+              var bm1 = ca1.byMember[m.id];
+              var row1 = Array.isArray(bm1) ? bm1[0] : bm1;
+              if (row1) {
+                n1Sum += fv * (-(Number(row1.N) || 0));
+                mx1Sum += fv * (Number(row1.Mz != null ? row1.Mz : row1.M) || 0);
+                my1Sum += fv * (Number(row1.My) || 0);
+                any1 = true;
+              }
+            }
+          });
+          if (any1) {
+            var m2x = Math.abs(metaC && metaC.Mx != null ? metaC.Mx : (r.worstZone ? (r.worstZone.Mx != null ? r.worstZone.Mx : r.worstZone.M) : 0));
+            var m2y = Math.abs(metaC && metaC.My != null ? metaC.My : (r.worstZone ? (r.worstZone.My || 0) : 0));
+            var m1x = Math.abs(mx1Sum), m1y = Math.abs(my1Sum);
+            r.firstOrderForce = {
+              baseComboId: baseComboObj.id || baseIdHit,
+              baseComboName: baseComboObj.name || baseComboObj.formula || baseIdHit,
+              runComboId: cidRun || baseIdHit,
+              x: xSample,
+              N1: n1Sum,
+              Mx1: m1x,
+              My1: m1y,
+              N2: (metaC && metaC.N != null) ? metaC.N : (r.worstZone ? r.worstZone.N : 0),
+              Mx2: m2x,
+              My2: m2y,
+              ampMx: m1x > 1e-4 ? (m2x / m1x) : null,
+              ampMy: m1y > 1e-4 ? (m2y / m1y) : null
+            };
+          }
+        }
       }
       members[m.id] = r;
     });
@@ -7817,6 +7936,233 @@
     }
     var jointRes = checkAllJointCores(model, nodesMap, members, args);
     var columnSchedule = buildColumnSchedule(members, model, { nodesMap: nodesMap, hasZ: seisCtx.hasZ });
+
+    // 多方法稳定校核同台对比（选 4 → 自动附带 3 vs 4；选 5 → 自动附带 3 vs 4 vs 5；刚度口径不同则方法 4 独立重算未折减 P-Δ）
+    var stabilityCompare = null;
+    if (wantStabCmp) {
+      stabilityCompare = (function buildStabilityCompare() {
+        var cmpMethods = (inPlaneMethodAll === "direct_elastic")
+          ? ["buckling", "second_order_elastic", "direct_elastic"]
+          : ["buckling", "second_order_elastic"];
+        var steelMemsList = allMems.filter(function (mm) {
+          if (!mm || mm.isWallEmbed) { return false; }
+          var mo = (args.memMat || {})[mm.id] || {};
+          return isSteel(mo.label || "", mo);
+        });
+        if (!steelMemsList.length) { return null; }
+
+        var axMapCmp = axialMapAll || collectGoverningCompression();
+        var bkResForM3 = null;
+        if (effectiveBuckleRes && effectiveBuckleRes.ok && effLenEngAll && effLenEngAll.computeBucklingEffectiveLengthsFromRes) {
+          bkResForM3 = effLenEngAll.computeBucklingEffectiveLengthsFromRes(model, args.memMat, args.memSec, axMapCmp, effectiveBuckleRes, {});
+        } else if (!is3DRunCtx && effLenEngAll && effLenEngAll.solve2DBucklingEffectiveLengths) {
+          bkResForM3 = effLenEngAll.solve2DBucklingEffectiveLengths(model, args.memMat, args.memSec, args.memReleases || {}, axMapCmp, {});
+        }
+
+        function evalSteelPass(mthName, useCaseAnas, useCombos, useSoMeta, useBkRes, useOutMth) {
+          var cCtxLocal = (lcMod && lcMod.prepareComboContext && useCaseAnas && useCombos && useCombos.length)
+            ? lcMod.prepareComboContext(useCaseAnas, useCombos) : null;
+          var out = {};
+          steelMemsList.forEach(function (mm) {
+            var secM = (args.memSec || {})[mm.id] || { type: "rect", b: 0.3, h: 0.5 };
+            var matM = ((args.memMat || {})[mm.id] || {}).label || "Q355";
+            var rbM = (args.memRebar || {})[mm.id] || { grade: "HRB400" };
+            var ovM = (args.memDesignOverrides || {})[mm.id] || {};
+            var fM = ctrls[mm.id] || { N: 0, V: 0, M: 0, T: 0 };
+            var profM = null;
+            if (cCtxLocal && lcMod && lcMod.sampleMemberToBuffers && mm.L > 0) {
+              var clsM = classifyMember(mm, nodesMap, (args.memDesignKind || {})[mm.id] || "auto");
+              var whM = rectWH(secM) || { b: 0.3, h: 0.5 };
+              var adjM = computeSeismicAdjMeta(clsM.kind, mm, nodesMap, seisCtx, ovM.seismicId || args.seismicId || "none", model);
+              var bufM = lcMod.sampleMemberToBuffers(cCtxLocal, mm.id, mm.L, extraXsByMem[mm.id] || null, 24);
+              profM = buildCompactProfileFromBuffers(bufM, cCtxLocal, clsM.kind, mm.L, (whM.b || 0.3) * 1000, (whM.h || 0.5) * 1000, adjM);
+            } else if (lcMod && useCaseAnas && useCombos && mm.L > 0) {
+              profM = lcMod.sampleMemberCombinations(useCaseAnas, useCombos, mm.id, mm.L, extraXsByMem[mm.id] || null, 24, { omitByCase: true, compactSLS: true });
+            }
+            out[mm.id] = designMember(mm.id, mm.type || "user", mm.L || 4, secM, matM, rbM, fM, codeConc, codeSteel, args.secForces ? args.secForces[mm.id] : null, {
+              member: mm, model: model, nodesMap: nodesMap, memMat: args.memMat, memSec: args.memSec, areaSec: args.areaSec, effLenCtx: effLenCtxAll,
+              manualKind: (args.memDesignKind || {})[mm.id] || "auto",
+              profile: profM,
+              seismicId: ovM.seismicId || args.seismicId || "none",
+              steelSwayMode: args.steelSwayMode || "sway",
+              inPlaneMethod: mthName,
+              outPlaneMethod: useOutMth,
+              bucklingRes: useBkRes,
+              axialMap: axMapCmp,
+              memReleases: args.memReleases || null,
+              secondOrderMeta: useSoMeta,
+              overrides: ovM
+            });
+          });
+          return out;
+        }
+
+        // 方法三（特征值屈曲法，线性内力 + 多阶屈曲反算 μx/μy + φ）
+        var outMth3 = (is3DRunCtx && bkResForM3 && bkResForM3.ok) ? "buckling_3d" : outPlaneMethodAll;
+        var resByMth = {};
+        resByMth.buckling = evalSteelPass("buckling", args.caseAnas, args.combos, null, bkResForM3, outMth3);
+
+        // 方法四（§5.4 二阶弹性法，未折减 EI/EA + μ=1.0 + 保留 φ）
+        var m4SolveSource = "primary";
+        var m4SoMeta = null;
+        if (inPlaneMethodAll === "second_order_elastic") {
+          resByMth.second_order_elastic = members;
+          m4SoMeta = secondOrderMetaAll;
+        } else {
+          // 当前主法为方法五（direct_elastic）：检查是否开启了刚度折减，不同口径必须独立重算未折减 P-Δ！
+          var eiF = args.damEiFactor != null ? Number(args.damEiFactor) : ((args.overallCfg && args.overallCfg.damEiFactor != null) ? Number(args.overallCfg.damEiFactor) : 1.0);
+          var eaF = args.damEaFactor != null ? Number(args.damEaFactor) : ((args.overallCfg && args.overallCfg.damEaFactor != null) ? Number(args.overallCfg.damEaFactor) : 1.0);
+          var hasStiffRed = (eiF < 0.999) || (eaF < 0.999) || !!damUseTauBAll;
+          var solveFnCmp = args.solveFn || (global.FrameSolver && global.FrameSolver.solve) ||
+            (typeof require === "function" ? (function () { try { return require("./solver.js").solve; } catch (e) { return null; } })() : null);
+          if (hasStiffRed && secondOrderEngineAll && secondOrderEngineAll.solveCombos && args.loadCaseStore && args.combos && args.combos.length && typeof solveFnCmp === "function") {
+            var baseCtxCmp = {
+              model: model, dim: is3DRunCtx ? "3d" : "2d",
+              memMat: args.memMat, memSec: args.memSec,
+              memReleases: args.memReleases || {}, memMods: args.memMods || {},
+              areaMat: args.areaMat, areaSec: args.areaSec,
+              NSUB: (args.NSUB != null ? args.NSUB : 1), soilM: args.soilM || 0
+            };
+            var soResM4 = secondOrderEngineAll.solveCombos(solveFnCmp, baseCtxCmp, args.loadCaseStore, args.combos, {
+              mode: "second_order_elastic",
+              damProtocol: damProtocolAll,
+              eiFactor: 1.0, eaFactor: 1.0, useTauB: false,
+              theta0: args.damTheta0, notionalDir: args.damNotionalDir, notionalDirs: args.damNotionalDirs,
+              singleDir: !!args.damSingleDir, bidirectional3D: args.damBidirectional3D,
+              nsubMin: args.damNsubMin, pDeltaMaxIter: args.pDeltaMaxIter, pDeltaTol: args.pDeltaTol,
+              buckleRes: effectiveBuckleRes || null,
+              imperfectionMode: impModeAll,
+              imperfectionBase: args.imperfectionBase || (args.bucklingCfg && args.bucklingCfg.imperfectionBase) || "auto",
+              imperfectionDenom: args.imperfectionDenom || (args.bucklingCfg && args.bucklingCfg.imperfectionDenom) || 300,
+              imperfectionBidirectional: (args.imperfectionBidirectional != null) ? !!args.imperfectionBidirectional : (!args.bucklingCfg || args.bucklingCfg.imperfectionBidirectional !== false)
+            });
+            if (soResM4 && soResM4.ok) {
+              m4SolveSource = "independent_unreduced";
+              m4SoMeta = soResM4.summary;
+              var m4Combos = (Array.isArray(soResM4.effCombos) && soResM4.effCombos.length) ? soResM4.effCombos : args.combos;
+              resByMth.second_order_elastic = evalSteelPass("second_order_elastic", soResM4.comboAnas, m4Combos, soResM4.summary, bkResForM3, outPlaneMethodAll);
+            }
+          }
+          if (!resByMth.second_order_elastic) {
+            m4SolveSource = "shared_same_stiffness";
+            m4SoMeta = secondOrderMetaAll;
+            resByMth.second_order_elastic = evalSteelPass("second_order_elastic", effCaseAnas, effCombos, secondOrderMetaAll, bkResForM3, outPlaneMethodAll);
+          }
+          resByMth.direct_elastic = members;
+        }
+
+        function packOne(rr) {
+          if (!rr) { return null; }
+          var st = (rr.memberStabRes && rr.memberStabRes.stability) || {};
+          var el = rr.effLen || {};
+          var eIn = isFinite(rr.etaStabIn) ? rr.etaStabIn : 0;
+          var eOut = isFinite(rr.etaStabOut) ? rr.etaStabOut : 0;
+          var eStr = isFinite(rr.etaStrength) ? rr.etaStrength : 0;
+          var eMax = Math.max(Number(rr.ratio) || 0, eIn, eOut, eStr);
+          return {
+            eta: eMax, etaStr: eStr, etaStabIn: eIn, etaStabOut: eOut,
+            muX: isFinite(el.muX) ? el.muX : null,
+            muY: isFinite(el.muY) ? el.muY : null,
+            phiX: isFinite(st.phiX) ? st.phiX : null,
+            phiY: isFinite(st.phiY) ? st.phiY : null,
+            phiB: isFinite(st.phiB) ? st.phiB : null,
+            B1: isFinite(st.B1) ? st.B1 : (isFinite(rr.B1) ? rr.B1 : null),
+            Mimp: isFinite(st.Mimp) ? st.Mimp : (isFinite(rr.Mimp) ? rr.Mimp : null),
+            ok: !!rr.ok,
+            sourceTagX: el.bucklingSourceTagX || "",
+            sourceTagY: el.bucklingSourceTagY || "",
+            lowAxialWarn: !!el.bucklingLowAxialWarn,
+            hasTorsionGov: !!el.bucklingHasTorsionGov,
+            govModeNo: el.bucklingGovMemberModeNo || el.bucklingModeNo || null,
+            govModeDir: el.bucklingGovMemberModeDir || el.bucklingDomDirX || "",
+            govEnergyPct: el.bucklingGovMemberEnergyPct || 0
+          };
+        }
+
+        function fmtSecShort(sc) {
+          if (!sc) { return "—"; }
+          if (sc.type === "pipe") { return "Ø" + Math.round((sc.d || 0) * 1000) + "×" + Math.round((sc.t || sc.tw || 0) * 1000); }
+          if (sc.type === "box") { return "□" + Math.round((sc.h || 0) * 1000) + "×" + Math.round((sc.b || 0) * 1000) + "×" + Math.round((sc.tw || sc.t || 0) * 1000); }
+          if (sc.type === "I") { return "H" + Math.round((sc.h || 0) * 1000) + "×" + Math.round((sc.b || 0) * 1000) + "×" + Math.round((sc.tw || 0) * 1000) + "×" + Math.round((sc.tf || 0) * 1000); }
+          return Math.round((sc.b || 0) * 1000) + "×" + Math.round((sc.h || 0) * 1000);
+        }
+
+        var summaries = {};
+        cmpMethods.forEach(function (mn) {
+          var mp = resByMth[mn] || {};
+          var maxE = 0, ctrlMid = null, failC = 0, totC = 0;
+          steelMemsList.forEach(function (mm) {
+            var p = packOne(mp[mm.id]);
+            if (!p) { return; }
+            totC++;
+            if (p.eta >= maxE) { maxE = p.eta; ctrlMid = mm.id; }
+            if (!p.ok) { failC++; }
+          });
+          summaries[mn] = { maxEta: maxE, ctrlMid: ctrlMid, failCount: failC, totalCount: totC };
+        });
+
+        var rows = [], flipCount = 0, warnDiffCount = 0, lowAxialCount = 0;
+        steelMemsList.forEach(function (mm) {
+          var p3 = packOne((resByMth.buckling || {})[mm.id]);
+          var p4 = packOne((resByMth.second_order_elastic || {})[mm.id]);
+          var p5 = cmpMethods.indexOf("direct_elastic") >= 0 ? packOne((resByMth.direct_elastic || {})[mm.id]) : null;
+          var vals = [p3, p4, p5].filter(Boolean);
+          var etas = vals.map(function (v) { return v.eta; });
+          var minEta = Math.min.apply(null, etas);
+          var maxEta = Math.max.apply(null, etas);
+          var maxDiff = maxEta - minEta;
+          var maxDiffPct = maxEta > 1e-4 ? (maxDiff / maxEta) * 100 : 0;
+          var oks = vals.map(function (v) { return v.ok; });
+          var flipped = oks.some(function (o) { return o !== oks[0]; });
+          var warnDiff = maxDiffPct > 10.0;
+          if (flipped) { flipCount++; }
+          if (warnDiff) { warnDiffCount++; }
+          if (p3 && p3.lowAxialWarn) { lowAxialCount++; }
+          rows.push({
+            mid: mm.id,
+            kind: (members[mm.id] && members[mm.id].kind) || mm.type || "steel",
+            secText: fmtSecShort((args.memSec || {})[mm.id]),
+            L: Number(mm.L || 0),
+            m3: p3, m4: p4, m5: p5,
+            maxDiff: maxDiff, maxDiffPct: maxDiffPct,
+            flipped: flipped, warnDiff: warnDiff
+          });
+        });
+
+        var hasTorsionGov = !!(effectiveBuckleRes && effectiveBuckleRes.governingByDir && effectiveBuckleRes.governingByDir.T &&
+          effectiveBuckleRes.governingByDir.T.lambdaCr <= (effectiveBuckleRes.governingLambdaCr || Infinity) * 1.05);
+        return {
+          primaryMethod: inPlaneMethodAll,
+          methods: cmpMethods,
+          is3D: is3DRunCtx,
+          m4SolveSource: m4SolveSource,
+          bucklingMeta: (effectiveBuckleRes && effectiveBuckleRes.ok) ? {
+            lambdaCr: effectiveBuckleRes.governingLambdaCr,
+            governingMode: effectiveBuckleRes.governingGlobalMode || 1,
+            numModesSolved: effectiveBuckleRes.numModesSolved || effectiveBuckleRes.nModes || 0,
+            numModesRequested: effectiveBuckleRes.numModesRequested || effectiveBuckleRes.nModes || 0,
+            autoExpandedModes: !!effectiveBuckleRes.autoExpandedModes,
+            globalCount: effectiveBuckleRes.globalCount || 0,
+            localCount: effectiveBuckleRes.localCount || 0,
+            hasTorsionGov: hasTorsionGov,
+            refCaseLabel: effectiveBuckleRes.refCaseLabel || ""
+          } : (bkResForM3 && bkResForM3.ok ? {
+            lambdaCr: bkResForM3.lambdaCr, governingMode: bkResForM3.governingMode || 1,
+            numModesSolved: 0, numModesRequested: 0, autoExpandedModes: false,
+            globalCount: 1, localCount: bkResForM3.skippedLocalCount || 0, hasTorsionGov: false,
+            refCaseLabel: bkResForM3.refCaseLabel || ""
+          } : null),
+          m4SecondOrder: m4SoMeta,
+          m5SecondOrder: inPlaneMethodAll === "direct_elastic" ? secondOrderMetaAll : null,
+          summaries: summaries,
+          rows: rows,
+          flipCount: flipCount,
+          warnDiffCount: warnDiffCount,
+          lowAxialCount: lowAxialCount
+        };
+      })();
+    }
+
     var H = 0;
     (model.nodes || []).forEach(function (n) { var vv = (n && isFinite(n.z)) ? n.z : (n.y || 0); H = Math.max(H, vv); });
     var topRatio = H > 0 ? Math.abs(topDisp) / 1000 / H : 0;
@@ -7837,9 +8183,43 @@
       concVol: concVol, rebarWt: rebarWt, steelWt: steelWt,
       codeConc: codeConc, codeSteel: codeSteel,
       inPlaneMethod: inPlaneMethodAll,
+      outPlaneMethod: outPlaneMethodAll,
+      damProtocol: damProtocolAll,
       a08Summary: a08ResAll ? { ok: a08ResAll.ok, applicable: a08ResAll.applicable, Klat: a08ResAll.Klat, Qall: a08ResAll.Qall, lambdaK: a08ResAll.lambdaK, rockerCount: a08ResAll.rockerCount, note: a08ResAll.note } : null,
-      bucklingSummary: bucklingResAll ? { ok: bucklingResAll.ok, is3D: !!bucklingResAll.is3D, lambdaCr: bucklingResAll.lambdaCr, governingMode: bucklingResAll.governingMode || 1, skippedLocalCount: bucklingResAll.skippedLocalCount || 0, refCaseLabel: bucklingResAll.refCaseLabel || "", note: bucklingResAll.note } : (args.buckleRes && args.buckleRes.ok ? { ok: true, is3D: !!args.buckleRes.is3D, lambdaCr: args.buckleRes.governingLambdaCr, governingMode: args.buckleRes.governingGlobalMode || 1, skippedLocalCount: args.buckleRes.localCount || 0, refCaseLabel: args.buckleRes.refCaseLabel || "", note: (args.buckleRes.verdict && args.buckleRes.verdict.label) || "" } : null),
+      bucklingSummary: bucklingResAll ? { ok: bucklingResAll.ok, is3D: !!bucklingResAll.is3D, lambdaCr: bucklingResAll.lambdaCr, governingMode: bucklingResAll.governingMode || 1, skippedLocalCount: bucklingResAll.skippedLocalCount || 0, refCaseLabel: bucklingResAll.refCaseLabel || "", note: bucklingResAll.note } : (effectiveBuckleRes && effectiveBuckleRes.ok ? { ok: true, is3D: !!effectiveBuckleRes.is3D, lambdaCr: effectiveBuckleRes.governingLambdaCr, governingMode: effectiveBuckleRes.governingGlobalMode || 1, skippedLocalCount: effectiveBuckleRes.localCount || 0, refCaseLabel: effectiveBuckleRes.refCaseLabel || "", note: (effectiveBuckleRes.verdict && effectiveBuckleRes.verdict.label) || "" } : null),
+      bucklingDetail: (effectiveBuckleRes && effectiveBuckleRes.ok) ? {
+        is3D: !!effectiveBuckleRes.is3D,
+        refCaseLabel: effectiveBuckleRes.refCaseLabel || "",
+        nDofFree: effectiveBuckleRes.nDofFree || 0,
+        effNSUB: effectiveBuckleRes.effNSUB || 1,
+        governingGlobalMode: effectiveBuckleRes.governingGlobalMode || 1,
+        governingLambdaCr: effectiveBuckleRes.governingLambdaCr,
+        globalCount: effectiveBuckleRes.globalCount || 0,
+        localCount: effectiveBuckleRes.localCount || 0,
+        selectedModes: effectiveBuckleRes.selectedModes || [],
+        verdict: effectiveBuckleRes.verdict || null,
+        modes: (effectiveBuckleRes.modes || []).map(function (md) {
+          return {
+            mode: md.mode, lambdaCr: md.lambdaCr, isLocal: !!md.isLocal,
+            domDir: md.domDir, dirAxis: md.dirAxis,
+            energyConcentration: md.energyConcentration,
+            participatingMembers: md.participatingMembers,
+            totalMembers: md.totalMembers,
+            domMemberId: md.domMemberId || null
+          };
+        }),
+        nodePhiMapByMode: effectiveBuckleRes.nodePhiMapByMode || null,
+        muByMember: bucklingResAll ? bucklingResAll.muByMember : null
+      } : (bucklingResAll && bucklingResAll.ok ? {
+        is3D: !!bucklingResAll.is3D,
+        refCaseLabel: bucklingResAll.refCaseLabel || "",
+        governingGlobalMode: bucklingResAll.governingMode || 1,
+        governingLambdaCr: bucklingResAll.lambdaCr,
+        modes: [],
+        muByMember: bucklingResAll.muByMember || null
+      } : null),
       secondOrder: secondOrderMetaAll,
+      stabilityCompare: stabilityCompare,
       scwbSummary: scwbSummary,
       columnSchedule: columnSchedule,
       v02qSummary: v02qSummary,

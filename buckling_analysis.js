@@ -748,6 +748,7 @@
     ana.bucklingLambda = modeObj.lambdaCr;
     ana.bucklingIsLocal = modeObj.isLocal;
     ana.bucklingDomDir = modeObj.domDir;
+    ana.visualAmp = visualAmp;
     ana.memberEnergyMap = modeObj.memberEnergyMap;
     return ana;
   }
@@ -760,6 +761,52 @@
       return buckleRes.modeAnas[idx];
     }
     return null;
+  }
+
+  /**
+   * 构造按真实物理初始缺陷幅值 (±Δ0，如 H/250 或 L/300) 缩放的视口可读 ana，
+   * 用于在 2D/3D 主视口直观查看「一致缺陷模态法」施加的整体初始几何缺陷（含真实 mm 位移标注）
+   */
+  function getImperfectionAna(buckleRes, modeIdx, ampMeters, sign) {
+    var baseAna = getModeAna(buckleRes, modeIdx);
+    if (!baseAna || !baseAna.u) { return null; }
+    var sgn = (sign < 0) ? -1 : 1;
+    var amp = (isFinite(ampMeters) && ampMeters > 0) ? Number(ampMeters) : 0.04;
+    var baseAmp = (isFinite(baseAna.visualAmp) && baseAna.visualAmp > 1e-9) ? Number(baseAna.visualAmp) : null;
+    if (!baseAmp) {
+      var st = baseAna.is3D ? 6 : 3;
+      var nPts = Math.floor(baseAna.u.length / st);
+      var maxT = 0;
+      for (var i = 0; i < nPts; i++) {
+        var mag = baseAna.is3D
+          ? Math.hypot(baseAna.u[6 * i] || 0, baseAna.u[6 * i + 1] || 0, baseAna.u[6 * i + 2] || 0)
+          : Math.hypot(baseAna.u[3 * i] || 0, baseAna.u[3 * i + 1] || 0);
+        if (mag > maxT) { maxT = mag; }
+      }
+      baseAmp = maxT > 1e-9 ? maxT : 0.1;
+    }
+    var ratio = (sgn * amp) / baseAmp;
+    var uScaled = new Array(baseAna.u.length);
+    for (var d = 0; d < baseAna.u.length; d++) {
+      uScaled[d] = (baseAna.u[d] || 0) * ratio;
+    }
+    var scaledRes = baseAna.res ? Object.assign({}, baseAna.res, {
+      maxDisp: amp * 1000,
+      maxDispMm: amp * 1000,
+      roof: isFinite(baseAna.res.roof) ? (baseAna.res.roof * ratio) : 0
+    }) : undefined;
+    var cloneAna = Object.assign({}, baseAna, {
+      u: uScaled,
+      maxDisp: amp,
+      roof: isFinite(baseAna.roof) ? (baseAna.roof * ratio) : 0,
+      res: scaledRes,
+      isModeShape: false,
+      isBucklingMode: true,
+      isImperfectionShape: true,
+      imperfectionAmp: amp,
+      imperfectionSign: sgn
+    });
+    return cloneAna;
   }
 
   /* ================= 规范稳定区段判别 ================= */
@@ -792,7 +839,8 @@
   }
 
   /* ================= 单参考荷载求解封装 ================= */
-  function solveSingleRefSpec(sys, fac, prep, refSpec, cfg, solverMod, onProgress) {
+  function solveSingleRefSpec(sys, fac, prep, refSpec, cfg, solverMod, onProgress, args) {
+    args = args || {};
     var refAna = solverMod.solvePrepared(prep, refSpec.loads || {});
     if (!refAna || !refAna.ok) {
       return { ok: false, error: "参考荷载工况「" + refSpec.label + "」静力求解失败" };
@@ -801,7 +849,16 @@
     if (!gPack.anyComp) {
       return { ok: false, error: "参考工况「" + refSpec.label + "」下无受压杆件，不存在受压弹性屈曲模态" };
     }
-    var subRes = solveBucklingSubspace(sys, fac, gPack.G, cfg.numModes, onProgress);
+    var nFreeAll = (sys.free || []).length;
+    var is3DRun = !!sys.is3D;
+    var numModesTarget = cfg.numModes;
+    var autoExpanded = false;
+    var min3DModes = (args.min3DModes != null) ? Number(args.min3DModes) : 12;
+    if (is3DRun && args.autoExpand3D !== false && !args.strictNumModes && numModesTarget < min3DModes && nFreeAll > 2) {
+      numModesTarget = Math.min(Math.max(numModesTarget, min3DModes), Math.min(24, nFreeAll - 1));
+      autoExpanded = (numModesTarget > cfg.numModes);
+    }
+    var subRes = solveBucklingSubspace(sys, fac, gPack.G, numModesTarget, onProgress);
     if (!subRes.ok) { return subRes; }
 
     var free = sys.free || [];
@@ -812,8 +869,24 @@
       return analyzeModeDiagnostics(sys, phiFull, idx + 1, mr.lambdaCr, cfg.localEnergyThresh, solverMod);
     });
 
-    // 自动确定控制整体模态及各方向主导整体模态
+    // 3D 下若前排全被局部伪模态占满，自动扩算至最多 24 阶以定位有效整体屈曲模态
     var globalModes = modes.filter(function (m) { return !m.isLocal; });
+    if (is3DRun && args.autoExpand3D !== false && !args.strictNumModes &&
+        globalModes.length === 0 && numModesTarget < 24 && nFreeAll > numModesTarget + 1) {
+      var expandedTarget = Math.min(24, nFreeAll - 1);
+      var subExp = solveBucklingSubspace(sys, fac, gPack.G, expandedTarget, onProgress);
+      if (subExp && subExp.ok && subExp.modesRaw && subExp.modesRaw.length > modes.length) {
+        numModesTarget = expandedTarget;
+        autoExpanded = true;
+        modes = subExp.modesRaw.map(function (mr, idx) {
+          var phiFull2 = new Float64Array(ndof);
+          for (var j = 0; j < free.length; j++) { phiFull2[free[j]] = mr.vecFree[j]; }
+          return analyzeModeDiagnostics(sys, phiFull2, idx + 1, mr.lambdaCr, cfg.localEnergyThresh, solverMod);
+        });
+        globalModes = modes.filter(function (m) { return !m.isLocal; });
+        subRes = subExp;
+      }
+    }
     var govMode = globalModes.length ? globalModes[0] : modes[0];
     var govByDir = { X: null, Y: null, Z: null, T: null };
     globalModes.forEach(function (gm) {
@@ -823,12 +896,32 @@
       if (gm.dirAxis === "T" && !govByDir.T) { govByDir.T = gm; }
     });
 
-    // 解析生效的控制模态列表
+    // 解析生效的控制模态列表：优先按主导方向覆盖（首个 X平动 / Y平动 / 扭转 / Z竖向），再按 λcr 升序补足
     var validSelected = (cfg.selectedModes || []).filter(function (mNo) {
       return mNo >= 1 && mNo <= modes.length;
     });
     if (!validSelected.length) {
-      validSelected = (globalModes.length ? globalModes : modes).slice(0, Math.min(3, modes.length)).map(function (m) { return m.mode; });
+      var picked = [];
+      var pickSet = {};
+      function addPick(mObj) {
+        if (mObj && !pickSet[mObj.mode]) {
+          pickSet[mObj.mode] = true;
+          picked.push(mObj.mode);
+        }
+      }
+      if (govMode) { addPick(govMode); }
+      if (sys.is3D) {
+        addPick(govByDir.X);
+        addPick(govByDir.Y);
+        addPick(govByDir.T);
+        addPick(govByDir.Z);
+      }
+      var pool = globalModes.length ? globalModes : modes;
+      for (var pi = 0; pi < pool.length && picked.length < (sys.is3D ? 4 : 3); pi++) {
+        addPick(pool[pi]);
+      }
+      picked.sort(function (a, b) { return a - b; });
+      validSelected = picked.slice(0, sys.is3D ? 4 : 3);
     }
 
     // 提取参考轴力映射（按母杆件取最大压力绝对值，供 effective_length.js 直接复用）
@@ -859,7 +952,10 @@
       },
       selectedModes: validSelected,
       refAxialByMember: refAxialByMember,
-      shiftUsed: subRes.shiftUsed
+      shiftUsed: subRes.shiftUsed,
+      numModesRequested: cfg.numModes,
+      numModesSolved: modes.length,
+      autoExpandedModes: autoExpanded
     };
   }
 
@@ -903,7 +999,8 @@
       rigidDiaphragm: args.rigidDiaphragm,
       NSUB: effNSUB,
       AMESH: args.AMESH != null ? args.AMESH : 2,
-      HMAX: args.HMAX != null ? Number(args.HMAX) : (args.AMESH != null ? 0 : 1.0)
+      HMAX: args.HMAX != null ? Number(args.HMAX) : (args.AMESH != null ? 0 : 1.0),
+      _needKsp: true
     };
 
     var sys = solverMod.assemble(baseAssembleCtx);
@@ -920,7 +1017,7 @@
     var comboScanSummary = null;
 
     if (refSpecs.length === 1) {
-      bestRun = solveSingleRefSpec(sys, fac, prep, refSpecs[0], cfg, solverMod, onProgress);
+      bestRun = solveSingleRefSpec(sys, fac, prep, refSpecs[0], cfg, solverMod, onProgress, args);
       if (!bestRun.ok) { return bestRun; }
     } else {
       // 多 ULS 组合批量扫描：定位最小整体 λ_cr 控制组合
@@ -929,7 +1026,7 @@
         if (onProgress) {
           onProgress(20 + Math.round(60 * ci / refSpecs.length), "多组合屈曲扫描 (" + (ci + 1) + "/" + refSpecs.length + "): " + refSpecs[ci].label);
         }
-        var cur = solveSingleRefSpec(sys, fac, prep, refSpecs[ci], cfg, solverMod, null);
+        var cur = solveSingleRefSpec(sys, fac, prep, refSpecs[ci], cfg, solverMod, null, args);
         if (cur && cur.ok) {
           comboScanSummary.push({
             refCaseKey: cur.refCaseKey,
@@ -983,6 +1080,9 @@
       refCaseLabel: bestRun.refCaseLabel,
       nDofFree: (sys.free || []).length,
       nModes: bestRun.modes.length,
+      numModesRequested: bestRun.numModesRequested || cfg.numModes,
+      numModesSolved: bestRun.numModesSolved || bestRun.modes.length,
+      autoExpandedModes: !!bestRun.autoExpandedModes,
       globalCount: bestRun.globalCount,
       localCount: bestRun.localCount,
       governingGlobalMode: bestRun.governingGlobalMode,
@@ -1099,6 +1199,7 @@
     normalizeCfg: normalizeCfg,
     run: run,
     getModeAna: getModeAna,
+    getImperfectionAna: getImperfectionAna,
     classifyStabilityByLambda: classifyStabilityByLambda,
     renderReportHtml: renderReportHtml
   };
