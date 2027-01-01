@@ -515,9 +515,20 @@
     };
   }
 
-  /* ==================== 4. 模态特征值求解（移频子空间迭代 + 稀疏 Skyline LDL^T） ==================== */
+  var _modalMethod = "ritz"; // "ritz" (默认，YJK/ETABS 同款 Block LDR) | "subspace" (Bathe 子空间迭代)
+  function normalizeModalMethod(m) {
+    return String(m || "ritz").trim().toLowerCase() === "subspace" ? "subspace" : "ritz";
+  }
+  function setModalMethod(m) {
+    _modalMethod = normalizeModalMethod(m);
+    return _modalMethod;
+  }
+  function getModalMethod() { return _modalMethod; }
 
-  function solveModes(sys, massInfo, storyInfo, sp, maxModes, onProgress, includeVertical) {
+  /* ==================== 4. 模态特征值求解（默认 Block Ritz / LDR，保留子空间迭代） ==================== */
+
+  function solveModes(sys, massInfo, storyInfo, sp, maxModes, onProgress, includeVertical, modalMethod) {
+    var effMethod = normalizeModalMethod(modalMethod || _modalMethod);
     var ndof = sys.ndof, is3D = !!sys.is3D, all3 = sys.all3;
     var master = [], slave = [];
     for (var d = 0; d < ndof; d++) {
@@ -622,10 +633,157 @@
     var qTarget = exactSmall ? nm : Math.min(nm, Math.max(nWant + 8, Math.min(nWant * 2, nWant + 16)));
     var Vm = []; // 长度为 q，每个元素为 Float64Array(nm)
     var finalLams = [];
-    var finalPhis = []; // 每个元素为完整 ndof Array
+    var finalPhis = []; // 每个元素为完整 ndof Array / TypedArray
     var freeMap = fac.free;
+    var usedRitz = false;
 
-    if (exactSmall) {
+    // 路径 A：WASM FE Rust 原生 Block Ritz（最快、最低内存，仅 2 块 nf×p 缓冲 + 3 列回代）
+    if (effMethod === "ritz" && is3D && !includeVertical && fac._fe && typeof fac._fe.solveModesRitz === "function") {
+      if (onProgress) { onProgress(25, "Rust WASM Block Ritz (LDR) 求解前 " + nWant + " 阶振型..."); }
+      var mNodalW = new Float64Array(all3.length);
+      for (var giW = 0; giW < all3.length; giW++) {
+        mNodalW[giW] = (massInfo.nodeW[giW] || 0) / G_ACC;
+      }
+      var ritzW = fac._fe.solveModesRitz(mNodalW, nWant);
+      if (ritzW && ritzW.count > 0) {
+        usedRitz = true;
+        var twoPiW = 2 * Math.PI;
+        for (var kW = 0; kW < ritzW.count; kW++) {
+          var omW = twoPiW / Math.max(1e-12, ritzW.periods[kW]);
+          finalLams.push(omW * omW);
+          // 独立 Float32Array 拷贝（允许后续统一符号翻转，且内存仅 Float64Array 一半）
+          finalPhis.push(new Float32Array(ritzW.modesF32.subarray(kW * ndof, (kW + 1) * ndof)));
+        }
+        if (onProgress) { onProgress(48, "Block Ritz 振型求解完成（" + finalLams.length + " 阶）"); }
+      }
+    }
+
+    // 路径 B：纯 JS Block Load-Dependent Ritz（支持 JS Skyline / 2D / 含竖向地震）
+    if (!usedRitz && effMethod === "ritz" && !exactSmall) {
+      usedRitz = true;
+      var rSeeds = is3D ? (includeVertical ? [rx, ry, rth, rz] : [rx, ry, rth]) : [rx, rz];
+      var bLen0 = rSeeds.length;
+      var pMaxR = Math.min(nm, nWant);
+      var QfreeR = []; // 每列为 Float64Array(nf)（M-正交 Ritz 基）
+      var QmR = [];    // 对应质量自由度视图 Float64Array(nm)
+      var KQmR = [];   // 对应 f_cand = K * q 的质量自由度视图（精确线性维护，零 K 乘！）
+      var prevStartR = 0, prevEndR = 0, stepR = 0;
+      var rhsR = new Float64Array(nf);
+
+      while (QfreeR.length < pMaxR) {
+        stepR++;
+        var fBlockM = [];
+        if (stepR === 1) {
+          for (var s0 = 0; s0 < bLen0; s0++) {
+            var fm0 = new Float64Array(nm);
+            var hasNz0 = false;
+            for (var i0r = 0; i0r < nm; i0r++) {
+              var fv0 = mVals[i0r] * rSeeds[s0][master[i0r]];
+              fm0[i0r] = fv0;
+              if (Math.abs(fv0) > 1e-18) { hasNz0 = true; }
+            }
+            if (hasNz0) { fBlockM.push(fm0); }
+          }
+        } else {
+          for (var cPrev = prevStartR; cPrev < prevEndR; cPrev++) {
+            var fmN = new Float64Array(nm);
+            var qPrev = QmR[cPrev];
+            for (var iNr = 0; iNr < nm; iNr++) { fmN[iNr] = mVals[iNr] * qPrev[iNr]; }
+            fBlockM.push(fmN);
+          }
+        }
+        if (!fBlockM.length) { break; }
+
+        var stStartR = QfreeR.length;
+        for (var bc = 0; bc < fBlockM.length && QfreeR.length < pMaxR; bc++) {
+          var fCandM = fBlockM[bc];
+          rhsR.fill(0);
+          for (var ir = 0; ir < nm; ir++) { rhsR[masterFreeIdx[ir]] = fCandM[ir]; }
+          var xCandF = fac.solveFree(rhsR);
+          var xCandM = new Float64Array(nm);
+          var rawN2 = 0;
+          for (var imR = 0; imR < nm; imR++) {
+            var xvR = xCandF[masterFreeIdx[imR]];
+            xCandM[imR] = xvR;
+            rawN2 += xvR * fCandM[imR];
+          }
+          if (!isFinite(rawN2) || rawN2 <= 1e-30) { continue; }
+          var fWorkM = new Float64Array(fCandM);
+
+          // 双遍 Modified M-Gram-Schmidt 正交化（同步线性更新 fWorkM = K * xCand）
+          for (var passR = 0; passR < 2; passR++) {
+            for (var jq = 0; jq < QfreeR.length; jq++) {
+              var qjm = QmR[jq], qjf = QfreeR[jq], kqjm = KQmR[jq];
+              var dotR = 0;
+              for (var idR = 0; idR < nm; idR++) { dotR += mVals[idR] * qjm[idR] * xCandM[idR]; }
+              if (Math.abs(dotR) > 0) {
+                for (var idF = 0; idF < nf; idF++) { xCandF[idF] -= dotR * qjf[idF]; }
+                for (var idM = 0; idM < nm; idM++) {
+                  xCandM[idM] -= dotR * qjm[idM];
+                  fWorkM[idM] -= dotR * kqjm[idM];
+                }
+              }
+            }
+          }
+          var nrm2R = 0;
+          for (var inR = 0; inR < nm; inR++) { nrm2R += mVals[inR] * xCandM[inR] * xCandM[inR]; }
+          if (!isFinite(nrm2R) || nrm2R <= rawN2 * 1e-18) { continue; }
+          var invR = 1 / Math.sqrt(nrm2R);
+          for (var sF = 0; sF < nf; sF++) { xCandF[sF] *= invR; }
+          for (var sM = 0; sM < nm; sM++) { xCandM[sM] *= invR; fWorkM[sM] *= invR; }
+          QfreeR.push(xCandF);
+          QmR.push(xCandM);
+          KQmR.push(fWorkM);
+        }
+        if (QfreeR.length === stStartR) { break; }
+        prevStartR = stStartR;
+        prevEndR = QfreeR.length;
+        if (onProgress) {
+          onProgress(15 + Math.min(35, Math.round((QfreeR.length / Math.max(1, pMaxR)) * 35)),
+            "Block Ritz 生成振型基（" + QfreeR.length + "/" + pMaxR + "）");
+        }
+      }
+
+      var qCntR = QfreeR.length;
+      if (qCntR > 0) {
+        var KsubR = zeros(qCntR, qCntR);
+        for (var aR = 0; aR < qCntR; aR++) {
+          var qaM = QmR[aR], kqaM = KQmR[aR];
+          for (var bR = aR; bR < qCntR; bR++) {
+            var qbM = QmR[bR], kqbM = KQmR[bR];
+            var skR = 0;
+            for (var iKR = 0; iKR < nm; iKR++) { skR += qaM[iKR] * kqbM[iKR] + qbM[iKR] * kqaM[iKR]; }
+            skR *= 0.5;
+            KsubR[aR][bR] = skR; KsubR[bR][aR] = skR;
+          }
+        }
+        var eigR = jacobiEigenSymmetric(KsubR); // 升序 λ
+        for (var mR = 0; mR < qCntR && finalLams.length < nWant; mR++) {
+          var lamR = eigR.values[mR];
+          if (!isFinite(lamR) || lamR <= 1e-10) { continue; }
+          var phiR = new Array(ndof).fill(0);
+          for (var kR = 0; kR < qCntR; kR++) {
+            var zk = eigR.vectors[kR][mR];
+            if (Math.abs(zk) < 1e-30) { continue; }
+            var qkF = QfreeR[kR];
+            for (var fiR = 0; fiR < nf; fiR++) { phiR[freeMap[fiR]] += zk * qkF[fiR]; }
+          }
+          var gmR = 0;
+          for (var iMR = 0; iMR < nm; iMR++) { var pMR = phiR[master[iMR]]; gmR += mVals[iMR] * pMR * pMR; }
+          if (gmR <= 1e-18) { continue; }
+          var invGmR = 1 / Math.sqrt(gmR);
+          for (var dR = 0; dR < ndof; dR++) { phiR[dR] *= invGmR; }
+          finalLams.push(lamR);
+          finalPhis.push(phiR);
+        }
+      }
+      if (onProgress) { onProgress(48, "Block Ritz 振型求解完成（" + finalLams.length + " 阶）"); }
+    }
+
+    if (usedRitz) {
+      // 直接跳至统一模态后处理（periodFactor / 有效质量 / 扭转系数）
+      exactSmall = true;
+    } else if (exactSmall) {
       // 小规模精确快径：直接构造柔度对称阵 D = M^{1/2} K^{-1} M^{1/2}（特征值 μ = 1/ω²，不平方条件数，竖向高频振型亦达机器精度）
       var rhsBuf0 = new Float64Array(nf);
       var Xcols = new Array(nm);
@@ -1769,7 +1927,7 @@
         }
         areaElemsComb[ai] = {
           aid: da.aid, etype: da.etype, kind: da.kind, shell6: da.shell6, g: da.g, t: da.t,
-          plane: da.plane, area: da.area, cx: cx, cy: cy, cz: cz, s: sObj
+          plane: da.plane, fr: da.fr || null, area: da.area, cx: cx, cy: cy, cz: cz, s: sObj
         };
       }
     } else {
@@ -1816,10 +1974,22 @@
       effMassDir += isVert ? md.massPartZ : (cosA * cosA * md.massPartX + sinA * sinA * md.massPartY);
     });
 
+    // 逐振型积分墙肢截面内力后再做 CQC/SRSS 组合（保留反号相关性，避免先应力 CQC 失真）
+    var pierForcesComb = null;
+    var wallEngRS = global.FrameWallDesign || (typeof require === "function" ? (function () { try { return require("./wall_design.js"); } catch (e) { return null; } })() : null);
+    if (wallEngRS && typeof wallEngRS.computeModalPierForces === "function" && sys.areaElems && sys.areaElems.length) {
+      try {
+        pierForcesComb = wallEngRS.computeModalPierForces(sys, unitModePack, modeScales, rhoMat, method, storyAdjForZ);
+      } catch (ePF) {
+        pierForcesComb = null;
+      }
+    }
+
     var anaOut = {
       nodes: sys.nodes, all: sys.all, all3: is3D ? sys.all3 : undefined,
       elems: elemsComb, u: uComb, ok: true, idx: sys.idx, byMember: byMember,
       areaElems: areaElemsComb, areaNodal: areaNodal, areaGrid: sys.areaGrid || {},
+      pierForces: pierForcesComb || undefined,
       shellCuts: {}, cutResults: {}, dof: st, is3D: is3D,
       isSpectrum: true, spectrumMethod: method, spectrumDir: dirDef.key,
       res: {
@@ -1926,21 +2096,24 @@
       HMAX: args.HMAX != null ? Number(args.HMAX) : (args.AMESH != null ? 0 : 1.0)
     };
     var sys = solverMod.assemble(baseAssembleCtx);
-    if (!sys || (!sys.Ksp && !sys.K)) { return { ok: false, error: "刚度矩阵装配失败" }; }
+    if (!sys || (!sys.Ksp && !sys.K && !sys.factor)) { return { ok: false, error: "刚度矩阵装配失败" }; }
 
     // 2. 装配质量与楼层信息（若为两端全约束单跨简支梁且 NSUB=1 无内部自由质量节点，自动按 NSUB=4 重装）
     var massInfo = assembleMass(sys, args, cfg);
     if (massInfo.totalActiveMassX <= 1e-12 && massInfo.totalActiveMassY <= 1e-12 && massInfo.totalActiveMassZ <= 1e-12 &&
         baseAssembleCtx.model && (baseAssembleCtx.model.members || []).length > 0 && (baseAssembleCtx.NSUB || 1) < 4) {
       sys = solverMod.assemble(Object.assign({}, baseAssembleCtx, { NSUB: 4 }));
-      if (sys && (sys.Ksp || sys.K)) { massInfo = assembleMass(sys, args, cfg); }
+      if (sys && (sys.Ksp || sys.K || sys.factor)) { massInfo = assembleMass(sys, args, cfg); }
     }
     var storyInfo = buildStories(sys, massInfo);
 
-    // 3. 模态特征值求解（移频子空间迭代）
+    // 3. 模态特征值求解（全系统默认 Block Ritz / LDR，保留子空间迭代）
     var includeVertical = !!(cfg.vertSeismic || args.includeVertical);
-    if (onProgress) { onProgress(15, "子空间迭代求解前 " + nModesReq + " 阶模态..."); }
-    var eigRes = solveModes(sys, massInfo, storyInfo, sp, nModesReq, onProgress, includeVertical);
+    var modalMethod = normalizeModalMethod(args.modalMethod || cfg.modalMethod || _modalMethod);
+    if (onProgress) {
+      onProgress(15, (modalMethod === "ritz" ? "Block Ritz (LDR) 求解前 " : "子空间迭代求解前 ") + nModesReq + " 阶模态...");
+    }
+    var eigRes = solveModes(sys, massInfo, storyInfo, sp, nModesReq, onProgress, includeVertical, modalMethod);
     if (!eigRes.ok) { return { ok: false, error: eigRes.error || "特征值求解失败" }; }
     var modes = eigRes.modes;
     var rhoMat = buildCorrelationMatrix(modes, sp.zeta);
@@ -2348,10 +2521,12 @@
     }
   }
 
-  var api = {
+    var api = {
     version: VERSION,
     ALPHA_MAX_TABLE: ALPHA_MAX_TABLE,
     LEVEL_LABELS: LEVEL_LABELS,
+    setModalMethod: setModalMethod,
+    getModalMethod: getModalMethod,
     spectrumParams: spectrumParams,
     spectrumAlpha: spectrumAlpha,
     cqcRho: cqcRho,

@@ -224,6 +224,14 @@
           <span class="rib-sep"></span>
           <button type="button" class="rbtn" data-rclick="btn-os-import" data-i18n="rib.osImport">读取 .py/.tcl</button>
           <span class="rib-spacer"></span>
+          <select id="sel-modal-method" class="rbtn" style="padding:2px 6px;height:26px;font-size:12px;width:auto;" title="切换振型求解算法：Ritz（默认，YJK 同款 Block LDR，快速满足 90% 有效质量）/ 子空间迭代（严格收敛于最低阶特征对）">
+            <option value="ritz" selected>振型: Ritz (默认)</option>
+            <option value="subspace">振型: 子空间</option>
+          </select>
+          <select id="sel-shell-formulation" class="rbtn" style="padding:2px 6px;height:26px;font-size:12px;width:auto;" title="切换剪力墙/楼板 4 节点壳元公式：Allman+QM6（默认，近 YJK NQ6* 技术路线）/ OpenSees MITC4（用于与 OpenSees 非线性/弹塑性及基准对账）">
+            <option value="allman_qm6" selected>壳元: Allman+QM6 (默认)</option>
+            <option value="mitc4">壳元: OpenSees (MITC4)</option>
+          </select>
           <select id="sel-solver-engine" class="rbtn" style="padding:2px 6px;height:26px;font-size:12px;width:auto;" title="切换求解引擎：faer WASM（默认）/ JS Skyline / OpenSees (xara)">
             <option value="faer_wasm" selected>faer WASM</option>
             <option value="js_skyline">JS Skyline</option>
@@ -1528,6 +1536,7 @@
             <button type="button" class="on" data-rplayer="beams" title="显示/隐藏梁与连梁配筋（YJK 三段纵筋+箍筋）">梁</button>
             <button type="button" class="on" data-rplayer="columns" title="显示/隐藏柱与斜撑配筋">柱</button>
             <button type="button" class="on" data-rplayer="walls" title="显示/隐藏剪力墙与边缘构件配筋">墙</button>
+            <button type="button" class="on" data-rplayer="edges" title="显示/隐藏剪力墙边缘构件 (YBZ/GBZ/DZ) 阴影区与编号标注">边缘</button>
             <button type="button" class="on" data-rplayer="joints" title="显示/隐藏节点核心区受剪提示">核</button>
             <span class="rp-sep"></span>
             <button type="button" data-rplayer="slabs" title="切换至楼板配筋简图（板底双向正筋+四边支座负筋，与梁柱墙核互斥）">板</button>
@@ -2058,6 +2067,7 @@
 <script src="retro_section_toolbox.js"></script>
 <script src="second_order.js"></script>
 <script src="effective_length.js"></script>
+<script src="wall_design.js"></script>
 <script src="design.js"></script>
 <script src="overall_report.js"></script>
 <script src="calcbook.js"></script>
@@ -13713,6 +13723,38 @@
 <script>
 (function () {
   var sel = document.getElementById("sel-solver-engine");
+  var selModal = document.getElementById("sel-modal-method");
+  if (selModal && window.FrameResponseSpectrum && FrameResponseSpectrum.setModalMethod) {
+    var savedModal = null;
+    try { savedModal = localStorage.getItem("framelab_modal_method"); } catch (_) {}
+    var initModal = (savedModal === "subspace") ? "subspace" : "ritz";
+    selModal.value = initModal;
+    FrameResponseSpectrum.setModalMethod(initModal);
+    selModal.addEventListener("change", function () {
+      var mm = (selModal.value === "subspace") ? "subspace" : "ritz";
+      try { localStorage.setItem("framelab_modal_method", mm); } catch (_) {}
+      FrameResponseSpectrum.setModalMethod(mm);
+    });
+  }
+  var selShell = document.getElementById("sel-shell-formulation");
+  if (selShell && window.FrameSolver && FrameSolver.setShellFormulation) {
+    var savedShell = null;
+    try { savedShell = localStorage.getItem("framelab_shell_formulation"); } catch (_) {}
+    var initShell = (savedShell === "mitc4") ? "mitc4" : "allman_qm6";
+    selShell.value = initShell;
+    FrameSolver.setShellFormulation(initShell);
+    selShell.addEventListener("change", function () {
+      var sf = (selShell.value === "mitc4") ? "mitc4" : "allman_qm6";
+      try { localStorage.setItem("framelab_shell_formulation", sf); } catch (_) {}
+      FrameSolver.setShellFormulation(sf);
+      if (FrameSolver.clearFactorCache) { FrameSolver.clearFactorCache(); }
+      if (!sel || (sel.value !== "opensees" && sel.value !== "opensees_umfpack" && sel.value !== "faer_native")) {
+        if (typeof window.FrameLab !== "undefined" && typeof window.FrameLab.analyze === "function") {
+          try { window.FrameLab.analyze(); } catch (_) {}
+        }
+      }
+    });
+  }
   if (!sel || !window.FrameSolver || !FrameSolver.setSolverEngine) { return; }
   var saved = null;
   try { saved = localStorage.getItem("framelab_solver_engine"); } catch (_) {}

@@ -1,15 +1,16 @@
 [package]
 name = "framelab_faer_wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "FrameLab supernodal sparse LDLT/Cholesky solver powered by Rust faer (WASM)"
+description = "FrameLab Rust FE assembly + rigid diaphragm condensation + supernodal sparse Cholesky solver powered by faer (WASM)"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
 faer = { version = "0.24", default-features = false, features = ["std", "sparse"] }
+fe_core = { path = "../fe_core" }
 
 [profile.release]
 opt-level = 3

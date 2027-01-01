@@ -40,7 +40,42 @@ def _write_status(status_file: str, stage: str, progress: int, message: str, err
         pass
 
 
+def bootstrap_opensees_dll_paths() -> None:
+    """Windows 下补充 .venv/Library/bin 与 .venv/bin 至 DLL 搜索路径，避免 OpenSeesRT.dll 加载失败。"""
+    if sys.platform != "win32":
+        return
+    bases = [sys.prefix, os.path.dirname(os.path.abspath(sys.prefix))]
+    try:
+        import site
+        for sp in list(site.getsitepackages()) + [site.getusersitepackages()]:
+            if sp:
+                bases.append(os.path.dirname(os.path.dirname(os.path.abspath(sp))))
+    except Exception:
+        pass
+    # 兜底包含仓库内 .venv
+    bases.append(os.path.join(REPO_ROOT, ".venv"))
+    seen = set()
+    cur_path = os.environ.get("PATH", "")
+    path_parts = [p for p in cur_path.split(os.pathsep) if p]
+    prepend = []
+    for base in bases:
+        for sub in (os.path.join(base, "Library", "bin"), os.path.join(base, "bin")):
+            norm = os.path.normcase(os.path.abspath(sub))
+            if norm in seen or not os.path.isdir(sub):
+                continue
+            seen.add(norm)
+            if sub not in path_parts:
+                prepend.append(sub)
+            try:
+                os.add_dll_directory(sub)
+            except Exception:
+                pass
+    if prepend:
+        os.environ["PATH"] = os.pathsep.join(prepend + path_parts)
+
+
 def _import_opensees():
+    bootstrap_opensees_dll_paths()
     try:
         import xara
         return "xara", xara
@@ -54,23 +89,80 @@ def _import_opensees():
     return None, None
 
 
-def _select_sparse_system(ops, ndof: int, preferred: str = "") -> str:
-    """默认首选 Mumps，其次 UmfPack（避开 SuperLU 模态漏基频与 BandGeneral 内存墙）。"""
-    pref = (preferred or "").strip()
+def probe_available_solvers() -> Dict[str, Any]:
+    """探测本机 OpenSees 实际编译内置的稀疏求解器列表（供 /api/health 与前端提示）。"""
+    lib_kind, mod = _import_opensees()
+    if not mod:
+        return {"ok": False, "lib": None, "solvers": {}, "mumps_ready": False}
+    candidates = ["Mumps", "UmfPack", "SuperLU", "SparseSYM", "ProfileSPD", "BandGeneral"]
+    solvers: Dict[str, bool] = {}
+    for name in candidates:
+        try:
+            if lib_kind == "xara":
+                ops = mod.Model(ndm=3, ndf=6)
+            else:
+                mod.wipe()
+                mod.model("basic", "-ndm", 3, "-ndf", 6)
+                ops = mod
+            ops.node(1, 0.0, 0.0, 0.0)
+            ops.node(2, 1.0, 0.0, 0.0)
+            ops.fix(1, 1, 1, 1, 1, 1, 1)
+            ops.geomTransf("Linear", 1, 0.0, 0.0, 1.0)
+            ops.element("elasticBeamColumn", 1, 1, 2, 0.1, 3.0e7, 1.2e7, 1e-3, 1e-3, 1e-3, 1)
+            ops.timeSeries("Linear", 1)
+            ops.pattern("Plain", 1, 1)
+            ops.load(2, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0)
+            ops.constraints("Plain")
+            ops.numberer("AMD")
+            ops.system(name)
+            ops.test("NormDispIncr", 1e-8, 10)
+            ops.algorithm("Linear")
+            ops.integrator("LoadControl", 1.0)
+            ops.analysis("Static")
+            solvers[name] = (ops.analyze(1) == 0)
+        except Exception:
+            solvers[name] = False
+    return {
+        "ok": True,
+        "lib": lib_kind,
+        "solvers": solvers,
+        "mumps_ready": bool(solvers.get("Mumps")),
+    }
+
+
+def _select_sparse_system(ops, ndof: int, preferred: str = "") -> tuple:
+    """默认首选 Mumps，其次 UmfPack（避开 SuperLU 模态漏基频与 BandGeneral 内存墙）。
+
+    返回 (chosen_system, fallback_from_or_empty)。
+    """
+    pref = (preferred or "Mumps").strip()
     if pref.lower() == "umfpack":
         order = ["UmfPack", "Mumps", "ProfileSPD"]
     elif pref:
         order = [pref, "Mumps", "UmfPack", "ProfileSPD"]
     else:
         order = ["Mumps", "UmfPack", "ProfileSPD"]
+    seen = set()
+    uniq_order = []
     for name in order:
+        k = name.lower()
+        if k not in seen:
+            seen.add(k)
+            uniq_order.append(name)
+    for name in uniq_order:
         try:
             ops.system(name)
-            return name
+            fallback_from = pref if (name.lower() != pref.lower()) else ""
+            if fallback_from:
+                sys.stderr.write(f"[OpenSees] 请求的稀疏求解器 '{fallback_from}' 当前环境不可用，已自动回退为 '{name}'。\n")
+            return name, fallback_from
         except Exception:
             continue
     ops.system("BandGeneral")
-    return "BandGeneral"
+    fallback_from = pref if pref.lower() != "bandgeneral" else ""
+    if fallback_from:
+        sys.stderr.write(f"[OpenSees] 请求的稀疏求解器 '{fallback_from}' 当前环境不可用，已自动回退为 'BandGeneral'。\n")
+    return "BandGeneral", fallback_from
 
 
 def _select_numberer(ops, preferred: str = "AMD") -> str:
@@ -151,7 +243,9 @@ def run_opensees_job(model_db_path: str, result_db_path: str, status_file: str, 
         st = shell_sec_cache.get(key)
         if st is None:
             st = sec_tag
-            ops.section("ElasticMembranePlateSection", st, sh["E"], sh["nu"], sh["t"], sh["gamma"] / 9.80665)
+            # 壳元截面质量密度置 0.0：模态分析时已在节点集中质量 ops.mass(|Fd_z|/g) 中统一计入
+            # 全部梁/墙自重与恒载附加质量，避免 ShellMITC4 与节点质量重复计入导致周期偏长。
+            ops.section("ElasticMembranePlateSection", st, sh["E"], sh["nu"], sh["t"], 0.0)
             shell_sec_cache[key] = st
             sec_tag += 1
         n0, n1, n2, n3 = sh["nodes"]
@@ -163,9 +257,17 @@ def run_opensees_job(model_db_path: str, result_db_path: str, status_file: str, 
     F_cases = _assemble_loads(mesh, snapshot, auto_sw=opts.get("autoSelfWeight", opts.get("autoSw", True)))
     case_ids = list(F_cases.keys())
 
+    req_sys = str(opts.get("sparseSolver") or "Mumps")
+    req_shell = str(opts.get("shellFormulation") or (snapshot.get("D") or {}).get("shellFormulation") or "allman_qm6").strip().lower()
+    if req_shell != "mitc4":
+        sys.stderr.write("[OpenSees] 提示：OpenSees 原生采用 ShellMITC4（用于基准对账与后续非线性/弹塑性分析），本次按原生 ShellMITC4 求解。\n")
+        shell_note = "mitc4 (OpenSees 原生 ShellMITC4)"
+    else:
+        shell_note = "mitc4"
     ops.constraints("Transformation")
     chosen_num = _select_numberer(ops, str(opts.get("numberer") or "AMD"))
-    chosen_sys = _select_sparse_system(ops, ndof, str(opts.get("sparseSolver") or "Mumps"))
+    chosen_sys, fallback_from = _select_sparse_system(ops, ndof, req_sys)
+    sys_note = f"{chosen_sys} (由 {fallback_from} 回退)" if fallback_from else chosen_sys
     ops.test("NormDispIncr", 1e-8, 10)
     ops.algorithm("Linear")
     ops.integrator("LoadControl", 1.0)
@@ -175,7 +277,10 @@ def run_opensees_job(model_db_path: str, result_db_path: str, status_file: str, 
     try:
         writer.set_meta("model_version", model_ver)
         writer.set_meta("engine", "opensees")
-        writer.set_meta("solver_detail", f"{lib_kind} / system={chosen_sys} / numberer={chosen_num}")
+        writer.set_meta("shell_formulation", shell_note)
+        writer.set_meta("solver_requested", req_sys)
+        writer.set_meta("solver_fallback_from", fallback_from)
+        writer.set_meta("solver_detail", f"{lib_kind} / system={sys_note} / numberer={chosen_num}")
         writer.set_meta("ndof", ndof)
         writer.set_meta("n_nodes", n_nodes)
         writer.set_meta("n_members", len(mesh["beams"]))
@@ -273,12 +378,14 @@ def run_opensees_job(model_db_path: str, result_db_path: str, status_file: str, 
         writer.set_meta("elapsed_sec", round(elapsed, 3))
         writer.set_summary("overall", {
             "engine": "opensees",
-            "solverDetail": chosen_sys,
+            "solverRequested": req_sys,
+            "solverFallbackFrom": fallback_from,
+            "solverDetail": sys_note,
             "ndof": ndof, "elapsedSec": round(elapsed, 3),
             "cases": case_summaries, "modes": modes_summary,
         })
         writer.commit_and_publish()
-        _write_status(status_file, "done", 100, f"OpenSees ({chosen_sys}) 求解完成 ({elapsed:.2f}s)")
+        _write_status(status_file, "done", 100, f"OpenSees ({sys_note}) 求解完成 ({elapsed:.2f}s)")
     except Exception:
         writer.abort()
         raise

@@ -5220,11 +5220,11 @@
 
   /* ---------------- 8A. GB 50011 规范抗震内力调整全链条 ---------------- */
   var SEISMIC_AMP_TBL = {
-    "1":    { etaC: 1.7, etaC0: 1.7,  etaVb: 1.3, etaVc: 1.5, weakAmp: 1.25, wallMuLim: 0.40, wallYbzLim: 0.10 },
-    "2":    { etaC: 1.5, etaC0: 1.5,  etaVb: 1.2, etaVc: 1.3, weakAmp: 1.15, wallMuLim: 0.50, wallYbzLim: 0.20 },
+    "1":    { etaC: 1.7, etaC0: 1.7,  etaVb: 1.3, etaVc: 1.5, weakAmp: 1.25, wallMuLim: 0.50, wallYbzLim: 0.20 },
+    "2":    { etaC: 1.5, etaC0: 1.5,  etaVb: 1.2, etaVc: 1.3, weakAmp: 1.15, wallMuLim: 0.60, wallYbzLim: 0.30 },
     "3":    { etaC: 1.3, etaC0: 1.3,  etaVb: 1.1, etaVc: 1.2, weakAmp: 1.15, wallMuLim: 0.60, wallYbzLim: 0.30 },
-    "4":    { etaC: 1.2, etaC0: 1.15, etaVb: 1.0, etaVc: 1.1, weakAmp: 1.15, wallMuLim: 0.60, wallYbzLim: 0.30 },
-    "none": { etaC: 1.0, etaC0: 1.0,  etaVb: 1.0, etaVc: 1.0, weakAmp: 1.00, wallMuLim: 0.60, wallYbzLim: 0.30 }
+    "4":    { etaC: 1.2, etaC0: 1.15, etaVb: 1.0, etaVc: 1.1, weakAmp: 1.15, wallMuLim: 0.60, wallYbzLim: 99 },
+    "none": { etaC: 1.0, etaC0: 1.0,  etaVb: 1.0, etaVc: 1.0, weakAmp: 1.00, wallMuLim: 0.60, wallYbzLim: 99 }
   };
 
   function buildSeismicContext(model, nodesMap, args) {
@@ -6741,11 +6741,40 @@
       var zj = (nj.z != null) ? Number(nj.z) : Number(nj.y || 0);
       return Math.max(zi, zj);
     }
-    var v02qSummary = { enabled: !!args.v02qAdj, appliedCount: 0, maxAmp: 1.0, byStory: [] };
+    // 预运行剪力墙（墙肢/边缘构件/壳梁）设计引擎，提取真实楼层墙剪力 ΣVw 用于 0.2V0 调整与下游出图算量
+    var wallEngDesign = global.FrameWallDesign || (typeof require === "function" ? (function () { try { return require("./wall_design.js"); } catch (e) { return null; } })() : null);
+    var wallResAll = null;
+    if (wallEngDesign && typeof wallEngDesign.designAllWalls === "function" && model && (model.areas || []).length) {
+      try {
+        wallResAll = wallEngDesign.designAllWalls({
+          model: model, ana: ana,
+          caseAnas: args.caseAnas || null, combos: args.combos || null,
+          areaSec: args.areaSec, areaMat: args.areaMat, areaRebar: args.areaRebar,
+          memSec: args.memSec, overallCfg: args.overallCfg || {},
+          seismicId: args.seismicId || "none",
+          wallSeismicGrade: args.wallSeismicGrade || (args.overallCfg && args.overallCfg.wallSeismicGrade) || args.seismicId || "none",
+          wallHorizSpacing: args.wallHorizSpacing,
+          wallVertSpacing: args.wallVertSpacing,
+          wallVertRho: args.wallVertRho,
+          edgeCombineMode: args.edgeCombineMode,
+          wallDesignMode: args.wallDesignMode,
+          compositeWallSets: args.compositeWallSets,
+          weakStories: args.weakStories || [],
+          liveColReduce: !!(args.liveColReduce || (args.overallCfg && args.overallCfg.liveColReduce))
+        });
+      } catch (eWD) {
+        wallResAll = null;
+      }
+    }
+
+    var v02qSummary = { enabled: !!args.v02qAdj, appliedCount: 0, maxAmp: 1.0, byStory: [], usedRealWallShear: false };
     var v02qStoryAmp = {};
     if (args.v02qAdj && storyZs.length >= 2) {
-      var hasWallAreas = (model.areas || []).some(function (a) { return a && (a.role === "wall" || a.isWall); });
-      if (hasWallAreas || args.structSys === "frame_wall" || args.structSys === "frame_core") {
+      var hasWallAreas = (model.areas || []).some(function (a) { return a && (a.role === "wall" || a.isWall || (a.meta && a.meta.source === "stdWall")); });
+      var realSwMap = (wallResAll && wallResAll.storyWallShear) || {};
+      var hasRealWallShear = Object.keys(realSwMap).length > 0;
+      if (hasRealWallShear) { v02qSummary.usedRealWallShear = true; }
+      if (hasWallAreas || hasRealWallShear || args.structSys === "frame_wall" || args.structSys === "frame_core") {
         var storyVf = {}, maxVfAll = 0;
         allMems.forEach(function (mm) {
           if (mm.isWallEmbed) { return; }
@@ -6761,7 +6790,9 @@
         var wallShareEst = hasWallAreas ? 3.5 : 0;
         Object.keys(storyVf).forEach(function (k) {
           var vf = storyVf[k] || 0;
-          var v0 = vf * (1 + wallShareEst);
+          var rsw = realSwMap[k];
+          var vwReal = rsw ? Math.max(Number(rsw.Vx) || 0, Number(rsw.Vy) || 0) : 0;
+          var v0 = (vwReal > 1e-6) ? (vf + vwReal) : (vf * (1 + wallShareEst));
           if (vf > 1e-6 && v0 > 1e-6 && vf < 0.2 * v0) {
             var target = Math.min(0.2 * v0, 1.5 * Math.max(vf, maxVfAll));
             var amp = Math.max(1.0, Math.min(2.0, target / vf));
@@ -6770,7 +6801,7 @@
               v02qSummary.appliedCount++;
               if (amp > v02qSummary.maxAmp) { v02qSummary.maxAmp = amp; }
             }
-            v02qSummary.byStory.push({ story: +k, vf: vf, v0: v0, ratio: vf / v0, amp: amp });
+            v02qSummary.byStory.push({ story: +k, vf: vf, vw: vwReal, v0: v0, realWallShear: vwReal > 1e-6, ratio: vf / v0, amp: amp });
           }
         });
       }
@@ -7190,6 +7221,15 @@
     }
 
     var areaRes = designAllAreas(model, ana, args);
+    if (wallResAll && wallResAll.areasCompat) {
+      var compatKeys = Object.keys(wallResAll.areasCompat);
+      if (compatKeys.length) {
+        compatKeys.forEach(function (ak) { areaRes.areas[ak] = wallResAll.areasCompat[ak]; });
+        var wUnsafe = 0;
+        Object.keys(areaRes.areas).forEach(function (ak) { if (areaRes.areas[ak] && !areaRes.areas[ak].ok) { wUnsafe++; } });
+        areaRes.summary.unsafe = wUnsafe;
+      }
+    }
     var jointRes = checkAllJointCores(model, nodesMap, members, args);
     var H = 0;
     (model.nodes || []).forEach(function (n) { var vv = (n && isFinite(n.z)) ? n.z : (n.y || 0); H = Math.max(H, vv); });
@@ -7199,6 +7239,12 @@
       beamChains: beamChains,
       beamMergeSummary: beamMergeSummary,
       areas: areaRes.areas, areaSummary: areaRes.summary,
+      wallPiers: wallResAll ? wallResAll.piers : [],
+      edgeMembers: wallResAll ? wallResAll.edgeMembers : [],
+      spandrels: wallResAll ? wallResAll.spandrels : [],
+      compositeGroups: wallResAll ? wallResAll.compositeGroups : [],
+      storyWallShear: wallResAll ? wallResAll.storyWallShear : {},
+      wallSummary: wallResAll ? wallResAll.summary : null,
       joints: jointRes.joints, jointSummary: jointRes.summary,
       stories: sd.stories, maxDrift: sd.maxRatio,
       topDisp: topDisp, topRatio: topRatio, height: H,

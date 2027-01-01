@@ -3,16 +3,20 @@ name = "framelab-bridge"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-  "xara==0.0.34",
-  "opensees==0.1.31",
+  "xara==0.2.0",
+  "opensees==0.2.0",
+  "xsection==0.0.41",
+  "numpy>=2.0",
+  "scipy>=1.11",
   "mkl<2026; sys_platform == 'win32'",
 ]
 
 [tool.uv]
 managed = true
-# opensees 声明了 tcinter>=1.0（仅 PyPy/emscripten 生效），但 PyPI 上最高只有
-# tcinter 0.0.6，导致 uv 通用解析失败；本项目只跑 win CPython，该依赖恒被
-# marker 跳过，这里用恒假 marker 的 override 放行锁定，同步/安装时不受影响。
+# 1) opensees 声明了 tcinter>=1.0（仅 PyPy/emscripten 生效），但 PyPI 上最高只有 tcinter 0.0.6；
+# 2) xsection 0.0.41 声明了 numba（用于截面可视化 JIT），但在 Python 3.13 下会回溯到不支持 3.13 的旧版 llvmlite 0.36；
+#    FrameLab 后端仅使用 xara/opensees 求解核心与 SectionConstants，无需 numba/llvmlite。
 override-dependencies = [
   "tcinter==0.0.6; python_version < '3.0'",
+  "numba>=0.60; python_version < '3.0'",
 ]

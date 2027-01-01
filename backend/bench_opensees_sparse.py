@@ -56,6 +56,17 @@ def _get_rss_mb() -> float:
 
 
 def _import_opensees():
+    if sys.platform == "win32":
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for base in (sys.prefix, os.path.dirname(os.path.abspath(sys.prefix)), os.path.join(repo_root, ".venv")):
+            for sub in (os.path.join(base, "Library", "bin"), os.path.join(base, "bin")):
+                if os.path.isdir(sub):
+                    if sub not in os.environ.get("PATH", ""):
+                        os.environ["PATH"] = sub + os.pathsep + os.environ.get("PATH", "")
+                    try:
+                        os.add_dll_directory(sub)
+                    except Exception:
+                        pass
     try:
         import xara
         return "xara", xara

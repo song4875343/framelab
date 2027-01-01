@@ -1,0 +1,13 @@
+[package]
+name = "fe_core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Shared pure-Rust 3D beam/shell assembly, rigid diaphragm condensation (T^T K T), faer supernodal Cholesky solve, and post-processing core for FrameLab (.pyd and .wasm)."
+
+[lib]
+name = "fe_core"
+path = "src/lib.rs"
+
+[dependencies]
+faer = { version = "0.24", default-features = false, features = ["std", "sparse"] }

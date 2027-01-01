@@ -2290,7 +2290,19 @@
         edgeZoneSeen[hash] = true;
         edgeCountAdded++;
 
-        var edgeTxt = (dr && (dr.edgeText || (dr.planInfo && dr.planInfo.edgeBarText))) || "6C16";
+        // 优先从 designRes.edgeMembers 读取精准合并后的边缘构件几何与实配钢筋（对齐施工图）
+        var matchedEdge = null;
+        if (designRes && Array.isArray(designRes.edgeMembers)) {
+          for (var emi = 0; emi < designRes.edgeMembers.length; emi++) {
+            var emCand = designRes.edgeMembers[emi];
+            if (emCand && emCand.storyNo === story.storyNo && Math.hypot(emCand.x - ep.x, emCand.y - ep.y) <= 0.15) {
+              matchedEdge = emCand; break;
+            }
+          }
+        }
+        var edgeTxt = (matchedEdge && matchedEdge.barSpec) || (dr && (dr.edgeText || (dr.planInfo && dr.planInfo.edgeBarText))) || "6C16";
+        var effEdgeLabel = (matchedEdge && matchedEdge.code) || edgeLabel;
+        var effLcMm = (matchedEdge && matchedEdge.lShadowMm) || lcMm;
         var em = String(edgeTxt).match(/(\d+)\s*([ΦφCcAaBbDd])\s*(\d+)/);
         var nEdge = em ? Number(em[1]) : 6;
         var tgEdge = em ? em[2].toUpperCase() : "C";
@@ -2302,7 +2314,7 @@
         var lEdge = isTopStory ? (HwMm - 20 + 12 * dEdge) : HwMm;
         pushBar({
           role: "wall_edge_vert",
-          roleLabel: edgeLabel + "边缘构件纵筋#" + (eIdx + 1),
+          roleLabel: effEdgeLabel + "边缘构件纵筋#" + (eIdx + 1),
           specText: nEdge + tgEdge + dEdge,
           grade: gEdge, dia: dEdge, count: nEdge,
           rawLenMm: lEdge,
@@ -2310,14 +2322,14 @@
           explicitSplicesPerBar: (!isTopStory && (spMethod === "coupler" || spMethod === "esw")) ? 1 : 0,
           explicitLapAddMm: (!isTopStory && spMethod === "lap") ? ancE.llE : 0,
           shapeCode: isTopStory ? "BEND_RIGHT_90" : "STRAIGHT",
-          clause: codeEd + "-1 P74 剪力墙" + edgeLabel + "纵筋(端点去重)",
+          clause: codeEd + "-1 P74 剪力墙" + effEdgeLabel + "纵筋(端点去重)",
           formula: isTopStory ? ("层高(" + HwMm + ")-20+12×" + dEdge + "=" + lEdge + "mm") : ("层高(" + HwMm + ")mm")
         });
 
         // 边缘构件箍筋
-        var sEdgeStir = isYbz ? 100 : 150;
-        var dEdgeStir = 8;
-        var ePerim = calcStirrupPerimeter(bwMm, lcMm, cMm, dEdgeStir, 2, 2, dEdge, cfg, seismicId, "HRB400");
+        var sEdgeStir = matchedEdge ? matchedEdge.hoopGap : (isYbz ? 100 : 150);
+        var dEdgeStir = matchedEdge ? matchedEdge.hoopDia : 8;
+        var ePerim = calcStirrupPerimeter(bwMm, effLcMm, cMm, dEdgeStir, 2, 2, dEdge, cfg, seismicId, "HRB400");
         var nEdgeStir = calcCountBySpacing(HwMm, sEdgeStir, cfg.startOffsetMm, cfg);
         pushBar({
           role: "wall_edge_stirrup",

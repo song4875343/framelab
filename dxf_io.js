@@ -112,6 +112,7 @@
     load: "荷载平面图",
     rebar: "配筋简图",
     real: "实配钢筋图",
+    uc: "柱墙轴压比简图",
     crack_only: "裂缝宽度图",
     crack: "裂缝宽度图",
     defl: "挠度验算图",
@@ -230,17 +231,39 @@
           else if (angW <= -60) { angW += 180; }
           var radW = angW * Math.PI / 180;
           var wnx = -Math.sin(radW), wny = Math.cos(radW);
-          var wTxt = "";
+          var wTxt = "", wTxtBot = "";
           if (mode === "section") {
             wTxt = "t=" + Math.round((w.t || 0.25) * 1000);
+          } else if (mode === "uc" && w.pi) {
+            wTxt = "Uc=" + _fx(w.pi.muN, 2) + " (t=" + Math.round((w.t || 0.25) * 1000) + ")";
           } else if (mode === "real" && w.pi) {
-            wTxt = "H:" + (w.pi.horizText || "-") + " V:" + (w.pi.vertText || "-");
+            wTxt = "H " + (w.pi.horizText || "-");
+            wTxtBot = "V " + (w.pi.vertText || "-");
           } else if (w.pi) {
-            wTxt = "Q " + _fx(w.pi.rhoShPct, 2) + "%/" + _fx(w.pi.rhoSvPct, 2) + "%";
+            wTxt = (w.pi.compositeCode ? ("[" + w.pi.compositeCode + "] ") : "") + (w.pi.yjkLine1 || ("Q " + _fx(w.pi.rhoShPct, 2) + "%"));
+            wTxtBot = w.pi.yjkLine2 || ("V " + _fx(w.pi.rhoSvPct, 2) + "%");
           }
           if (wTxt) {
             addText(out, failW ? "OVER_FAIL" : "REBAR_TEXT", (x1 + x2) * 0.5 + wnx * (halfT + 140), (y1 + y2) * 0.5 + wny * (halfT + 140), wTxt, TEXT_H, angW, failW ? 1 : (mode === "section" ? 7 : 2));
           }
+          if (wTxtBot) {
+            addText(out, failW ? "OVER_FAIL" : "REBAR_TEXT", (x1 + x2) * 0.5 - wnx * (halfT + TEXT_H + 140), (y1 + y2) * 0.5 - wny * (halfT + TEXT_H + 140), wTxtBot, TEXT_H * 0.9, angW, failW ? 1 : 3);
+          }
+        }
+      });
+    }
+
+    // 2B. 剪力墙边缘构件阴影区与编号引出（YBZ/GBZ/DZ）
+    if (showWalls && layers.edges !== false && scene && Array.isArray(scene.edgeMembers) && mode !== "load" && mode !== "crack_only" && mode !== "crack" && mode !== "defl") {
+      scene.edgeMembers.forEach(function (em) {
+        if (!em || !Array.isArray(em.polyWorld) || em.polyWorld.length < 3) { return; }
+        var polyE = em.polyWorld.map(function (p) { return [sx(p.x), sy(p.y)]; });
+        addPolyline(out, "WALL_EDGE", polyE, true, em.isYbz ? 30 : 4);
+        var eLbl = (mode === "real")
+          ? (em.code + " " + (em.barSpec || "") + "/" + (em.hoopSpec || ""))
+          : (mode === "uc" ? "" : (em.code + " As=" + _fx(em.asProvCm2, 1)));
+        if (eLbl) {
+          addText(out, "WALL_EDGE", sx(em.x) + 180, sy(em.y) + 180, eLbl, TEXT_H * 0.85, 0, em.isYbz ? 30 : 4);
         }
       });
     }
@@ -257,6 +280,11 @@
       scene.beams.forEach(function (b) {
         if (!b) { return; }
         var dirOkD = beamMatchesDirDxf(b.x1, b.y1, b.x2, b.y2);
+        if (mode === "uc") {
+          var ux1 = sx(b.x1), uy1 = sy(b.y1), ux2 = sx(b.x2), uy2 = sy(b.y2);
+          addLine(out, "BEAM", ux1, uy1, ux2, uy2, 8);
+          return;
+        }
         var failB = false;
         if (!slabOnly && dirOkD) {
           if (mode === "crack_only" || mode === "crack") {
@@ -531,6 +559,8 @@
         } else if (r && r.type === "steel") {
           var _esC = (pi && isFinite(pi.etaStab)) ? pi.etaStab : Number(r.etaStab || r.ratio || 0);
           addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", txC, tyC, "eta_s=" + _fx(_esC, 2), TEXT_H, 0, failC ? 1 : 2);
+        } else if (mode === "uc" && pi) {
+          addText(out, failC ? "OVER_FAIL" : "REBAR_TEXT", txC, tyC, "Uc=" + _fx(pi.muN, 2), TEXT_H, 0, failC ? 1 : 2);
         } else if (mode === "real" && pi) {
           var rl1 = "角" + (pi.cornerText || "-") + " 边" + (pi.sideText || "-");
           var rl2 = (pi.stirrupText || "") + " Uc=" + _fx(pi.muN, 2);
@@ -592,6 +622,7 @@
       { name: "BEAM", color: 3 },
       { name: "COL", color: 5 },
       { name: "WALL", color: 6 },
+      { name: "WALL_EDGE", color: 30 },
       { name: "SLAB", color: 9 },
       { name: "LOAD", color: 4 },
       { name: "REBAR_TEXT", color: 2 },
@@ -703,6 +734,7 @@
       { name: "BEAM", color: 3 },
       { name: "COL", color: 5 },
       { name: "WALL", color: 6 },
+      { name: "WALL_EDGE", color: 30 },
       { name: "SLAB", color: 9 },
       { name: "LOAD", color: 4 },
       { name: "REBAR_TEXT", color: 2 },

@@ -158,7 +158,7 @@
         weakStoryAmp: 1.15, strongColCoef: 1.00, shearWeightAdj: false, v02qAdj: false,
         codeConc: "GB50010-2010", codeSteel: "GB51022-2015", frameSeismicGrade: "none",
         wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelNetGross: 0.85,
-        beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+        beamCover: 25, colCover: 25, wallCover: 20, wallVertRho: 0, wallHorizSpacing: 200, bottomStrengthenStories: 0, edgeCombineMode: "sum", wallDesignMode: "pier", compositeWallSets: "", beamRhoMin: 0.20, colRhoMin: 0.60,
         beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 180,
         loadCode: "GB55001", driftLimDen: 60, dispRatioLim: 1.50, stiffRatioLim: 0.70,
         massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
@@ -177,7 +177,7 @@
         podiumStories: 0, transferFloor: 0, rigidFloor: true,
         calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: true,
         wallMeshHmax: 1.0, slabMeshHmax: 1.0,
-        stiffRatioMethod: "shear", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
+        stiffRatioMethod: "shear", modalMethod: "ritz", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
         windW0: 0.40, windW0_100: 0.45, windRoughness: "C", windShapeCoef: 1.30,
         windDamping: 0.05, windGust: true, windCross: false, windComfortLim: 0.25,
         seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
@@ -209,7 +209,7 @@
         podiumStories: 0, transferFloor: 0, rigidFloor: true,
         calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: true,
         wallMeshHmax: 1.0, slabMeshHmax: 1.0,
-        stiffRatioMethod: "shear", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
+        stiffRatioMethod: "shear", modalMethod: "ritz", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
         windW0: 0.45, windW0_100: 0.50, windRoughness: "C", windShapeCoef: 1.30,
         windDamping: 0.02, windGust: true, windCross: false, windComfortLim: 0.25,
         seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
@@ -222,7 +222,7 @@
         weakStoryAmp: 1.25, strongColCoef: 1.20, shearWeightAdj: true, v02qAdj: false,
         codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "g4",
         wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 0.90, shearCapRatioLim: 0.80, steelNetGross: 0.85,
-        beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+        beamCover: 25, colCover: 25, wallCover: 20, wallVertRho: 0, wallHorizSpacing: 200, bottomStrengthenStories: 0, edgeCombineMode: "sum", wallDesignMode: "pier", compositeWallSets: "", beamRhoMin: 0.20, colRhoMin: 0.60,
         beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
         loadCode: "GB55001", driftLimDen: 250, dispRatioLim: 1.20, stiffRatioLim: 0.70,
         massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
@@ -254,7 +254,7 @@
         weakStoryAmp: 1.15, strongColCoef: 1.00, shearWeightAdj: false, v02qAdj: false,
         codeConc: "GB50010-2010", codeSteel: "GB51022-2015", frameSeismicGrade: "none",
         wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelNetGross: 0.85,
-        beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+        beamCover: 25, colCover: 25, wallCover: 20, wallVertRho: 0, wallHorizSpacing: 200, bottomStrengthenStories: 0, edgeCombineMode: "sum", wallDesignMode: "pier", compositeWallSets: "", beamRhoMin: 0.20, colRhoMin: 0.60,
         beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250,
         loadCode: "GB55001", driftLimDen: 300, dispRatioLim: 1.40, stiffRatioLim: 0.70,
         massRatioLim: 1.50, shearWeightLim: 1.6, stiffWeightLim: 10.0, overturnLim: 1.50
@@ -552,6 +552,24 @@
           help: "GB 50010 表8.2.1：一类环境柱最小保护层 20mm，二a类 25mm，二b类 35mm。" },
         { key: "wallCover", label: "剪力墙分布筋保护层 c", type: "number", unit: "mm", min: 15, max: 50, step: 5,
           help: "GB 50010 表8.2.1：一类环境剪力墙最小保护层 15mm，地下室外墙迎水面取 50mm。" },
+        { key: "wallVertRho", label: "剪力墙竖向分布筋配筋率 ρsv", type: "number", unit: "%", min: 0, max: 1.20, step: 0.05,
+          help: "JGJ 3 §7.2.18：0=按抗震等级自动取最小配筋率（一~三级 0.25%，四级/非抗震 0.20%）；输入正值则按指定值计算墙肢正截面。" },
+        { key: "wallHorizSpacing", label: "剪力墙简图水平/竖向分布筋折算间距 Swh", type: "number", unit: "mm", min: 100, max: 300, step: 50,
+          help: "YJK 墙柱配筋简图 H Ash / V Asv 的统计间距，默认 200mm（设 100mm 则输出每 100mm 面积）。" },
+        { key: "bottomStrengthenStories", label: "剪力墙底部加强部位层数", type: "number", unit: "层", min: 0, max: 10, step: 1,
+          help: "JGJ 3 §7.1.4：0=程序自动取 max(底部两层, 0.1H)；>0 时按用户指定层数控制。" },
+        { key: "edgeCombineMode", label: "边缘构件纵筋组装方式", type: "select",
+          options: [["sum", "相交墙肢端部计算 As 叠加（YJK 缺省）"], ["max", "相交墙肢端部计算 As 取大值"]],
+          help: "L/T/十字形墙相交节点处边缘构件计算配筋合并规则，叠加模式自动扣除翼缘重叠区已计入腹板筋。" },
+        { key: "wallDesignMode", label: "剪力墙肢设计模式", type: "select",
+          options: [
+            ["pier", "单肢（一字形墙肢）独立设计（YJK 缺省）"],
+            ["selected", "仅对局部指定组合墙肢按整体双偏压设计"],
+            ["composite", "全楼连通 L/T/十字墙按组合墙肢双偏压设计"]
+          ],
+          help: "缺省与 YJK 一致按单肢独立计算；切换 selected 或在下方填写组合墙肢分组后，仅局部指定墙肢按二维纤维双向偏压 PMM 联合配筋并回写边缘构件。" },
+        { key: "compositeWallSets", label: "局部组合墙肢定义（可选）", type: "text",
+          help: "格式示例：CW1: W1,W2; CW2: A3,A4,A5（支持填标准层墙号 Wx、面号 Ax 或墙肢号 WPx，按同层自动成组执行二维纤维双向偏压配筋；即便为 pier 模式也会对显式指定组生效）。" },
         { key: "beamRhoMin", label: "梁受拉纵筋最小配筋率", type: "number", unit: "%", min: 0.15, max: 0.50, step: 0.05,
           help: "GB 50010 §8.5.1：取 max(0.20%, 45ft/fy%)；抗震梁支座按抗震等级取 0.25%~0.40%。" },
         { key: "colRhoMin", label: "柱全部纵筋最小配筋率", type: "number", unit: "%", min: 0.50, max: 1.50, step: 0.05,
@@ -650,7 +668,7 @@
       podiumStories: 0, transferFloor: 0, rigidFloor: true,
       calcPDelta: true, calcMemSecondOrder: true, rigidZone: false, wallOutPlane: true,
         wallMeshHmax: 1.0, slabMeshHmax: 1.0,
-      stiffRatioMethod: "shear", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
+      stiffRatioMethod: "shear", modalMethod: "ritz", eigenCount: 15, effMassLim: 90, periodRatioLim: 0.90,
       windW0: 0.40, windW0_100: 0.45, windRoughness: "B", windShapeCoef: 1.30,
       windDamping: 0.05, windGust: true, windCross: false, windComfortLim: 0.25,
       seismicIntensity: "7", seismicCat: "C", siteClass: "II", seismicGroup: "2",
@@ -663,7 +681,7 @@
       weakStoryAmp: 1.25, strongColCoef: 1.00, shearWeightAdj: true, v02qAdj: false,
       codeConc: "GB50010-2010", codeSteel: "GB50017-2017", frameSeismicGrade: "none",
       wallSeismicGrade: "none", envId: "1", colAxialLimAdj: 1.00, shearCapRatioLim: 0.80, steelSwayMode: "sway", inPlaneMethod: "gb51022_a08", outPlaneMethod: "brace_spacing", steelNetGross: 0.85,
-      beamCover: 25, colCover: 25, wallCover: 20, beamRhoMin: 0.20, colRhoMin: 0.60,
+      beamCover: 25, colCover: 25, wallCover: 20, wallVertRho: 0, wallHorizSpacing: 200, bottomStrengthenStories: 0, edgeCombineMode: "sum", wallDesignMode: "pier", compositeWallSets: "", beamRhoMin: 0.20, colRhoMin: 0.60,
       beamMaxRho: 2.50, crackLim: 0.30, deflLimDen: 250, minBarDia: 12, maxBarDia: 32, slsControlRebar: true,
       pingfaTopContCount: 2, pingfaBotContMode: "both", pingfaAllowMixedDia: true, pingfaMaxDiaStep: 2,
       pingfaMergeSupport: true, pingfaErectDia: 12, pingfaWaistAuto: true, pingfaColDiaLimit: true, pingfaBotCutoff: false,
@@ -3234,6 +3252,9 @@
       dispByCase: dispByCase,
       equilibrium: equilibrium,
       memberLedgers: memberLedgers,
+      wallPiers: (designRes && Array.isArray(designRes.wallPiers)) ? designRes.wallPiers : [],
+      edgeMembers: (designRes && Array.isArray(designRes.edgeMembers)) ? designRes.edgeMembers : [],
+      compositeGroups: (designRes && Array.isArray(designRes.compositeGroups)) ? designRes.compositeGroups : [],
       areaDesigns: (designRes && designRes.areas) ? designRes.areas : {},
       areaDesignSummary: (designRes && designRes.areaSummary) ? designRes.areaSummary : null,
       jointDesigns: (designRes && designRes.joints) ? designRes.joints : [],
@@ -4448,6 +4469,50 @@
         });
         h.push('</tbody></table></div></details>');
       }
+      if (Array.isArray(rep.compositeGroups) && rep.compositeGroups.length) {
+        h.push('<details class="cb-details" open style="margin-top:6px"><summary>组合墙肢（L/T/十字/局部指定）二维纤维双向偏压 PMM 汇总（共 ' + rep.compositeGroups.length + ' 组）</summary>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>编号</th><th>楼层</th><th>包含墙肢</th><th>面积(m²)</th><th>控制组合 (N/Mx/My)</th><th>组合 Uc</th><th>η_PMM</th><th>组合总筋 vs 单肢和</th><th>状态</th>');
+        h.push('</tr></thead><tbody>');
+        rep.compositeGroups.forEach(function (cg) {
+          var dTxt = (cg.deltaPct >= 0 ? "+" : "") + fx(cg.deltaPct, 1) + "%";
+          h.push('<tr' + (cg.ok ? '' : ' class="or-row-fail"') + '><td><b>' + esc(cg.code) + '</b>' + (cg.isCustom ? ' <em>(局部)</em>' : '') + '</td><td>' + cg.storyNo + 'F</td>');
+          h.push('<td>' + esc((cg.pierCodes || cg.pierIds || []).join(" + ")) + '</td>');
+          h.push('<td>' + fx(cg.totalAreaM2, 2) + '</td>');
+          h.push('<td>' + fx(cg.N, 0) + ' / ' + fx(cg.Mx, 0) + ' / ' + fx(cg.My, 0) + '</td>');
+          h.push('<td>' + fx(cg.muN, 3) + '≤' + fx(cg.muNLim, 2) + '</td>');
+          h.push('<td><b>' + fx(cg.maxEtaPmm, 2) + '</b></td>');
+          h.push('<td><b>' + fx(cg.asReqTotCm2, 1) + '</b> / ' + fx(cg.asSingleSumCm2, 1) + ' cm² (' + dTxt + ')</td>');
+          h.push('<td style="text-align:center">' + (cg.ok ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td></tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
+      if (Array.isArray(rep.edgeMembers) && rep.edgeMembers.length) {
+        var wdOr = global.FrameWallDesign || (typeof require === "function" ? (function () { try { return require("./wall_design.js"); } catch (e) { return null; } })() : null);
+        if (wdOr && typeof wdOr.renderEdgeScheduleHTML === "function") {
+          var schOr = wdOr.buildEdgeSchedule(rep.edgeMembers);
+          h.push('<details class="cb-details" open style="margin-top:6px"><summary>剪力墙暗柱（边缘构件）配筋表（归并规格 ' + schOr.specCount + ' 种 / 总计 ' + schOr.totalEdges + ' 处，YBZ ' + schOr.ybzTotal + ' · GBZ ' + schOr.gbzTotal + '）</summary>');
+          h.push(wdOr.renderEdgeScheduleHTML(rep.edgeMembers, { maxRows: 80 }));
+          h.push('</details>');
+        }
+      }
+      if (Array.isArray(rep.wallPiers) && rep.wallPiers.length) {
+        h.push('<details class="cb-details" open style="margin-top:6px"><summary>剪力墙肢（墙柱）与边缘构件配筋设计汇总（墙肢 ' + rep.wallPiers.length + ' 片 / 边缘构件 ' + (rep.edgeMembers || []).length + ' 个，JGJ 3 / YJK 口径）</summary>');
+        h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
+        h.push('<th>墙肢</th><th>楼层</th><th>b×h(mm)</th><th>N/V/M</th><th>轴压比 Uc</th><th>简图 H/V</th><th>实配分布筋</th><th>边缘构件</th><th>状态</th>');
+        h.push('</tr></thead><tbody>');
+        rep.wallPiers.slice(0, 80).forEach(function (wp) {
+          h.push('<tr' + (wp.ok ? '' : ' class="or-row-fail"') + '><td><b>' + esc(wp.code) + '</b></td><td>' + wp.storyNo + 'F</td>');
+          h.push('<td>' + wp.bwMm + '×' + wp.hwMm + '</td>');
+          h.push('<td>' + fx(wp.N, 0) + ' / ' + fx(wp.V, 0) + ' / ' + fx(wp.M, 0) + '</td>');
+          h.push('<td>' + fx(wp.muN, 3) + '≤' + fx(wp.muNLim, 2) + '</td>');
+          h.push('<td>' + esc(wp.yjkLine1) + '<br>' + esc(wp.yjkLine2) + '</td>');
+          h.push('<td>H ' + esc(wp.horizSpec.text) + '<br>V ' + esc(wp.vertSpec.text) + '</td>');
+          h.push('<td>' + esc((wp.edgeCodeL || "") + (wp.edgeCodeR && wp.edgeCodeR !== wp.edgeCodeL ? (" / " + wp.edgeCodeR) : "")) + '</td>');
+          h.push('<td style="text-align:center">' + (wp.ok ? '<span class="cb-badge ok">✔</span>' : '<span class="cb-badge fail">✘</span>') + '</td></tr>');
+        });
+        h.push('</tbody></table></div></details>');
+      }
       var areaDesKeys = Object.keys(rep.areaDesigns || {});
       if (areaDesKeys.length) {
         h.push('<details class="cb-details" open style="margin-top:6px"><summary>剪力墙与楼板规范配筋设计汇总（共 ' + areaDesKeys.length + ' 片，GB 50010 / GB 50011）</summary>');
@@ -4759,6 +4824,11 @@
             panes.push('<option value="' + esc(opt[0]) + '"' + (String(val) === String(opt[0]) ? ' selected' : '') + '>' + esc(opt[1]) + '</option>');
           });
           panes.push('</select></label>');
+        } else if (f.type === "text") {
+          panes.push('<label class="yjk-field' + unCls + '"' + tipAttr + ' data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
+          panes.push('<span class="yjk-flbl">' + esc(f.label) + wipBadge + '</span>');
+          panes.push('<input type="text" data-yjk-key="' + f.key + '" value="' + esc(val == null ? "" : val) + '" placeholder="如 CW1: W1,W2"' + trigAttr + disAttr + ' />');
+          panes.push('</label>');
         } else {
           panes.push('<label class="yjk-field' + unCls + '"' + tipAttr + ' data-yjk-help="' + helpAttr + '" data-yjk-lbl="' + esc(f.label) + '">');
           panes.push('<span class="yjk-flbl">' + esc(f.label) + (f.unit ? (' <em>(' + esc(f.unit) + ')</em>') : '') + wipBadge + '</span>');

@@ -5013,7 +5013,10 @@
           }
         });
       }
-      if (meta) { compileMap.areas[aid] = meta; }
+      if (meta) {
+        compileMap.areas[aid] = meta;
+        if (meta.source === "stdWall") { a.meta = meta; }
+      }
       if (storyInfo) { areaStoryMap[aid] = storyInfo; }
       return a;
     }
@@ -5681,8 +5684,15 @@
         var wLocH = isFiniteNum(rec.meshHmax) ? Math.max(0, Number(rec.meshHmax)) : Math.max(0, num(wl.meshHmax, 0));
         var wEffH = wLocH > 0 ? wLocH : (globalWallHmax != null && globalWallHmax > 0 ? globalWallHmax : 0);
 
+        var uxW = Lw > 1e-9 ? (bB.x - bA.x) / Lw : 1;
+        var uyW = Lw > 1e-9 ? (bB.y - bA.y) / Lw : 0;
         if (!validOps.length || Lw < 1.0) {
-          var wMeta = { source: "stdWall", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: wl.id };
+          var wMeta = {
+            source: "stdWall", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: wl.id,
+            subKind: "pier", s0: 0, s1: round6(Lw), Lw: round6(Lw),
+            ux: round6(uxW), uy: round6(uyW), zBot: round6(bA.z), zTop: round6(tA.z),
+            adjOpeningLeft: false, adjOpeningRight: false
+          };
           if (rec.l3Override) { wMeta.l3Override = clone(rec.l3Override); }
           var a = addCompiledArea(
             [bA.id, bB.id, tB.id, tA.id], wl.etype || "shell",
@@ -5696,7 +5706,6 @@
           }
           return;
         }
-        var uxW = (bB.x - bA.x) / Lw, uyW = (bB.y - bA.y) / Lw;
         function wallPt(sDist, zRel, isBotBase) {
           var px = bA.x + uxW * sDist, py = bA.y + uyW * sDist, pz = bA.z + zRel;
           var ndW = getOrCreateNode(px, py, pz, null, {
@@ -5711,13 +5720,20 @@
           }
           return ndW;
         }
-        function emitWallPanel(s0, s1, z0, z1, subKind) {
-          if (s1 - s0 <= 0.1 || z1 - z0 <= 0.1) { return; }
+        function emitWallPanel(s0, s1, z0, z1, subKind, opInfo) {
+          if (s1 - s0 <= 0.1 || z1 - z0 <= 0.1) { return null; }
           var p00 = wallPt(s0, z0, Math.abs(z0) <= tol);
           var p10 = wallPt(s1, z0, Math.abs(z0) <= tol);
           var p11 = wallPt(s1, z1, false);
           var p01 = wallPt(s0, z1, false);
-          var wpMeta = { source: "stdWall", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: wl.id, subKind: subKind };
+          var wpMeta = {
+            source: "stdWall", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: wl.id,
+            subKind: subKind, s0: round6(s0), s1: round6(s1), Lw: round6(Lw),
+            ux: round6(uxW), uy: round6(uyW), zBot: round6(bA.z + z0), zTop: round6(bA.z + z1),
+            adjOpeningLeft: !!(opInfo && opInfo.adjLeft),
+            adjOpeningRight: !!(opInfo && opInfo.adjRight)
+          };
+          if (opInfo && opInfo.openingId != null) { wpMeta.openingId = opInfo.openingId; }
           if (rec.l3Override) { wpMeta.l3Override = clone(rec.l3Override); }
           var ap = addCompiledArea(
             [p00.id, p10.id, p11.id, p01.id], wl.etype || "shell",
@@ -5738,33 +5754,40 @@
             );
             if (mEmb) { mEmb.isWallEmbed = true; storyMemberIds.push(mEmb.id); }
           }
+          return ap;
         }
-        var cursor = 0;
+        var cursor = 0, prevHadOp = false;
         validOps.forEach(function (op) {
           var s0 = Math.max(cursor + 0.2, Math.min(Lw - 0.6, num(op.xOff, 1.0)));
           var s1 = Math.min(Lw - 0.2, s0 + num(op.width, 1.5));
           if (s1 - s0 < 0.3) { return; }
           var z0 = Math.max(0, Math.min(Hw - 0.5, num(op.zBot, 0)));
           var z1 = Math.min(Hw - 0.2, z0 + num(op.height, 2.2));
-          emitWallPanel(cursor, s0, 0, Hw, "pier");
-          if (z0 > 0.15) { emitWallPanel(s0, s1, 0, z0, "sill"); }
+          emitWallPanel(cursor, s0, 0, Hw, "pier", { adjLeft: prevHadOp, adjRight: true, openingId: op.id });
+          if (z0 > 0.15) { emitWallPanel(s0, s1, 0, z0, "sill", { openingId: op.id }); }
           var hCpl = Math.max(0.25, Hw - z1);
-          var nCL = wallPt(s0, Hw, false), nCR = wallPt(s1, Hw, false);
-          var mCpl = addCompiledMember(
-            nCL.id, nCR.id, "beam", "coupling",
-            wMat, { type: "rect", b: wT, h: round6(hCpl) }, null, null, null,
-            { source: "stdWallCoupling", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: wl.id, openingId: op.id },
-            { storyNo: st.storyNo, storyId: st.id, isSpace: false, kind: "coupling" }
-          );
-          if (mCpl) {
-            mCpl.isCouplingBeam = true;
-            mCpl.kind = "coupling";
-            if (op.couplingFactor != null) { mCpl.couplingFactor = num(op.couplingFactor, 0.6); }
-            storyMemberIds.push(mCpl.id);
+          var useShellCpl = !!(op.shellCoupling || wl.shellCoupling || (opts && opts.shellCouplingMode === "all") || ((opts && opts.shellCouplingMode === "deep") && ((s1 - s0) / Math.max(hCpl, 0.25) <= 2.5)));
+          if (useShellCpl && hCpl > 0.15) {
+            emitWallPanel(s0, s1, z1, Hw, "spandrel", { openingId: op.id });
+          } else {
+            var nCL = wallPt(s0, Hw, false), nCR = wallPt(s1, Hw, false);
+            var mCpl = addCompiledMember(
+              nCL.id, nCR.id, "beam", "coupling",
+              wMat, { type: "rect", b: wT, h: round6(hCpl) }, null, null, null,
+              { source: "stdWallCoupling", storyId: st.id, storyNo: st.storyNo, stdFloorId: sf.id, itemId: wl.id, openingId: op.id },
+              { storyNo: st.storyNo, storyId: st.id, isSpace: false, kind: "coupling" }
+            );
+            if (mCpl) {
+              mCpl.isCouplingBeam = true;
+              mCpl.kind = "coupling";
+              if (op.couplingFactor != null) { mCpl.couplingFactor = num(op.couplingFactor, 0.6); }
+              storyMemberIds.push(mCpl.id);
+            }
           }
           cursor = s1;
+          prevHadOp = true;
         });
-        emitWallPanel(cursor, Lw, 0, Hw, "pier");
+        emitWallPanel(cursor, Lw, 0, Hw, "pier", { adjLeft: prevHadOp, adjRight: false });
       });
 
       // (d) 实体化层内斜撑

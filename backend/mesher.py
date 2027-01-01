@@ -110,8 +110,16 @@ def beam_transform_3d(p1: np.ndarray, p2: np.ndarray) -> Tuple[np.ndarray, float
     return R, L
 
 
-def quad_shell_ke_3d(coords: np.ndarray, E: float, nu: float, t: float) -> Tuple[np.ndarray, float]:
-    """4 节点平面+弯曲+钻孔刚度 24x24 3D 壳元全局刚度矩阵 (Q4 膜 + Mindlin 板 + 弱钻孔稳定)。"""
+def quad_shell_ke_3d(coords: np.ndarray, E: float, nu: float, t: float, formulation: str = "allman_qm6") -> Tuple[np.ndarray, float]:
+    """4 节点 3D 壳元全局 24x24 刚度矩阵。
+
+    仅保留两种口径：
+      - "allman_qm6"（默认，近 YJK NQ6* 技术路线）：Allman 二次边转角 + Taylor QM6 非协调膜（3x3 积分）+ MITC4 板 + Hughes-Brezzi 钻孔。
+      - "mitc4"（精确对齐 OpenSees ShellMITC4，用于比对与后续非线性/弹塑性衔接）：Q4 膜 + MITC4 板 + Hughes-Brezzi 钻孔（2x2 积分）。
+    """
+    form = "mitc4" if str(formulation or "allman_qm6").strip().lower() == "mitc4" else "allman_qm6"
+    use_allman = (form == "allman_qm6")
+    use_qm6 = (form == "allman_qm6")
     p0, p1, p2, p3 = coords[0], coords[1], coords[2], coords[3]
     e1 = p1 - p0
     L1 = np.linalg.norm(e1)
@@ -139,11 +147,67 @@ def quad_shell_ke_3d(coords: np.ndarray, E: float, nu: float, t: float) -> Tuple
     kappa = 5.0 / 6.0
     G = E / (2.0 * (1.0 + nu))
     Ds = kappa * G * t * np.eye(2, dtype=np.float64)
+    k_drill_mat = G * t
+
+    def _build_bs_mitc4(xi: float, eta: float, invJ: np.ndarray) -> np.ndarray:
+        x0, y0 = xy[0]
+        x1, y1 = xy[1]
+        x2, y2 = xy[2]
+        x3, y3 = xy[3]
+        gXi = np.zeros(12, dtype=np.float64)
+        gEt = np.zeros(12, dtype=np.float64)
+        wA = 0.5 * (1.0 - eta)
+        wC = 0.5 * (1.0 + eta)
+        wD = 0.5 * (1.0 - xi)
+        wB = 0.5 * (1.0 + xi)
+        dxA, dyA = x1 - x0, y1 - y0
+        gXi[0] += -0.5 * wA; gXi[1] += -0.25 * dyA * wA; gXi[2] += 0.25 * dxA * wA
+        gXi[3] +=  0.5 * wA; gXi[4] += -0.25 * dyA * wA; gXi[5] += 0.25 * dxA * wA
+        dxC, dyC = x2 - x3, y2 - y3
+        gXi[9] += -0.5 * wC; gXi[10] += -0.25 * dyC * wC; gXi[11] += 0.25 * dxC * wC
+        gXi[6] +=  0.5 * wC; gXi[7]  += -0.25 * dyC * wC; gXi[8]  += 0.25 * dxC * wC
+        dxD, dyD = x3 - x0, y3 - y0
+        gEt[0] += -0.5 * wD; gEt[1] += -0.25 * dyD * wD; gEt[2] += 0.25 * dxD * wD
+        gEt[9] +=  0.5 * wD; gEt[10] += -0.25 * dyD * wD; gEt[11] += 0.25 * dxD * wD
+        dxB, dyB = x2 - x1, y2 - y1
+        gEt[3] += -0.5 * wB; gEt[4] += -0.25 * dyB * wB; gEt[5] += 0.25 * dxB * wB
+        gEt[6] +=  0.5 * wB; gEt[7] += -0.25 * dyB * wB; gEt[8] += 0.25 * dxB * wB
+        Bs = np.zeros((2, 24), dtype=np.float64)
+        for a in range(4):
+            for c in range(3):
+                col_12 = 3 * a + c
+                col_24 = 6 * a + 2 + c
+                Bs[0, col_24] = invJ[0, 0] * gXi[col_12] + invJ[0, 1] * gEt[col_12]
+                Bs[1, col_24] = invJ[1, 0] * gXi[col_12] + invJ[1, 1] * gEt[col_12]
+        return Bs
+
+    # Taylor QM6 中心点雅可比（保证任意畸变凸四边形严格通过常数应力分片检验）
+    detJ0 = 0.0
+    invJ0 = None
+    if use_qm6:
+        dN_dxi0 = np.array([-0.25, 0.25, 0.25, -0.25])
+        dN_deta0 = np.array([-0.25, -0.25, 0.25, 0.25])
+        J0 = np.array([
+            [np.dot(dN_dxi0, xy[:, 0]), np.dot(dN_dxi0, xy[:, 1])],
+            [np.dot(dN_deta0, xy[:, 0]), np.dot(dN_deta0, xy[:, 1])],
+        ])
+        detJ0 = float(np.linalg.det(J0))
+        if detJ0 > 1e-14:
+            invJ0 = np.linalg.inv(J0)
+        else:
+            use_qm6 = False
 
     Ke_loc = np.zeros((24, 24), dtype=np.float64)
+    K_ma = np.zeros((12, 4), dtype=np.float64) if use_qm6 else None
+    K_aa = np.zeros((4, 4), dtype=np.float64) if use_qm6 else None
+    K_mem = np.zeros((12, 12), dtype=np.float64)
+    mdofs = [0, 1, 5, 6, 7, 11, 12, 13, 17, 18, 19, 23]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    dx_e = [xy[j, 0] - xy[i, 0] for i, j in edges]
+    dy_e = [xy[j, 1] - xy[i, 1] for i, j in edges]
     gp2 = [-1.0 / math.sqrt(3.0), 1.0 / math.sqrt(3.0)]
 
-    # 2x2 高斯积分：膜刚度 + 弯曲刚度
+    # 1) 板弯曲 + MITC4 假定自然剪切应变（2x2 满积分）
     for xi in gp2:
         for eta in gp2:
             dN_dxi = 0.25 * np.array([-(1 - eta), (1 - eta), (1 + eta), -(1 + eta)])
@@ -156,55 +220,92 @@ def quad_shell_ke_3d(coords: np.ndarray, E: float, nu: float, t: float) -> Tuple
             if detJ <= 1e-14:
                 continue
             invJ = np.linalg.inv(J)
-            dN = invJ @ np.vstack([dN_dxi, dN_deta])  # (2, 4)
-
-            Bm = np.zeros((3, 24), dtype=np.float64)
+            dN = invJ @ np.vstack([dN_dxi, dN_deta])
             Bb = np.zeros((3, 24), dtype=np.float64)
             for a in range(4):
                 nx, ny = dN[0, a], dN[1, a]
                 b = 6 * a
-                # 膜：ux, uy
-                Bm[0, b + 0] = nx
-                Bm[1, b + 1] = ny
-                Bm[2, b + 0] = ny
-                Bm[2, b + 1] = nx
-                # 弯曲：rx, ry (Mindlin: theta_x = rx, theta_y = ry; kappa_x = d(ry)/dx, kappa_y = -d(rx)/dy)
                 Bb[0, b + 4] = nx
                 Bb[1, b + 3] = -ny
                 Bb[2, b + 4] = ny
                 Bb[2, b + 3] = -nx
-            Ke_loc += (Bm.T @ Dm @ Bm + Bb.T @ Db @ Bb) * detJ
+            Bs = _build_bs_mitc4(xi, eta, invJ)
+            Ke_loc += (Bb.T @ Db @ Bb + Bs.T @ Ds @ Bs) * detJ
 
-    # 1x1 缩减积分：横向剪切刚度（避免薄板剪切锁死）
-    N0 = np.array([0.25, 0.25, 0.25, 0.25])
-    dN_dxi0 = np.array([-0.25, 0.25, 0.25, -0.25])
-    dN_deta0 = np.array([-0.25, -0.25, 0.25, 0.25])
-    J0 = np.array([
-        [np.dot(dN_dxi0, xy[:, 0]), np.dot(dN_dxi0, xy[:, 1])],
-        [np.dot(dN_deta0, xy[:, 0]), np.dot(dN_deta0, xy[:, 1])],
-    ])
-    detJ0 = np.linalg.det(J0)
-    if detJ0 > 1e-14:
-        dN0 = np.linalg.inv(J0) @ np.vstack([dN_dxi0, dN_deta0])
-        Bs = np.zeros((2, 24), dtype=np.float64)
-        for a in range(4):
-            b = 6 * a
-            Bs[0, b + 2] = dN0[0, a]
-            Bs[0, b + 4] = N0[a]
-            Bs[1, b + 2] = dN0[1, a]
-            Bs[1, b + 3] = -N0[a]
-        Ke_loc += (Bs.T @ Ds @ Bs) * (4.0 * detJ0)
+    # 2) 膜刚度 + Hughes-Brezzi 耦合钻孔刚度（Allman 模式用 3x3 积分，Q4/QM6 用 2x2 积分）
+    if use_allman:
+        m_pts = [-math.sqrt(0.6), 0.0, math.sqrt(0.6)]
+        m_wts = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0]
+    else:
+        m_pts = gp2
+        m_wts = [1.0, 1.0]
 
-    # 1x1 缩减剪切积分的面外沙漏模态稳定（消除 Q4 Mindlin 棋盘格零能模态，避免剪切锁死）
-    h_vec = np.zeros(24, dtype=np.float64)
-    h_vec[2] = 1.0; h_vec[8] = -1.0; h_vec[14] = 1.0; h_vec[20] = -1.0
-    k_hg = max(0.02 * kappa * G * t * (t * t / max(area, 1e-6)), 1e-3 * kappa * G * t)
-    Ke_loc += k_hg * np.outer(h_vec, h_vec)
+    for xi, wx in zip(m_pts, m_wts):
+        for eta, wy in zip(m_pts, m_wts):
+            w = wx * wy
+            N = 0.25 * np.array([(1 - xi) * (1 - eta), (1 + xi) * (1 - eta), (1 + xi) * (1 + eta), (1 - xi) * (1 + eta)])
+            dN_dxi = 0.25 * np.array([-(1 - eta), (1 - eta), (1 + eta), -(1 + eta)])
+            dN_deta = 0.25 * np.array([-(1 - xi), -(1 + xi), (1 + xi), (1 - xi)])
+            J = np.array([
+                [np.dot(dN_dxi, xy[:, 0]), np.dot(dN_dxi, xy[:, 1])],
+                [np.dot(dN_deta, xy[:, 0]), np.dot(dN_deta, xy[:, 1])],
+            ])
+            detJ = np.linalg.det(J)
+            if detJ <= 1e-14:
+                continue
+            invJ = np.linalg.inv(J)
+            dN = invJ @ np.vstack([dN_dxi, dN_deta])
+            Bm12 = np.zeros((3, 12), dtype=np.float64)
+            Bdr12 = np.zeros(12, dtype=np.float64)
+            for a in range(4):
+                nx, ny = dN[0, a], dN[1, a]
+                Bm12[0, 3 * a] = nx
+                Bm12[1, 3 * a + 1] = ny
+                Bm12[2, 3 * a] = ny
+                Bm12[2, 3 * a + 1] = nx
+                Bdr12[3 * a] = 0.5 * ny
+                Bdr12[3 * a + 1] = -0.5 * nx
+                Bdr12[3 * a + 2] = N[a]
+            if use_allman:
+                dNb_xi = np.array([-xi * (1.0 - eta), 0.5 * (1.0 - eta * eta), -xi * (1.0 + eta), -0.5 * (1.0 - eta * eta)])
+                dNb_et = np.array([-0.5 * (1.0 - xi * xi), -eta * (1.0 + xi), 0.5 * (1.0 - xi * xi), -eta * (1.0 - xi)])
+                dNb = invJ @ np.vstack([dNb_xi, dNb_et])
+                for k_e, (ni, nj) in enumerate(edges):
+                    bx, by = dNb[0, k_e], dNb[1, k_e]
+                    du_x = 0.125 * dy_e[k_e] * bx
+                    du_y = 0.125 * dy_e[k_e] * by
+                    dv_x = -0.125 * dx_e[k_e] * bx
+                    dv_y = -0.125 * dx_e[k_e] * by
+                    for n_idx, sgn in ((nj, 1.0), (ni, -1.0)):
+                        col = 3 * n_idx + 2
+                        Bm12[0, col] += sgn * du_x
+                        Bm12[1, col] += sgn * dv_y
+                        Bm12[2, col] += sgn * (du_y + dv_x)
+                        Bdr12[col] += sgn * (-0.5 * (dv_x - du_y))
+            K_mem += (Bm12.T @ Dm @ Bm12 + k_drill_mat * np.outer(Bdr12, Bdr12)) * (detJ * w)
+            if use_qm6 and invJ0 is not None:
+                sc = detJ0 / detJ
+                n5x, n5y = sc * (invJ0[0, 0] * (-2.0 * xi)), sc * (invJ0[1, 0] * (-2.0 * xi))
+                n6x, n6y = sc * (invJ0[0, 1] * (-2.0 * eta)), sc * (invJ0[1, 1] * (-2.0 * eta))
+                Gm = np.array([
+                    [n5x, 0.0, n6x, 0.0],
+                    [0.0, n5y, 0.0, n6y],
+                    [n5y, n5x, n6y, n6x],
+                ], dtype=np.float64)
+                DmGm = Dm @ Gm
+                K_ma += (Bm12.T @ DmGm) * (detJ * w)
+                K_aa += (Gm.T @ DmGm) * (detJ * w)
 
-    # 弱钻孔转动刚度稳定 (rz)
-    k_drill = max(1e-4 * E * t * area, 1.0)
-    for a in range(4):
-        Ke_loc[6 * a + 5, 6 * a + 5] += k_drill
+    if use_qm6 and K_ma is not None and K_aa is not None:
+        try:
+            K_mem -= K_ma @ np.linalg.solve(K_aa, K_ma.T)
+        except np.linalg.LinAlgError:
+            pass
+
+    for i12 in range(12):
+        gi = mdofs[i12]
+        for j12 in range(12):
+            Ke_loc[gi, mdofs[j12]] += K_mem[i12, j12]
 
     # 24x24 变换至全局坐标
     T = np.zeros((24, 24), dtype=np.float64)

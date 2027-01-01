@@ -4148,6 +4148,7 @@
     });
 
     var wallThinAreas = [];
+    var smallWallAreas = [];
     areas.forEach(function (a) {
       var asec = areaSec[a.id], amat = areaMat[a.id];
       if ((asec && !(num(asec.t) > 0)) || (amat && (!(num(amat.E) > 0) || !(num(amat.nu, 0.2) > 0 && num(amat.nu, 0.2) < 0.5)))) {
@@ -4159,11 +4160,26 @@
         var zMin = Math.min.apply(null, pts.map(function (p) { return p[2]; }));
         var zMax = Math.max.apply(null, pts.map(function (p) { return p[2]; }));
         var hw = zMax - zMin;
-        if (num(asec.t) < 0.14 || (hw > 0.5 && hw / num(asec.t) > 25)) {
+        var xsW = pts.map(function (p) { return p[0]; }), ysW = pts.map(function (p) { return p[1]; });
+        var Lw = Math.hypot(Math.max.apply(null, xsW) - Math.min.apply(null, xsW), Math.max.apply(null, ysW) - Math.min.apply(null, ysW));
+        var tW = num(asec.t);
+        if (tW < 0.14 || (hw > 0.5 && hw / tW > 20)) {
           wallThinAreas.push(a.id);
+        }
+        if (Lw > 0.1 && tW > 0.05 && Lw / tW <= 4.0 && !(a.meta && (a.meta.subKind === "sill" || a.meta.subKind === "spandrel"))) {
+          smallWallAreas.push(a.id);
         }
       }
     });
+    if (smallWallAreas.length) {
+      pushIssue({
+        code: "ABN-09B", category: "abnormal", stage: "model", severity: "info",
+        title: "检测到小墙肢（肢厚比 hw/bw ≤ 4，" + smallWallAreas.length + " 片）",
+        desc: "JGJ 3-2010 §7.1.8：墙肢截面高度与厚度之比不大于 4 时宜按框架柱要求进行设计。",
+        summary: "以下剪力墙肢高厚比 ≤ 4，建议核实是否按框架柱配筋构造控制。",
+        areaIds: smallWallAreas
+      });
+    }
 
     if (badPropMems.length || badPropAreas.length) {
       pushIssue({

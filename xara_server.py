@@ -130,6 +130,32 @@ def run_script(script_text, timeout=300):
                 "stdout": out[-4000:], "stderr": err[-4000:]}
 
 
+_OPENSEES_PROBE_CACHE = None
+
+
+def _probe_opensees_info():
+    """在独立子进程中探测一次 OpenSees 可用稀疏求解器并缓存结果（避免主进程加载 Tcl DLL）。"""
+    global _OPENSEES_PROBE_CACHE
+    if _OPENSEES_PROBE_CACHE is not None:
+        return _OPENSEES_PROBE_CACHE
+    if not _BACKEND_V2_OK:
+        _OPENSEES_PROBE_CACHE = {"ok": False, "lib": None, "solvers": {}, "mumps_ready": False}
+        return _OPENSEES_PROBE_CACHE
+    try:
+        p = subprocess.run(
+            [sys.executable, "-c", "import json; from backend.opensees_runner import probe_available_solvers; print(json.dumps(probe_available_solvers()))"],
+            cwd=os.getcwd(), capture_output=True, text=True, timeout=15,
+        )
+        lines = (p.stdout or "").strip().splitlines()
+        if p.returncode == 0 and lines:
+            _OPENSEES_PROBE_CACHE = json.loads(lines[-1])
+        else:
+            _OPENSEES_PROBE_CACHE = {"ok": False, "lib": None, "solvers": {}, "mumps_ready": False}
+    except Exception:
+        _OPENSEES_PROBE_CACHE = {"ok": False, "lib": None, "solvers": {}, "mumps_ready": False}
+    return _OPENSEES_PROBE_CACHE
+
+
 def xara_version():
     try:
         import importlib.metadata as md
@@ -169,9 +195,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         parts = urlsplit(self.path)
         if parts.path == "/api/health":
             xv = xara_version()
+            ops_info = _probe_opensees_info() if xv is not None else {"ok": False, "solvers": {}, "mumps_ready": False}
             tot_mb, avail_mb = get_host_memory_mb() if _BACKEND_V2_OK else (0.0, 0.0)
             return self._json({"ok": True, "xara": xv,
                                "xara_ready": xv is not None,
+                               "opensees_mumps_ready": bool(ops_info.get("mumps_ready")),
+                               "opensees_solvers": ops_info.get("solvers") or {},
                                "native_faer_ready": _native_faer_ready(),
                                "db_api": _BACKEND_V2_OK,
                                "jobs_api": _BACKEND_V2_OK,

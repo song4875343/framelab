@@ -1,10 +1,12 @@
-/* FrameLab Rust faer WASM 稀疏求解器适配层（零依赖、支持浏览器/Worker/Node）
+/* FrameLab Rust faer WASM 稀疏求解器与全 Rust 有限元装配适配层（零依赖、支持浏览器/Worker/Node）
  * 暴露 globalThis.FrameSolverWasm:
  *   - init(wasmUrlOrBytes?) -> Promise<boolean>
  *   - initSyncFromBytes(bytes) -> boolean
  *   - isReady() -> boolean
- *   - getStatus() -> { ready, error, url }
+ *   - hasFeAssembly() -> boolean
+ *   - getStatus() -> { ready, hasFeAssembly, error, url, memBytes }
  *   - factorizeSparseSym(Ksp, free, stride, ndof) -> factor | null
+ *   - createFeSystem(spec) -> feSystem | null
  */
 (function (global) {
   "use strict";
@@ -120,8 +122,45 @@
     return !!_inst;
   }
 
+  function hasFeAssembly() {
+    if (!isReady()) { return false; }
+    return typeof _inst.exports.fe_create === "function";
+  }
+
+  function getMemBytes() {
+    return (_inst && _inst.exports && _inst.exports.memory && _inst.exports.memory.buffer)
+      ? _inst.exports.memory.buffer.byteLength : 0;
+  }
+
   function getStatus() {
-    return { ready: isReady(), error: _lastError, url: _loadedUrl };
+    return {
+      ready: isReady(),
+      hasFeAssembly: hasFeAssembly(),
+      error: _lastError,
+      url: _loadedUrl,
+      memBytes: getMemBytes()
+    };
+  }
+
+  function _readFeErrorMsg() {
+    if (!_inst || !_inst.exports || typeof _inst.exports.fe_last_error_len !== "function") {
+      return "";
+    }
+    var ex = _inst.exports;
+    var len = ex.fe_last_error_len();
+    if (!len) { return ""; }
+    var ptr = ex.fe_last_error_ptr();
+    try {
+      var u8 = new Uint8Array(ex.memory.buffer, ptr, len);
+      if (typeof TextDecoder === "function") {
+        return new TextDecoder("utf-8").decode(u8);
+      }
+      var s = "";
+      for (var i = 0; i < len; i++) { s += String.fromCharCode(u8[i]); }
+      return s;
+    } catch (_) {
+      return "";
+    }
   }
 
   function factorizeSparseSym(Ksp, free, stride, ndof) {
@@ -262,12 +301,403 @@
     return facObj;
   }
 
+  function _allocCopy(ex, typedArr, allocs) {
+    if (!typedArr || typedArr.byteLength === 0) { return 0; }
+    var bytes = typedArr.byteLength;
+    var ptr = ex.wasm_alloc(bytes);
+    if (!ptr) { throw new Error("WASM OOM allocating " + bytes + " bytes"); }
+    allocs.push([ptr, bytes]);
+    new Uint8Array(ex.memory.buffer, ptr, bytes).set(
+      new Uint8Array(typedArr.buffer, typedArr.byteOffset, bytes)
+    );
+    return ptr;
+  }
+
+  function _freeAll(ex, allocs) {
+    for (var i = allocs.length - 1; i >= 0; i--) {
+      try { ex.wasm_free(allocs[i][0], allocs[i][1]); } catch (_) {}
+    }
+    allocs.length = 0;
+  }
+
+  /**
+   * 全 Rust WASM 有限元装配 + 刚性隔板直接凝聚 + faer 超节点 Cholesky 分解。
+   * JS 侧零单元刚度阵 (kl/T/R) 与零 SparseSym 堆分配！
+   */
+  function createFeSystem(spec) {
+    if (!hasFeAssembly()) { return null; }
+    var ex = _inst.exports;
+    var nNodes = Math.floor(spec.nodesXyz.length / 3);
+    var nBeams = spec.beamConn ? Math.floor(spec.beamConn.length / 2) : 0;
+    var nShells = spec.shellConn ? Math.floor(spec.shellConn.length / 4) : 0;
+    var nDiaph = spec.diaphMasters ? spec.diaphMasters.length : 0;
+    var dSlvLen = spec.diaphSlaves ? spec.diaphSlaves.length : 0;
+    var useAllmanQm6 = spec.useAllmanQm6 !== false ? 1 : 0;
+
+    var allocs = [];
+    var handle = 0;
+    try {
+      var pNodes = _allocCopy(ex, spec.nodesXyz, allocs);
+      var pBConn = nBeams > 0 ? _allocCopy(ex, spec.beamConn, allocs) : 0;
+      var pBProp = nBeams > 0 ? _allocCopy(ex, spec.beamProps, allocs) : 0;
+      var pSConn = nShells > 0 ? _allocCopy(ex, spec.shellConn, allocs) : 0;
+      var pSProp = nShells > 0 ? _allocCopy(ex, spec.shellProps, allocs) : 0;
+      var pFixed = _allocCopy(ex, spec.fixedMask, allocs);
+      var pDOff = nDiaph > 0 ? _allocCopy(ex, spec.diaphOffsets, allocs) : 0;
+      var pDMas = nDiaph > 0 ? _allocCopy(ex, spec.diaphMasters, allocs) : 0;
+      var pDSlv = (nDiaph > 0 && dSlvLen > 0) ? _allocCopy(ex, spec.diaphSlaves, allocs) : 0;
+
+      handle = ex.fe_create(
+        nNodes, pNodes,
+        nBeams, pBConn, pBProp,
+        nShells, pSConn, pSProp,
+        pFixed,
+        nDiaph, pDOff, pDMas, dSlvLen, pDSlv,
+        useAllmanQm6
+      );
+      _freeAll(ex, allocs);
+    } catch (e) {
+      _freeAll(ex, allocs);
+      _lastError = String(e && e.message ? e.message : e);
+      return null;
+    }
+
+    if (!handle) {
+      var em = _readFeErrorMsg();
+      _lastError = "fe_create failed (code=" + ex.faer_last_error() + (em ? ": " + em : "") + ")";
+      return null;
+    }
+
+    var ndof = ex.fe_ndof(handle);
+    var nf = ex.fe_nf(handle);
+    var nnzLower = ex.fe_nnz(handle);
+    var disposed = false;
+
+    function _checkAlive() {
+      if (disposed) { throw new Error("faer WASM FeSystem already disposed"); }
+    }
+
+    function solveFullCases(fColMajor, nrhs) {
+      _checkAlive();
+      var len = ndof * nrhs;
+      var bytes = len * 8;
+      var fPtr = ex.wasm_alloc(bytes);
+      var uPtr = ex.wasm_alloc(bytes);
+      if (!fPtr || !uPtr) {
+        if (fPtr) { ex.wasm_free(fPtr, bytes); }
+        if (uPtr) { ex.wasm_free(uPtr, bytes); }
+        throw new Error("WASM OOM in fe_solve_full_cases");
+      }
+      new Float64Array(ex.memory.buffer, fPtr, len).set(fColMajor);
+      var rc = ex.fe_solve_full_cases(handle, fPtr, nrhs, uPtr);
+      ex.wasm_free(fPtr, bytes);
+      if (rc !== 0) {
+        ex.wasm_free(uPtr, bytes);
+        throw new Error("fe_solve_full_cases failed: " + rc + " " + _readFeErrorMsg());
+      }
+      var out = new Float64Array(len);
+      out.set(new Float64Array(ex.memory.buffer, uPtr, len));
+      ex.wasm_free(uPtr, bytes);
+      return out;
+    }
+
+    function solveFull(fFull) {
+      return solveFullCases(fFull, 1);
+    }
+
+    function solveRedBatch(rhsRedColMajor, nrhs) {
+      _checkAlive();
+      var len = nf * nrhs;
+      var bytes = len * 8;
+      var ptr = ex.wasm_alloc(bytes);
+      if (!ptr) { throw new Error("WASM OOM in fe_solve_red_batch"); }
+      new Float64Array(ex.memory.buffer, ptr, len).set(rhsRedColMajor);
+      var rc = ex.fe_solve_red_batch(handle, ptr, nrhs);
+      if (rc !== 0) {
+        ex.wasm_free(ptr, bytes);
+        throw new Error("fe_solve_red_batch failed: " + rc + " " + _readFeErrorMsg());
+      }
+      var out = new Float64Array(len);
+      out.set(new Float64Array(ex.memory.buffer, ptr, len));
+      ex.wasm_free(ptr, bytes);
+      return out;
+    }
+
+    function condenseF(fFull) {
+      _checkAlive();
+      var fBytes = ndof * 8, rBytes = nf * 8;
+      var fPtr = ex.wasm_alloc(fBytes);
+      var rPtr = ex.wasm_alloc(rBytes);
+      if (!fPtr || !rPtr) {
+        if (fPtr) { ex.wasm_free(fPtr, fBytes); }
+        if (rPtr) { ex.wasm_free(rPtr, rBytes); }
+        throw new Error("WASM OOM in fe_condense_f");
+      }
+      new Float64Array(ex.memory.buffer, fPtr, ndof).set(fFull);
+      var rc = ex.fe_condense_f(handle, fPtr, rPtr);
+      ex.wasm_free(fPtr, fBytes);
+      if (rc !== 0) {
+        ex.wasm_free(rPtr, rBytes);
+        throw new Error("fe_condense_f failed: " + rc);
+      }
+      var out = new Float64Array(nf);
+      out.set(new Float64Array(ex.memory.buffer, rPtr, nf));
+      ex.wasm_free(rPtr, rBytes);
+      return out;
+    }
+
+    function expandU(uRed) {
+      _checkAlive();
+      var rBytes = nf * 8, uBytes = ndof * 8;
+      var rPtr = ex.wasm_alloc(rBytes);
+      var uPtr = ex.wasm_alloc(uBytes);
+      if (!rPtr || !uPtr) {
+        if (rPtr) { ex.wasm_free(rPtr, rBytes); }
+        if (uPtr) { ex.wasm_free(uPtr, uBytes); }
+        throw new Error("WASM OOM in fe_expand_u");
+      }
+      new Float64Array(ex.memory.buffer, rPtr, nf).set(uRed);
+      var rc = ex.fe_expand_u(handle, rPtr, uPtr);
+      ex.wasm_free(rPtr, rBytes);
+      if (rc !== 0) {
+        ex.wasm_free(uPtr, uBytes);
+        throw new Error("fe_expand_u failed: " + rc);
+      }
+      var out = new Float64Array(ndof);
+      out.set(new Float64Array(ex.memory.buffer, uPtr, ndof));
+      ex.wasm_free(uPtr, uBytes);
+      return out;
+    }
+
+    function beamLocalForces(uFull, nB) {
+      _checkAlive();
+      var nb = nB != null ? nB : nBeams;
+      if (nb === 0) { return new Float64Array(0); }
+      var uBytes = ndof * 8, oLen = nb * 12, oBytes = oLen * 8;
+      var uPtr = ex.wasm_alloc(uBytes);
+      var oPtr = ex.wasm_alloc(oBytes);
+      if (!uPtr || !oPtr) {
+        if (uPtr) { ex.wasm_free(uPtr, uBytes); }
+        if (oPtr) { ex.wasm_free(oPtr, oBytes); }
+        throw new Error("WASM OOM in fe_beam_local_forces_f64");
+      }
+      new Float64Array(ex.memory.buffer, uPtr, ndof).set(uFull);
+      var rc = ex.fe_beam_local_forces_f64(handle, uPtr, oPtr, nb);
+      ex.wasm_free(uPtr, uBytes);
+      if (rc !== 0) {
+        ex.wasm_free(oPtr, oBytes);
+        throw new Error("fe_beam_local_forces_f64 failed: " + rc);
+      }
+      var out = new Float64Array(oLen);
+      out.set(new Float64Array(ex.memory.buffer, oPtr, oLen));
+      ex.wasm_free(oPtr, oBytes);
+      return out;
+    }
+
+    function shellCenterStresses(uFull, nS) {
+      _checkAlive();
+      var ns = nS != null ? nS : nShells;
+      if (ns === 0) { return new Float64Array(0); }
+      var uBytes = ndof * 8, oLen = ns * 8, oBytes = oLen * 8;
+      var uPtr = ex.wasm_alloc(uBytes);
+      var oPtr = ex.wasm_alloc(oBytes);
+      if (!uPtr || !oPtr) {
+        if (uPtr) { ex.wasm_free(uPtr, uBytes); }
+        if (oPtr) { ex.wasm_free(oPtr, oBytes); }
+        throw new Error("WASM OOM in fe_shell_center_stresses_f64");
+      }
+      new Float64Array(ex.memory.buffer, uPtr, ndof).set(uFull);
+      var rc = ex.fe_shell_center_stresses_f64(handle, uPtr, oPtr, ns);
+      ex.wasm_free(uPtr, uBytes);
+      if (rc !== 0) {
+        ex.wasm_free(oPtr, oBytes);
+        throw new Error("fe_shell_center_stresses_f64 failed: " + rc);
+      }
+      var out = new Float64Array(oLen);
+      out.set(new Float64Array(ex.memory.buffer, oPtr, oLen));
+      ex.wasm_free(oPtr, oBytes);
+      return out;
+    }
+
+    function fixedReactionSums(uFull, fFull) {
+      _checkAlive();
+      var bytes = ndof * 8;
+      var uPtr = ex.wasm_alloc(bytes);
+      var fPtr = ex.wasm_alloc(bytes);
+      var oPtr = ex.wasm_alloc(24);
+      if (!uPtr || !fPtr || !oPtr) {
+        if (uPtr) { ex.wasm_free(uPtr, bytes); }
+        if (fPtr) { ex.wasm_free(fPtr, bytes); }
+        if (oPtr) { ex.wasm_free(oPtr, 24); }
+        throw new Error("WASM OOM in fe_fixed_reaction_sums");
+      }
+      var buf = ex.memory.buffer;
+      new Float64Array(buf, uPtr, ndof).set(uFull);
+      new Float64Array(buf, fPtr, ndof).set(fFull);
+      var rc = ex.fe_fixed_reaction_sums(handle, uPtr, fPtr, oPtr);
+      var res = [0, 0, 0];
+      if (rc === 0) {
+        var o = new Float64Array(ex.memory.buffer, oPtr, 3);
+        res = [o[0], o[1], o[2]];
+      }
+      ex.wasm_free(uPtr, bytes);
+      ex.wasm_free(fPtr, bytes);
+      ex.wasm_free(oPtr, 24);
+      if (rc !== 0) { throw new Error("fe_fixed_reaction_sums failed: " + rc); }
+      return res;
+    }
+
+    function fixedReactionVec(uFull, fFull) {
+      _checkAlive();
+      var bytes = ndof * 8;
+      var uPtr = ex.wasm_alloc(bytes);
+      var fPtr = ex.wasm_alloc(bytes);
+      var rPtr = ex.wasm_alloc(bytes);
+      if (!uPtr || !fPtr || !rPtr) {
+        if (uPtr) { ex.wasm_free(uPtr, bytes); }
+        if (fPtr) { ex.wasm_free(fPtr, bytes); }
+        if (rPtr) { ex.wasm_free(rPtr, bytes); }
+        throw new Error("WASM OOM in fe_fixed_reaction_vec");
+      }
+      var buf = ex.memory.buffer;
+      new Float64Array(buf, uPtr, ndof).set(uFull);
+      new Float64Array(buf, fPtr, ndof).set(fFull);
+      var rc = ex.fe_fixed_reaction_vec(handle, uPtr, fPtr, rPtr);
+      ex.wasm_free(uPtr, bytes);
+      ex.wasm_free(fPtr, bytes);
+      if (rc !== 0) {
+        ex.wasm_free(rPtr, bytes);
+        throw new Error("fe_fixed_reaction_vec failed: " + rc);
+      }
+      var out = new Float64Array(ndof);
+      out.set(new Float64Array(ex.memory.buffer, rPtr, ndof));
+      ex.wasm_free(rPtr, bytes);
+      return out;
+    }
+
+    function matmulMred(mNodal, vColMajor, nrhs) {
+      _checkAlive();
+      var mBytes = mNodal.length * 8;
+      var len = nf * nrhs, vBytes = len * 8;
+      var mPtr = ex.wasm_alloc(mBytes);
+      var vPtr = ex.wasm_alloc(vBytes);
+      var oPtr = ex.wasm_alloc(vBytes);
+      if (!mPtr || !vPtr || !oPtr) {
+        if (mPtr) { ex.wasm_free(mPtr, mBytes); }
+        if (vPtr) { ex.wasm_free(vPtr, vBytes); }
+        if (oPtr) { ex.wasm_free(oPtr, vBytes); }
+        throw new Error("WASM OOM in fe_matmul_mred");
+      }
+      var buf = ex.memory.buffer;
+      new Float64Array(buf, mPtr, mNodal.length).set(mNodal);
+      new Float64Array(buf, vPtr, len).set(vColMajor);
+      var rc = ex.fe_matmul_mred(handle, mPtr, vPtr, nrhs, oPtr);
+      ex.wasm_free(mPtr, mBytes);
+      ex.wasm_free(vPtr, vBytes);
+      if (rc !== 0) {
+        ex.wasm_free(oPtr, vBytes);
+        throw new Error("fe_matmul_mred failed: " + rc);
+      }
+      var out = new Float64Array(len);
+      out.set(new Float64Array(ex.memory.buffer, oPtr, len));
+      ex.wasm_free(oPtr, vBytes);
+      return out;
+    }
+
+    function getFreeRed() {
+      _checkAlive();
+      var bytes = nf * 4;
+      var ptr = ex.wasm_alloc(bytes);
+      if (!ptr) { throw new Error("WASM OOM in fe_write_free_red"); }
+      var rc = ex.fe_write_free_red(handle, ptr);
+      if (rc !== 0) {
+        ex.wasm_free(ptr, bytes);
+        throw new Error("fe_write_free_red failed: " + rc);
+      }
+      var out = new Int32Array(nf);
+      out.set(new Int32Array(ex.memory.buffer, ptr, nf));
+      ex.wasm_free(ptr, bytes);
+      return out;
+    }
+
+    function solveModesRitz(mNodal, nModes) {
+      _checkAlive();
+      if (typeof ex.fe_solve_modes_ritz !== "function") { return null; }
+      var nm = Math.max(1, Math.round(nModes || 15));
+      var mBytes = mNodal.length * 8;
+      var sBytes = nm * 8;
+      var modeLen = nm * ndof;
+      var modeBytes = modeLen * 4;
+      var allocs = [];
+      try {
+        var mPtr = _allocCopy(ex, mNodal, allocs);
+        var pPtr = ex.wasm_alloc(sBytes); if (!pPtr) { throw new Error("WASM OOM periods"); } allocs.push([pPtr, sBytes]);
+        var fPtr = ex.wasm_alloc(sBytes); if (!fPtr) { throw new Error("WASM OOM freqs"); } allocs.push([fPtr, sBytes]);
+        var exPtr = ex.wasm_alloc(sBytes); if (!exPtr) { throw new Error("WASM OOM emX"); } allocs.push([exPtr, sBytes]);
+        var eyPtr = ex.wasm_alloc(sBytes); if (!eyPtr) { throw new Error("WASM OOM emY"); } allocs.push([eyPtr, sBytes]);
+        var ezPtr = ex.wasm_alloc(sBytes); if (!ezPtr) { throw new Error("WASM OOM emRZ"); } allocs.push([ezPtr, sBytes]);
+        var phiPtr = ex.wasm_alloc(modeBytes); if (!phiPtr) { throw new Error("WASM OOM modesF32"); } allocs.push([phiPtr, modeBytes]);
+
+        var cnt = ex.fe_solve_modes_ritz(handle, mPtr, nm, pPtr, fPtr, exPtr, eyPtr, ezPtr, phiPtr);
+        if (cnt < 0) {
+          throw new Error("fe_solve_modes_ritz failed: " + cnt + " " + _readFeErrorMsg());
+        }
+        var buf = ex.memory.buffer;
+        var periods = new Float64Array(cnt); periods.set(new Float64Array(buf, pPtr, cnt));
+        var freqs = new Float64Array(cnt); freqs.set(new Float64Array(buf, fPtr, cnt));
+        var emX = new Float64Array(cnt); emX.set(new Float64Array(buf, exPtr, cnt));
+        var emY = new Float64Array(cnt); emY.set(new Float64Array(buf, eyPtr, cnt));
+        var emRZ = new Float64Array(cnt); emRZ.set(new Float64Array(buf, ezPtr, cnt));
+        var modesF32 = new Float32Array(cnt * ndof);
+        modesF32.set(new Float32Array(buf, phiPtr, cnt * ndof));
+        _freeAll(ex, allocs);
+        return { count: cnt, periods: periods, freqs: freqs, emX: emX, emY: emY, emRZ: emRZ, modesF32: modesF32 };
+      } catch (e) {
+        _freeAll(ex, allocs);
+        _lastError = String(e && e.message ? e.message : e);
+        return null;
+      }
+    }
+
+    var feObj = {
+      ndof: ndof,
+      nf: nf,
+      nnzLower: nnzLower,
+      engine: "faer_wasm",
+      _disposed: false,
+      memoryBytes: getMemBytes,
+      solveFull: solveFull,
+      solveFullCases: solveFullCases,
+      solveRedBatch: solveRedBatch,
+      condenseF: condenseF,
+      expandU: expandU,
+      beamLocalForces: beamLocalForces,
+      shellCenterStresses: shellCenterStresses,
+      fixedReactionSums: fixedReactionSums,
+      fixedReactionVec: fixedReactionVec,
+      matmulMred: matmulMred,
+      getFreeRed: getFreeRed,
+      solveModesRitz: solveModesRitz,
+      dispose: function () {
+        if (!disposed) {
+          disposed = true;
+          feObj._disposed = true;
+          try { ex.fe_free(handle); } catch (_) {}
+        }
+      }
+    };
+    return feObj;
+  }
+
   global.FrameSolverWasm = {
     init: init,
     initSyncFromBytes: initSyncFromBytes,
     isReady: isReady,
+    hasFeAssembly: hasFeAssembly,
     getStatus: getStatus,
-    factorizeSparseSym: factorizeSparseSym
+    getMemBytes: getMemBytes,
+    factorizeSparseSym: factorizeSparseSym,
+    createFeSystem: createFeSystem
   };
 
   // 浏览器/Worker 环境下异步预加载，Node 下按需同步加载

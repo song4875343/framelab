@@ -48,6 +48,12 @@ self.onmessage = function (ev) {
     if (self.FrameSolver && payload.solverEngine) {
       self.FrameSolver.setSolverEngine(payload.solverEngine);
     }
+    if (self.FrameSolver && payload.shellFormulation && self.FrameSolver.setShellFormulation) {
+      self.FrameSolver.setShellFormulation(payload.shellFormulation);
+    }
+    if (self.FrameResponseSpectrum && payload.modalMethod && self.FrameResponseSpectrum.setModalMethod) {
+      self.FrameResponseSpectrum.setModalMethod(payload.modalMethod);
+    }
     if (self.FrameSolver && self.FrameSolver.getSolverEngine() === "faer_wasm" &&
         self.FrameSolverWasm && typeof self.FrameSolverWasm.init === "function" && !self.FrameSolverWasm.isReady()) {
       try { await self.FrameSolverWasm.init(); } catch (_) {}

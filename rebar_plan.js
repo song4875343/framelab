@@ -99,7 +99,7 @@
   }
 
   function createDefaultLayers() {
-    return { grid: true, beams: true, columns: true, walls: true, joints: true, slabs: false, beamDir: "both" };
+    return { grid: true, beams: true, columns: true, walls: true, edges: true, joints: true, slabs: false, beamDir: "both" };
   }
 
   function normalizeLayers(raw) {
@@ -113,6 +113,7 @@
       grid: pick("grids", "grid", true),
       slab: pick("slabs", "slab", false),
       wall: pick("walls", "wall", true),
+      edge: pick("edges", "edge", true),
       beam: pick("beams", "beam", true),
       col: pick("columns", "col", true),
       joint: pick("joints", "joint", true),
@@ -134,11 +135,12 @@
       beams: !!n.beam,
       columns: !!n.col,
       walls: !!n.wall,
+      edges: n.edge !== false,
       joints: !!n.joint,
       slabs: !!n.slab,
       beamDir: n.beamDir
     };
-    var alias = { beam: "beams", col: "columns", wall: "walls", slab: "slabs", joint: "joints" };
+    var alias = { beam: "beams", col: "columns", wall: "walls", edge: "edges", slab: "slabs", joint: "joints" };
     var k = alias[key] || key;
 
     if (k === "slabs") {
@@ -147,12 +149,14 @@
           prevFrameRef.beams = next.beams;
           prevFrameRef.columns = next.columns;
           prevFrameRef.walls = next.walls;
+          prevFrameRef.edges = next.edges;
           prevFrameRef.joints = next.joints;
         }
         next.slabs = true;
         next.beams = false;
         next.columns = false;
         next.walls = false;
+        next.edges = false;
         next.joints = false;
       } else {
         next.slabs = false;
@@ -160,14 +164,16 @@
         next.beams = hasPrev ? !!prevFrameRef.beams : true;
         next.columns = hasPrev ? !!prevFrameRef.columns : true;
         next.walls = hasPrev ? !!prevFrameRef.walls : true;
+        next.edges = (prevFrameRef && prevFrameRef.edges !== undefined) ? !!prevFrameRef.edges : true;
         next.joints = hasPrev ? !!prevFrameRef.joints : true;
       }
-    } else if (k === "beams" || k === "columns" || k === "walls" || k === "joints") {
+    } else if (k === "beams" || k === "columns" || k === "walls" || k === "edges" || k === "joints") {
       if (next.slabs) {
         next.slabs = false;
         next.beams = false;
         next.columns = false;
         next.walls = false;
+        next.edges = false;
         next.joints = false;
         next[k] = true;
       } else {
@@ -177,6 +183,7 @@
         prevFrameRef.beams = next.beams;
         prevFrameRef.columns = next.columns;
         prevFrameRef.walls = next.walls;
+        prevFrameRef.edges = next.edges;
         prevFrameRef.joints = next.joints;
       }
     }
@@ -316,8 +323,10 @@
     return {
       muN: num(w.muN, 0), muNLim: num(w.muNLim, 0.6),
       edgeTag: w.isConstrainedEdge ? "YBZ" : "GBZ",
+      edgeCode: "",
       edgeAsCm2: +(num(w.asEdgeReq, 0) / 100).toFixed(1),
       edgeBarText: (w.edgeText || "").replace(/^.*,\s*/, "") || "6Φ16",
+      yjkLine1: "", yjkLine2: "",
       horizText: (w.horizSpec && w.horizSpec.text || "").replace(/^双排/, ""),
       vertText: (w.vertSpec && w.vertSpec.text || "").replace(/^双排/, ""),
       rhoShPct: +(num(w.rhoSh, 0.0025) * 100).toFixed(2),
@@ -697,6 +706,29 @@
     slabs.forEach(function (x) { if (!x.ok) { unsafeCount++; unsafeSlabCount++; } });
     joints.forEach(function (x) { if (!x.ok) { unsafeCount++; } });
 
+    var edgeMembersScene = [];
+    if (designRes && Array.isArray(designRes.edgeMembers)) {
+      designRes.edgeMembers.forEach(function (em) {
+        if (!em || Math.abs(num(em.zTop, zElev) - zElev) > tol) { return; }
+        edgeMembersScene.push(em);
+      });
+    }
+    var piersScene = [];
+    if (designRes && Array.isArray(designRes.wallPiers)) {
+      designRes.wallPiers.forEach(function (wp) {
+        if (!wp || Math.abs(num(wp.zTop != null ? wp.zTop : zElev, zElev) - zElev) > tol) { return; }
+        piersScene.push(wp);
+      });
+    }
+
+    var compositeGroupsScene = [];
+    if (designRes && Array.isArray(designRes.compositeGroups)) {
+      designRes.compositeGroups.forEach(function (cg) {
+        if (!cg || !storyObj || cg.storyNo !== storyObj.storyNo) { return; }
+        compositeGroupsScene.push(cg);
+      });
+    }
+
     var scene = {
       source: "model",
       hasDesign: !!designRes,
@@ -706,7 +738,9 @@
       zElev: zElev,
       isEnvelope: false,
       gridLines: opts.gridLines || [],
-      beams: beams, columns: columns, upperColumns: upperColumns, walls: walls, slabs: slabs, joints: joints,
+      beams: beams, columns: columns, upperColumns: upperColumns, walls: walls,
+      edgeMembers: edgeMembersScene, piers: piersScene, compositeGroups: compositeGroupsScene,
+      slabs: slabs, joints: joints,
       bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY },
       stats: {
         beams: beams.length,
@@ -896,6 +930,7 @@
       if (!matched.length) { matched = [stories[0]]; }
       var bMap = {}, cMap = {}, ucMap = {}, wMap = {}, sMap = {}, jMap = {};
       var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      var envEdgeMap = {};
       matched.forEach(function (st) {
         var sub = buildFloorRebarSceneFromModel(model, designRes, st.topElev, Object.assign({}, opts, {
           storyName: st.name, gridLines: gridLines
@@ -911,6 +946,10 @@
         sub.columns.forEach(function (c) { var k = ptKey1(c.x, c.y); cMap[k] = mergeColEnv(cMap[k], c); });
         (sub.upperColumns || []).forEach(function (c) { var k = ptKey1(c.x, c.y); ucMap[k] = mergeColEnv(ucMap[k], c); });
         sub.walls.forEach(function (w) { var k = posKey2(w.x1, w.y1, w.x2, w.y2); wMap[k] = mergeWallEnv(wMap[k], w); });
+        (sub.edgeMembers || []).forEach(function (em) {
+          var k = ptKey1(em.x, em.y);
+          if (!envEdgeMap[k] || (em.asNeedCm2 || 0) > (envEdgeMap[k].asNeedCm2 || 0)) { envEdgeMap[k] = em; }
+        });
         sub.slabs.forEach(function (s) { var k = ptKey1(s.cx, s.cy); sMap[k] = mergeSlabEnv(sMap[k], s); });
         sub.joints.forEach(function (j) { var k = ptKey1(j.x, j.y); jMap[k] = mergeSimpleEnv(jMap[k], j); });
       });
@@ -932,7 +971,9 @@
         zElev: matched[0].topElev,
         isEnvelope: true,
         gridLines: gridLines,
-        beams: beams, columns: columns, upperColumns: upperColumns, walls: walls, slabs: slabs, joints: joints,
+        beams: beams, columns: columns, upperColumns: upperColumns, walls: walls,
+        edgeMembers: Object.keys(envEdgeMap).map(function (k) { return envEdgeMap[k]; }),
+        slabs: slabs, joints: joints,
         bounds: isFinite(minX) ? { minX: minX, maxX: maxX, minY: minY, maxY: maxY } : { minX: 0, maxX: 12, minY: 0, maxY: 12 },
         stats: {
           beams: beams.length, coupling: beams.filter(function (b) { return b.isCoupling; }).length,
@@ -1591,6 +1632,9 @@
     if (mode === "section") {
       return { top: [secDimLabel(b.sec, 0.25, 0.5)], bot: [], outer: "" };
     }
+    if (mode === "uc") {
+      return { top: [], bot: [], outer: "" };
+    }
     if (mode === "crack_only") {
       if (!r || !pi || pi.kind === "steel") { return { top: [], bot: [], outer: "" }; }
       return { top: ["w=" + fx(pi.crack, 2) + "/" + fx(pi.crackAllow, 2)], bot: [], outer: "" };
@@ -1674,6 +1718,7 @@
       if (!c.ok) { return ["✘ " + ((pi.failTags && pi.failTags.length) ? pi.failTags.join("/") : "超限") + suf, "Uc=" + fx(pi.muN, 2) + " η=" + fx(pi.etaPmm, 2)]; }
       return ["Uc=" + fx(pi.muN, 2) + " η=" + fx(pi.etaPmm, 2) + suf];
     }
+    if (mode === "uc") { return ["Uc=" + fx(pi.muN, 2)]; }
     if (mode === "crack") { return ["Uc=" + fx(pi.muN, 2) + "/" + fx(pi.muNLim, 2)]; }
     if (mode === "real") {
       return [
@@ -1696,27 +1741,40 @@
     return [line1, line2];
   }
 
-  function formatWallTexts(w, mode) {
+  function formatWallTexts(w, mode, hasEdgeMembers) {
     var pi = w.pi;
     if (mode === "section") { return { mid: "t=" + Math.round(num(w.t, 0.25) * 1000), edge: "" }; }
     if (mode === "crack_only" || mode === "defl") { return { mid: "", edge: "" }; }
     if (!pi) { return { mid: "墙 t=" + Math.round(w.t * 1000), edge: "" }; }
-    if (mode === "info") {
+    if (mode === "uc") {
+      var lim = num(pi.muNLim, 0.6);
+      var overU = num(pi.muN, 0) > lim + 1e-6;
       return {
-        mid: w.ok ? ("墙 Uc=" + fx(pi.muN, 2) + " " + pi.edgeTag) : ("✘ " + (pi.failTags.join("/") || "墙超限")),
-        edge: pi.edgeTag
+        mid: (overU ? "✘" : "") + "Uc=" + fx(pi.muN, 2) + (overU ? (">" + fx(lim, 2)) : (" (t=" + Math.round(num(w.t, 0.25) * 1000) + ")")),
+        edge: ""
+      };
+    }
+    if (mode === "info") {
+      var etaW = num(pi.maxEta, 0);
+      return {
+        mid: w.ok ? ("✔ η=" + fx(etaW, 2) + " Uc=" + fx(pi.muN, 2)) : ("✘ " + ((pi.failTags && pi.failTags.join("/")) || "墙超限")),
+        edge: pi.edgeCode || pi.edgeTag || ""
       };
     }
     if (mode === "real") {
       return {
-        mid: "H:" + pi.horizText + " V:" + pi.vertText,
-        edge: pi.edgeTag + " " + pi.edgeBarText
+        mid: "H " + (pi.horizText || "—"),
+        edge: "V " + (pi.vertText || "—")
       };
     }
-    return {
-      mid: "Q " + fx(pi.rhoShPct, 2) + "%/" + fx(pi.rhoSvPct, 2) + "% Uc=" + fx(pi.muN, 2),
-      edge: pi.edgeTag + " Az=" + fx(pi.edgeAsCm2, 1)
-    };
+    // YJK 剪力墙配筋简图：线上 AsL-H Ash-AsR（构造控制时标 0-H Ash），线下 V Asv (ρsv%)
+    var lineTop = pi.yjkLine1 || ("Q " + fx(pi.rhoShPct, 2) + "%");
+    if (pi.compositeCode && mode === "rebar") { lineTop = "[" + pi.compositeCode + "] " + lineTop; }
+    var lineBot = pi.yjkLine2 || ("V " + fx(pi.rhoSvPct, 2) + "%");
+    if (!hasEdgeMembers && (pi.edgeCode || pi.edgeTag)) {
+      lineBot += " " + (pi.edgeCode || pi.edgeTag);
+    }
+    return { mid: lineTop, edge: lineBot };
   }
 
   function formatSlabBriefText(sl) {
@@ -2025,7 +2083,7 @@
           ctx.beginPath(); ctx.arc(ep[0], ep[1], +(3.5 * symK).toFixed(1), 0, Math.PI * 2); ctx.fill();
         });
         if (lod >= 1 || !w.ok) {
-          var wt = formatWallTexts(w, mode);
+          var wt = formatWallTexts(w, mode, Array.isArray(scene.edgeMembers) && scene.edgeMembers.length > 0);
           var caW = canonicalLineAngle(x1, y1, x2, y2);
           var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
           ctx.translate(mx, my);
@@ -2041,6 +2099,34 @@
       }
       ctx.restore();
     });
+
+    // 3B) 剪力墙边缘构件阴影区多边形与 YJK 编号引出标注（YBZ 琥珀深色 / GBZ 青蓝浅色）
+    if (layers.wall && layers.edge !== false && Array.isArray(scene.edgeMembers) && scene.edgeMembers.length && mode !== "load" && mode !== "crack_only" && mode !== "defl") {
+      ctx.save();
+      scene.edgeMembers.forEach(function (em) {
+        if (!em || !Array.isArray(em.polyWorld) || em.polyWorld.length < 3) { return; }
+        ctx.beginPath();
+        em.polyWorld.forEach(function (p, pi2) {
+          var px2 = toX(p.x), py2 = toY(p.y);
+          if (pi2 === 0) { ctx.moveTo(px2, py2); } else { ctx.lineTo(px2, py2); }
+        });
+        ctx.closePath();
+        ctx.fillStyle = em.isYbz ? "rgba(217,119,6,0.42)" : "rgba(14,165,233,0.30)";
+        ctx.strokeStyle = em.isYbz ? "#b45309" : "#0284c7";
+        ctx.lineWidth = 1.2;
+        ctx.fill();
+        ctx.stroke();
+        if (lod >= 1 && mode !== "uc" && mode !== "section") {
+          var eLbl = (mode === "real")
+            ? ((em.code || em.edgeKind) + " " + (em.barSpec || "") + "/" + (em.hoopSpec || ""))
+            : ((em.code || em.edgeKind) + " As=" + fx(em.asProvCm2, 1) + (em.isYbz ? (" λv=" + fx(em.lambdaV, 2)) : ""));
+          ctx.font = "600 " + fsSm + "px Consolas, Segoe UI, Microsoft YaHei";
+          ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+          drawOutlinedText(ctx, eLbl, toX(em.x) + 5, toY(em.y) - 5, em.isYbz ? (light ? "#92400e" : "#fcd34d") : (light ? "#0369a1" : "#7dd3fc"), halo);
+        }
+      });
+      ctx.restore();
+    }
 
     // 4) 框架梁与连梁（几何梁线始终保留；layers.beam=true 时按方向过滤 beamDir 绘制配筋标注）
     (scene.beams || []).forEach(function (b) {
@@ -2632,8 +2718,8 @@
 
     // 标题框
     var modeNames = slabOnly
-      ? { section: "楼板厚度图 (mm)", load: "楼板荷载平面图 (kN/m²)", rebar: "楼板计算配筋简图 (cm²/m)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "楼板实配钢筋图", crack_only: "楼板裂缝验算图", defl: "楼板挠度验算图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
-      : { section: "截面尺寸图 (mm)", load: "荷载平面图 (kN/m² · kN/m)", rebar: "配筋简图 (cm²)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "实配钢筋图", crack_only: "裂缝宽度图 (mm)", defl: "挠度验算图 (mm)", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
+      ? { section: "楼板厚度图 (mm)", load: "楼板荷载平面图 (kN/m²)", rebar: "楼板计算配筋简图 (cm²/m)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "楼板实配钢筋图", uc: "柱墙轴压比简图", crack_only: "楼板裂缝验算图", defl: "楼板挠度验算图", crack: "楼板跨厚比验算", info: "楼板配筋体检" }
+      : { section: "截面尺寸图 (mm)", load: "荷载平面图 (kN/m² · kN/m)", rebar: "配筋简图 (cm²)", real: lenMode ? "杆件计算长度图 (面内/面外 l0·μ)" : "实配钢筋图", uc: "柱墙轴压比简图", crack_only: "裂缝宽度图 (mm)", defl: "挠度验算图 (mm)", crack: "挠度裂缝简图", info: "应力比与超筋体检" };
     var st = (scene && scene.stats) || {};
     var uCnt = slabOnly ? (st.unsafeSlabCount || 0) : (st.unsafeCount || 0);
     S.push('<rect x="14" y="10" width="' + (W - 28) + '" height="34" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>');
@@ -2677,7 +2763,7 @@
       var colW = !showWalls ? "#94a3b8" : (!w.ok ? "#dc2626" : "#be123c");
       S.push('<line x1="' + fx(x1, 1) + '" y1="' + fx(y1, 1) + '" x2="' + fx(x2, 1) + '" y2="' + fx(y2, 1) + '" stroke="' + colW + '" stroke-width="' + fx(Math.max(5, Math.min(12, w.t * bs * 0.72)), 1) + '"/>');
       if (!showWalls) { return; }
-      var wt = formatWallTexts(w, mode);
+      var wt = formatWallTexts(w, mode, Array.isArray(scene.edgeMembers) && scene.edgeMembers.length > 0);
       if (wt.mid || wt.edge) {
         var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
         var wFill = (mode === "section") ? "#334155" : colW;
@@ -2687,6 +2773,21 @@
         S.push('</g>');
       }
     });
+
+    // 3B. 剪力墙边缘构件阴影区与引出文字（SVG 矢量）
+    if (showWalls && layers.edge !== false && Array.isArray(scene.edgeMembers) && scene.edgeMembers.length && mode !== "load" && mode !== "crack_only" && mode !== "defl") {
+      scene.edgeMembers.forEach(function (em) {
+        if (!em || !Array.isArray(em.polyWorld) || em.polyWorld.length < 3) { return; }
+        var epStr = em.polyWorld.map(function (p) { return fx(toX(p.x), 1) + "," + fx(toY(p.y), 1); }).join(" ");
+        S.push('<polygon points="' + epStr + '" fill="' + (em.isYbz ? 'rgba(217,119,6,0.38)' : 'rgba(14,165,233,0.28)') + '" stroke="' + (em.isYbz ? '#b45309' : '#0284c7') + '" stroke-width="0.9"/>');
+        if (mode !== "uc" && mode !== "section") {
+          var eLblS = (mode === "real")
+            ? ((em.code || em.edgeKind) + " " + (em.barSpec || "") + "/" + (em.hoopSpec || ""))
+            : ((em.code || em.edgeKind) + " As=" + fx(em.asProvCm2, 1) + (em.isYbz ? (" λv=" + fx(em.lambdaV, 2)) : ""));
+          S.push('<text class="lbl" x="' + fx(toX(em.x) + 4, 1) + '" y="' + fx(toY(em.y) - 4, 1) + '" font-size="' + fs300 + '" fill="' + (em.isYbz ? '#92400e' : '#0369a1') + '">' + escXml(eLblS) + '</text>');
+        }
+      });
+    }
 
     // 4. 梁与连梁（几何梁线始终保留；按方向过滤 beamDir 输出配筋标注）
     (scene.beams || []).forEach(function (b) {

@@ -2212,12 +2212,41 @@
     };
   }
 
+  function renderWallPierHtml(pier, edgeL, edgeR, compositeGroup) {
+    if (!pier) { return '<div class="cb-empty">无墙肢设计数据</div>'; }
+    var wd = global.FrameWallDesign || (typeof require === "function" ? (function () { try { return require("./wall_design.js"); } catch (e) { return null; } })() : null);
+    var pmSvg = wd && wd.renderPierPMSVG ? wd.renderPierPMSVG(pier) : "";
+    var profSvg = wd && wd.renderPierProfileSVG ? wd.renderPierProfileSVG(pier) : "";
+    var edSvg = wd && wd.renderEdgeDetailSVG ? wd.renderEdgeDetailSVG(edgeL || edgeR) : "";
+    var cgSvg = (compositeGroup && wd && wd.renderCompositeContourSVG) ? wd.renderCompositeContourSVG(compositeGroup) : "";
+    var h = ['<div class="cb-root"><div class="cb-head"><h2>剪力墙肢 ' + esc(pier.code) + (pier.compositeCode ? (' [' + esc(pier.compositeCode) + ']') : '') + ' 计算书（JGJ 3-2010 / YJK 口径）</h2>'];
+    h.push('<div class="cb-meta">' + pier.storyName + ' · ' + pier.bwMm + '×' + pier.hwMm + 'mm · 层高 ' + fx(pier.Hw, 2) + 'm · ' + esc(pier.matLabel) + (pier.isBottomStrengthen ? ' · 底部加强区' : '') + (pier.isShortWall ? ' · 短肢墙' : '') + '</div></div>');
+    h.push('<div class="cb-sec"><h3>控制内力与抗震调整</h3><div class="cb-kv-grid">');
+    h.push('<div><span>轴力 N / 剪力 V / 弯矩 M</span><b>' + fx(pier.N, 1) + ' kN / ' + fx(pier.V, 1) + ' kN / ' + fx(pier.M, 1) + ' kN·m</b></div>');
+    h.push('<div><span>重力代表值轴压比 Uc</span><b>' + fx(pier.muN, 3) + ' ≤ ' + fx(pier.muNLim, 2) + (pier.axialOk ? ' ✔' : ' ✘') + '</b></div>');
+    h.push('<div><span>剪跨比 λ / 剪压比</span><b>' + fx(pier.shear.lambda, 2) + ' / ' + fx(pier.shear.shearRatio, 3) + '</b></div>');
+    h.push('<div><span>平面外稳定 / 施工缝</span><b>' + (pier.stab.ok ? '稳定满足' : '稳定不足') + ' / ' + (pier.slipOk ? '抗滑满足' : ('缺筋+' + pier.asSlipAdd + 'mm²')) + '</b></div>');
+    h.push('</div></div>');
+    h.push('<div class="cb-sec"><h3>配筋结果（YJK 简图标注）</h3><div class="cb-kv-grid">');
+    h.push('<div><span>线上标注 (As-H)</span><b>' + esc(pier.yjkLine1) + '</b></div>');
+    h.push('<div><span>线下标注 (V)</span><b>' + esc(pier.yjkLine2) + '</b></div>');
+    h.push('<div><span>水平 / 竖向分布筋实配</span><b>H ' + esc(pier.horizSpec.text) + ' / V ' + esc(pier.vertSpec.text) + '</b></div>');
+    h.push('<div><span>壳元真实受拉区长度 xt,fem</span><b>' + (pier.xtFemMm || 0) + ' mm</b></div>');
+    h.push('</div></div>');
+    if (pmSvg || profSvg || edSvg || cgSvg) {
+      h.push('<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' + pmSvg + profSvg + edSvg + cgSvg + '</div>');
+    }
+    h.push('</div>');
+    return h.join("");
+  }
+
   var api = {
     drawMemberEnvelopeSVG: drawMemberEnvelopeSVG,
     drawBeamSectionSVG: drawBeamSectionSVG,
     drawSlabPlanDiagramSVG: drawSlabPlanDiagramSVG,
     drawSlabSectionDiagramSVG: drawSlabSectionDiagramSVG,
     renderSlabHtml: renderSlabHtml,
+    renderWallPierHtml: renderWallPierHtml,
     renderHtml: renderHtml,
     bindInteractions: bindInteractions
   };

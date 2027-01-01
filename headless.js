@@ -20,6 +20,7 @@ const CORE_MODULES = [
   "steel_toolbox.js",
   "second_order.js",
   "effective_length.js",
+  "wall_design.js",
   "design.js",
   "overall_report.js",
   "calcbook.js",
@@ -59,6 +60,7 @@ const FrameSolver = globalThis.FrameSolver;
 const FrameResponseSpectrum = globalThis.FrameResponseSpectrum;
 const FrameBuckling = globalThis.FrameBuckling;
 const FrameDesign = globalThis.FrameDesign;
+const FrameWallDesign = globalThis.FrameWallDesign;
 const FrameOverallReport = globalThis.FrameOverallReport;
 const FrameRebarPlan = globalThis.FrameRebarPlan;
 const FrameRebarTakeoff = globalThis.FrameRebarTakeoff;
@@ -646,6 +648,16 @@ function runPipeline(input, opts) {
       loadCaseStore: st.loadCaseStore, caseAnas, combos, ana,
       codeConc: st.D.designConc, codeSteel: st.D.designSteel,
       envId: st.D.designEnv || "1", seismicId: st.D.designSeismic || (cfg && cfg.frameSeismicGrade) || "none",
+      overallCfg: cfg,
+      wallSeismicGrade: (cfg && cfg.wallSeismicGrade) || st.D.designSeismic || "none",
+      wallHorizSpacing: (cfg && cfg.wallHorizSpacing != null) ? Number(cfg.wallHorizSpacing) : undefined,
+      wallVertSpacing: (cfg && cfg.wallVertSpacing != null) ? Number(cfg.wallVertSpacing) : undefined,
+      wallVertRho: (cfg && cfg.wallVertRho != null) ? Number(cfg.wallVertRho) : undefined,
+      edgeCombineMode: (cfg && cfg.edgeCombineMode) || "sum",
+      wallDesignMode: (cfg && cfg.wallDesignMode) || "pier",
+      compositeWallSets: (opts.compositeWallSets != null) ? opts.compositeWallSets : (cfg && cfg.compositeWallSets),
+      v02qAdj: !!(cfg && cfg.v02qAdj),
+      liveColReduce: !(cfg && cfg.liveColReduce === false),
       beamMaxRho: (cfg && cfg.beamMaxRho != null) ? Number(cfg.beamMaxRho) : undefined,
       beamCover: (cfg && cfg.beamCover != null) ? Number(cfg.beamCover) : undefined,
       colCover: (cfg && cfg.colCover != null) ? Number(cfg.colCover) : undefined,
@@ -747,8 +759,20 @@ function runPipeline(input, opts) {
       return FrameModelCheck.buildCheckReportHTML(postCheck, { title: title || "FrameLab 数检报告" });
     },
     exportOverallReportHTML() {
-      if (!overall || !FrameOverallReport || !FrameOverallReport.renderReportHtml) return null;
-      return FrameOverallReport.renderReportHtml(overall, { mode: "detail", isLight: true });
+      if (!overall || !FrameOverallReport) return null;
+      const fn = FrameOverallReport.renderReportHtml || FrameOverallReport.renderHtml;
+      return fn ? fn(overall, { mode: "detail", isLight: true }) : null;
+    },
+    exportEdgeScheduleHTML(filePath, esOpts) {
+      if (!design || !FrameWallDesign || !FrameWallDesign.renderEdgeScheduleHTML) return null;
+      const html = FrameWallDesign.renderEdgeScheduleHTML(design.edgeMembers || [], Object.assign({ standalone: true }, esOpts || {}));
+      if (filePath) {
+        const abs = path.resolve(filePath);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, html, "utf8");
+        return abs;
+      }
+      return html;
     },
     exportTakeoffExcel(filePath) {
       if (!takeoff || !FrameRebarTakeoff) return null;
@@ -828,6 +852,7 @@ const api = {
   FrameResponseSpectrum,
   FrameBuckling,
   FrameDesign,
+  FrameWallDesign,
   FrameOverallReport,
   FrameRebarPlan,
   FrameRebarTakeoff,

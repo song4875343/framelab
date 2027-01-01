@@ -16,7 +16,7 @@ if errorlevel 1 (
 )
 
 echo [1/2] uv sync ...
-call uv sync
+call uv sync --inexact
 if errorlevel 1 (
   echo [ERROR] uv sync failed. Check network, pyproject.toml and uv.lock.
   pause

@@ -239,7 +239,11 @@
     emitStatus();
     startElapsedTicker();
     try {
-      var _pEng = Object.assign({}, nextJob.payload, { solverEngine: (global.FrameSolver && global.FrameSolver.getSolverEngine) ? global.FrameSolver.getSolverEngine() : 'faer_wasm' });
+      var _pEng = Object.assign({}, nextJob.payload, {
+        solverEngine: (global.FrameSolver && global.FrameSolver.getSolverEngine) ? global.FrameSolver.getSolverEngine() : 'faer_wasm',
+        shellFormulation: (global.FrameSolver && global.FrameSolver.getShellFormulation) ? global.FrameSolver.getShellFormulation() : 'allman_qm6',
+        modalMethod: (global.FrameResponseSpectrum && global.FrameResponseSpectrum.getModalMethod) ? global.FrameResponseSpectrum.getModalMethod() : 'ritz'
+      });
       w.postMessage({ jobId: nextJob.jobId, kind: nextJob.kind, payload: _pEng });
     } catch (err) {
       // 若 payload 含不可克隆字段或 Worker 异常，自动降级本地异步
@@ -462,7 +466,11 @@
             if (badge) { badge.textContent = engDisp + " 写入模型库..."; }
             var saveRes = await store.saveModel(projName, m);
             var apiEng = (engine === "opensees_umfpack") ? "opensees" : engine;
-            var jobOpts = { nEigen: 0 };
+            var jobOpts = {
+              nEigen: 0,
+              shellFormulation: (global.FrameSolver && global.FrameSolver.getShellFormulation) ? global.FrameSolver.getShellFormulation() : "allman_qm6",
+              modalMethod: (global.FrameResponseSpectrum && global.FrameResponseSpectrum.getModalMethod) ? global.FrameResponseSpectrum.getModalMethod() : "ritz"
+            };
             if (engine === "opensees") { jobOpts.sparseSolver = "Mumps"; jobOpts.numberer = "AMD"; }
             else if (engine === "opensees_umfpack") { jobOpts.sparseSolver = "UmfPack"; jobOpts.numberer = "AMD"; }
             var run = store.runJobMonitored(projName, apiEng, null, jobOpts, function (st) {
@@ -519,6 +527,22 @@
         optFaer.textContent = "faer 原生后端 (64位)";
         sel.appendChild(optFaer);
       }
+
+      // 异步探测后端 OpenSees 实际编译内置求解器，若未装 Mumps 则诚实提示回退 UmfPack+AMD
+      try {
+        var _hUrl = ((global.FrameXara && global.FrameXara.getServerUrl) ? global.FrameXara.getServerUrl() : "http://127.0.0.1:8007").replace(/\/+$/, "") + "/api/health";
+        if (typeof fetch === "function") {
+          fetch(_hUrl).then(function (r) { return r.ok ? r.json() : null; }).then(function (h) {
+            if (!h || h.opensees_mumps_ready !== false) { return; }
+            for (var j = 0; j < sel.options.length; j++) {
+              if (sel.options[j].value === "opensees") {
+                sel.options[j].textContent = "OpenSees (Mumps未装→UmfPack+AMD)";
+                sel.options[j].title = "当前本机 OpenSees/xara 未编译内置 Mumps，运行时将自动回退为 UmfPack+AMD";
+              }
+            }
+          }).catch(function () {});
+        }
+      } catch (_) {}
 
       // 恢复上次选择的后端引擎（若有）
       try {

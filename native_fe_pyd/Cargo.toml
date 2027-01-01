@@ -1,0 +1,20 @@
+[package]
+name = "framelab_fe_rs"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "FrameLab Rust PyO3 extension: thin binding over shared fe_core crate."
+
+[lib]
+name = "framelab_fe_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+fe_core = { path = "../fe_core" }
+pyo3 = { version = "0.23.5", features = ["extension-module"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

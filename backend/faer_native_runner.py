@@ -122,6 +122,51 @@ class NativeFaerLib:
             self.lib.faer_native_factor_free(handle)
 
 
+def _beam_load_nodal_fz(ld: Dict[str, Any], xa: float, L: float, sub_idx: int, n_subs: int) -> Tuple[float, float]:
+    """将单条梁荷载（udl / trap / point）按静力等效精确分配到子单元两端节点竖向力 (fa, fb)。"""
+    ltype = str(ld.get("type") or "").lower()
+    if ltype == "trap" or ("q1" in ld and "q2" in ld):
+        c = float(ld.get("c") or 0.0)
+        d = float(ld.get("d") if ld.get("d") is not None else (xa + L))
+        span = d - c
+        if span <= 1e-12:
+            return 0.0, 0.0
+        c0 = max(c, xa)
+        d0 = min(d, xa + L)
+        if d0 <= c0 + 1e-12:
+            return 0.0, 0.0
+        q1 = float(ld.get("q1") or 0.0)
+        q2 = float(ld.get("q2") or 0.0)
+        qa = q1 + (q2 - q1) * (c0 - c) / span
+        qb = q1 + (q2 - q1) * (d0 - c) / span
+        h = d0 - c0
+        s0 = c0 - xa
+        # 精确积分：M0 = ∫ q(s) ds, M1 = ∫ s*q(s) ds -> fb = M1/L, fa = M0 - fb
+        m0 = 0.5 * h * (qa + qb)
+        m1 = s0 * m0 + (h * h * (qa + 2.0 * qb)) / 6.0
+        fb = m1 / L
+        fa = m0 - fb
+        return fa, fb
+    if ltype == "point":
+        a_pos = float(ld.get("a") or 0.0)
+        p_val = float(ld.get("P") if ld.get("P") is not None else (ld.get("qz") or ld.get("qy") or 0.0))
+        if abs(p_val) <= 1e-12:
+            return 0.0, 0.0
+        in_seg = (xa - 1e-9 <= a_pos < xa + L - 1e-9) if sub_idx < n_subs - 1 else (xa - 1e-9 <= a_pos <= xa + L + 1e-9)
+        if not in_seg:
+            return 0.0, 0.0
+        s = max(0.0, min(L, a_pos - xa))
+        fb = p_val * (s / L)
+        fa = p_val - fb
+        return fa, fb
+    # 默认均布荷载 udl
+    qz = float(ld.get("qz") or ld.get("qy") or ld.get("q") or 0.0)
+    if abs(qz) <= 1e-12:
+        return 0.0, 0.0
+    half = 0.5 * qz * L
+    return half, half
+
+
 def _assemble_loads(mesh: Dict[str, Any], snapshot: Dict[str, Any], auto_sw: bool = True) -> Dict[str, np.ndarray]:
     """为所有基本工况生成全自由度荷载向量（完整保留每个基本工况，不做包络截断）。"""
     ndof = mesh["ndof"]
@@ -131,6 +176,17 @@ def _assemble_loads(mesh: Dict[str, Any], snapshot: Dict[str, Any], auto_sw: boo
     cases_dict = lc_store.get("cases") if isinstance(lc_store, dict) else {}
     if not isinstance(cases_dict, dict) or not cases_dict:
         cases_dict = {"D": {"name": "恒载", "nodeLoads": snapshot.get("nodeLoads") or {}, "memLoads": snapshot.get("memLoads") or {}}}
+
+    # 预计算每个子单元沿所属宏观杆件的起点弧长 xa 与长度 L（兼容 NSUB > 1）
+    beam_seg_meta: List[Tuple[Dict[str, Any], float, float]] = []
+    macro_cum_len: Dict[int, float] = {}
+    for bm in mesh["beams"]:
+        pa, pb = nodes_xyz[bm["a"]], nodes_xyz[bm["b"]]
+        L = float(np.linalg.norm(pb - pa))
+        mid = int(bm["member_id"])
+        xa = 0.0 if bm["sub_idx"] == 0 else macro_cum_len.get(mid, 0.0)
+        macro_cum_len[mid] = xa + L
+        beam_seg_meta.append((bm, xa, L))
 
     F_cases: Dict[str, np.ndarray] = {}
     for cid, cobj in cases_dict.items():
@@ -153,24 +209,22 @@ def _assemble_loads(mesh: Dict[str, Any], snapshot: Dict[str, Any], auto_sw: boo
             F[b + 5] += float(nl.get("mz") or 0.0)
 
         mloads = cobj.get("memLoads") or {}
-        for bm in mesh["beams"]:
+        for bm, xa, L in beam_seg_meta:
+            if L < 1e-12:
+                continue
             mid_s = str(bm["member_id"])
             ml = mloads.get(mid_s)
             if not ml:
                 continue
-            pa, pb = nodes_xyz[bm["a"]], nodes_xyz[bm["b"]]
-            L = float(np.linalg.norm(pb - pa))
-            if L < 1e-12:
-                continue
-            # 兼容单条对象或数组形式均布荷载
+            # 兼容单条对象或数组形式（udl / trap / point）
             items = ml if isinstance(ml, list) else [ml]
             for ld in items:
                 if not isinstance(ld, dict):
                     continue
-                qz = float(ld.get("qz") or ld.get("qy") or ld.get("q") or 0.0)
-                if abs(qz) > 1e-12:
-                    F[6 * bm["a"] + 2] += 0.5 * qz * L
-                    F[6 * bm["b"] + 2] += 0.5 * qz * L
+                fa, fb = _beam_load_nodal_fz(ld, xa, L, int(bm["sub_idx"]), int(bm["n_subs"]))
+                if abs(fa) > 1e-12 or abs(fb) > 1e-12:
+                    F[6 * bm["a"] + 2] += fa
+                    F[6 * bm["b"] + 2] += fb
         F_cases[str(cid)] = F
 
     # 自动自重计入恒载工况 D
@@ -240,6 +294,212 @@ def _build_diaphragm_matrix(mesh: Dict[str, Any], fixed_mask: np.ndarray) -> Tup
     return T, free_dofs
 
 
+def _normalize_shell_formulation(opts: Dict[str, Any], snapshot: Dict[str, Any]) -> str:
+    raw = str(opts.get("shellFormulation") or (snapshot.get("D") or {}).get("shellFormulation") or "allman_qm6").strip().lower()
+    return "mitc4" if raw == "mitc4" else "allman_qm6"
+
+
+def _shell_formulation_label(shell_form: str) -> str:
+    return "OpenSees MITC4+HB" if shell_form == "mitc4" else "Allman+QM6(近YJK NQ6*)"
+
+
+def _run_faer_native_rust_pyd(
+    model_ver: str,
+    snapshot: Dict[str, Any],
+    mesh: Dict[str, Any],
+    result_db_path: str,
+    status_file: str,
+    opts: Dict[str, Any],
+    t0: float,
+) -> None:
+    """全 Rust PyO3 (.pyd) 加速路径：单元刚度装配 + 刚性隔板凝聚 T^T K T + faer Cholesky + 模态 + 端内力。"""
+    import framelab_fe_rs
+
+    shell_form = _normalize_shell_formulation(opts, snapshot)
+    shell_label = _shell_formulation_label(shell_form)
+    ndof = mesh["ndof"]
+    n_nodes = len(mesh["nodes_xyz"])
+    nodes_xyz = np.ascontiguousarray(mesh["nodes_xyz"], dtype=np.float64)
+    beams = mesh["beams"]
+    shells = mesh["shells"]
+
+    beam_conn = np.array([[bm["a"], bm["b"]] for bm in beams], dtype=np.int32) if beams else np.zeros((0, 2), dtype=np.int32)
+    beam_props = (
+        np.array([[bm["E"], bm["G"], bm["A"], bm["Iy"], bm["Iz"], bm["J"], bm["gamma"]] for bm in beams], dtype=np.float64)
+        if beams else np.zeros((0, 7), dtype=np.float64)
+    )
+    shell_conn = np.array([sh["nodes"] for sh in shells], dtype=np.int32) if shells else np.zeros((0, 4), dtype=np.int32)
+    shell_props = (
+        np.array([[sh["E"], sh["nu"], sh["t"], sh["gamma"]] for sh in shells], dtype=np.float64)
+        if shells else np.zeros((0, 4), dtype=np.float64)
+    )
+
+    fixed_mask = np.zeros(ndof, dtype=np.uint8)
+    for ni, bcs in mesh["fixed_dofs_map"].items():
+        for k in range(6):
+            if bcs[k]:
+                fixed_mask[6 * ni + k] = 1
+
+    diaphs = mesh["diaphragms"]
+    d_offsets = [0]
+    d_masters = []
+    d_slaves = []
+    for d in diaphs:
+        d_masters.append(int(d["master"]))
+        slv = [int(s) for s in d["slaves"]]
+        d_slaves.extend(slv)
+        d_offsets.append(len(d_slaves))
+    diaph_offsets_np = np.array(d_offsets, dtype=np.int32)
+    diaph_masters_np = np.array(d_masters, dtype=np.int32)
+    diaph_slaves_np = np.array(d_slaves, dtype=np.int32)
+
+    _write_status(status_file, "assembling_rust", 30, f"Rust (.pyd) 直装配并凝聚总刚 ({ndof:,} DOF, 壳元={shell_label})…")
+    fe = framelab_fe_rs.FeSystem.assemble_condense_factor(
+        np.ascontiguousarray(nodes_xyz.ravel(), dtype=np.float64),
+        np.ascontiguousarray(beam_conn.ravel(), dtype=np.int32),
+        np.ascontiguousarray(beam_props.ravel(), dtype=np.float64),
+        np.ascontiguousarray(shell_conn.ravel(), dtype=np.int32),
+        np.ascontiguousarray(shell_props.ravel(), dtype=np.float64),
+        np.ascontiguousarray(fixed_mask, dtype=np.uint8),
+        diaph_offsets_np,
+        diaph_masters_np,
+        diaph_slaves_np,
+        shell_form,
+    )
+    nf = fe.nf
+    nnz = fe.nnz_lower
+    t_asm = fe.assemble_sec
+    t_fac = fe.factor_sec
+
+    _write_status(status_file, "solving_static", 70, f"Rust faer 批量回代 (凝聚 {t_asm:.2f}s, 分解 {t_fac:.2f}s, nf={nf:,}, nnz={nnz:,})…")
+    F_cases = _assemble_loads(mesh, snapshot, auto_sw=opts.get("autoSelfWeight", opts.get("autoSw", True)))
+    case_ids = list(F_cases.keys())
+    nrhs = len(case_ids)
+    f_col = np.ascontiguousarray(np.column_stack([F_cases[cid] for cid in case_ids]).T.ravel(), dtype=np.float64)
+    u_raw = fe.solve_full_cases(f_col, nrhs)
+    u_full_mat = np.frombuffer(u_raw, dtype=np.float64).reshape((nrhs, ndof))
+
+    _write_status(status_file, "writing_db", 85, "写入全基本工况位移与原始杆件内力 BLOB 至 result.db…")
+    writer = ResultDBWriter(result_db_path)
+    try:
+        writer.set_meta("model_version", model_ver)
+        writer.set_meta("engine", "faer_native")
+        writer.set_meta("shell_formulation", shell_form)
+        writer.set_meta("solver_detail", f"Rust framelab_fe_rs (.pyd) + faer 0.24 64-bit Cholesky / {shell_label}")
+        writer.set_meta("ndof", ndof)
+        writer.set_meta("nf", nf)
+        writer.set_meta("nnz", nnz)
+        writer.set_meta("n_nodes", n_nodes)
+        writer.set_meta("n_members", len(beams))
+        writer.set_meta("n_shells", len(shells))
+        writer.set_meta("assemble_sec", round(t_asm, 4))
+        writer.set_meta("factor_sec", round(t_fac, 4))
+
+        writer.write_mesh_blob("nodes_xyz", "f32", n_nodes, 3, pack_f32(nodes_xyz.ravel()))
+        writer.write_mesh_blob("node_ids", "i32", n_nodes, 1, pack_i32(mesh["node_ids"]))
+        if len(mesh["beam_conn"]):
+            writer.write_mesh_blob("beam_conn", "u32", len(mesh["beam_conn"]), 3, pack_u32(mesh["beam_conn"].ravel()))
+        if len(mesh["shell_conn"]):
+            writer.write_mesh_blob("shell_conn", "u32", len(mesh["shell_conn"]), 5, pack_u32(mesh["shell_conn"].ravel()))
+
+        macro_member_ids = sorted({bm["member_id"] for bm in beams})
+        mid_to_pos = {mid: idx for idx, mid in enumerate(macro_member_ids)}
+        n_macro_m = len(macro_member_ids)
+        seg_pos = np.array([mid_to_pos[bm["member_id"]] for bm in beams], dtype=np.int32)
+        is_first = np.array([bm["sub_idx"] == 0 for bm in beams], dtype=bool)
+        is_last = np.array([bm["sub_idx"] == bm["n_subs"] - 1 for bm in beams], dtype=bool)
+
+        case_summaries = {}
+        for ci, cid in enumerate(case_ids):
+            u_full = np.ascontiguousarray(u_full_mat[ci], dtype=np.float64)
+            f_full = np.ascontiguousarray(F_cases[cid], dtype=np.float64)
+            rx, ry, rz = fe.fixed_reaction_sums(u_full, f_full)
+            disp_3 = u_full.reshape(n_nodes, 6)
+            max_disp = float(np.max(np.linalg.norm(disp_3[:, :3], axis=1))) if n_nodes > 0 else 0.0
+            writer.write_case_disp(cid, n_nodes, pack_f32(u_full), max_disp, rx, ry, rz)
+
+            m_forces = np.zeros((n_macro_m, 12), dtype=np.float32)
+            if len(beams):
+                bf_raw = fe.beam_local_forces(u_full)
+                bf = np.frombuffer(bf_raw, dtype=np.float32).reshape((len(beams), 12))
+                if np.any(is_first):
+                    m_forces[seg_pos[is_first], :6] = bf[is_first, :6]
+                if np.any(is_last):
+                    m_forces[seg_pos[is_last], 6:12] = bf[is_last, 6:12]
+            writer.write_case_member_forces(cid, macro_member_ids, pack_f32(m_forces.ravel()))
+
+            case_summaries[cid] = {
+                "maxDispMm": round(max_disp * 1000.0, 3),
+                "rx": round(rx, 2), "ry": round(ry, 2), "rz": round(rz, 2),
+            }
+
+        # 提前提取节点质量向量并释放全部静力大数组，避免模态阶段与静力缓冲重叠
+        n_modes = int(opts.get("numModes") or opts.get("nEigen") or 0)
+        m_nodal = None
+        if n_modes > 0 and nf >= n_modes + 2:
+            if "D" in F_cases:
+                m_nodal = np.ascontiguousarray(np.abs(F_cases["D"][2::6]) / 9.80665, dtype=np.float64)
+            else:
+                m_nodal = np.zeros(n_nodes, dtype=np.float64)
+        del f_col, u_raw, u_full_mat, F_cases
+
+        # 全 Rust fe_core 模态求解：默认采用 YJK 同款 Block Ritz (LDR)，保留原地子空间迭代 ("subspace")
+        modal_method = str(opts.get("modalMethod") or "ritz").strip().lower()
+        if modal_method not in ("ritz", "subspace"):
+            modal_method = "ritz"
+        modes_summary = []
+        if m_nodal is not None:
+            if modal_method == "ritz":
+                _write_status(status_file, "solving_modes", 92, f"Rust Block Ritz (LDR) 求解前 {n_modes} 阶振型…")
+                periods, freqs, modes_bytes, em_x, em_y, em_rz, n_iters, modes_sec = fe.solve_modes_ritz(m_nodal, n_modes)
+            else:
+                _write_status(status_file, "solving_modes", 92, f"Rust 原地子空间迭代求解前 {n_modes} 阶模态…")
+                periods, freqs, modes_bytes, n_iters, modes_sec = fe.solve_modes_subspace(m_nodal, n_modes, 18, 1e-6)
+                modes_f32_np = np.frombuffer(modes_bytes, dtype=np.float32)
+                em_x, em_y, em_rz = fe.effective_mass_ratios(m_nodal, modes_f32_np, len(periods))
+                del modes_f32_np
+            mode_mv = memoryview(modes_bytes)
+            stride_b = ndof * 4
+            sum_ex = sum_ey = sum_ez = 0.0
+            for cnt, (period, freq, ex, ey, ez) in enumerate(zip(periods, freqs, em_x, em_y, em_rz), start=1):
+                raw_slice = mode_mv[(cnt - 1) * stride_b:cnt * stride_b].tobytes()
+                writer.write_mode(cnt, float(period), float(freq), float(ex), float(ey), float(ez), n_nodes, raw_slice)
+                sum_ex += float(ex)
+                sum_ey += float(ey)
+                sum_ez += float(ez)
+                modes_summary.append({
+                    "mode": cnt, "T": round(float(period), 4), "freq": round(float(freq), 4),
+                    "emX": round(float(ex), 3), "emY": round(float(ey), 3), "emRZ": round(float(ez), 3),
+                })
+            writer.set_meta("modal_method", modal_method)
+            writer.set_meta("modes_iters", int(n_iters))
+            writer.set_meta("modes_sec", round(float(modes_sec), 4))
+            writer.set_meta("sum_em_x", round(sum_ex, 2))
+            writer.set_meta("sum_em_y", round(sum_ey, 2))
+            writer.set_meta("sum_em_rz", round(sum_ez, 2))
+            del mode_mv, modes_bytes, m_nodal
+
+        elapsed = time.perf_counter() - t0
+        writer.set_meta("elapsed_sec", round(elapsed, 3))
+        writer.set_summary("overall", {
+            "engine": "faer_native",
+            "accel": "rust_pyd",
+            "modalMethod": modal_method,
+            "shellFormulation": shell_form,
+            "ndof": ndof, "nf": nf, "nnz": nnz,
+            "assembleSec": round(t_asm, 3), "factorSec": round(t_fac, 3), "elapsedSec": round(elapsed, 3),
+            "sumEmX": round(sum(m["emX"] for m in modes_summary), 2) if modes_summary else 0.0,
+            "sumEmY": round(sum(m["emY"] for m in modes_summary), 2) if modes_summary else 0.0,
+            "sumEmRZ": round(sum(m["emRZ"] for m in modes_summary), 2) if modes_summary else 0.0,
+            "cases": case_summaries, "modes": modes_summary,
+        })
+        writer.commit_and_publish()
+        _write_status(status_file, "done", 100, f"Rust (.pyd) faer 求解完成 ({elapsed:.2f}s, 凝聚 {t_asm:.2f}s, 分解 {t_fac:.2f}s)")
+    except Exception:
+        writer.abort()
+        raise
+
+
 def run_faer_native(model_db_path: str, result_db_path: str, status_file: str, opts: Dict[str, Any]) -> None:
     t0 = time.perf_counter()
     _write_status(status_file, "loading_model", 5, "读取 model.db 宏观模型…")
@@ -256,7 +516,17 @@ def run_faer_native(model_db_path: str, result_db_path: str, status_file: str, o
     n_nodes = len(mesh["nodes_xyz"])
     nodes_xyz = mesh["nodes_xyz"]
 
-    _write_status(status_file, "assembling", 30, f"装配稀疏总刚 ({ndof:,} DOF)…")
+    # 优先使用 Rust PyO3 (.pyd) 全流程加速（装配 + 刚性隔板凝聚 + faer Cholesky + 端内力）
+    if opts.get("useRustPyd", True):
+        try:
+            import framelab_fe_rs as _  # noqa: F401
+            _run_faer_native_rust_pyd(model_ver, snapshot, mesh, result_db_path, status_file, opts, t0)
+            return
+        except ImportError:
+            pass
+
+    shell_form = _normalize_shell_formulation(opts, snapshot)
+    _write_status(status_file, "assembling", 30, f"装配稀疏总刚 ({ndof:,} DOF, 壳元={shell_form})…")
     # 批量收集稀疏三元组 (COO)
     r_chunks: List[np.ndarray] = []
     c_chunks: List[np.ndarray] = []
@@ -278,7 +548,7 @@ def run_faer_native(model_db_path: str, result_db_path: str, status_file: str, o
     for sh in mesh["shells"]:
         n0, n1, n2, n3 = sh["nodes"]
         coords = nodes_xyz[[n0, n1, n2, n3]]
-        ke_glob, _ = quad_shell_ke_3d(coords, sh["E"], sh["nu"], sh["t"])
+        ke_glob, _ = quad_shell_ke_3d(coords, sh["E"], sh["nu"], sh["t"], formulation=shell_form)
         dofs = np.array([6 * ni + k for ni in (n0, n1, n2, n3) for k in range(6)], dtype=np.int32)
         rr, cc = np.meshgrid(dofs, dofs, indexing="ij")
         r_chunks.append(rr.ravel())
@@ -329,7 +599,8 @@ def run_faer_native(model_db_path: str, result_db_path: str, status_file: str, o
         try:
             writer.set_meta("model_version", model_ver)
             writer.set_meta("engine", "faer_native")
-            writer.set_meta("solver_detail", f"Rust faer 0.24 native {faer_lib.ptr_bits()}-bit Cholesky")
+            writer.set_meta("shell_formulation", shell_form)
+            writer.set_meta("solver_detail", f"Rust faer 0.24 native {faer_lib.ptr_bits()}-bit Cholesky / {shell_form}")
             writer.set_meta("ndof", ndof)
             writer.set_meta("nf", nf)
             writer.set_meta("nnz", nnz)

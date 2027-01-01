@@ -248,8 +248,15 @@ console.log("=== 5. 悬臂剪力墙精度验证：HMAX=1.0m vs 粗网格 2x2 vs 
   const dH05    = Math.abs(aH05.res.roof);
   const errCoarse = Math.abs(dCoarse - dH05) / dH05;
   const errH10    = Math.abs(dH10 - dH05) / dH05;
-  check("HMAX=1.0m 剪力墙顶点位移误差显著优于粗网格 2x2", errH10 < errCoarse && errH10 < 0.06,
+  // 默认 allman_qm6 在粗网格 2x2 已达 <1% 精度；同时核验 mitc4 下 1.0m 显著优于 2x2
+  check("默认 Allman+QM6 下粗/中/细网格均收敛于 2.5% 内", errCoarse < 0.025 && errH10 < 0.025,
     `2x2=${dCoarse.toFixed(3)}mm(${(errCoarse * 100).toFixed(2)}%), 1.0m=${dH10.toFixed(3)}mm(${(errH10 * 100).toFixed(2)}%), 0.5m=${dH05.toFixed(3)}mm`);
+  const dCoarseM = Math.abs(runCase({ AMESH: 2, shellFormulation: "mitc4" }).res.roof);
+  const dH10M    = Math.abs(runCase({ HMAX: 1.0, shellFormulation: "mitc4" }).res.roof);
+  const dH05M    = Math.abs(runCase({ HMAX: 0.5, shellFormulation: "mitc4" }).res.roof);
+  const errCM = Math.abs(dCoarseM - dH05M) / dH05M, errH10M = Math.abs(dH10M - dH05M) / dH05M;
+  check("MITC4 下 HMAX=1.0m 剪力墙顶点位移误差显著优于粗网格 2x2", errH10M < errCM && errH10M < 0.06,
+    `2x2=${dCoarseM.toFixed(3)}mm(${(errCM * 100).toFixed(2)}%), 1.0m=${dH10M.toFixed(3)}mm(${(errH10M * 100).toFixed(2)}%), 0.5m=${dH05M.toFixed(3)}mm`);
 }
 
 console.log("=== 6. 真 3D T型正交剪力墙（6m翼缘墙中点搭接4m腹板墙，solve3D 路径） ===");
