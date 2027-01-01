@@ -381,6 +381,8 @@
           help: "YJK 计算控制项：考虑节点核心区尺寸刚度，避免按轴线跨度算出的梁端支座负弯矩偏保守。" },
         { key: "wallOutPlane", label: "剪力墙考虑平面外刚度", type: "bool",
           help: "壳单元采用薄板/厚板弯曲刚度时自动计入平面外刚度，防止悬挑梁或楼面梁搭接在墙面外出现机构。" },
+        { key: "elasticMembrane", label: "弹性板按弹性膜假定（仅面内刚度）", type: "bool",
+          help: "YJK 弹性膜假定：仅计入楼板面内拉压与剪力刚度，面外弯曲/剪切刚度置零（适用于斜屋面、转换厚板或仅传递水平剪力的楼盖）。" },
         { key: "wallMeshHmax", label: "墙元细分最大控制边长", type: "number", unit: "m", min: 0, max: 20, step: 0.1,
           help: "PKPM SATWE / YJK 计算控制信息：剪力墙壳单元自动剖分最大边长（默认 1.0 m，常规取 1.0~2.0 m；设 0 时回退固定面细分）。" },
         { key: "slabMeshHmax", label: "弹性板(壳板)细分最大控制边长", type: "number", unit: "m", min: 0, max: 20, step: 0.1,
@@ -3255,6 +3257,8 @@
       wallPiers: (designRes && Array.isArray(designRes.wallPiers)) ? designRes.wallPiers : [],
       edgeMembers: (designRes && Array.isArray(designRes.edgeMembers)) ? designRes.edgeMembers : [],
       compositeGroups: (designRes && Array.isArray(designRes.compositeGroups)) ? designRes.compositeGroups : [],
+      columnSchedule: (designRes && designRes.columnSchedule) ? designRes.columnSchedule : null,
+      scwbSummary: (designRes && designRes.scwbSummary) ? designRes.scwbSummary : null,
       areaDesigns: (designRes && designRes.areas) ? designRes.areas : {},
       areaDesignSummary: (designRes && designRes.areaSummary) ? designRes.areaSummary : null,
       jointDesigns: (designRes && designRes.joints) ? designRes.joints : [],
@@ -4469,6 +4473,15 @@
         });
         h.push('</tbody></table></div></details>');
       }
+      if (rep.columnSchedule && Array.isArray(rep.columnSchedule.rows) && rep.columnSchedule.rows.length) {
+        var fdOr = global.FrameDesign || (typeof require === "function" ? (function () { try { return require("./design.js"); } catch (e) { return null; } })() : null);
+        if (fdOr && typeof fdOr.renderColumnScheduleHTML === "function") {
+          var csOr = rep.columnSchedule;
+          h.push('<details class="cb-details" open style="margin-top:6px"><summary>框架柱配筋表（YJK 柱归并，规格 ' + csOr.specCount + ' 种 / 共 ' + csOr.totalCols + ' 根' + (csOr.mergedCols ? (' · 跃层/穿层 ' + csOr.mergedCols + ' 根') : '') + '）</summary>');
+          h.push(fdOr.renderColumnScheduleHTML(csOr, { maxRows: 80 }));
+          h.push('</details>');
+        }
+      }
       if (Array.isArray(rep.compositeGroups) && rep.compositeGroups.length) {
         h.push('<details class="cb-details" open style="margin-top:6px"><summary>组合墙肢（L/T/十字/局部指定）二维纤维双向偏压 PMM 汇总（共 ' + rep.compositeGroups.length + ' 组）</summary>');
         h.push('<div class="cb-tbl-wrap"><table class="cb-tbl cb-tbl-compact"><thead><tr>');
@@ -4796,7 +4809,7 @@
       panes.push('<div class="yjk-grid">');
       var UNIMPL_KEYS = {
         designLife: 1, baseStories: 1, podiumStories: 1, transferFloor: 1,
-        calcMemSecondOrder: 1, wallOutPlane: 1,
+        calcMemSecondOrder: 1, wallOutPlane: 1, elasticMembrane: 1,
         windGust: 1, windCross: 1,
         seismicCat: 1, liveCombPsiC: 1, liveBeamReduce: 1,
         steelNetGross: 1, beamRhoMin: 1, deflLimDen: 1,

@@ -1366,8 +1366,9 @@
     }
     return T;
   }
-  function shell6LocalQ4(coords, E, nu, t, Dmat, formulation) {
+  function shell6LocalQ4(coords, E, nu, t, Dmat, formulation, opts) {
     var kl = zeros(24, 24);
+    var isMembrane = !!(opts && opts.elasticMembrane);
     var fm = String(formulation || _shellFormulation || "allman_qm6").trim().toLowerCase();
     var useAllman = (fm !== "mitc4");
     var useQm6 = useAllman;
@@ -1386,9 +1387,10 @@
       }
     }
     // 2) Mindlin-Reissner 弯曲刚度 (2x2 Gauss) + 剪切刚度 (1x1 SRI 消除剪切自锁)
-    var cDb = E * t * t * t / (12 * (1 - nu * nu));
+    //    若为 1.6 弹性膜假定（elasticMembrane），面外弯曲/剪切刚度置零，仅保留极小稳定项防止奇异矩阵
+    var cDb = isMembrane ? 0 : (E * t * t * t / (12 * (1 - nu * nu)));
     var Db = [[cDb, cDb * nu, 0], [cDb * nu, cDb, 0], [0, 0, cDb * (1 - nu) / 2]];
-    var Gs = (5 / 6) * E * t / (2 * (1 + nu));
+    var Gs = isMembrane ? 0 : ((5 / 6) * E * t / (2 * (1 + nu)));
     var Ds = [[Gs, 0], [0, Gs]];
 
     function q4Grad(xi, et) {
@@ -1474,8 +1476,10 @@
       var gr = q4Grad(gp[0], gp[1]);
       if (gr.det <= 0) { return; }
       areaTot += gr.det;
-      addPlateMat(buildBb(gr.Nx, gr.Ny), Db, gr.det);
-      addPlateMat(buildBsMITC4(gp[0], gp[1], gr.inv), Ds, gr.det);
+      if (!isMembrane) {
+        addPlateMat(buildBb(gr.Nx, gr.Ny), Db, gr.det);
+        addPlateMat(buildBsMITC4(gp[0], gp[1], gr.inv), Ds, gr.det);
+      }
       if (!useAllman) {
         // 标准 Q4 / QM6：2x2 积分耦合钻孔转动自由度 B_drill = [0.5*dN/dy, -0.5*dN/dx, N]
         var wDr = kDrillMat * gr.det;
@@ -1613,10 +1617,20 @@
         for (var jj = 0; jj < 12; jj++) { kl[mdofs[ii]][mdofs[jj]] += Kmem[ii][jj]; }
       }
     }
+    if (isMembrane) {
+      // 极小面外自由度稳定刚度（不改变面内受力与零弯矩特性，防止孤立网格点奇异）
+      var epsW = Math.max(1e-6 * E * t, 1.0);
+      var epsR = Math.max(1e-6 * E * t * t * t, 1.0);
+      for (var mi = 0; mi < 4; mi++) {
+        kl[6 * mi + 2][6 * mi + 2] += epsW;
+        kl[6 * mi + 3][6 * mi + 3] += epsR;
+        kl[6 * mi + 4][6 * mi + 4] += epsR;
+      }
+    }
     var gr0 = q4Grad(0, 0);
     var Bb0 = buildBb(gr0.Nx, gr0.Ny);
     var Bs0 = gr0.det > 0 ? buildBsMITC4(0, 0, gr0.inv) : buildBs(gr0.N, gr0.Nx, gr0.Ny);
-    return { kl: kl, Bm0: qm.B0, Bb0: Bb0, Bs0: Bs0, Db: Db, Ds: Ds, area: areaTot };
+    return { kl: kl, Bm0: qm.B0, Bb0: Bb0, Bs0: Bs0, Db: Db, Ds: Ds, area: areaTot, elasticMembrane: isMembrane };
   }
   function shell6LocalTri(coords, E, nu, t, Dmat) {
     var kl = zeros(18, 18);
@@ -3541,7 +3555,8 @@
         var _cs3 = _aa3.nodes.map(nodeById).filter(Boolean);
         if (_cs3.length < 3) { continue; }
         var _sc3 = areaSecOf(_aa3.id);
-        if (_aa3.etype !== "shell" || _cs3.length < 4 || _sc3.kind === "strain" || _sc3.kind === "shell-thick") {
+        if (_aa3.etype !== "shell" || _cs3.length < 4 || _sc3.kind === "strain" || _sc3.kind === "shell-thick" ||
+            _aa3.elasticMembrane || _aa3.shellMode === "membrane" || _aa3.etype === "membrane" || (_sc3 && _sc3.kind === "membrane")) {
           _hasSpecial3 = true; break;
         }
       }
@@ -3610,11 +3625,12 @@
                   E: mat.E, nu: mat.nu, t: t, fr: frA, plane: plane || "3d", dofs: dofs
                 });
               } else {
+                var isMemA = !!(a.elasticMembrane || a.shellMode === "membrane" || a.etype === "membrane" || (areaSecOf(a.id) && areaSecOf(a.id).kind === "membrane"));
                 var coordsS = g.map(function (gi2) { return projToShell2D(frA, all[gi2]); });
-                var sh = shell6LocalQ4(coordsS, mat.E, mat.nu, t, Dmat, _sf3Eff);
+                var sh = shell6LocalQ4(coordsS, mat.E, mat.nu, t, Dmat, _sf3Eff, { elasticMembrane: isMemA });
                 var Ts = shellRotMatrix(frA, 4);
                 areaElems.push({
-                  aid: a.id, etype: a.etype, kind: "q4", shell6: true, g: g,
+                  aid: a.id, etype: a.etype, kind: "q4", shell6: true, elasticMembrane: isMemA, g: g,
                   B: sh.Bm0, Bb0: sh.Bb0, Bs0: sh.Bs0, Db: sh.Db, Ds: sh.Ds,
                   kl: sh.kl, T: Ts, fr: frA, coords2: coordsS, area: sh.area,
                   Dmat: Dmat, t: t, plane: plane || "3d", dofs: dofs
@@ -4204,7 +4220,7 @@
         if (_aer.shell6 && !_aer.kl) {
           var _coordsR = _aer.g.map(function (gi2) { return projToShell2D(_aer.fr, all[gi2]); });
           var _DmR = planeD(_aer.E, _aer.nu, "stress");
-          var _shR = shell6LocalQ4(_coordsR, _aer.E, _aer.nu, _aer.t, _DmR, _sf3Eff);
+          var _shR = shell6LocalQ4(_coordsR, _aer.E, _aer.nu, _aer.t, _DmR, _sf3Eff, { elasticMembrane: !!_aer.elasticMembrane });
           _aer.B = _shR.Bm0; _aer.Bb0 = _shR.Bb0; _aer.Bs0 = _shR.Bs0;
           _aer.Db = _shR.Db; _aer.Ds = _shR.Ds; _aer.kl = _shR.kl;
           _aer.T = shellRotMatrix(_aer.fr, 4); _aer.coords2 = _coordsR;

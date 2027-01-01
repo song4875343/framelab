@@ -1708,7 +1708,7 @@
   }
 
   function fmtL3SlabMode(m) {
-    var map = { twoWay: "双向", oneWayX: "单向X", oneWayY: "单向Y", femShell: "壳板" };
+    var map = { twoWay: "双向", oneWayX: "单向X", oneWayY: "单向Y", femShell: "壳板", elasticMembrane: "弹性膜" };
     return map[m] || String(m || "双向");
   }
 
@@ -5839,8 +5839,9 @@
 
         var pts2 = cornerNodes.map(function (cn) { return { x: cn.x, y: cn.y, nid: cn.id }; });
 
-        if (mode === "femShell" || opts.materializeTransferSlabs) {
-          var isMatTransfer = (mode !== "femShell" && !!opts.materializeTransferSlabs);
+        if (mode === "femShell" || mode === "elasticMembrane" || opts.materializeTransferSlabs) {
+          var isMembraneSlab = (mode === "elasticMembrane");
+          var isMatTransfer = (mode !== "femShell" && !isMembraneSlab && !!opts.materializeTransferSlabs);
           var shellLoads = {};
           var slLds = effLoads;
           var polyA = Math.abs(polySignedArea2D(pts2));
@@ -5865,11 +5866,12 @@
           var slEffH = slLocH > 0 ? slLocH : (globalSlabHmax != null && globalSlabHmax > 0 ? globalSlabHmax : 0);
           var a = addCompiledArea(
             cornerNodes.map(function (cn) { return cn.id; }), isMatTransfer ? "slab" : "shell",
-            effMat, { kind: isMatTransfer ? "slab-transfer" : "shell-thin", t: effT }, null, shellLoads,
+            effMat, { kind: isMatTransfer ? "slab-transfer" : (isMembraneSlab ? "membrane" : "shell-thin"), t: effT }, null, shellLoads,
             slMeta,
             { storyNo: st.storyNo, storyId: st.id, isSpace: false, kind: "slab" }
           );
           if (a) {
+            if (isMembraneSlab) { a.elasticMembrane = true; a.shellMode = "membrane"; a.loadMode = "elasticMembrane"; }
             if (isMatTransfer) { a.loadMode = mode; }
             else if (slEffH > 0) { areaDiv[a.id] = { nx: 0, ny: 0, hmax: slEffH }; }
             storyAreaIds.push(a.id);

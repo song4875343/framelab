@@ -122,27 +122,90 @@
     };
   }
 
+  /* ==================== 1B. 圆形柱环向纵筋笼生成器（1.7） ==================== */
+
+  function buildCircularColRebarCage(cfg) {
+    var dSec = Math.max(200, Number(cfg.d || cfg.b || cfg.h || 500));
+    var c = (cfg.c != null && cfg.c >= 15) ? Number(cfg.c) : 25;
+    var dStir = Number(cfg.dStir || 10);
+    var barDia = clamp(cfg.barDia || cfg.cornerDia || 20, 12, 36);
+    var nBars = clamp(Math.round(cfg.nBars || 8), 6, 36);
+    var rb = cfg.rb || { tag: "C", fy: 360, fyp: 360, Es: 200000 };
+
+    var aBar = Math.PI * barDia * barDia / 4;
+    var rBar = Math.max(10, dSec / 2 - c - dStir - barDia / 2);
+    var bars = [];
+    for (var i = 0; i < nBars; i++) {
+      var ang = (2 * Math.PI * i) / nBars;
+      bars.push({ x: rBar * Math.cos(ang), y: rBar * Math.sin(ang), d: barDia, area: aBar, role: "ring" });
+    }
+    var asTotal = nBars * aBar;
+    var chordCc = 2 * rBar * Math.sin(Math.PI / nBars);
+    var clear = chordCc - barDia;
+    var snMin = Math.max(50, barDia);
+    var clearOk = clear >= snMin - 1e-6;
+    var maxSpOk = chordCc <= 300 + 1e-6;
+    var asDist = c + dStir + barDia / 2;
+    var tag = rb.tag || "C";
+    return {
+      shape: "circle", d: dSec, b: dSec, h: dSec, rBar: rBar,
+      bars: bars, nTotal: nBars, nBars: nBars, nx: nBars, ny: 0, midX: 0, midY: 0,
+      cornerDia: barDia, sideDia: barDia, barDia: barDia, dMax: barDia,
+      asSideX: asTotal * 0.5, asSideY: asTotal * 0.5, asTotal: asTotal,
+      asDistX: asDist, asDistY: asDist,
+      ccx: chordCc, ccy: chordCc, clearX: clear, clearY: clear, snMin: snMin,
+      clearOkX: clearOk, clearOkY: clearOk, maxSpOkX: maxSpOk, maxSpOkY: maxSpOk,
+      layoutOk: clearOk, maxSpOk: maxSpOk,
+      text: nBars + tag + barDia + "（环向均布 Ø" + Math.round(dSec) + "）",
+      shortText: nBars + tag + barDia + " (环)"
+    };
+  }
+
   /* ==================== 2. GB 50010 纤维截面核心求解器 ==================== */
 
   // 缓存混凝土纤维坐标网格（同尺寸截面反复选筋时零重复分配）
   var _fiberGridCache = Object.create(null);
   var _fiberGridCacheCount = 0;
-  function getCachedFiberGrid(b, h, N) {
-    var key = Math.round(b * 10) + "|" + Math.round(h * 10) + "|" + N;
+  function getCachedFiberGrid(b, h, N, shape) {
+    var isCirc = (shape === "circle");
+    var key = (isCirc ? "C|" : "R|") + Math.round(b * 10) + "|" + Math.round(h * 10) + "|" + N;
     var hit = _fiberGridCache[key];
     if (hit) { return hit; }
-    var dx = b / N, dy = h / N, dA = dx * dy;
-    var fibers = new Float64Array(N * N * 2);
-    var ptr = 0;
-    for (var i = 0; i < N; i++) {
-      var x = -b / 2 + (i + 0.5) * dx;
-      for (var j = 0; j < N; j++) {
-        var y = -h / 2 + (j + 0.5) * dy;
-        fibers[ptr++] = x;
-        fibers[ptr++] = y;
+    var fibers, dA, nFib;
+    if (isCirc) {
+      var dSec = Math.max(b, h);
+      var r = dSec / 2;
+      var Nc = Math.max(N, 18);
+      var step = dSec / Nc;
+      var pts = [];
+      var r2 = r * r;
+      for (var ci = 0; ci < Nc; ci++) {
+        var cx = -r + (ci + 0.5) * step;
+        for (var cj = 0; cj < Nc; cj++) {
+          var cy = -r + (cj + 0.5) * step;
+          if (cx * cx + cy * cy <= r2 + 1e-9) { pts.push(cx, cy); }
+        }
       }
+      nFib = pts.length / 2;
+      fibers = new Float64Array(pts);
+      // 精确归一化纤维微元面积，确保 ΣdA === π·d²/4
+      dA = (Math.PI * r2) / Math.max(nFib, 1);
+    } else {
+      var dx = b / N, dy = h / N;
+      dA = dx * dy;
+      fibers = new Float64Array(N * N * 2);
+      var ptr = 0;
+      for (var i = 0; i < N; i++) {
+        var x = -b / 2 + (i + 0.5) * dx;
+        for (var j = 0; j < N; j++) {
+          var y = -h / 2 + (j + 0.5) * dy;
+          fibers[ptr++] = x;
+          fibers[ptr++] = y;
+        }
+      }
+      nFib = N * N;
     }
-    var entry = { fibers: fibers, dA: dA, nFib: N * N };
+    var entry = { fibers: fibers, dA: dA, nFib: nFib };
     if (_fiberGridCacheCount >= 64) { _fiberGridCache = Object.create(null); _fiberGridCacheCount = 0; }
     _fiberGridCache[key] = entry;
     _fiberGridCacheCount++;
@@ -150,14 +213,21 @@
   }
 
   function makeFiberSection(b, h, cc, rb, cage, gridN) {
+    var isCirc = !!(cage && cage.shape === "circle");
+    var dSec = isCirc ? (cage.d || Math.max(b, h)) : 0;
     var N = gridN || 22;
-    var fg = getCachedFiberGrid(b, h, N);
+    var fg = getCachedFiberGrid(isCirc ? dSec : b, isCirc ? dSec : h, N, isCirc ? "circle" : "rect");
     var fcu = cc.fcu || 35;
     var eps0 = Math.max(0.002, 0.002 + 0.5 * (fcu - 50) * 1e-5);
     var epsCu = Math.min(0.0033, 0.0033 - (fcu - 50) * 1e-5);
     var nExp = Math.min(2.0, 2.0 - (fcu - 50) / 60);
     return {
-      b: b, h: h, A: b * h, fc: cc.fc, fcu: fcu,
+      shape: isCirc ? "circle" : "rect",
+      d: isCirc ? dSec : 0,
+      b: isCirc ? dSec : b,
+      h: isCirc ? dSec : h,
+      A: isCirc ? (Math.PI * dSec * dSec / 4) : (b * h),
+      fc: cc.fc, fcu: fcu,
       eps0: eps0, epsCu: epsCu, nExp: nExp, isQuad: Math.abs(nExp - 2.0) < 1e-12,
       fy: rb.fy, fyp: rb.fyp, Es: rb.Es,
       dA: fg.dA, nFib: fg.nFib, fibers: fg.fibers,
@@ -176,7 +246,7 @@
   // u=0: 全截面均匀受压 ε=ε0；u=0.20: 中性轴恰在最远受拉边缘；u=0.20..0.88: 常规压弯 εtop=εcu；u=0.88..1.0: 全受拉至纯拉
   function evalFiberState(sec, theta, u) {
     var st = Math.sin(theta), ct = Math.cos(theta);
-    var sMax = 0.5 * sec.b * Math.abs(st) + 0.5 * sec.h * Math.abs(ct);
+    var sMax = (sec.shape === "circle") ? (0.5 * sec.d) : (0.5 * sec.b * Math.abs(st) + 0.5 * sec.h * Math.abs(ct));
     var D = 2 * sMax;
     var epsTop, epsBot;
 
@@ -652,16 +722,25 @@
     s += '<clipPath id="clip-csec"><rect id="cr"/></clipPath></defs>';
     s += '<rect width="100%" height="100%" fill="' + pal.bg + '"/><rect width="100%" height="100%" fill="url(#grd-cbx)"/>';
 
-    s += '<text x="10" y="15" fill="' + pal.muted + '" font-size="9.6" font-weight="600">双向配筋截面 (' + g.b + '×' + g.h + ' · ' + cage.nTotal + '根)</text>';
+    var isCirc = !!(cage && cage.shape === "circle");
+    s += '<text x="10" y="15" fill="' + pal.muted + '" font-size="9.6" font-weight="600">' + (isCirc ? ('圆形柱配筋 (Ø' + (cage.d || g.h) + ' · ' + cage.nTotal + '根)') : ('双向配筋截面 (' + g.b + '×' + g.h + ' · ' + cage.nTotal + '根)')) + '</text>';
 
-    var sc = Math.min(110 / g.h, 110 / g.b);
-    var bw = Math.max(66, g.b * sc), bh = Math.max(66, g.h * sc);
+    var dMaxG = isCirc ? (cage.d || g.h) : Math.max(g.h, g.b);
+    var sc = 110 / Math.max(dMaxG, 1);
+    var bw = isCirc ? dMaxG * sc : Math.max(66, g.b * sc);
+    var bh = isCirc ? dMaxG * sc : Math.max(66, g.h * sc);
     var cx = 114, cy = 96;
     var bx = cx - bw / 2, by = cy - bh / 2;
 
     // 真实斜向受压区多边形裁剪（依据纤维法中性轴角 theta 与 sNa）
-    s += '<defs><clipPath id="clip-col-box"><rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '"/></clipPath></defs>';
-    s += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + pal.concFill + '" stroke="' + pal.concStroke + '" stroke-width="1.6"/>';
+    if (isCirc) {
+      var rPx = bw / 2;
+      s += '<defs><clipPath id="clip-col-box"><circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + rPx.toFixed(1) + '"/></clipPath></defs>';
+      s += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + rPx.toFixed(1) + '" fill="' + pal.concFill + '" stroke="' + pal.concStroke + '" stroke-width="1.6"/>';
+    } else {
+      s += '<defs><clipPath id="clip-col-box"><rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '"/></clipPath></defs>';
+      s += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + pal.concFill + '" stroke="' + pal.concStroke + '" stroke-width="1.6"/>';
+    }
 
     if (pmm.loadState) {
       var stL = pmm.loadState;
@@ -686,21 +765,26 @@
       }
     }
 
-    // 复合箍筋（外围闭口箍 + 内部拉筋/内箍示意）
+    // 复合箍筋（圆形柱：闭口圆箍包住环向纵筋外缘；矩形柱：外围闭口箍 + 内部拉筋示意）
     var padX = Math.max(6, (g.c + 5) * sc);
     var padY = Math.max(6, (g.c + 5) * sc);
-    s += '<rect x="' + (bx + padX).toFixed(1) + '" y="' + (by + padY).toFixed(1) + '" width="' + (bw - 2 * padX).toFixed(1) + '" height="' + (bh - 2 * padY).toFixed(1) + '" rx="3" fill="none" stroke="' + pal.stirrup + '" stroke-width="1.3"/>';
-    if (cage.nx >= 4) {
-      var ix1 = bx + padX + (bw - 2 * padX) / (cage.nx - 1);
-      var ix2 = bx + bw - padX - (bw - 2 * padX) / (cage.nx - 1);
-      s += '<line x1="' + ix1.toFixed(1) + '" y1="' + (by + padY).toFixed(1) + '" x2="' + ix1.toFixed(1) + '" y2="' + (by + bh - padY).toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
-      s += '<line x1="' + ix2.toFixed(1) + '" y1="' + (by + padY).toFixed(1) + '" x2="' + ix2.toFixed(1) + '" y2="' + (by + bh - padY).toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
-    }
-    if (cage.ny >= 4) {
-      var iy1 = by + padY + (bh - 2 * padY) / (cage.ny - 1);
-      var iy2 = by + bh - padY - (bh - 2 * padY) / (cage.ny - 1);
-      s += '<line x1="' + (bx + padX).toFixed(1) + '" y1="' + iy1.toFixed(1) + '" x2="' + (bx + bw - padX).toFixed(1) + '" y2="' + iy1.toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
-      s += '<line x1="' + (bx + padX).toFixed(1) + '" y1="' + iy2.toFixed(1) + '" x2="' + (bx + bw - padX).toFixed(1) + '" y2="' + iy2.toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
+    if (isCirc) {
+      var rSt = Math.max(8, (cage.rBar || (dMaxG / 2 - g.c - 15)) * sc + Math.max(2.7, cage.barDia * sc * 0.55) + 0.9);
+      s += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + rSt.toFixed(1) + '" fill="none" stroke="' + pal.stirrup + '" stroke-width="1.3"/>';
+    } else {
+      s += '<rect x="' + (bx + padX).toFixed(1) + '" y="' + (by + padY).toFixed(1) + '" width="' + (bw - 2 * padX).toFixed(1) + '" height="' + (bh - 2 * padY).toFixed(1) + '" rx="3" fill="none" stroke="' + pal.stirrup + '" stroke-width="1.3"/>';
+      if (cage.nx >= 4) {
+        var ix1 = bx + padX + (bw - 2 * padX) / (cage.nx - 1);
+        var ix2 = bx + bw - padX - (bw - 2 * padX) / (cage.nx - 1);
+        s += '<line x1="' + ix1.toFixed(1) + '" y1="' + (by + padY).toFixed(1) + '" x2="' + ix1.toFixed(1) + '" y2="' + (by + bh - padY).toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
+        s += '<line x1="' + ix2.toFixed(1) + '" y1="' + (by + padY).toFixed(1) + '" x2="' + ix2.toFixed(1) + '" y2="' + (by + bh - padY).toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
+      }
+      if (cage.ny >= 4) {
+        var iy1 = by + padY + (bh - 2 * padY) / (cage.ny - 1);
+        var iy2 = by + bh - padY - (bh - 2 * padY) / (cage.ny - 1);
+        s += '<line x1="' + (bx + padX).toFixed(1) + '" y1="' + iy1.toFixed(1) + '" x2="' + (bx + bw - padX).toFixed(1) + '" y2="' + iy1.toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
+        s += '<line x1="' + (bx + padX).toFixed(1) + '" y1="' + iy2.toFixed(1) + '" x2="' + (bx + bw - padX).toFixed(1) + '" y2="' + iy2.toFixed(1) + '" stroke="' + pal.stirrup + '" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>';
+      }
     }
 
     // 真实四边纵筋圆点（角筋橙红高亮，边筋蓝绿区分）
@@ -714,16 +798,25 @@
     }
 
     // 双向弯矩矢量标注
-    s += '<text x="' + (bx - 6) + '" y="' + (cy + 3) + '" text-anchor="end" fill="' + pal.text + '" font-size="9.5" font-weight="600">h=' + g.h + '</text>';
-    s += '<text x="' + cx + '" y="' + (by + bh + 13) + '" text-anchor="middle" fill="' + pal.text + '" font-size="9.5" font-weight="600">b=' + g.b + '</text>';
+    if (isCirc) {
+      s += '<text x="' + cx + '" y="' + (by + bh + 13) + '" text-anchor="middle" fill="' + pal.text + '" font-size="9.5" font-weight="600">Ø' + (cage.d || g.h) + '</text>';
+      var rxC = bx + bw + 8;
+      s += '<text x="' + rxC + '" y="' + (by + 16) + '" fill="' + pal.rebarMain + '" font-size="8.8" font-weight="700">环向 ' + cage.nTotal + esc(res.rb.tag) + cage.barDia + '</text>';
+      s += '<text x="' + rxC + '" y="' + (by + 32) + '" fill="' + pal.accent + '" font-size="8.5">均布 θ=' + fx(360 / cage.nTotal, 1) + '°</text>';
+      s += '<text x="' + rxC + '" y="' + (by + 50) + '" fill="' + pal.muted + '" font-size="8.2">ρ总=' + fx(res.rebar.rhoAllActual * 100, 2) + '%</text>';
+      s += '<text x="' + rxC + '" y="' + (by + 64) + '" fill="' + (cage.layoutOk ? pal.ok : pal.fail) + '" font-size="8.2">sn=' + fx(cage.clearX, 0) + 'mm</text>';
+    } else {
+      s += '<text x="' + (bx - 6) + '" y="' + (cy + 3) + '" text-anchor="end" fill="' + pal.text + '" font-size="9.5" font-weight="600">h=' + g.h + '</text>';
+      s += '<text x="' + cx + '" y="' + (by + bh + 13) + '" text-anchor="middle" fill="' + pal.text + '" font-size="9.5" font-weight="600">b=' + g.b + '</text>';
 
-    // 右侧配筋摘要
-    var rx = bx + bw + 8;
-    s += '<text x="' + rx + '" y="' + (by + 14) + '" fill="' + pal.rebarMain + '" font-size="8.8" font-weight="700">角 4' + esc(res.rb.tag) + cage.cornerDia + '</text>';
-    s += '<text x="' + rx + '" y="' + (by + 28) + '" fill="' + pal.accent + '" font-size="8.6" font-weight="600">B边 ' + cage.nx + '根(' + esc(res.rb.tag) + cage.sideDia + ')</text>';
-    s += '<text x="' + rx + '" y="' + (by + 42) + '" fill="' + pal.rebarComp + '" font-size="8.6" font-weight="600">H边 ' + cage.ny + '根(' + esc(res.rb.tag) + cage.sideDia + ')</text>';
-    s += '<text x="' + rx + '" y="' + (by + 58) + '" fill="' + pal.muted + '" font-size="8.2">ρ总=' + fx(res.rebar.rhoAllActual * 100, 2) + '%</text>';
-    s += '<text x="' + rx + '" y="' + (by + 71) + '" fill="' + (cage.layoutOk ? pal.ok : pal.fail) + '" font-size="8.2">sn=' + fx(Math.min(cage.clearX, cage.clearY), 0) + 'mm</text>';
+      // 右侧配筋摘要
+      var rx = bx + bw + 8;
+      s += '<text x="' + rx + '" y="' + (by + 14) + '" fill="' + pal.rebarMain + '" font-size="8.8" font-weight="700">角 4' + esc(res.rb.tag) + cage.cornerDia + '</text>';
+      s += '<text x="' + rx + '" y="' + (by + 28) + '" fill="' + pal.accent + '" font-size="8.6" font-weight="600">B边 ' + cage.nx + '根(' + esc(res.rb.tag) + cage.sideDia + ')</text>';
+      s += '<text x="' + rx + '" y="' + (by + 42) + '" fill="' + pal.rebarComp + '" font-size="8.6" font-weight="600">H边 ' + cage.ny + '根(' + esc(res.rb.tag) + cage.sideDia + ')</text>';
+      s += '<text x="' + rx + '" y="' + (by + 58) + '" fill="' + pal.muted + '" font-size="8.2">ρ总=' + fx(res.rebar.rhoAllActual * 100, 2) + '%</text>';
+      s += '<text x="' + rx + '" y="' + (by + 71) + '" fill="' + (cage.layoutOk ? pal.ok : pal.fail) + '" font-size="8.2">sn=' + fx(Math.min(cage.clearX, cage.clearY), 0) + 'mm</text>';
+    }
 
     s += '<text x="10" y="196" fill="' + pal.stirrup + '" font-size="9" font-weight="600">箍筋 ' + esc(st.text) + ' | 角θ=' + fx(pmm.thetaDeg, 0) + '° | ηV=' + fx(res.shear.etaBiShear, 2) + '</text>';
     s += '</svg>';
@@ -733,6 +826,7 @@
   var api = {
     colAxialPhi: colAxialPhi,
     buildColRebarCage: buildColRebarCage,
+    buildCircularColRebarCage: buildCircularColRebarCage,
     makeFiberSection: makeFiberSection,
     evalFiberState: evalFiberState,
     solveAtAxial: solveAtAxial,

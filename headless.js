@@ -774,6 +774,18 @@ function runPipeline(input, opts) {
       }
       return html;
     },
+    exportColumnScheduleHTML(filePath, csOpts) {
+      if (!design || !FrameDesign || !FrameDesign.renderColumnScheduleHTML) return null;
+      const src = design.columnSchedule || design.members || {};
+      const html = FrameDesign.renderColumnScheduleHTML(src, Object.assign({ standalone: true, model }, csOpts || {}));
+      if (filePath) {
+        const abs = path.resolve(filePath);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, html, "utf8");
+        return abs;
+      }
+      return html;
+    },
     exportTakeoffExcel(filePath) {
       if (!takeoff || !FrameRebarTakeoff) return null;
       const xml = FrameRebarTakeoff.exportExcelXML(takeoff);
