@@ -597,4 +597,12 @@
   global.FrameOpenSees = {
     version: VERSION, detectFormat: detectFormat, parse: parse
   };
+
+  // 浏览器环境下自动挂载零侵入 OpenSees 非线性前后端 UI 模块（无需改动 index.html）
+  if (typeof document !== "undefined" && !document.querySelector('script[src*="opensees_nl_ui.js"]')) {
+    var _nlScript = document.createElement("script");
+    _nlScript.src = "opensees_nl_ui.js";
+    _nlScript.async = false;
+    (document.body || document.head).appendChild(_nlScript);
+  }
 })(typeof window !== "undefined" ? window : globalThis);
