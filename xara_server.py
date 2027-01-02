@@ -248,6 +248,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if _BACKEND_V2_OK and parts.path == "/api/db/result/nl/envelope":
             q = parse_qs(parts.query)
             return self._db_result_nl_envelope(q.get("name", [""])[0], q.get("case", [""])[0])
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/nl/v2":
+            q = parse_qs(parts.query)
+            return self._db_result_nl_v2(q.get("name", [""])[0], q.get("case", [""])[0])
         if _BACKEND_V2_OK and parts.path.startswith("/api/jobs/"):
             sub = parts.path[len("/api/jobs/"):].strip("/")
             if sub.endswith("/events"):
@@ -297,6 +300,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not env:
             return self._json({"ok": False, "error": "未找到包络结果"}, 404)
         return self._json({"ok": True, "caseId": env["caseId"], "summary": env["summary"]})
+
+    def _db_result_nl_v2(self, raw_name, case_id):
+        name, _, result_db = self._project_db_paths(raw_name)
+        if not name or not result_db or not os.path.isfile(result_db):
+            return self._json({"ok": False, "error": "result.db 不存在"}, 404)
+        ds = NLResultReader(result_db).export_v2_dataset(case_id)
+        if not ds:
+            return self._json({"ok": False, "error": f"未找到非线性工况 {case_id}"}, 404)
+        return self._json({"ok": True, "project": name, "dataset": ds})
 
     def _project_db_paths(self, raw_name):
         name = _sanitize_project_name(raw_name)
