@@ -1,4 +1,5 @@
-/* FrameLab 通用非线性结果分页 + 多图联动动画工作台 (opensees_nl_results_tab.js v2.0.0)
+/* FrameLab 通用非线性结果分页 + 多图联动动画工作台 (opensees_nl_results_tab.js v2.1.0)
+ *   - 3D 壳体视图采用原生 WebGL 1.0 硬件 24-bit Z-Buffer + 动态 VBO 渲染（2D Canvas 叠加 HUD，无 WebGL 自动回退）
  * 架构原则：100% Schema 驱动（framelab.nl_results.v2），零模型硬编码
  *   - 同一套 UI 同时支持：2D 裂缝/损伤演化（view_mode="2d_crack"）、3D 壳单元屈曲/屈服（view_mode="3d_shell"）及任意自定义非线性 JSON
  *   - KPI 指标卡、规范对照框、阶段徽章、3 张可拖拽联动 SVG 曲线全部由数据集描述字段动态驱动
@@ -34,15 +35,18 @@
     speed: 1.0,
     loop: true,
     boardOpen: false,
+    // 2D 裂缝视图开关
     showCracks: true,
     showDamage: true,
     showRebar: true,
     minCrackMm: 0.02,
+    // 3D 壳体视图开关与相机角度
     showMeshEdges: true,
     showMidZoom: true,
     showRefAxis: true,
     camAzim: -38,
     camElev: 18,
+    // 通用变形放大倍率
     defScale: 3.5,
     draggingChart: false,
     dragging3D: false,
@@ -58,6 +62,7 @@
     return typeof document !== "undefined" && document.body && document.body.classList.contains("light");
   }
 
+  /* 严格对齐 app.css 的双主题工业绘图色板 */
   function getThemePalette() {
     if (isLightTheme()) {
       return {
@@ -99,11 +104,11 @@
         cursorLine: "#64748b",
         dotStroke: "#ffffff",
         cbStops: [
-          [37, 99, 235],
-          [13, 148, 136],
-          [217, 119, 6],
-          [220, 38, 38],
-          [127, 29, 29]
+          [37, 99, 235],   // 工程蓝
+          [13, 148, 136],  // 青绿
+          [217, 119, 6],   // 工程琥珀
+          [220, 38, 38],   // 警示红
+          [127, 29, 29]    // 深赤红
         ]
       };
     }
@@ -146,11 +151,11 @@
       cursorLine: "#9ba3b4",
       dotStroke: "#121418",
       cbStops: [
-        [59, 130, 246],
-        [20, 184, 166],
-        [234, 179, 8],
-        [239, 68, 68],
-        [153, 27, 27]
+        [59, 130, 246],  // 钢蓝
+        [20, 184, 166],  // 青绿
+        [234, 179, 8],   // 工程琥珀
+        [239, 68, 68],   // 警示红
+        [153, 27, 27]    // 深红
       ]
     };
   }
@@ -211,6 +216,7 @@
     document.head.appendChild(s);
   }
 
+  /* 通用色标插值（支持裂缝宽度或壳体等效应力） */
   function sampleColorRGB(val, vmin, vmax, stops, shade) {
     var t = Math.max(0, Math.min(1, (val - vmin) / Math.max(1e-6, vmax - vmin)));
     var pos = t * (stops.length - 1);
@@ -223,6 +229,7 @@
     return "rgb(" + r + "," + g + "," + b + ")";
   }
 
+  /* 旧版 v1 裂缝增量展开（防止已开裂位置在后续步消失） */
   function expandLegacyCracks(ds) {
     if (!ds || !Array.isArray(ds.gps) || !Array.isArray(ds.frames)) return ds;
     var active = {};
@@ -259,6 +266,8 @@
     return { label: "II 带裂缝工作阶段", cls: "st-warn" };
   }
 
+  /* 通用归一化适配器：把 v2 与旧版 v1 / 后端响应统一为同一套 v2 数据契约 */
+  /* 解码紧凑 3D 壳体位移数组 disp10（0.1mm 整数）并对中间步线性插值 */
   function expandShell3DFrames(ds) {
     if (!ds || ds.view_mode !== "3d_shell" || !Array.isArray(ds.frames)) return ds;
     var frames = ds.frames;
@@ -420,6 +429,16 @@
     };
   }
 
+  function getActiveProjectName() {
+    try {
+      if (global.FrameLab && typeof global.FrameLab.getProjectName === "function") {
+        var n = global.FrameLab.getProjectName();
+        if (n) return String(n);
+      }
+    } catch (e) {}
+    return "current";
+  }
+
   async function refreshCaseList() {
     var list = BUILTIN_CASES.map(function (c) {
       return { id: c.id, name: c.name, url: c.url, isDemo: true };
@@ -429,11 +448,16 @@
       list.unshift({ id: k, name: "本地：" + (ds.name || k), isLocal: true });
     });
     try {
-      var r = await fetch("/api/db/result/nl/cases");
+      var proj = getActiveProjectName();
+      var r = await fetch("/api/db/result/nl/cases?name=" + encodeURIComponent(proj));
       if (r.ok) {
         var j = await r.json();
         (j.cases || []).forEach(function (c) {
-          list.unshift({ id: c.case_id, name: (c.name || c.case_id) + "（" + (c.n_steps || 0) + "步）", isDemo: false });
+          var cid = c.caseId || c.case_id;
+          var steps = c.totalSteps != null ? c.totalSteps : (c.n_steps || 0);
+          if (cid) {
+            list.unshift({ id: cid, name: (c.name || cid) + "（" + steps + "步）", isDemo: false });
+          }
         });
       }
     } catch (e) {}
@@ -471,20 +495,35 @@
     }
 
     if (!raw) {
+      var proj = getActiveProjectName();
       try {
-        var sr = await fetch("/api/db/result/nl/scalars?case=" + encodeURIComponent(caseId));
+        var v2r = await fetch("/api/db/result/nl/v2?name=" + encodeURIComponent(proj) + "&case=" + encodeURIComponent(caseId));
+        if (v2r.ok) {
+          var v2j = await v2r.json();
+          if (v2j && v2j.ok && v2j.dataset) raw = v2j.dataset;
+        }
+      } catch (e) {}
+    }
+
+    if (!raw) {
+      try {
+        var proj2 = getActiveProjectName();
+        var sr = await fetch("/api/db/result/nl/scalars?name=" + encodeURIComponent(proj2) + "&case=" + encodeURIComponent(caseId));
         if (sr.ok) {
           var sj = await sr.json();
-          var rows = sj.scalars || [];
+          var rows = sj.steps || sj.scalars || [];
           var frames = rows.map(function (row, idx) {
+            var ex = row.extra || {};
+            var uVal = row.disp_mm != null ? Math.abs(Number(row.disp_mm)) : Math.hypot(Number(row.roofDispX || 0), Number(row.roofDispY || 0)) * 1000;
+            var pVal = row.base_shear_kN != null ? Math.abs(Number(row.base_shear_kN)) : Math.hypot(Number(row.baseShearX || 0), Number(row.baseShearY || 0));
             return {
               s: row.step != null ? row.step : idx,
-              u: Math.abs(Number(row.disp_mm || 0)),
-              P: Math.abs(Number(row.base_shear_kN || row.load_kN || 0)),
-              fs: Number(row.max_rebar_MPa || 0),
-              ec: Math.abs(Number(row.min_conc_eps || 0)) * 1000,
-              w: Number(row.max_crack_w_mm || 0),
-              nc: Number(row.num_cracks || 0),
+              u: uVal,
+              P: pVal,
+              fs: Number(ex.max_rebar_MPa || row.max_rebar_MPa || 0),
+              ec: Math.abs(Number(ex.min_conc_eps || row.min_conc_eps || 0)) * 1000,
+              w: Number(ex.max_crack_w_mm || row.max_crack_w_mm || 0),
+              nc: Number(ex.num_cracks || row.num_cracks || 0),
               sof: [], cr: [], cu: [], _lazyBackend: true
             };
           });
@@ -529,7 +568,7 @@
     if (fr._loaded) return;
     fr._loaded = true;
     try {
-      var r = await fetch("/api/db/result/nl/frame?case=" + encodeURIComponent(st.activeCaseId) + "&step=" + fr.s);
+      var r = await fetch("/api/db/result/nl/frame?name=" + encodeURIComponent(getActiveProjectName()) + "&case=" + encodeURIComponent(st.activeCaseId) + "&step=" + fr.s);
       if (r.ok) {
         var j = await r.json();
         if (Array.isArray(j.cracks)) {
@@ -674,17 +713,20 @@
   function rebuildDynamicPanels() {
     var ds = st.dataset;
     if (!ds) return;
+    // 动态构建 6 宫格 KPI 卡片
     var grid = $("osnl-kpi-grid");
     if (grid) {
       grid.innerHTML = (ds.kpis || []).map(function (k, idx) {
         return '<div class="osnl-kpi"><span class="k">' + k.label + '</span><span class="v" id="osnl-kv-' + idx + '">—</span></div>';
       }).join("");
     }
+    // 切换 2D / 3D 显示选项面板
     var is3D = ds.view_mode === "3d_shell";
     if ($("osnl-mode-opts-2d")) $("osnl-mode-opts-2d").style.display = is3D ? "none" : "block";
     if ($("osnl-mode-opts-3d")) $("osnl-mode-opts-3d").style.display = is3D ? "block" : "none";
     if ($("osnl-opt-title")) $("osnl-opt-title").textContent = is3D ? "3D 壳体屈曲显示选项" : "2D 裂缝 / 损伤显示过滤";
 
+    // 更新看板标题与 3 张图表标题
     if ($("osnl-bd-mode-tag")) {
       $("osnl-bd-mode-tag").textContent = is3D ? "3D 壳体压屈" : "2D 裂缝损伤";
     }
@@ -787,7 +829,7 @@
       '      <span id="osnl-canvas-title">非线性场量与变形演化动态视图</span>',
       '      <span id="osnl-canvas-metrics" class="osnl-bd-metrics"></span>',
       '    </div>',
-      '    <div class="osnl-bd-canvas-wrap"><canvas id="osnl-crack-canvas"></canvas></div>',
+      '    <div class="osnl-bd-canvas-wrap"><canvas id="osnl-gl-canvas" style="position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none"></canvas><canvas id="osnl-crack-canvas" style="position:relative;z-index:1"></canvas></div>',
       '  </div>',
       '  <div class="osnl-bd-charts">',
       '    <div class="osnl-chart-card">',
@@ -934,6 +976,7 @@
     var vals = fr.values || {};
     var lastS = frames[maxI].s;
 
+    // 同步滑块
     ["osnl-side-slider", "osnl-bd-slider"].forEach(function (id) {
       var el = $(id);
       if (el) { el.max = String(maxI); el.value = String(st.stepIdx); }
@@ -942,6 +985,7 @@
     if ($("osnl-side-step")) $("osnl-side-step").textContent = "Step " + fr.s + " / " + lastS;
     if ($("osnl-bd-step")) $("osnl-bd-step").textContent = stepTxt;
 
+    // 阶段徽章
     var stageLabel = fr.stage || ("Step " + fr.s);
     var stageCls = fr.stage_cls || "";
     ["osnl-stage-badge", "osnl-bd-stage"].forEach(function (id) {
@@ -952,6 +996,7 @@
       }
     });
 
+    // 通用 KPI 网格更新
     (ds.kpis || []).forEach(function (k, idx) {
       var el = $("osnl-kv-" + idx);
       if (!el) return;
@@ -965,6 +1010,7 @@
       el.className = cls;
     });
 
+    // 通用规范对照框
     var cb = $("osnl-code-box");
     var cs = ds.code_summary;
     if (cb) {
@@ -992,6 +1038,7 @@
       }
     }
 
+    // 顶栏实时指标串
     if ($("osnl-canvas-metrics")) {
       var parts = (ds.header_metrics || []).map(function (hm) {
         return hm.prefix + fmtVal(vals[hm.key], hm.digits) + (hm.unit || "");
@@ -1007,34 +1054,290 @@
     }
   }
 
+  /* =========================================================================
+   * 通用主视口分发器：根据 view_mode 路由到 2D 裂缝渲染器或 3D 壳体压屈渲染器
+   * ========================================================================= */
+  /* -------------------------------------------------------------------------
+   * 原生 WebGL 1.0 硬件 24-bit Z-Buffer 壳体渲染器（零外部依赖，动态 VBO 复用）
+   * ------------------------------------------------------------------------- */
+  var glShell = {
+    inited: false,
+    available: false,
+    gl: null,
+    prog: null,
+    aPos: -1,
+    aCol: -1,
+    vboPos: null,
+    vboCol: null,
+    triPos: null,
+    triCol: null,
+    linePos: null,
+    lineCol: null,
+    capElems: 0
+  };
+
+  function hexToRgb01(hex) {
+    var h = String(hex || "#121418").replace("#", "");
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    var n = parseInt(h, 16) || 0;
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+
+  function sampleColorRGB01(val, vmin, vmax, stops, shade, outArr, off) {
+    var t = Math.max(0, Math.min(1, (val - vmin) / Math.max(1e-6, vmax - vmin)));
+    var pos = t * (stops.length - 1);
+    var i = Math.min(stops.length - 2, Math.floor(pos));
+    var f = pos - i;
+    var sh = shade == null ? 1.0 : shade;
+    outArr[off]     = Math.min(1, Math.max(0, (stops[i][0] + (stops[i + 1][0] - stops[i][0]) * f) * sh / 255));
+    outArr[off + 1] = Math.min(1, Math.max(0, (stops[i][1] + (stops[i + 1][1] - stops[i][1]) * f) * sh / 255));
+    outArr[off + 2] = Math.min(1, Math.max(0, (stops[i][2] + (stops[i + 1][2] - stops[i][2]) * f) * sh / 255));
+  }
+
+  function ensureShellWebGL() {
+    if (glShell.inited) return glShell.available;
+    glShell.inited = true;
+    var glCanvas = $("osnl-gl-canvas");
+    if (!glCanvas) return false;
+    try {
+      var opts = { antialias: true, alpha: false, depth: true, preserveDrawingBuffer: true };
+      var gl = glCanvas.getContext("webgl", opts) || glCanvas.getContext("experimental-webgl", opts);
+      if (!gl) return false;
+
+      var vsSrc = [
+        "attribute vec3 aPos;",
+        "attribute vec3 aCol;",
+        "varying vec3 vCol;",
+        "void main() {",
+        "  gl_Position = vec4(aPos, 1.0);",
+        "  vCol = aCol;",
+        "}"
+      ].join("\n");
+      var fsSrc = [
+        "precision mediump float;",
+        "varying vec3 vCol;",
+        "void main() {",
+        "  gl_FragColor = vec4(vCol, 1.0);",
+        "}"
+      ].join("\n");
+
+      function compile(type, src) {
+        var sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          gl.deleteShader(sh);
+          return null;
+        }
+        return sh;
+      }
+      var vs = compile(gl.VERTEX_SHADER, vsSrc);
+      var fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+      if (!vs || !fs) return false;
+      var prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+
+      glShell.gl = gl;
+      glShell.prog = prog;
+      glShell.aPos = gl.getAttribLocation(prog, "aPos");
+      glShell.aCol = gl.getAttribLocation(prog, "aCol");
+      glShell.vboPos = gl.createBuffer();
+      glShell.vboCol = gl.createBuffer();
+      glShell.available = true;
+      return true;
+    } catch (e) {
+      glShell.available = false;
+      return false;
+    }
+  }
+
+  function ensureGlBuffers(nElems) {
+    if (glShell.capElems >= nElems) return;
+    var cap = Math.max(nElems, 256);
+    glShell.triPos = new Float32Array(cap * 6 * 3);
+    glShell.triCol = new Float32Array(cap * 6 * 3);
+    glShell.linePos = new Float32Array(cap * 8 * 3);
+    glShell.lineCol = new Float32Array(cap * 8 * 3);
+    glShell.capElems = cap;
+  }
+
+  function drawShellPatchWebGL(W, H, dpr, viewRect, defNodes, elems, field, elemFilter, zCenter, baseScale, cosA, sinA, cosE, sinE, fMin, fMax, fYield, T) {
+    var gl = glShell.gl;
+    var vx = viewRect.x, vy = viewRect.y, vw = viewRect.w, vh = viewRect.h;
+    var gx = Math.round(vx * dpr);
+    var gy = Math.round((H - vy - vh) * dpr);
+    var gw = Math.max(1, Math.round(vw * dpr));
+    var gh = Math.max(1, Math.round(vh * dpr));
+
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(gx, gy, gw, gh);
+    gl.viewport(gx, gy, gw, gh);
+    if (viewRect.framed) {
+      var bg = hexToRgb01(T.insetBg);
+      gl.clearColor(bg[0], bg[1], bg[2], 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    } else {
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+    }
+
+    ensureGlBuffers(elems.length);
+    var triPos = glShell.triPos, triCol = glShell.triCol;
+    var linePos = glShell.linePos, lineCol = glShell.lineCol;
+    var tIdx = 0, lIdx = 0;
+
+    var invHalfW = 2.0 / Math.max(1, vw);
+    var invHalfH = 2.0 / Math.max(1, vh);
+    var yBias = -0.04; // 对齐 cy = vy + vh * 0.52
+    var maxDepth = Math.max(2000.0, (st.dataset && st.dataset.mesh && st.dataset.mesh.L_mm ? st.dataset.mesh.L_mm * 2.5 : 8000.0));
+    var invDepth = 1.0 / maxDepth;
+    var rgbTmp = [0, 0, 0];
+    var edgeNorm = T.light ? [0.16, 0.22, 0.30] : [0.08, 0.10, 0.14];
+    var edgeYield = T.light ? [0.50, 0.11, 0.11] : [0.96, 0.78, 0.78];
+    var drawEdges = !!st.showMeshEdges;
+
+    function toNdc(p, out, o) {
+      var x = p[0], y = p[1], z = p[2] - zCenter;
+      var x1 = x * cosA - y * sinA;
+      var y1 = x * sinA + y * cosA;
+      var sy = z * cosE - y1 * sinE;
+      var depth = y1 * cosE + z * sinE;
+      out[o]     = (x1 * baseScale) * invHalfW;
+      out[o + 1] = (sy * baseScale) * invHalfH + yBias;
+      out[o + 2] = Math.max(-0.98, Math.min(0.98, -depth * invDepth));
+    }
+
+    var q0 = [0, 0, 0], q1 = [0, 0, 0], q2 = [0, 0, 0], q3 = [0, 0, 0];
+    for (var ei = 0; ei < elems.length; ei++) {
+      var e = elems[ei];
+      if (elemFilter && !elemFilter(e)) continue;
+      var p0 = defNodes[e[0]], p1 = defNodes[e[1]], p2 = defNodes[e[2]], p3 = defNodes[e[3]];
+      if (!p0 || !p1 || !p2 || !p3) continue;
+
+      var ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+      var vx2 = p3[0] - p0[0], vy2 = p3[1] - p0[1], vz2 = p3[2] - p0[2];
+      var nx = uy * vz2 - uz * vy2;
+      var ny = uz * vx2 - ux * vz2;
+      var nz = ux * vy2 - uy * vx2;
+      var nlen = Math.hypot(nx, ny, nz) || 1;
+      var ndotl = Math.abs((nx * 0.45 + ny * 0.72 + nz * 0.52) / nlen);
+      var shade = 0.78 + 0.28 * ndotl;
+
+      var val = field[ei] != null ? field[ei] : 0;
+      sampleColorRGB01(val, fMin, fMax, T.cbStops, shade, rgbTmp, 0);
+
+      toNdc(p0, q0, 0); toNdc(p1, q1, 0); toNdc(p2, q2, 0); toNdc(p3, q3, 0);
+
+      // 两个三角形 (0,1,2) 和 (0,2,3)
+      var verts = [q0, q1, q2, q0, q2, q3];
+      for (var vi = 0; vi < 6; vi++) {
+        var v = verts[vi];
+        triPos[tIdx] = v[0]; triPos[tIdx + 1] = v[1]; triPos[tIdx + 2] = v[2];
+        triCol[tIdx] = rgbTmp[0]; triCol[tIdx + 1] = rgbTmp[1]; triCol[tIdx + 2] = rgbTmp[2];
+        tIdx += 3;
+      }
+
+      if (drawEdges) {
+        var ec = val >= fYield ? edgeYield : edgeNorm;
+        var ev = [q0, q1, q1, q2, q2, q3, q3, q0];
+        for (var li = 0; li < 8; li++) {
+          var lv = ev[li];
+          linePos[lIdx] = lv[0]; linePos[lIdx + 1] = lv[1]; linePos[lIdx + 2] = lv[2];
+          lineCol[lIdx] = ec[0]; lineCol[lIdx + 1] = ec[1]; lineCol[lIdx + 2] = ec[2];
+          lIdx += 3;
+        }
+      }
+    }
+
+    gl.useProgram(glShell.prog);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+
+    if (tIdx > 0) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.0, 1.0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glShell.vboPos);
+      gl.bufferData(gl.ARRAY_BUFFER, triPos.subarray(0, tIdx), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(glShell.aPos);
+      gl.vertexAttribPointer(glShell.aPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, glShell.vboCol);
+      gl.bufferData(gl.ARRAY_BUFFER, triCol.subarray(0, tIdx), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(glShell.aCol);
+      gl.vertexAttribPointer(glShell.aCol, 3, gl.FLOAT, false, 0, 0);
+
+      gl.drawArrays(gl.TRIANGLES, 0, tIdx / 3);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
+    if (drawEdges && lIdx > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, glShell.vboPos);
+      gl.bufferData(gl.ARRAY_BUFFER, linePos.subarray(0, lIdx), gl.DYNAMIC_DRAW);
+      gl.vertexAttribPointer(glShell.aPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, glShell.vboCol);
+      gl.bufferData(gl.ARRAY_BUFFER, lineCol.subarray(0, lIdx), gl.DYNAMIC_DRAW);
+      gl.vertexAttribPointer(glShell.aCol, 3, gl.FLOAT, false, 0, 0);
+
+      gl.drawArrays(gl.LINES, 0, lIdx / 3);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
   function renderViewportCanvas() {
     var canvas = $("osnl-crack-canvas");
+    var glCanvas = $("osnl-gl-canvas");
     if (!canvas || !st.dataset) return;
     var wrap = canvas.parentElement;
     var dpr = Math.min(2, global.devicePixelRatio || 1);
     var W = Math.max(320, wrap.clientWidth);
     var H = Math.max(200, wrap.clientHeight);
-    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
-      canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
+    var pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
     }
     var ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     var T = getThemePalette();
 
-    ctx.fillStyle = T.canvasBg;
-    ctx.fillRect(0, 0, W, H);
-
     if (st.dataset.view_mode === "3d_shell") {
       canvas.style.cursor = st.dragging3D ? "grabbing" : "grab";
-      renderShell3DScene(ctx, W, H, T);
+      var useGL = ensureShellWebGL();
+      if (useGL && glCanvas) {
+        glCanvas.style.display = "block";
+        if (glCanvas.width !== pw || glCanvas.height !== ph) {
+          glCanvas.width = pw;
+          glCanvas.height = ph;
+        }
+        var gl = glShell.gl;
+        var bg = hexToRgb01(T.canvasBg);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.viewport(0, 0, pw, ph);
+        gl.clearColor(bg[0], bg[1], bg[2], 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        ctx.clearRect(0, 0, W, H);
+      } else {
+        if (glCanvas) glCanvas.style.display = "none";
+        ctx.fillStyle = T.canvasBg;
+        ctx.fillRect(0, 0, W, H);
+      }
+      renderShell3DScene(ctx, W, H, T, useGL, dpr);
     } else {
+      if (glCanvas) glCanvas.style.display = "none";
+      ctx.fillStyle = T.canvasBg;
+      ctx.fillRect(0, 0, W, H);
       canvas.style.cursor = "default";
       renderCrack2DScene(ctx, W, H, T);
     }
   }
 
-  function renderShell3DScene(ctx, W, H, T) {
+  /* -------------------------------------------------------------------------
+   * 渲染器 A：通用 3D 壳单元压屈 / 屈服演化视图（含中段塑性铰局部放大 + 色标）
+   * ------------------------------------------------------------------------- */
+  function renderShell3DScene(ctx, W, H, T, useGL, dpr) {
     var ds = st.dataset;
     var mesh = ds.mesh;
     var fr = ds.frames[st.stepIdx];
@@ -1050,6 +1353,7 @@
     var fYield = mesh.field_yield != null ? mesh.field_yield : 355;
     var sc = st.defScale;
 
+    // 计算当前步变形后节点坐标
     var defNodes = new Array(nodes.length);
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
@@ -1057,6 +1361,7 @@
       defNodes[i] = [n[0] + d[0] * sc, n[1] + d[1] * sc, n[2] + d[2] * sc];
     }
 
+    // 3D 相机基向量（Z 轴竖直向上）
     var az = (st.camAzim * Math.PI) / 180;
     var el = (st.camElev * Math.PI) / 180;
     var cosA = Math.cos(az), sinA = Math.sin(az);
@@ -1064,8 +1369,10 @@
 
     function projectPt(p, cx, cy, scale, zCenter) {
       var x = p[0], y = p[1], z = p[2] - zCenter;
+      // 绕 Z 轴旋转 az
       var x1 = x * cosA - y * sinA;
       var y1 = x * sinA + y * cosA;
+      // 绕水平轴俯仰 el
       var sx = x1;
       var sy = z * cosE - y1 * sinE;
       var depth = y1 * cosE + z * sinE;
@@ -1079,7 +1386,7 @@
       ctx.rect(vx, vy, vw, vh);
       ctx.clip();
 
-      if (viewRect.framed) {
+      if (viewRect.framed && !useGL) {
         ctx.fillStyle = T.insetBg;
         ctx.fillRect(vx, vy, vw, vh);
       }
@@ -1088,6 +1395,7 @@
       var cy = vy + vh * 0.52;
       var baseScale = Math.min(vw / 1600, (vh - 44) / (L * 1.10)) * zoomMul;
 
+      // 初始未变形轴线
       if (st.showRefAxis) {
         var pBot = projectPt([0, 0, 0], cx, cy, baseScale, zCenter);
         var pTop = projectPt([0, 0, L], cx, cy, baseScale, zCenter);
@@ -1100,6 +1408,7 @@
         ctx.stroke();
         ctx.setLineDash([]);
 
+        // 底部柱脚基准线（仅全柱视图）
         if (!viewRect.framed) {
           var pL = projectPt([-220, -220, 0], cx, cy, baseScale, zCenter);
           var pR = projectPt([220, 220, 0], cx, cy, baseScale, zCenter);
@@ -1110,7 +1419,8 @@
           ctx.lineTo(pR[0], pR[1]);
           ctx.stroke();
 
-          var pTopDef = projectPt([0, 0, L - (fr.values.uz || 0) * sc], cx, cy, baseScale, zCenter);
+          // 顶部轴压力 N 箭头
+          var pTopDef = projectPt([0, (fr.values.dy || 0) * 0.0, L - (fr.values.uz || 0) * sc], cx, cy, baseScale, zCenter);
           var arrY0 = Math.max(vy + 22, pTopDef[1] - 32);
           var arrY1 = pTopDef[1] - 4;
           ctx.strokeStyle = T.loadArrow;
@@ -1132,6 +1442,13 @@
         }
       }
 
+      if (useGL) {
+        drawShellPatchWebGL(
+          W, H, dpr || 1, viewRect, defNodes, elems, field, elemFilter,
+          zCenter, baseScale, cosA, sinA, cosE, sinE, fMin, fMax, fYield, T
+        );
+      } else {
+      // 构建待绘制的四边形面片并按深度排序（Painter's Algorithm 回退）
       var quads = [];
       for (var ei = 0; ei < elems.length; ei++) {
         var e = elems[ei];
@@ -1143,12 +1460,14 @@
         var q3 = projectPt(p3, cx, cy, baseScale, zCenter);
         var avgD = (q0[2] + q1[2] + q2[2] + q3[2]) * 0.25;
 
+        // 简易 Lambert 光照增强三维立体感
         var ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
         var vx2 = p3[0] - p0[0], vy2 = p3[1] - p0[1], vz2 = p3[2] - p0[2];
         var nx = uy * vz2 - uz * vy2;
         var ny = uz * vx2 - ux * vz2;
         var nz = ux * vy2 - uy * vx2;
         var nlen = Math.hypot(nx, ny, nz) || 1;
+        // 固定方向光
         var ndotl = Math.abs((nx * 0.45 + ny * 0.72 + nz * 0.52) / nlen);
         var shade = 0.78 + 0.28 * ndotl;
 
@@ -1178,7 +1497,9 @@
           ctx.stroke();
         }
       }
+      }
 
+      // 柱中侧移标注（仅全柱视图）
       if (!viewRect.framed && (fr.values.dy || 0) > 0.5) {
         var pMid0 = projectPt([0, 0, L * 0.5], cx, cy, baseScale, zCenter);
         var pMid1 = projectPt([0, (fr.values.dy || 0) * sc, L * 0.5], cx, cy, baseScale, zCenter);
@@ -1196,6 +1517,7 @@
         ctx.fillText("δy = " + (fr.values.dy || 0).toFixed(1) + " mm", Math.max(pMid0[0], pMid1[0]) + 10, (pMid0[1] + pMid1[1]) * 0.5 + 3);
       }
 
+      // 视图小标题
       if (titleText) {
         ctx.fillStyle = T.tx2;
         ctx.font = "600 10.5px 'Segoe UI','Microsoft YaHei',sans-serif";
@@ -1219,7 +1541,7 @@
       drawShellPatch(
         { x: 8, y: 6, w: leftW, h: H - 28, framed: false },
         null, L * 0.5, 1.0,
-        "全柱三维壳变形（H300×250×8×10 · L=" + L + "mm · 放大 " + st.defScale + "×）"
+        "全柱三维壳变形（" + (mesh.section_desc || "H300×250×8×10") + " · L=" + L + "mm · 放大 " + st.defScale + "×）"
       );
       drawShellPatch(
         { x: 8 + leftW + 10, y: 10, w: rightW, h: H - 34, framed: true },
@@ -1230,10 +1552,11 @@
       drawShellPatch(
         { x: 8, y: 6, w: availW, h: H - 28, framed: false },
         null, L * 0.5, 1.0,
-        "全柱三维壳变形（H300×250×8×10 · L=" + L + "mm · 放大 " + st.defScale + "×）"
+        "全柱三维壳变形（" + (mesh.section_desc || "H300×250×8×10") + " · L=" + L + "mm · 放大 " + st.defScale + "×）"
       );
     }
 
+    // 右侧 von Mises 等效应力色标
     var cbX = W - 56, cbY = 26, cbW = 11, cbH = Math.max(80, H - 58);
     var grad = ctx.createLinearGradient(0, cbY + cbH, 0, cbY);
     for (var si = 0; si < T.cbStops.length; si++) {
@@ -1246,6 +1569,7 @@
     ctx.lineWidth = 0.8;
     ctx.strokeRect(cbX, cbY, cbW, cbH);
 
+    // 屈服强度 fy 刻度线
     var yFy = cbY + cbH * (1 - Math.min(1, (fYield - fMin) / Math.max(1, fMax - fMin)));
     ctx.strokeStyle = T.tx1;
     ctx.lineWidth = 1.4;
@@ -1267,15 +1591,19 @@
     ctx.textAlign = "center";
     ctx.fillText(mesh.field_label || "σ_eq", cbX + 6, cbY - 8);
 
+    // 底部紧凑图例
     ctx.textAlign = "left";
     ctx.font = "10px 'Segoe UI','Microsoft YaHei',sans-serif";
     ctx.fillStyle = T.tx3;
     ctx.fillText(
-      "单元：ASDShellQ4 + 9层弹塑性分层壳 · 拖拽画布可旋转3D视角（方位 " + Math.round(st.camAzim) + "° / 仰角 " + Math.round(st.camElev) + "°）",
+      "渲染：" + (useGL ? "WebGL GPU 24-bit Z-Buffer" : "2D Canvas 回退") + " · 单元：ASDShellQ4 + 分层壳（" + elems.length + " 壳单元）· 拖拽旋转（方位 " + Math.round(st.camAzim) + "° / 仰角 " + Math.round(st.camElev) + "°）",
       14, H - 8
     );
   }
 
+  /* -------------------------------------------------------------------------
+   * 渲染器 B：通用 2D 裂缝与混凝土损伤演化视图（完整保留原 RC 梁渲染精度）
+   * ------------------------------------------------------------------------- */
   function renderCrack2DScene(ctx, W, H, T) {
     var ds = st.dataset;
     var m = ds.meta || { L_tot: 3900, L_clear: 3600, L_over: 150, h: 500, b: 250, x_sup_L: 150, x_sup_R: 3750, x_load_L: 1350, x_load_R: 2550 };
@@ -1304,12 +1632,14 @@
       return -uMid * Math.sin(Math.PI * t) * st.defScale;
     }
 
+    // 原始未变形虚线轮廓
     ctx.strokeStyle = T.beamDash;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 3]);
     ctx.strokeRect(toX(0), toY(BH), beamPxW, BH * scale);
     ctx.setLineDash([]);
 
+    // 变形后梁体轮廓
     var nSeg = 48;
     ctx.beginPath();
     for (var i = 0; i <= nSeg; i++) {
@@ -1329,6 +1659,7 @@
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
+    // 分区虚线
     [m.x_load_L, m.x_load_R].forEach(function (xl) {
       ctx.strokeStyle = T.zoneLine;
       ctx.setLineDash([3, 3]);
@@ -1340,6 +1671,7 @@
       ctx.setLineDash([]);
     });
 
+    // 钢筋骨架
     if (st.showRebar) {
       ctx.strokeStyle = T.stirrup;
       ctx.lineWidth = 0.8;
@@ -1374,6 +1706,7 @@
       ctx.stroke();
     }
 
+    // 压碎/受压屈服损伤区
     if (st.showDamage && Array.isArray(fr.cu)) {
       fr.cu.forEach(function (c) {
         var cx = c[0], cy = c[1], sev = c[2];
@@ -1389,6 +1722,7 @@
       });
     }
 
+    // 裂缝线（累积开裂高斯点）
     if (st.showCracks && Array.isArray(fr.cr)) {
       var minW = st.minCrackMm;
       var vmax = 0.85;
@@ -1412,6 +1746,7 @@
       }
     }
 
+    // 支座与加载箭头
     [m.x_sup_L, m.x_sup_R].forEach(function (xs) {
       var px = toX(xs), py = toY(0);
       ctx.fillStyle = T.supportFill;
@@ -1458,6 +1793,7 @@
     ctx.fillStyle = T.tx3;
     ctx.fillText("右剪跨段", toX(0.5 * (m.x_load_R + m.x_sup_R)), toY(BH) - 10);
 
+    // 裂缝宽度色标
     var cbX = W - 52, cbY = 24, cbW = 10, cbH = Math.max(70, H - 56);
     var grad = ctx.createLinearGradient(0, cbY + cbH, 0, cbY);
     for (var si = 0; si < T.cbStops.length; si++) {
@@ -1492,6 +1828,9 @@
     ctx.fillText("变形放大: " + st.defScale + "×", 230, H - 10);
   }
 
+  /* =========================================================================
+   * 通用 SVG 联动曲线渲染器（100% 由 dataset.charts[idx] 驱动，支持单/双 Y 轴）
+   * ========================================================================= */
   function renderGenericChart(idx) {
     var svg = $("osnl-svg-c" + idx);
     var ds = st.dataset;
@@ -1506,6 +1845,7 @@
 
     var maxX = spec.x_max || Math.max(1e-3, Math.max.apply(null, frames.map(function (f) { return fval(f, spec.x_key); })) * 1.06);
     var maxY = spec.y_max || Math.max(1e-3, Math.max.apply(null, frames.map(function (f) { return fval(f, spec.y_key); })) * 1.12);
+    // 保证参考线在纵轴范围内可见
     (spec.ref_lines || []).forEach(function (rl) {
       if ((rl.axis || 1) === 1 && rl.v > maxY * 0.96) maxY = rl.v * 1.08;
     });
@@ -1527,6 +1867,7 @@
     var cx = sx(fval(cur, spec.x_key));
     var cy1 = sy1(fval(cur, spec.y_key));
 
+    // 卡片右上角实时读数
     var readEl = $("osnl-c" + idx + "-read");
     if (readEl) {
       if (isDual) {
@@ -1549,6 +1890,7 @@
         '<text x="' + (B.W - 3) + '" y="' + (B.H - B.pB) + '" text-anchor="end" fill="' + c2 + '" font-size="9">0' + u2 + '</text>';
     }
 
+    // 参考线
     var refs = "";
     (spec.ref_lines || []).forEach(function (rl) {
       var axis = rl.axis || 1;
@@ -1563,7 +1905,8 @@
         '<text x="' + tx + '" y="' + (ry - 3).toFixed(1) + '" text-anchor="' + anchor + '" fill="' + rcol + '" font-size="8.8">' + rl.label + '</text>';
     });
 
-    var curves = '<polyline fill="none" stroke="' + T.ghostCurve + '" stroke-width="1.6" points="' + allPts1 + '"/>';
+    var curves =
+      '<polyline fill="none" stroke="' + T.ghostCurve + '" stroke-width="1.6" points="' + allPts1 + '"/>';
     if (isDual) {
       var allPts2 = frames.map(function (f) { return sx(fval(f, spec.x_key)).toFixed(1) + "," + sy2(fval(f, spec.y2_key)).toFixed(1); }).join(" ");
       var curPts2 = frames.slice(0, st.stepIdx + 1).map(function (f) { return sx(fval(f, spec.x_key)).toFixed(1) + "," + sy2(fval(f, spec.y2_key)).toFixed(1); }).join(" ");
@@ -1673,11 +2016,20 @@
   }
 
   global.FrameOpenSeesNLResultsTab = {
-    version: "2.0.0",
+    version: "2.1.0",
     open: function () { activateNlTab(true); },
     closeBoard: closeLinkedBoard,
     setStep: setStep,
     selectCase: function (id) { return loadCaseDataset(id); },
+    loadDatasetObject: function (ds) {
+      if (!ds) return;
+      var id = ds.id || ("LIVE_" + Date.now());
+      ds.id = id;
+      st.localDatasets[id] = ds;
+      st.activeCaseId = id;
+      refreshCaseList();
+    },
+    getRendererMode: function () { return glShell.available ? "webgl" : "canvas2d"; },
     setViewAngle: function (azim, elev) { st.camAzim = azim; st.camElev = elev; renderViewportCanvas(); },
     togglePlay: togglePlay,
     refresh: refreshCaseList
