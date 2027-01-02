@@ -87,6 +87,10 @@
         tx3: "#717c8e",
         meshFill: "#eef1f5",
         meshStroke: "#64748b",
+        softGrid: "rgba(100,116,139,0.16)",
+        supportFill: "#cbd5e1",
+        supportStroke: "#475569",
+        loadArrow: "#b45309",
         refDash: "#c2c9d5",
         frameColor: "#2563eb",
         frameYield: "#d97706",
@@ -128,6 +132,10 @@
       tx3: "#6e7788",
       meshFill: "#1f232b",
       meshStroke: "#6e7788",
+      softGrid: "rgba(155,163,180,0.14)",
+      supportFill: "#383e4c",
+      supportStroke: "#9ba3b4",
+      loadArrow: "#f4cf86",
       refDash: "#383e4c",
       frameColor: "#60a5fa",
       frameYield: "#f4cf86",
@@ -475,31 +483,34 @@
       }
       if (!(xmax > xmin)) { xmin = 0; xmax = 4000; }
       if (!(zmax > zmin)) { zmin = 0; zmax = 600; }
-      var synth = synthesizePlanarMeshFromDomain(xmin, xmax, zmin, zmax, 24, 4);
+      var synthNx = 36, synthNz = 4;
+      var synth = synthesizePlanarMeshFromDomain(xmin, xmax, zmin, zmax, synthNx, synthNz);
       nodes = synth.nodes;
       shells = synth.shells;
-      fieldMeta = { label: "裂缝宽 w (mm)", min: 0.02, max: 0.85, yield: 0.30 };
+      fieldMeta = { label: "w (mm)", min: 0.02, max: 0.85, yield: 0.30, isCrack: true };
 
-      // 按当前步控制位移 u 为合成平面网格生成平滑挠曲位移场（若无节点位移）
+      // 按支座区间（若有）或全域为合成平面连续体生成平滑挠曲位移场
+      var supL = meta.x_sup_L != null ? Number(meta.x_sup_L) : xmin;
+      var supR = meta.x_sup_R != null ? Number(meta.x_sup_R) : xmax;
+      var spanSup = Math.max(1e-3, supR - supL);
       var spanX = Math.max(1e-3, xmax - xmin);
       normFrames.forEach(function (fr) {
         if (!fr.disp) {
           var uMid = Number(fr.values.u || 0);
           fr.disp = nodes.map(function (n) {
-            var xi = (n[0] - xmin) / spanX;
-            var wDef = -uMid * Math.sin(Math.PI * Math.max(0, Math.min(1, xi)));
+            var t = (n[0] - supL) / spanSup;
+            var wDef = (t > 0 && t < 1) ? (-uMid * Math.sin(Math.PI * t)) : 0;
             return [0, 0, wDef];
           });
         }
         if (!fr.field) {
-          // 按单元内/邻近最大裂缝宽度生成通用损伤场量
           fr.field = shells.map(function (e) {
             var ecx = 0.25 * (nodes[e[0]][0] + nodes[e[1]][0] + nodes[e[2]][0] + nodes[e[3]][0]);
             var ecz = 0.25 * (nodes[e[0]][2] + nodes[e[1]][2] + nodes[e[2]][2] + nodes[e[3]][2]);
             var maxW = 0;
             for (var ci = 0; ci < fr.cracks.length; ci++) {
               var cr = fr.cracks[ci];
-              if (Math.abs(cr[0] - ecx) < spanX / 20 && Math.abs(cr[2] - ecz) < (zmax - zmin) / 3) {
+              if (Math.abs(cr[0] - ecx) < spanX / 24 && Math.abs(cr[2] - ecz) < (zmax - zmin) / 3) {
                 if (cr[3] > maxW) maxW = cr[3];
               }
             }
@@ -507,6 +518,7 @@
           });
         }
       });
+      var synthGrid = { xmin: xmin, xmax: xmax, zmin: zmin, zmax: zmax, nx: synthNx, nz: synthNz };
     }
 
     var bbox = computeBBox(nodes, []);
@@ -521,9 +533,12 @@
       shells: shells,
       lineElems: lineElems,
       bbox: bbox,
+      meta: raw.meta || null,
+      synthGrid: typeof synthGrid !== "undefined" ? synthGrid : null,
       hasCracks: hasCracks,
       fieldMeta: fieldMeta,
       kpis: kc.kpis,
+      headerMetrics: Array.isArray(raw.header_metrics) ? raw.header_metrics : null,
       charts: kc.charts,
       codeSummary: raw.code_summary || null,
       defaultDefScale: defaultScale,
@@ -701,14 +716,63 @@
     glCtx.capElems = cap;
   }
 
+  // 通用空间位移插值器：任意 3D/2D 裂缝点、压碎点、荷载点均精确附着在变形后网格上
+  function evalDispAt(sc, disp, pt) {
+    if (!disp || !disp.length) return [0, 0, 0];
+    if (sc.synthGrid) {
+      var g = sc.synthGrid;
+      var fx = Math.max(0, Math.min(1, (pt[0] - g.xmin) / Math.max(1e-6, g.xmax - g.xmin))) * g.nx;
+      var fz = Math.max(0, Math.min(1, (pt[2] - g.zmin) / Math.max(1e-6, g.zmax - g.zmin))) * g.nz;
+      var ix = Math.min(g.nx - 1, Math.floor(fx)), iz = Math.min(g.nz - 1, Math.floor(fz));
+      var tx = fx - ix, tz = fz - iz;
+      var stp = g.nx + 1;
+      var i00 = iz * stp + ix, i10 = i00 + 1, i01 = i00 + stp, i11 = i01 + 1;
+      var d00 = disp[i00] || [0, 0, 0], d10 = disp[i10] || [0, 0, 0], d01 = disp[i01] || [0, 0, 0], d11 = disp[i11] || [0, 0, 0];
+      var w00 = (1 - tx) * (1 - tz), w10 = tx * (1 - tz), w01 = (1 - tx) * tz, w11 = tx * tz;
+      return [
+        d00[0] * w00 + d10[0] * w10 + d01[0] * w01 + d11[0] * w11,
+        d00[1] * w00 + d10[1] * w10 + d01[1] * w01 + d11[1] * w11,
+        d00[2] * w00 + d10[2] * w10 + d01[2] * w01 + d11[2] * w11
+      ];
+    }
+    // 任意非结构化 3D 网格：取最近 4 节点反距离加权插值
+    var nodes = sc.nodes;
+    var best = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      var d2 = (n[0] - pt[0]) * (n[0] - pt[0]) + (n[1] - pt[1]) * (n[1] - pt[1]) + (n[2] - pt[2]) * (n[2] - pt[2]);
+      if (d2 < 1e-6) return disp[i] || [0, 0, 0];
+      if (best.length < 4) {
+        best.push([d2, i]);
+        best.sort(function (a, b) { return a[0] - b[0]; });
+      } else if (d2 < best[3][0]) {
+        best[3] = [d2, i];
+        best.sort(function (a, b) { return a[0] - b[0]; });
+      }
+    }
+    var sw = 0, ux = 0, uy = 0, uz = 0;
+    for (var k = 0; k < best.length; k++) {
+      var w = 1.0 / best[k][0];
+      var dk = disp[best[k][1]] || [0, 0, 0];
+      sw += w; ux += dk[0] * w; uy += dk[1] * w; uz += dk[2] * w;
+    }
+    return sw > 0 ? [ux / sw, uy / sw, uz / sw] : [0, 0, 0];
+  }
+
   function findCriticalCentroid(scene, defNodes, fr) {
-    // 1. 若有裂缝，取最宽前 15% 裂缝的空间重心
+    // 1. 若有裂缝，取最宽前 15% 裂缝的变形后空间重心
     if (fr.cracks && fr.cracks.length) {
       var sortedC = fr.cracks.slice().sort(function (a, b) { return b[3] - a[3]; });
       var takeC = Math.max(1, Math.ceil(sortedC.length * 0.15));
       var sx = 0, sy = 0, sz = 0;
       for (var i = 0; i < takeC; i++) { sx += sortedC[i][0]; sy += sortedC[i][1]; sz += sortedC[i][2]; }
-      return { pt: [sx / takeC, sy / takeC, sz / takeC], reason: "最大裂缝集中区 (w=" + sortedC[0][3].toFixed(2) + "mm)" };
+      var rawPt = [sx / takeC, sy / takeC, sz / takeC];
+      var d = evalDispAt(scene, fr.disp, rawPt);
+      return {
+        pt: [rawPt[0] + d[0] * st.defScale, rawPt[1] + d[1] * st.defScale, rawPt[2] + d[2] * st.defScale],
+        rawPt: rawPt,
+        reason: "最大裂缝集中区 (w=" + sortedC[0][3].toFixed(2) + "mm)"
+      };
     }
     // 2. 否则按壳单元场量峰值取前 10% 单元重心
     if (scene.shells.length && fr.field && fr.field.length) {
@@ -717,7 +781,7 @@
         pairs.push({ ei: ei, v: Number(fr.field[ei] || 0) });
       }
       pairs.sort(function (a, b) { return b.v - a.v; });
-      var takeE = Math.max(1, Math.ceil(pairs.length * 0.10));
+      var takeE = Math.max(1, Math.ceil(pairs.length * 0.12));
       var ex = 0, ey = 0, ez = 0, cnt = 0;
       for (var k = 0; k < takeE; k++) {
         var e = scene.shells[pairs[k].ei];
@@ -727,10 +791,13 @@
         }
       }
       if (cnt > 0) {
-        return { pt: [ex / cnt, ey / cnt, ez / cnt], reason: "峰值场量集中区 (" + pairs[0].v.toFixed(1) + ")" };
+        var cpt = [ex / cnt, ey / cnt, ez / cnt];
+        var vLab = pairs[0].v.toFixed(1) + (scene.fieldMeta && scene.fieldMeta.label && scene.fieldMeta.label.indexOf("MPa") >= 0 ? " MPa" : "");
+        return { pt: cpt, rawPt: cpt, reason: "峰值场量局部放大 (" + vLab + ")" };
       }
     }
-    return { pt: [scene.bbox.cx, scene.bbox.cy, scene.bbox.cz], reason: "结构中心区" };
+    var c0 = [scene.bbox.cx, scene.bbox.cy, scene.bbox.cz];
+    return { pt: c0, rawPt: c0, reason: "结构中心区" };
   }
 
   function renderViewportCanvas() {
@@ -748,7 +815,9 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     var T = getThemePalette();
 
-    var useGL = ensureWebGL();
+    // 对纯 3D 壳体启用 WebGL 24-bit Z-Buffer；对 2D 平面裂缝连续体用高精度 2D Canvas 保证线条锐利
+    var wantGL = !sc.bbox.isPlanarXZ && sc.shells.length > 0;
+    var useGL = wantGL && ensureWebGL();
     if (useGL && glC) {
       glC.style.display = "block";
       if (glC.width !== pw || glC.height !== ph) { glC.width = pw; glC.height = ph; }
@@ -765,7 +834,7 @@
       ctx.fillRect(0, 0, W, H);
     }
 
-    hud.style.cursor = st.dragging3D ? "grabbing" : "grab";
+    hud.style.cursor = sc.bbox.isPlanarXZ ? "default" : (st.dragging3D ? "grabbing" : "grab");
     renderGenericScene(ctx, W, H, T, useGL, dpr);
   }
 
@@ -781,12 +850,20 @@
     var dsc = st.defScale;
     var fm = sc.fieldMeta;
     var fMin = fm.min, fMax = fm.max, fYield = fm.yield;
+    var bb = sc.bbox;
+    var isVertical = bb.dz > Math.max(bb.dx, bb.dy) * 2.2;
+    var isHoriz = bb.dx > Math.max(bb.dy, bb.dz) * 2.2;
 
-    // 变形后节点坐标（通用 3D）
+    // 变形后节点坐标（通用 3D）与最大位移节点（用于自动峰值位移标注）
     var defNodes = new Array(nodes.length);
+    var maxDispMag = 0, maxDispIdx = -1, maxLatMag = 0, maxLatIdx = -1;
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i], d = disp[i] || [0, 0, 0];
       defNodes[i] = [n[0] + d[0] * dsc, n[1] + d[1] * dsc, n[2] + d[2] * dsc];
+      var mag = Math.hypot(d[0], d[1], d[2]);
+      if (mag > maxDispMag) { maxDispMag = mag; maxDispIdx = i; }
+      var lat = isVertical ? Math.hypot(d[0], d[1]) : Math.abs(d[2]);
+      if (lat > maxLatMag) { maxLatMag = lat; maxLatIdx = i; }
     }
 
     var az = (st.camAzim * Math.PI) / 180;
@@ -794,9 +871,7 @@
     var cosA = Math.cos(az), sinA = Math.sin(az);
     var cosE = Math.cos(el), sinE = Math.sin(el);
 
-    // 计算当前视角下的真实投影包围盒（完全拓扑无关，适配任意长宽比结构）
-    var pminX = Infinity, pmaxX = -Infinity, pminY = Infinity, pmaxY = -Infinity;
-    var center0 = [sc.bbox.cx, sc.bbox.cy, sc.bbox.cz];
+    var center0 = [bb.cx, bb.cy, bb.cz];
     function rotRel(p, cen) {
       var x = p[0] - cen[0], y = p[1] - cen[1], z = p[2] - cen[2];
       var x1 = x * cosA - y * sinA;
@@ -805,24 +880,101 @@
       var depth = y1 * cosE + z * sinE;
       return [x1, sy, depth];
     }
-    for (var ni = 0; ni < defNodes.length; ni++) {
-      var rp = rotRel(defNodes[ni], center0);
-      if (rp[0] < pminX) pminX = rp[0]; if (rp[0] > pmaxX) pmaxX = rp[0];
-      if (rp[1] < pminY) pminY = rp[1]; if (rp[1] > pmaxY) pmaxY = rp[1];
-    }
-    var spanProjX = Math.max(1e-3, pmaxX - pminX);
-    var spanProjY = Math.max(1e-3, pmaxY - pminY);
-    var maxDepth = Math.max(2000, sc.bbox.diag * 2.5);
 
-    function drawViewport(rect, focusCenter, zoomMul, titleText) {
+    function computeProjSpan(nodeList, cen) {
+      var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (var k = 0; k < nodeList.length; k++) {
+        var rp = rotRel(nodeList[k], cen);
+        if (rp[0] < minX) minX = rp[0]; if (rp[0] > maxX) maxX = rp[0];
+        if (rp[1] < minY) minY = rp[1]; if (rp[1] > maxY) maxY = rp[1];
+      }
+      return {
+        spanX: Math.max(1e-3, maxX - minX),
+        spanY: Math.max(1e-3, maxY - minY),
+        midX: 0.5 * (minX + maxX),
+        midY: 0.5 * (minY + maxY)
+      };
+    }
+
+    var fullSpan = computeProjSpan(defNodes, center0);
+    var maxDepth = Math.max(2000, bb.diag * 2.5);
+
+    // 通用空间 ROI 过滤器（让右侧局部放大框精准裁剪并留出呼吸边距，不顶边不拥挤）
+    function buildRoiFilter(critPt) {
+      if (isVertical) {
+        var halfZ = bb.dz * 0.24;
+        var z0 = Math.max(bb.zmin, Math.min(bb.zmax - halfZ * 2, critPt[2] - halfZ));
+        var z1 = z0 + halfZ * 2;
+        var roiCenter = [critPt[0], critPt[1], 0.5 * (z0 + z1)];
+        return {
+          center: roiCenter,
+          keepElem: function (e) {
+            var p = defNodes[e[0]], p2 = defNodes[e[2] != null ? e[2] : e[1]];
+            if (!p || !p2) return false;
+            var zm = 0.5 * (p[2] + p2[2]);
+            return zm >= z0 && zm <= z1;
+          },
+          keepPt: function (p) { return p[2] >= z0 - halfZ * 0.1 && p[2] <= z1 + halfZ * 0.1; },
+          axisEnds: [[bb.cx, bb.cy, z0 - bb.dz * 0.04], [bb.cx, bb.cy, z1 + bb.dz * 0.04]]
+        };
+      }
+      if (isHoriz) {
+        var halfX = bb.dx * 0.26;
+        var x0 = Math.max(bb.xmin, Math.min(bb.xmax - halfX * 2, critPt[0] - halfX));
+        var x1 = x0 + halfX * 2;
+        return {
+          center: [0.5 * (x0 + x1), critPt[1], critPt[2]],
+          keepElem: function (e) {
+            var p = defNodes[e[0]], p2 = defNodes[e[2] != null ? e[2] : e[1]];
+            if (!p || !p2) return false;
+            var xm = 0.5 * (p[0] + p2[0]);
+            return xm >= x0 && xm <= x1;
+          },
+          keepPt: function (p) { return p[0] >= x0 && p[0] <= x1; },
+          axisEnds: null
+        };
+      }
+      var rad = bb.maxSpan * 0.30;
+      return {
+        center: critPt,
+        keepElem: function (e) {
+          var p = defNodes[e[0]];
+          return p && Math.hypot(p[0] - critPt[0], p[1] - critPt[1], p[2] - critPt[2]) <= rad;
+        },
+        keepPt: function (p) { return Math.hypot(p[0] - critPt[0], p[1] - critPt[1], p[2] - critPt[2]) <= rad; },
+        axisEnds: null
+      };
+    }
+
+    function drawViewport(rect, focusCenter, roi, titleText) {
       var vx = rect.x, vy = rect.y, vw = rect.w, vh = rect.h;
       var cx = vx + vw * 0.50;
       var cy = vy + vh * 0.52;
-      var fitScale = Math.min((vw - 44) / spanProjX, (vh - 56) / spanProjY) * 0.90 * st.camZoom * zoomMul;
+
+      var activeElems = [];
+      var roiNodes = [];
+      for (var ei0 = 0; ei0 < shells.length; ei0++) {
+        if (!roi || roi.keepElem(shells[ei0])) {
+          activeElems.push(ei0);
+          var ee = shells[ei0];
+          for (var vi0 = 0; vi0 < ee.length; vi0++) {
+            if (defNodes[ee[vi0]]) roiNodes.push(defNodes[ee[vi0]]);
+          }
+        }
+      }
+      var sp = (roi && roiNodes.length >= 4) ? computeProjSpan(roiNodes, focusCenter) : fullSpan;
+      var padX = rect.framed ? 48 : (bb.isPlanarXZ ? 52 : 44);
+      var padY = rect.framed ? 56 : (bb.isPlanarXZ ? 78 : 66);
+      var fillRatio = rect.framed ? 0.84 : (bb.isPlanarXZ ? 0.92 : 0.88);
+      var fitScale = Math.min((vw - padX) / sp.spanX, (vh - padY) / sp.spanY) * fillRatio * st.camZoom;
+
+      // 让局部 ROI 居中对齐
+      var offX = -sp.midX * fitScale;
+      var offY = sp.midY * fitScale;
 
       function proj(p) {
         var r = rotRel(p, focusCenter);
-        return [cx + r[0] * fitScale, cy - r[1] * fitScale, r[2]];
+        return [cx + offX + r[0] * fitScale, cy + offY - r[1] * fitScale, r[2]];
       }
 
       ctx.save();
@@ -835,28 +987,96 @@
         ctx.fillRect(vx, vy, vw, vh);
       }
 
-      // 1) 未变形参考轮廓线（自动取包围盒主轴或原始边界）
-      if (st.showRefOutline && !rect.framed) {
-        var bb = sc.bbox;
-        var a0 = proj([bb.cx, bb.cy, bb.zmin]);
-        var a1 = proj([bb.cx, bb.cy, bb.zmax]);
+      // 1) 未变形参考轮廓/轴线（平面结构画原始外包轮廓，细长3D结构画主轴虚线+底端基准线）
+      if (st.showRefOutline) {
         ctx.strokeStyle = T.refDash;
-        ctx.lineWidth = 1.1;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(a0[0], a0[1]);
-        ctx.lineTo(a1[0], a1[1]);
-        ctx.stroke();
+        ctx.lineWidth = 1.15;
+        ctx.setLineDash([5, 3]);
+        if (bb.isPlanarXZ && !rect.framed) {
+          var r0 = proj([bb.xmin, 0, bb.zmax]), r1 = proj([bb.xmax, 0, bb.zmax]);
+          var r2 = proj([bb.xmax, 0, bb.zmin]), r3 = proj([bb.xmin, 0, bb.zmin]);
+          ctx.beginPath();
+          ctx.moveTo(r0[0], r0[1]); ctx.lineTo(r1[0], r1[1]);
+          ctx.lineTo(r2[0], r2[1]); ctx.lineTo(r3[0], r3[1]);
+          ctx.closePath();
+          ctx.stroke();
+        } else if (isVertical) {
+          var ends = (roi && roi.axisEnds) ? roi.axisEnds : [[bb.cx, bb.cy, bb.zmin], [bb.cx, bb.cy, bb.zmax]];
+          var a0 = proj(ends[0]), a1 = proj(ends[1]);
+          ctx.beginPath();
+          ctx.moveTo(a0[0], a0[1]); ctx.lineTo(a1[0], a1[1]);
+          ctx.stroke();
+          if (!rect.framed) {
+            ctx.setLineDash([]);
+            var bL = proj([bb.cx - bb.dx * 0.72, bb.cy - bb.dy * 0.72, bb.zmin]);
+            var bR = proj([bb.cx + bb.dx * 0.72, bb.cy + bb.dy * 0.72, bb.zmin]);
+            ctx.strokeStyle = T.supportStroke;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(bL[0], bL[1]); ctx.lineTo(bR[0], bR[1]);
+            ctx.stroke();
+          }
+        }
         ctx.setLineDash([]);
       }
 
-      // 2) 壳单元渲染（WebGL 硬件 Z-Buffer 或 2D Painter 回退）
-      if (st.showShells && shells.length) {
+      // 2) 壳单元 / 连续体渲染
+      if (st.showShells && activeElems.length) {
         if (useGL) {
-          drawShellsWebGL(W, H, dpr, rect, defNodes, shells, field, focusCenter, fitScale, cosA, sinA, cosE, sinE, maxDepth, fMin, fMax, fYield, T, sc.hasCracks);
+          drawShellsWebGL(
+            W, H, dpr, rect, defNodes, shells, activeElems, field,
+            focusCenter, fitScale, offX, offY, cosA, sinA, cosE, sinE, maxDepth,
+            fMin, fMax, fYield, T, sc.hasCracks
+          );
+        } else if (sc.hasCracks && sc.synthGrid) {
+          // 含裂缝的平面连续体：先画干净中性混凝土底色与清晰外轮廓，避免彩色色块淹没裂缝线条
+          var g = sc.synthGrid, stp = g.nx + 1;
+          ctx.beginPath();
+          for (var ix1 = 0; ix1 <= g.nx; ix1++) {
+            var ptT = proj(defNodes[g.nz * stp + ix1]);
+            if (ix1 === 0) ctx.moveTo(ptT[0], ptT[1]); else ctx.lineTo(ptT[0], ptT[1]);
+          }
+          for (var ix2 = g.nx; ix2 >= 0; ix2--) {
+            var ptB = proj(defNodes[ix2]);
+            ctx.lineTo(ptB[0], ptB[1]);
+          }
+          ctx.closePath();
+          ctx.fillStyle = T.meshFill;
+          ctx.fill();
+
+          // 轻柔内部网格线（仅作空间标尺，不喧宾夺主）
+          if (st.showMeshEdges) {
+            ctx.strokeStyle = T.softGrid;
+            ctx.lineWidth = 0.7;
+            for (var k0 = 0; k0 < activeElems.length; k0++) {
+              var eg = shells[activeElems[k0]];
+              var g0 = proj(defNodes[eg[0]]), g1 = proj(defNodes[eg[1]]), g2 = proj(defNodes[eg[2]]), g3 = proj(defNodes[eg[3]]);
+              ctx.beginPath();
+              ctx.moveTo(g0[0], g0[1]); ctx.lineTo(g1[0], g1[1]);
+              ctx.lineTo(g2[0], g2[1]); ctx.lineTo(g3[0], g3[1]);
+              ctx.closePath();
+              ctx.stroke();
+            }
+          }
+          // 清晰变形外轮廓线
+          ctx.beginPath();
+          for (var ox1 = 0; ox1 <= g.nx; ox1++) {
+            var opT = proj(defNodes[g.nz * stp + ox1]);
+            if (ox1 === 0) ctx.moveTo(opT[0], opT[1]); else ctx.lineTo(opT[0], opT[1]);
+          }
+          for (var ox2 = g.nx; ox2 >= 0; ox2--) {
+            var opB = proj(defNodes[ox2]);
+            ctx.lineTo(opB[0], opB[1]);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = T.meshStroke;
+          ctx.lineWidth = 1.45;
+          ctx.stroke();
         } else {
+          // 通用 2D Painter 回退渲染器
           var quads = [];
-          for (var ei = 0; ei < shells.length; ei++) {
+          for (var qi0 = 0; qi0 < activeElems.length; qi0++) {
+            var ei = activeElems[qi0];
             var e = shells[ei];
             var p0 = defNodes[e[0]], p1 = defNodes[e[1]], p2 = defNodes[e[2]], p3 = defNodes[e[3] != null ? e[3] : e[2]];
             if (!p0 || !p1 || !p2 || !p3) continue;
@@ -865,7 +1085,7 @@
             var vx2 = p3[0] - p0[0], vy2 = p3[1] - p0[1], vz2 = p3[2] - p0[2];
             var nx = uy * vz2 - uz * vy2, ny = uz * vx2 - ux * vz2, nz = ux * vy2 - uy * vx2;
             var nl = Math.hypot(nx, ny, nz) || 1;
-            var shade = sc.bbox.isPlanarXZ ? 1.0 : (0.78 + 0.28 * Math.abs((nx * 0.45 + ny * 0.72 + nz * 0.52) / nl));
+            var shade = bb.isPlanarXZ ? 1.0 : (0.78 + 0.28 * Math.abs((nx * 0.45 + ny * 0.72 + nz * 0.52) / nl));
             quads.push({ pts: [q0, q1, q2, q3], d: (q0[2] + q1[2] + q2[2] + q3[2]) * 0.25, val: field[ei] || 0, shade: shade });
           }
           quads.sort(function (a, b) { return a.d - b.d; });
@@ -877,11 +1097,11 @@
             ctx.lineTo(q.pts[2][0], q.pts[2][1]);
             ctx.lineTo(q.pts[3][0], q.pts[3][1]);
             ctx.closePath();
-            ctx.fillStyle = (sc.hasCracks && q.val < st.minCrackMm) ? T.meshFill : sampleColorRGB(q.val, fMin, fMax, T.cbStops, q.shade);
+            ctx.fillStyle = sc.hasCracks ? T.meshFill : sampleColorRGB(q.val, fMin, fMax, T.cbStops, q.shade);
             ctx.fill();
             if (st.showMeshEdges) {
-              ctx.strokeStyle = (fYield != null && q.val >= fYield) ? T.refDanger : T.meshEdge;
-              ctx.lineWidth = (fYield != null && q.val >= fYield) ? 0.85 : 0.5;
+              ctx.strokeStyle = (!sc.hasCracks && fYield != null && q.val >= fYield) ? T.refDanger : T.meshEdge;
+              ctx.lineWidth = (!sc.hasCracks && fYield != null && q.val >= fYield) ? 0.85 : 0.5;
               ctx.stroke();
             }
           }
@@ -898,52 +1118,154 @@
           if (!pa || !pb) continue;
           var qa = proj(pa), qb = proj(pb);
           ctx.beginPath();
-          ctx.moveTo(qa[0], qa[1]);
-          ctx.lineTo(qb[0], qb[1]);
+          ctx.moveTo(qa[0], qa[1]); ctx.lineTo(qb[0], qb[1]);
           ctx.stroke();
         }
       }
 
-      // 4) 压碎/屈服损伤区（通用 3D 投影）
+      // 4) 压碎/屈服损伤区（精确叠加变形位移场，绝不悬浮脱离构件）
       if (st.showDamage && fr.damage && fr.damage.length) {
-        var boxPx = Math.max(4, Math.min(18, sc.bbox.maxSpan * 0.02 * fitScale));
+        var bwPx = Math.max(5, 82 * fitScale);
+        var bhPx = Math.max(4, 56 * fitScale);
         for (var di = 0; di < fr.damage.length; di++) {
           var dm = fr.damage[di];
-          var dp = proj([dm[0], dm[1], dm[2]]);
+          var dOff = evalDispAt(sc, disp, [dm[0], dm[1], dm[2]]);
+          var dPt = [dm[0] + dOff[0] * dsc, dm[1] + dOff[1] * dsc, dm[2] + dOff[2] * dsc];
+          if (roi && !roi.keepPt(dPt)) continue;
+          var dp = proj(dPt);
           ctx.fillStyle = dm[3] >= 2 ? T.crushFill : T.yieldFill;
-          ctx.fillRect(dp[0] - boxPx * 0.5, dp[1] - boxPx * 0.5, boxPx, boxPx);
+          ctx.fillRect(dp[0] - bwPx * 0.5, dp[1] - bhPx * 0.5, bwPx, bhPx);
           if (dm[3] >= 2) {
             ctx.strokeStyle = T.crushStroke;
-            ctx.lineWidth = 0.8;
-            ctx.strokeRect(dp[0] - boxPx * 0.5, dp[1] - boxPx * 0.5, boxPx, boxPx);
+            ctx.lineWidth = 0.85;
+            ctx.strokeRect(dp[0] - bwPx * 0.5, dp[1] - bhPx * 0.5, bwPx, bhPx);
           }
         }
       }
 
-      // 5) 空间裂缝线段（通用 3D/2D 高斯点投影）
+      // 5) 空间裂缝线段（精确叠加变形位移场，线条清晰锐利）
       if (st.showCracks && fr.cracks && fr.cracks.length) {
         var minW = st.minCrackMm;
         for (var ci = 0; ci < fr.cracks.length; ci++) {
           var cr = fr.cracks[ci];
           var wMm = cr[3];
           if (wMm < minW) continue;
+          var cOff = evalDispAt(sc, disp, [cr[0], cr[1], cr[2]]);
+          var cBase = [cr[0] + cOff[0] * dsc, cr[1] + cOff[1] * dsc, cr[2] + cOff[2] * dsc];
+          if (roi && !roi.keepPt(cBase)) continue;
           var ang = cr[4];
           var halfL = Math.min(54, 18 + 28 * Math.min(1, wMm / 0.6)) * 0.9;
           var dx = Math.cos(ang) * halfL;
           var dz = Math.sin(ang) * halfL;
-          var cp1 = proj([cr[0] - dx, cr[1], cr[2] - dz]);
-          var cp2 = proj([cr[0] + dx, cr[1], cr[2] + dz]);
+          var cp1 = proj([cBase[0] - dx, cBase[1], cBase[2] - dz]);
+          var cp2 = proj([cBase[0] + dx, cBase[1], cBase[2] + dz]);
           ctx.strokeStyle = sampleColorRGB(wMm, 0.02, 0.85, T.cbStops, 1.0);
-          ctx.lineWidth = Math.max(1.1, Math.min(3.5, 1.0 + wMm * 3.1));
+          ctx.lineWidth = Math.max(1.15, Math.min(3.5, 1.05 + wMm * 3.1));
           ctx.lineCap = "round";
           ctx.beginPath();
-          ctx.moveTo(cp1[0], cp1[1]);
-          ctx.lineTo(cp2[0], cp2[1]);
+          ctx.moveTo(cp1[0], cp1[1]); ctx.lineTo(cp2[0], cp2[1]);
           ctx.stroke();
         }
       }
 
-      // 6) 视图标题
+      // 6) 通用数据驱动工程标注（仅主视图：支座、荷载箭头、最大位移引导线）
+      if (!rect.framed) {
+        var m = sc.meta;
+        // 6a. 2D 支座与加载点箭头（由 meta 坐标驱动）
+        if (m && m.x_sup_L != null && m.x_sup_R != null && bb.isPlanarXZ) {
+          [Number(m.x_sup_L), Number(m.x_sup_R)].forEach(function (xs) {
+            var spPt = proj([xs, 0, bb.zmin]);
+            ctx.fillStyle = T.supportFill;
+            ctx.strokeStyle = T.supportStroke;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(spPt[0], spPt[1]);
+            ctx.lineTo(spPt[0] - 7, spPt[1] + 13);
+            ctx.lineTo(spPt[0] + 7, spPt[1] + 13);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+          });
+        }
+        if (m && m.x_load_L != null && m.x_load_R != null && bb.isPlanarXZ && (fr.values.P || 0) > 0.1) {
+          var halfP = ((fr.values.P || 0) * 0.5).toFixed(1) + " kN";
+          [Number(m.x_load_L), Number(m.x_load_R)].forEach(function (xl) {
+            var lOff = evalDispAt(sc, disp, [xl, 0, bb.zmax]);
+            var lp = proj([xl + lOff[0] * dsc, 0, bb.zmax + lOff[2] * dsc]);
+            ctx.strokeStyle = T.loadArrow;
+            ctx.fillStyle = T.loadArrow;
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.moveTo(lp[0], lp[1] - 24); ctx.lineTo(lp[0], lp[1] - 3);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(lp[0], lp[1] - 2);
+            ctx.lineTo(lp[0] - 4.5, lp[1] - 9);
+            ctx.lineTo(lp[0] + 4.5, lp[1] - 9);
+            ctx.closePath();
+            ctx.fill();
+            ctx.font = "bold 10.5px 'Segoe UI',sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("P/2=" + halfP, lp[0], lp[1] - 28);
+          });
+        }
+        // 6b. 3D 竖向构件顶部轴压力箭头（由 values.N 驱动）
+        if (isVertical && (fr.values.N || 0) > 0.1) {
+          var uzVal = Number(fr.values.uz || 0);
+          var pTopDef = proj([bb.cx, bb.cy, bb.zmax - uzVal * dsc]);
+          var arrY0 = Math.max(vy + 22, pTopDef[1] - 32);
+          var arrY1 = pTopDef[1] - 4;
+          ctx.strokeStyle = T.loadArrow;
+          ctx.fillStyle = T.loadArrow;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(pTopDef[0], arrY0); ctx.lineTo(pTopDef[0], arrY1);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(pTopDef[0], arrY1);
+          ctx.lineTo(pTopDef[0] - 4.5, arrY1 - 7);
+          ctx.lineTo(pTopDef[0] + 4.5, arrY1 - 7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.font = "bold 11px 'Segoe UI','Microsoft YaHei',sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText("N = " + Number(fr.values.N).toFixed(1) + " kN", pTopDef[0] + 8, arrY0 + 10);
+        }
+        // 6c. 自动最大位移引导线（拓扑无关，自动寻找最大侧移/挠度节点）
+        var pickIdx = maxLatIdx >= 0 ? maxLatIdx : maxDispIdx;
+        var pickVal = maxLatIdx >= 0 ? maxLatMag : maxDispMag;
+        if (pickIdx >= 0 && pickVal > 0.5) {
+          var qOrig = proj(nodes[pickIdx]);
+          var qDef = proj(defNodes[pickIdx]);
+          ctx.strokeStyle = T.refDanger;
+          ctx.lineWidth = 1.35;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.moveTo(qOrig[0], qOrig[1]); ctx.lineTo(qDef[0], qDef[1]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = T.refDanger;
+          ctx.font = "bold 10.5px 'Segoe UI',sans-serif";
+          if (isVertical) {
+            var zPick = nodes[pickIdx][2], zBand = Math.max(bb.dz * 0.12, 1e-3);
+            var rightEdgeX = Math.max(qOrig[0], qDef[0]);
+            for (var rj = 0; rj < defNodes.length; rj++) {
+              if (Math.abs(nodes[rj][2] - zPick) <= zBand) {
+                var rp = proj(defNodes[rj]);
+                if (rp[0] > rightEdgeX) rightEdgeX = rp[0];
+              }
+            }
+            ctx.textAlign = "left";
+            var dLab = fr.values.dy != null ? ("δy = " + Number(fr.values.dy).toFixed(1) + " mm") : ("δ = " + pickVal.toFixed(1) + " mm");
+            ctx.fillText(dLab, rightEdgeX + 8, (qOrig[1] + qDef[1]) * 0.5 + 3);
+          } else {
+            ctx.textAlign = "center";
+            var uLab = fr.values.u != null ? ("Δ = " + Number(fr.values.u).toFixed(2) + " mm") : ("Δ = " + pickVal.toFixed(2) + " mm");
+            ctx.fillText(uLab, qDef[0], Math.max(qOrig[1], qDef[1]) + 14);
+          }
+        }
+      }
+
+      // 7) 视图标题
       if (titleText) {
         ctx.fillStyle = T.tx2;
         ctx.font = "600 10.5px 'Segoe UI','Microsoft YaHei',sans-serif";
@@ -951,8 +1273,8 @@
         ctx.fillText(titleText, vx + 10, vy + 16);
       }
 
-      // 7) 左下角 3D 坐标轴 Triad（仅主视图）
-      if (!rect.framed) {
+      // 8) 左下角 3D 坐标轴 Triad（仅 3D 非平面主视图）
+      if (!rect.framed && !bb.isPlanarXZ) {
         var tx0 = vx + 26, ty0 = vy + vh - 24, tLen = 18;
         var axes = [
           { v: [1, 0, 0], c: "#ef4444", l: "X" },
@@ -961,13 +1283,8 @@
         ];
         axes.forEach(function (ax) {
           var r = rotRel(ax.v, [0, 0, 0]);
-          ctx.strokeStyle = ax.c;
-          ctx.fillStyle = ax.c;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(tx0, ty0);
-          ctx.lineTo(tx0 + r[0] * tLen, ty0 - r[1] * tLen);
-          ctx.stroke();
+          ctx.strokeStyle = ax.c; ctx.fillStyle = ax.c; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.lineTo(tx0 + r[0] * tLen, ty0 - r[1] * tLen); ctx.stroke();
           ctx.font = "bold 9px 'Segoe UI',sans-serif";
           ctx.fillText(ax.l, tx0 + r[0] * (tLen + 7) - 3, ty0 - r[1] * (tLen + 7) + 3);
         });
@@ -987,21 +1304,22 @@
       var leftW = Math.round(availW * 0.58);
       var rightW = availW - leftW - 10;
       var crit = findCriticalCentroid(sc, defNodes, fr);
+      var roi = buildRoiFilter(crit.pt);
       drawViewport(
         { x: 8, y: 6, w: leftW, h: H - 28, framed: false },
-        center0, 1.0,
-        "整体视图（" + sc.nodes.length + " 节点 · " + sc.shells.length + " 壳单元 · 放大 " + st.defScale + "×）"
+        center0, null,
+        "整体视图（" + sc.nodes.length + " 节点 · " + sc.shells.length + " 单元 · 放大 " + st.defScale + "×）"
       );
       drawViewport(
         { x: 8 + leftW + 10, y: 10, w: rightW, h: H - 34, framed: true },
-        crit.pt, 2.25,
+        roi.center, roi,
         "自动关键区放大：" + crit.reason
       );
     } else {
       drawViewport(
         { x: 8, y: 6, w: availW, h: H - 28, framed: false },
-        center0, 1.0,
-        "整体视图（" + sc.nodes.length + " 节点 · " + sc.shells.length + " 壳单元 · 放大 " + st.defScale + "×）"
+        center0, null,
+        "整体视图（" + sc.nodes.length + " 节点 · " + sc.shells.length + " 单元 · 放大 " + st.defScale + "×）"
       );
     }
 
@@ -1023,35 +1341,44 @@
       ctx.strokeStyle = T.tx1;
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(cbX - 3, yFy);
-      ctx.lineTo(cbX + cbW + 3, yFy);
+      ctx.moveTo(cbX - 3, yFy); ctx.lineTo(cbX + cbW + 3, yFy);
       ctx.stroke();
       ctx.fillStyle = T.refDanger;
       ctx.font = "bold 9.5px 'Segoe UI',sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(String(fYield), cbX + 15, yFy + 3);
+      var yTag = fm.isCrack ? ("lim=" + fYield.toFixed(2)) : ("fy=" + Math.round(fYield));
+      ctx.fillText(yTag, cbX + 15, yFy + 3);
     }
 
     ctx.fillStyle = T.tx2;
     ctx.font = "9.5px 'Segoe UI',sans-serif";
     ctx.textAlign = "left";
     ctx.fillText(fMax >= 10 ? String(Math.round(fMax)) : fMax.toFixed(2), cbX + 15, cbY + 6);
-    ctx.fillText(fMin >= 10 ? String(Math.round(fMin)) : fMin.toFixed(2), cbX + 15, cbY + cbH);
+    ctx.fillText(fMin === 0 ? "0" : (fMin >= 10 ? String(Math.round(fMin)) : fMin.toFixed(2)), cbX + 15, cbY + cbH);
     ctx.textAlign = "center";
     ctx.fillText(fm.label || "场量", cbX + 6, cbY - 8);
 
-    // 底部状态行
+    // 底部状态行 / 图例
     ctx.textAlign = "left";
     ctx.font = "10px 'Segoe UI','Microsoft YaHei',sans-serif";
-    ctx.fillStyle = T.tx3;
-    ctx.fillText(
-      "通用渲染：" + (useGL ? "WebGL GPU 24-bit Z-Buffer" : "2D Canvas 回退") +
-      " · 拖拽旋转 / 滚轮缩放（方位 " + Math.round(st.camAzim) + "° / 仰角 " + Math.round(st.camElev) + "° / 缩放 " + st.camZoom.toFixed(1) + "×）",
-      14, H - 8
-    );
+    if (sc.hasCracks) {
+      ctx.fillStyle = T.crushFill; ctx.fillRect(14, H - 17, 9, 9);
+      ctx.fillStyle = T.tx2; ctx.fillText("混凝土压碎 (εc≤-3.3‰)", 27, H - 9);
+      ctx.fillStyle = T.yieldFill; ctx.fillRect(156, H - 17, 9, 9);
+      ctx.fillStyle = T.tx2; ctx.fillText("受压屈服", 169, H - 9);
+      ctx.fillStyle = T.tx3;
+      ctx.fillText("· 通用渲染（变形放大 " + st.defScale + "× · 滚轮缩放）", 222, H - 9);
+    } else {
+      ctx.fillStyle = T.tx3;
+      ctx.fillText(
+        "通用渲染：" + (useGL ? "WebGL GPU 24-bit Z-Buffer" : "2D Canvas 回退") +
+        " · 拖拽旋转 / 滚轮缩放（方位 " + Math.round(st.camAzim) + "° / 仰角 " + Math.round(st.camElev) + "° / 缩放 " + st.camZoom.toFixed(1) + "×）",
+        14, H - 8
+      );
+    }
   }
 
-  function drawShellsWebGL(W, H, dpr, rect, defNodes, shells, field, focusCenter, fitScale, cosA, sinA, cosE, sinE, maxDepth, fMin, fMax, fYield, T, hasCracks) {
+  function drawShellsWebGL(W, H, dpr, rect, defNodes, shells, activeElems, field, focusCenter, fitScale, offX, offY, cosA, sinA, cosE, sinE, maxDepth, fMin, fMax, fYield, T, hasCracks) {
     var gl = glCtx.gl;
     var vx = rect.x, vy = rect.y, vw = rect.w, vh = rect.h;
     var gx = Math.round(vx * dpr), gy = Math.round((H - vy - vh) * dpr);
@@ -1068,7 +1395,7 @@
       gl.clear(gl.DEPTH_BUFFER_BIT);
     }
 
-    ensureGlBuffers(shells.length);
+    ensureGlBuffers(activeElems.length);
     var triPos = glCtx.triPos, triCol = glCtx.triCol;
     var linePos = glCtx.linePos, lineCol = glCtx.lineCol;
     var tIdx = 0, lIdx = 0;
@@ -1076,7 +1403,8 @@
     var invHalfW = 2.0 / Math.max(1, vw);
     var invHalfH = 2.0 / Math.max(1, vh);
     var invDepth = 1.0 / maxDepth;
-    var yBias = -0.04;
+    var xBias = offX * invHalfW;
+    var yBias = -0.04 - offY * invHalfH;
     var baseRgb = hexToRgb01(T.meshFill);
     var edgeNorm = T.light ? [0.16, 0.22, 0.30] : [0.10, 0.12, 0.16];
     var edgeYield = T.light ? [0.55, 0.12, 0.12] : [0.96, 0.76, 0.76];
@@ -1090,12 +1418,13 @@
       var y1 = x * sinA + y * cosA;
       var sy = z * cosE - y1 * sinE;
       var depth = y1 * cosE + z * sinE;
-      out[0] = (x1 * fitScale) * invHalfW;
+      out[0] = (x1 * fitScale) * invHalfW + xBias;
       out[1] = (sy * fitScale) * invHalfH + yBias;
       out[2] = Math.max(-0.98, Math.min(0.98, -depth * invDepth));
     }
 
-    for (var ei = 0; ei < shells.length; ei++) {
+    for (var ai = 0; ai < activeElems.length; ai++) {
+      var ei = activeElems[ai];
       var e = shells[ei];
       var p0 = defNodes[e[0]], p1 = defNodes[e[1]], p2 = defNodes[e[2]], p3 = defNodes[e[3] != null ? e[3] : e[2]];
       if (!p0 || !p1 || !p2 || !p3) continue;
@@ -1110,7 +1439,7 @@
       }
 
       var val = field[ei] != null ? field[ei] : 0;
-      if (hasCracks && val < st.minCrackMm) {
+      if (hasCracks) {
         rgbTmp[0] = baseRgb[0]; rgbTmp[1] = baseRgb[1]; rgbTmp[2] = baseRgb[2];
       } else {
         sampleColorRGB01(val, fMin, fMax, T.cbStops, shade, rgbTmp, 0);
@@ -1126,7 +1455,7 @@
       }
 
       if (st.showMeshEdges) {
-        var ec = (fYield != null && val >= fYield) ? edgeYield : edgeNorm;
+        var ec = (!hasCracks && fYield != null && val >= fYield) ? edgeYield : edgeNorm;
         var ev = e.length >= 4 ? [q0, q1, q1, q2, q2, q3, q3, q0] : [q0, q1, q1, q2, q2, q0];
         for (var li = 0; li < ev.length; li++) {
           var lv = ev[li];
@@ -1562,17 +1891,36 @@
 
     var ib = $("osnlg-info-box");
     if (ib) {
-      var lines = [
-        "<b>拓扑统计</b>：" + sc.nodes.length + " 节点 · " + sc.shells.length + " 壳 · " + sc.lineElems.length + " 杆",
-        "<b>当前步场量</b>：" + (fr.cracks.length ? (fr.cracks.length + " 处裂缝 · ") : "") + (fr.damage.length ? (fr.damage.length + " 损伤区") : ("包围盒 " + Math.round(sc.bbox.dx) + "×" + Math.round(sc.bbox.dy) + "×" + Math.round(sc.bbox.dz)))
-      ];
+      var lines = [];
+      var cs = sc.codeSummary;
+      if (cs) {
+        lines.push("<b>" + cs.title + "</b>");
+        (cs.lines || []).forEach(function (ln) { lines.push(ln); });
+        if (cs.ratio && cs.ratio.ref) {
+          var rv = Number(vals[cs.ratio.key] || 0);
+          lines.push(cs.ratio.label + " = <b>" + ((rv / cs.ratio.ref) * 100).toFixed(0) + "%</b>");
+        }
+        if (cs.limit_check) {
+          var lv = Number(vals[cs.limit_check.key] || 0);
+          var ex = lv >= cs.limit_check.threshold;
+          lines.push('<span style="color:var(' + (ex ? "--danger-tx" : "--ok-dot") + ');font-weight:600">' + (ex ? cs.limit_check.fail_text : cs.limit_check.ok_text) + "</span>");
+        }
+      } else {
+        lines.push("<b>拓扑统计</b>：" + sc.nodes.length + " 节点 · " + sc.shells.length + " 壳 · " + sc.lineElems.length + " 杆");
+      }
       ib.innerHTML = lines.join("<br>");
     }
 
     if ($("osnlg-canvas-metrics")) {
-      $("osnlg-canvas-metrics").textContent = (sc.kpis || []).slice(0, 4).map(function (k) {
-        return k.key + "=" + fmtVal(vals[k.key], k.digits || 1) + (k.unit || "");
-      }).join(" · ");
+      if (sc.headerMetrics && sc.headerMetrics.length) {
+        $("osnlg-canvas-metrics").textContent = sc.headerMetrics.map(function (hm) {
+          return hm.prefix + fmtVal(vals[hm.key], hm.digits) + (hm.unit || "");
+        }).join(" · ");
+      } else {
+        $("osnlg-canvas-metrics").textContent = (sc.kpis || []).slice(0, 4).map(function (k) {
+          return k.key + "=" + fmtVal(vals[k.key], k.digits || 1) + (k.unit || "");
+        }).join(" · ");
+      }
     }
 
     if (st.boardOpen) {
