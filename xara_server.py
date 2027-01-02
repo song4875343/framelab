@@ -24,6 +24,7 @@
        {"ok": false, "error": "...", "stdout": "...", "stderr": "..."}
 """
 import argparse
+import base64
 import functools
 import http.server
 import json
@@ -39,6 +40,7 @@ import time as _time
 try:
     from backend.db_schema import ModelDB, ResultDBReader, compare_result_dbs
     from backend.job_manager import JobManager, get_host_memory_mb
+    from backend.nl_store import NLResultReader
     _BACKEND_V2_OK = True
 except Exception:
     _BACKEND_V2_OK = False
@@ -232,12 +234,69 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if _BACKEND_V2_OK and parts.path == "/api/db/result/compare":
             q = parse_qs(parts.query)
             return self._db_result_compare(q.get("name", [""])[0], q.get("other", [""])[0])
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/nl/cases":
+            q = parse_qs(parts.query)
+            return self._db_result_nl_cases(q.get("name", [""])[0])
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/nl/scalars":
+            q = parse_qs(parts.query)
+            return self._db_result_nl_scalars(q.get("name", [""])[0], q.get("case", [""])[0])
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/nl/frame":
+            q = parse_qs(parts.query)
+            return self._db_result_nl_frame(
+                q.get("name", [""])[0], q.get("case", [""])[0], int(q.get("step", ["0"])[0] or 0)
+            )
+        if _BACKEND_V2_OK and parts.path == "/api/db/result/nl/envelope":
+            q = parse_qs(parts.query)
+            return self._db_result_nl_envelope(q.get("name", [""])[0], q.get("case", [""])[0])
         if _BACKEND_V2_OK and parts.path.startswith("/api/jobs/"):
             sub = parts.path[len("/api/jobs/"):].strip("/")
             if sub.endswith("/events"):
                 return self._job_events_sse(sub[:-len("/events")].strip("/"))
             return self._job_status(sub)
         return super().do_GET()
+
+    def _db_result_nl_cases(self, raw_name):
+        name, _, result_db = self._project_db_paths(raw_name)
+        if not name or not result_db or not os.path.isfile(result_db):
+            return self._json({"ok": True, "cases": []})
+        cases = NLResultReader(result_db).list_cases()
+        return self._json({"ok": True, "project": name, "cases": cases})
+
+    def _db_result_nl_scalars(self, raw_name, case_id):
+        name, _, result_db = self._project_db_paths(raw_name)
+        if not name or not result_db or not os.path.isfile(result_db):
+            return self._json({"ok": False, "error": "result.db 不存在"}, 404)
+        rows = NLResultReader(result_db).get_scalars(case_id)
+        return self._json({"ok": True, "project": name, "caseId": case_id, "steps": rows})
+
+    def _db_result_nl_frame(self, raw_name, case_id, step_no):
+        name, _, result_db = self._project_db_paths(raw_name)
+        if not name or not result_db or not os.path.isfile(result_db):
+            return self._json({"ok": False, "error": "result.db 不存在"}, 404)
+        fr = NLResultReader(result_db).get_frame(case_id, step_no)
+        if not fr:
+            return self._json({"ok": False, "error": f"未找到步号 {step_no}"}, 404)
+        return self._json({
+            "ok": True,
+            "caseId": fr["caseId"],
+            "step": fr["step"],
+            "time": fr["time"],
+            "nNodes": fr["nNodes"],
+            "dispStride": fr["dispStride"],
+            "dispB64": base64.b64encode(fr["disp"]).decode("ascii") if fr["disp"] else "",
+            "elemB64": base64.b64encode(fr["elem"]).decode("ascii") if fr["elem"] else "",
+            "cracksB64": base64.b64encode(fr["cracks"]).decode("ascii") if fr["cracks"] else "",
+            "meta": fr["meta"],
+        })
+
+    def _db_result_nl_envelope(self, raw_name, case_id):
+        name, _, result_db = self._project_db_paths(raw_name)
+        if not name or not result_db or not os.path.isfile(result_db):
+            return self._json({"ok": False, "error": "result.db 不存在"}, 404)
+        env = NLResultReader(result_db).get_envelope(case_id)
+        if not env:
+            return self._json({"ok": False, "error": "未找到包络结果"}, 404)
+        return self._json({"ok": True, "caseId": env["caseId"], "summary": env["summary"]})
 
     def _project_db_paths(self, raw_name):
         name = _sanitize_project_name(raw_name)
