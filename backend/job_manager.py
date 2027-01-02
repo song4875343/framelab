@@ -116,6 +116,8 @@ class JobManager:
 
         if engine == "faer_native":
             runner_script = os.path.join(self.repo_root, "backend", "faer_native_runner.py")
+        elif engine == "opensees_nl":
+            runner_script = os.path.join(self.repo_root, "backend", "opensees_nl_runner.py")
         else:
             runner_script = os.path.join(self.repo_root, "backend", "opensees_runner.py")
 
