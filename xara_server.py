@@ -40,7 +40,7 @@ import time as _time
 try:
     from backend.db_schema import ModelDB, ResultDBReader, compare_result_dbs
     from backend.job_manager import JobManager, get_host_memory_mb
-    from backend.nl_store import NLResultReader
+    from backend.nl_store import NLResultReader, seed_precomputed_demos
     _BACKEND_V2_OK = True
 except Exception:
     _BACKEND_V2_OK = False
@@ -260,9 +260,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _db_result_nl_cases(self, raw_name):
         name, _, result_db = self._project_db_paths(raw_name)
-        if not name or not result_db or not os.path.isfile(result_db):
+        if not name or not result_db:
+            return self._json({"ok": True, "cases": []})
+        data_dir = os.path.join(os.getcwd(), "data")
+        if not os.path.isfile(result_db):
+            try:
+                seed_precomputed_demos(result_db, data_dir)
+            except Exception:
+                pass
+        if not os.path.isfile(result_db):
             return self._json({"ok": True, "cases": []})
         cases = NLResultReader(result_db).list_cases()
+        if not cases:
+            try:
+                if seed_precomputed_demos(result_db, data_dir):
+                    cases = NLResultReader(result_db).list_cases()
+            except Exception:
+                pass
         return self._json({"ok": True, "project": name, "cases": cases})
 
     def _db_result_nl_scalars(self, raw_name, case_id):

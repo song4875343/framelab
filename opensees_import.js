@@ -611,4 +611,10 @@
     _nlTabScript.async = false;
     (document.body || document.head).appendChild(_nlTabScript);
   }
+  if (typeof document !== "undefined" && !document.querySelector('script[src*="opensees_nl_generic_viewer.js"]')) {
+    var _nlGenScript = document.createElement("script");
+    _nlGenScript.src = "opensees_nl_generic_viewer.js";
+    _nlGenScript.async = false;
+    (document.body || document.head).appendChild(_nlGenScript);
+  }
 })(typeof window !== "undefined" ? window : globalThis);

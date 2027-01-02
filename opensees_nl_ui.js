@@ -74,22 +74,24 @@
   function injectStyles() {
     if ($("osnl-style")) return;
     var css = [
-      ".osnl-badge{display:inline-block;padding:1px 6px;border-radius:10px;font-size:10.5px;background:rgba(16,185,129,.16);color:#34d399;margin-left:6px;vertical-align:middle;}",
-      ".osnl-panel{padding:10px;font-size:12px;color:var(--tx-1,#e2e8f0);}",
-      ".osnl-panel h4{margin:0 0 8px;font-size:13px;display:flex;align-items:center;justify-content:space-between;}",
-      ".osnl-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;}",
-      ".osnl-grid2 label,.osnl-row label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--tx-2,#94a3b8);}",
-      ".osnl-panel input,.osnl-panel select,.osnl-modal input,.osnl-modal select{background:var(--bg-2,#1e293b);color:var(--tx-1,#f1f5f9);border:1px solid var(--bd-1,#334155);border-radius:4px;padding:4px 6px;font-size:12px;}",
-      ".osnl-modal-mask{position:fixed;inset:0;background:rgba(2,6,23,.68);z-index:9500;display:none;align-items:center;justify-content:center;}",
+      ".osnl-badge{display:inline-block;padding:1px 6px;border-radius:10px;font-size:10.5px;background:var(--accent-bg,rgba(59,130,246,.14));color:var(--accent-tx,#7db4ff);border:1px solid var(--accent-bd,rgba(59,130,246,.45));margin-left:6px;vertical-align:middle;}",
+      ".osnl-panel{padding:10px;font-size:12px;color:var(--tx-1);}",
+      ".osnl-panel h4{margin:0 0 8px;font-size:13px;color:var(--tx-1);display:flex;align-items:center;justify-content:space-between;}",
+      ".osnl-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;}",
+      ".osnl-grid2 label,.osnl-row label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--tx-2);}",
+      ".osnl-panel input,.osnl-panel select,.osnl-modal input,.osnl-modal select,.osnl-post-dock input,.osnl-post-dock select{background:var(--bg-input);color:var(--tx-1);border:1px solid var(--bd-ctrl);border-radius:4px;padding:5px 7px;font-size:12px;outline:none;}",
+      ".osnl-panel input:focus,.osnl-panel select:focus,.osnl-modal input:focus,.osnl-modal select:focus{border-color:var(--accent);}",
+      ".osnl-panel input[type=checkbox],.osnl-modal input[type=checkbox],.osnl-post-dock input[type=checkbox]{accent-color:var(--accent);width:auto;padding:0;border:none;background:transparent;}",
+      ".osnl-modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.48);backdrop-filter:blur(2px);z-index:9500;display:none;align-items:center;justify-content:center;}",
       ".osnl-modal-mask.open{display:flex;}",
-      ".osnl-modal{width:min(680px,92vw);max-height:86vh;overflow:auto;background:var(--bg-1,#0f172a);border:1px solid var(--bd-1,#334155);border-radius:8px;padding:14px 16px;box-shadow:0 20px 50px rgba(0,0,0,.5);color:var(--tx-1,#e2e8f0);}",
-      ".osnl-modal-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--bd-1,#334155);padding-bottom:8px;margin-bottom:10px;}",
-      ".osnl-post-dock{position:fixed;right:14px;bottom:14px;width:min(520px,92vw);background:var(--bg-1,#0f172a);border:1px solid var(--bd-1,#334155);border-radius:8px;box-shadow:0 14px 40px rgba(0,0,0,.48);z-index:8800;display:none;flex-direction:column;overflow:hidden;color:var(--tx-1,#e2e8f0);}",
+      ".osnl-modal{width:min(680px,92vw);max-height:86vh;overflow:auto;background:var(--bg-panel);border:1px solid var(--bd-ctrl);border-radius:8px;padding:14px 16px;box-shadow:0 16px 40px rgba(0,0,0,.28);color:var(--tx-1);}",
+      ".osnl-modal-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--bd-hair);padding-bottom:8px;margin-bottom:12px;color:var(--tx-1);}",
+      ".osnl-post-dock{position:fixed;right:14px;bottom:14px;width:min(520px,92vw);background:var(--bg-panel);border:1px solid var(--bd-ctrl);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.24);z-index:8800;display:none;flex-direction:column;overflow:hidden;color:var(--tx-1);}",
       ".osnl-post-dock.open{display:flex;}",
-      ".osnl-post-head{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--bg-2,#1e293b);border-bottom:1px solid var(--bd-1,#334155);font-size:12.5px;font-weight:600;}",
-      ".osnl-post-body{padding:10px 12px;font-size:12px;}",
-      ".osnl-chart-wrap{background:#020617;border:1px solid #1e293b;border-radius:6px;padding:6px;margin:8px 0;}",
-      ".osnl-legend{display:flex;gap:10px;font-size:11px;align-items:center;margin-top:6px;flex-wrap:wrap;}",
+      ".osnl-post-head{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--bg-sec-head);border-bottom:1px solid var(--bd-hair);font-size:12.5px;font-weight:600;color:var(--tx-head);}",
+      ".osnl-post-body{padding:10px 12px;font-size:12px;color:var(--tx-1);}",
+      ".osnl-chart-wrap{background:var(--bg-input);border:1px solid var(--bd-hair);border-radius:6px;padding:6px;margin:8px 0;}",
+      ".osnl-legend{display:flex;gap:10px;font-size:11px;color:var(--tx-2);align-items:center;margin-top:6px;flex-wrap:wrap;}",
       ".osnl-dot{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:4px;}"
     ].join("\n");
     var st = document.createElement("style");
@@ -511,13 +513,13 @@
     var cx = sx(xs[curI]), cy = sy(ys[curI]);
 
     svg.innerHTML =
-      '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (H - padB) + '" stroke="#334155" />' +
-      '<line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - padR) + '" y2="' + (H - padB) + '" stroke="#334155" />' +
-      '<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="' + poly + '" />' +
-      '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.5" fill="#f97316" stroke="#fff" stroke-width="1.2" />' +
-      '<text x="' + ((padL + W - padR) / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#94a3b8" font-size="11">' + xLab + ' · 当前: ' + xs[curI].toFixed(1) + '</text>' +
-      '<text x="12" y="' + ((padT + H - padB) / 2) + '" transform="rotate(-90 12 ' + ((padT + H - padB) / 2) + ')" text-anchor="middle" fill="#94a3b8" font-size="11">' + yLab + '</text>' +
-      '<text x="' + (W - padR) + '" y="' + (padT + 10) + '" text-anchor="end" fill="#fb923c" font-size="11">当前 Y: ' + ys[curI].toFixed(2) + '</text>';
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (H - padB) + '" stroke="var(--bd-strong,#4a5264)" />' +
+      '<line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - padR) + '" y2="' + (H - padB) + '" stroke="var(--bd-strong,#4a5264)" />' +
+      '<polyline fill="none" stroke="var(--accent,#3b82f6)" stroke-width="2" points="' + poly + '" />' +
+      '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4.5" fill="var(--warn-tx,#d97706)" stroke="var(--bg-input,#ffffff)" stroke-width="1.2" />' +
+      '<text x="' + ((padL + W - padR) / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="var(--tx-2,#64748b)" font-size="11">' + xLab + ' · 当前: ' + xs[curI].toFixed(1) + '</text>' +
+      '<text x="12" y="' + ((padT + H - padB) / 2) + '" transform="rotate(-90 12 ' + ((padT + H - padB) / 2) + ')" text-anchor="middle" fill="var(--tx-2,#64748b)" font-size="11">' + yLab + '</text>' +
+      '<text x="' + (W - padR) + '" y="' + (padT + 10) + '" text-anchor="end" fill="var(--accent-tx,#2563eb)" font-size="11">当前 Y: ' + ys[curI].toFixed(2) + '</text>';
   }
 
   function emitCrackOverlay() {
