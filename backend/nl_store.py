@@ -582,9 +582,9 @@ class NLResultReader:
                     "title": "最大等效应力 σ_eq & 壳体屈服比例",
                     "x_key": "uz", "x_label": f"{disp_lbl} (mm)", "x_digits": 2,
                     "y_key": "vm", "y_label": "σ_eq (MPa)", "y_digits": 0, "y_max": f_max,
-                    "y2_key": "yr", "y2_label": "屈服比例 (%)", "y2_digits": 1, "y2_max": 100.0, "y2_unit": "%",
+                    "y2_key": "yr", "y2_label": "屈服比例 (%)", "y2_digits": 1, "y2_max": min(100.0, max(40.0, math.ceil(max((f["values"]["yr"] for f in frames_out), default=0.0) * 1.35 / 10.0) * 10.0)), "y2_unit": "%",
                     "color": "curveFs", "color2": "curveEc",
-                    "ref_lines": [
+                    "ref_lines": cmeta.get("chart2_refs") or [
                         {"v": f_yield, "axis": 1, "color": "refDanger", "label": f"fy={int(f_yield)}MPa", "align": "left"}
                     ],
                 },
@@ -695,11 +695,11 @@ class NLResultReader:
             "code_summary": cmeta.get("code_summary"),
             "charts": [
                 {
-                    "title": "荷载-位移曲线 (Vb - Δ)",
+                    "title": "荷载-位移曲线 (P - Δ)",
                     "x_key": "u", "x_label": "位移 Δ (mm)", "x_digits": 2,
                     "y_key": "P", "y_label": "荷载 (kN)",   "y_digits": 1,
                     "color": "curvePD",
-                    "ref_lines": [],
+                    "ref_lines": cmeta.get("chart0_refs") or [],
                 },
                 {
                     "title": "荷载-裂缝宽度曲线 (Vb - w_max)",
@@ -804,6 +804,9 @@ def seed_precomputed_demos(result_db_path: str, data_dir: str, only_case: Option
                     "yield": mesh.get("field_yield", 355.0),
                 },
                 "code_summary": ds.get("code_summary"),
+                "chart0_refs": ((ds.get("charts") or [{}])[0]).get("ref_lines") or [],
+                "chart1_refs": ((ds.get("charts") or [{}, {}])[1]).get("ref_lines") or [],
+                "chart2_refs": ((ds.get("charts") or [{}, {}, {}])[2]).get("ref_lines") or [],
             },
         )
         max_N = max((float((fr.get("values") or {}).get("N", 0.0)) for fr in frames), default=1.0) or 1.0
@@ -883,6 +886,11 @@ def seed_precomputed_demos(result_db_path: str, data_dir: str, only_case: Option
                 "view_mode": "2d_crack",
                 "beam_meta": meta,
                 "code": code,
+                "chart0_refs": [
+                    {"v": float(code.get("Pcr_code_kN", 0)), "color": "refSecondary", "label": f"Pcr={int(round(float(code.get('Pcr_code_kN', 0))))}", "align": "left"},
+                    {"v": float(code.get("Pu_des_kN", 0)),   "color": "refWarn",      "label": f"Pu,设计={int(round(float(code.get('Pu_des_kN', 0))))}", "align": "left"},
+                    {"v": float(code.get("Puk_kN", 0)),      "color": "refOk",        "label": f"Puk={int(round(float(code.get('Puk_kN', 0))))}", "align": "left"},
+                ] if code else [],
                 "code_summary": {
                     "title": "GB 50010-2010 规范基准",
                     "lines": [
