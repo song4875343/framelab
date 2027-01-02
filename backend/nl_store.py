@@ -654,7 +654,7 @@ class NLResultReader:
                     "ec": round(ec, 2),
                 },
                 "cr": cr_list,
-                "cu": [],
+                "cu": ex.get("cu") or [],
             })
 
         if not frames_out:
@@ -725,3 +725,248 @@ class NLResultReader:
             ],
             "frames": frames_out,
         }
+
+
+def seed_precomputed_demos(result_db_path: str, data_dir: str, only_case: Optional[str] = None) -> List[str]:
+    """将 data/ 中已算好的非线性结果 JSON 直接写入 SQLite result.db（零重算、幂等）。"""
+    import math
+    if not data_dir or not os.path.isdir(data_dir):
+        return []
+    os.makedirs(os.path.dirname(os.path.abspath(result_db_path)), exist_ok=True)
+    existing = set()
+    if os.path.isfile(result_db_path):
+        try:
+            existing = {c["caseId"] for c in NLResultReader(result_db_path).list_cases()}
+        except Exception:
+            existing = set()
+
+    seeded: List[str] = []
+    writer = None
+
+    def _get_writer():
+        nonlocal writer
+        if writer is None:
+            writer = NLResultWriter(result_db_path)
+        return writer
+
+    # 1) H300 钢柱三维壳压屈（data/demo_steel_col_buckling.json）
+    steel_cid = "DB_STEEL_COL_BUCKLING"
+    steel_path = os.path.join(data_dir, "demo_steel_col_buckling.json")
+    if (only_case in (None, steel_cid)) and (steel_cid not in existing) and os.path.isfile(steel_path):
+        with open(steel_path, "r", encoding="utf-8") as f:
+            ds = json.load(f)
+        mesh = ds.get("mesh") or {}
+        frames = ds.get("frames") or []
+        kf_idx = []
+        for i, fr in enumerate(frames):
+            if "disp" not in fr and isinstance(fr.get("disp10"), list):
+                d10 = fr["disp10"]
+                fr["disp"] = [[d10[j] * 0.1, d10[j + 1] * 0.1, d10[j + 2] * 0.1] for j in range(0, len(d10), 3)]
+            if isinstance(fr.get("disp"), list) and isinstance(fr.get("field"), list):
+                kf_idx.append(i)
+        for k in range(len(kf_idx) - 1):
+            a, b = kf_idx[k], kf_idx[k + 1]
+            fa, fb = frames[a], frames[b]
+            for m in range(a + 1, b):
+                t = (m - a) / float(b - a)
+                frames[m]["disp"] = [
+                    [fa["disp"][ni][c] + (fb["disp"][ni][c] - fa["disp"][ni][c]) * t for c in range(3)]
+                    for ni in range(len(fa["disp"]))
+                ]
+                frames[m]["field"] = [
+                    fa["field"][ei] + (fb["field"][ei] - fa["field"][ei]) * t
+                    for ei in range(len(fa["field"]))
+                ]
+
+        w = _get_writer()
+        w.write_case(
+            case_id=steel_cid,
+            name="入库：H300×250×8×10 Q355B 钢柱三维壳压屈（OpenSees）",
+            analysis_type="axial_buckling",
+            total_steps=len(frames),
+            frame_count=len(frames),
+            converged_all=True,
+            meta={
+                "view_mode": "3d_shell",
+                "units": "mm",
+                "subtitle": ds.get("subtitle", ""),
+                "canvas_title": ds.get("canvas_title", ""),
+                "section_desc": mesh.get("section_desc", "H300×250×8×10"),
+                "L_mm": mesh.get("L_mm", 3600.0),
+                "H_mm": mesh.get("H_mm", 300.0),
+                "B_mm": mesh.get("B_mm", 250.0),
+                "mesh_nodes": mesh.get("nodes", []),
+                "mesh_shells": mesh.get("elements", []),
+                "field_meta": {
+                    "label": mesh.get("field_label", "σ_eq (MPa)"),
+                    "min": mesh.get("field_min", 0.0),
+                    "max": mesh.get("field_max", 420.0),
+                    "yield": mesh.get("field_yield", 355.0),
+                },
+                "code_summary": ds.get("code_summary"),
+            },
+        )
+        max_N = max((float((fr.get("values") or {}).get("N", 0.0)) for fr in frames), default=1.0) or 1.0
+        max_uz = 0.0
+        max_dy = 0.0
+        for i, fr in enumerate(frames):
+            vals = fr.get("values") or {}
+            step_no = int(fr.get("s", i))
+            N_val = float(vals.get("N", 0.0))
+            uz_val = float(vals.get("uz", 0.0))
+            dy_val = float(vals.get("dy", 0.0))
+            dx_f = float(vals.get("dx_f", 0.0))
+            sig_max = float(vals.get("sig_max", 0.0))
+            ypct = float(vals.get("yield_pct", 0.0))
+            max_uz = max(max_uz, uz_val)
+            max_dy = max(max_dy, dy_val)
+            drift = dy_val / max(1.0, float(mesh.get("L_mm", 3600.0)))
+            w.write_step_scalar(
+                case_id=steel_cid,
+                step_no=step_no,
+                time_val=float(step_no),
+                load_factor=N_val / max_N,
+                base_shear_x=N_val,
+                base_shear_y=0.0,
+                roof_disp_x=dy_val / 1000.0,
+                roof_disp_y=uz_val / 1000.0,
+                max_drift_x=drift,
+                max_drift_y=0.0,
+                extra={
+                    "axialLoad_kN": N_val, "axialDisp_mm": uz_val,
+                    "midLatDisp_mm": dy_val, "flangeBuckle_mm": dx_f,
+                    "vm_max_MPa": sig_max, "yield_ratio_pct": ypct,
+                    "N": N_val, "uz": uz_val, "dy": dy_val, "dx_f": dx_f,
+                    "sig_max": sig_max, "yield_pct": ypct,
+                    "stage": fr.get("stage", ""), "stage_cls": fr.get("stage_cls", ""),
+                },
+            )
+            disp_list = fr.get("disp") or []
+            disp_flat = []
+            for d in disp_list:
+                disp_flat.extend([float(d[0]), float(d[1]), float(d[2])])
+            fld = [float(v) for v in (fr.get("field") or [])]
+            disp_bytes = struct.pack(f"<{len(disp_flat)}f", *disp_flat) if disp_flat else b""
+            elem_bytes = struct.pack(f"<{len(fld)}f", *fld) if fld else b""
+            w.write_step_frame(
+                case_id=steel_cid,
+                step_no=step_no,
+                time_val=float(step_no),
+                n_nodes=len(disp_list),
+                disp_stride=3,
+                disp_f32_bytes=disp_bytes,
+                elem_bytes=elem_bytes,
+                meta={"n_nodes": len(disp_list), "n_elems": len(fld)},
+            )
+        w.write_envelope(steel_cid, {"peak_N_kN": max_N, "max_uz_mm": max_uz, "max_dy_mm": max_dy})
+        seeded.append(steel_cid)
+
+    # 2) C30 适筋梁全过程开裂（data/demo_rc_beam_nl.json）
+    rc_cid = "DB_RC_BEAM_C30"
+    rc_path = os.path.join(data_dir, "demo_rc_beam_nl.json")
+    if (only_case in (None, rc_cid)) and (rc_cid not in existing) and os.path.isfile(rc_path):
+        with open(rc_path, "r", encoding="utf-8") as f:
+            ds = json.load(f)
+        gps = ds.get("gps") or []
+        frames = ds.get("frames") or []
+        meta = ds.get("meta") or {}
+        code = ds.get("code") or {}
+        w = _get_writer()
+        w.write_case(
+            case_id=rc_cid,
+            name="入库：C30 适筋梁全过程开裂（OpenSees）",
+            analysis_type="pushover_crack_2d",
+            total_steps=len(frames),
+            frame_count=len(frames),
+            converged_all=True,
+            meta={
+                "view_mode": "2d_crack",
+                "beam_meta": meta,
+                "code": code,
+                "code_summary": {
+                    "title": "GB 50010-2010 规范基准",
+                    "lines": [
+                        f"P_cr = {float(code.get('Pcr_code_kN', 0)):.1f} kN · P_u,设计 = {float(code.get('Pu_des_kN', 0)):.1f} kN",
+                        f"P_u,k = {float(code.get('Puk_kN', 0)):.1f} kN · 限值 w_lim = {float(code.get('wlim_1_mm', 0.3)):.2f} mm",
+                    ],
+                    "ratio": {"label": "当前 P / P_u,设计", "key": "P", "ref": float(code.get("Pu_des_kN", 1.0) or 1.0)},
+                    "limit_check": {
+                        "key": "w",
+                        "threshold": float(code.get("wlim_1_mm", 0.3)),
+                        "ok_text": "✓ 满足一级环境裂缝限值 (≤0.30 mm)",
+                        "fail_text": "⚠ 超出一级环境裂缝限值 (>0.30 mm)",
+                    },
+                } if code else None,
+            },
+        )
+        active_cracks: Dict[int, float] = {}
+        max_P = max((float(fr.get("P", 0.0)) for fr in frames), default=1.0) or 1.0
+        max_u = 0.0
+        max_w = 0.0
+        for i, fr in enumerate(frames):
+            step_no = int(fr.get("s", i))
+            P_val = float(fr.get("P", 0.0))
+            u_val = float(fr.get("u", 0.0))
+            w_val = float(fr.get("w", 0.0))
+            fs_val = float(fr.get("fs", 0.0))
+            ec_val = float(fr.get("ec", 0.0))
+            nc_val = int(fr.get("nc", 0))
+            max_u = max(max_u, u_val)
+            max_w = max(max_w, w_val)
+            for pair in (fr.get("dc") or []):
+                active_cracks[int(pair[0])] = float(pair[1])
+            crack_floats = []
+            for gid, w_um in active_cracks.items():
+                if 0 <= gid < len(gps):
+                    gp = gps[gid]
+                    # 统一按 8-float 标准格式（单位：m）写入，确保与 NLResultReader._build_v2_crack_2d 完全兼容
+                    cx_m = float(gp[0]) / 1000.0
+                    cz_m = float(gp[1]) / 1000.0
+                    ang_r = math.radians(float(gp[2]))
+                    hl_m = 0.015
+                    dx_m = math.cos(ang_r) * hl_m
+                    dz_m = math.sin(ang_r) * hl_m
+                    w_mm = float(w_um) / 1000.0
+                    crack_floats.extend([
+                        cx_m - dx_m, 0.0, cz_m - dz_m,
+                        cx_m + dx_m, 0.0, cz_m + dz_m,
+                        w_mm, w_mm / 50.0,
+                    ])
+            cracks_bytes = struct.pack(f"<{len(crack_floats)}f", *crack_floats) if crack_floats else b""
+            drift = u_val / max(1.0, float(meta.get("L_clear", 3600.0)))
+            w.write_step_scalar(
+                case_id=rc_cid,
+                step_no=step_no,
+                time_val=float(step_no),
+                load_factor=P_val / max_P,
+                base_shear_x=P_val,
+                base_shear_y=0.0,
+                roof_disp_x=u_val / 1000.0,
+                roof_disp_y=0.0,
+                max_drift_x=drift,
+                max_drift_y=0.0,
+                extra={
+                    "P": P_val, "u": u_val, "w": w_val, "nc": nc_val,
+                    "fs": fs_val, "ec": ec_val,
+                    "max_rebar_MPa": fs_val, "min_conc_eps": -ec_val / 1000.0,
+                    "max_crack_w_mm": w_val, "num_cracks": nc_val,
+                    "cu": fr.get("cu") or [],
+                },
+            )
+            w.write_step_frame(
+                case_id=rc_cid,
+                step_no=step_no,
+                time_val=float(step_no),
+                n_nodes=0,
+                disp_stride=3,
+                disp_f32_bytes=b"",
+                elem_bytes=b"",
+                crack_bytes=cracks_bytes,
+                meta={"n_cracks": len(active_cracks), "cu": fr.get("cu") or []},
+            )
+        w.write_envelope(rc_cid, {"peak_P_kN": max_P, "max_u_mm": max_u, "max_w_mm": max_w})
+        seeded.append(rc_cid)
+
+    if writer is not None:
+        writer.commit_and_close()
+    return seeded
